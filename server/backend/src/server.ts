@@ -36,6 +36,7 @@ import { registerRequestRoutes } from "./routes/requests.js";
 import { registerRequestedLibraryRoutes } from "./routes/requested.js";
 import { registerSearchRoutes } from "./routes/search.js";
 import { registerRecommendationRoutes } from "./routes/recommendations.js";
+import { createFavoriteStore } from "./recommendation-favorites.js";
 import { registerServiceRoutes } from "./routes/services.js";
 import { registerShowRoutes } from "./routes/shows.js";
 import { registerStatsRoutes } from "./routes/stats.js";
@@ -84,6 +85,10 @@ export async function buildServer(
     config,
     attribution: mediaAttribution,
     profiles: () => sessionStore.listProfiles(),
+    onWarning: (message) => app.log.warn(message),
+  });
+  const favorites = createFavoriteStore({
+    stateDir: config.stateDir,
     onWarning: (message) => app.log.warn(message),
   });
   const releaseSearch = createReleaseSearchService(config, mediaCache, {
@@ -209,7 +214,7 @@ export async function buildServer(
   registerRequestedLibraryRoutes(app, config, mediaCache, releaseSearch, mediaAttribution);
   registerMovieRoutes(app, config, releaseSearch, diskShares, mediaAttribution);
   registerSearchRoutes(app, config);
-  registerRecommendationRoutes(app, config);
+  registerRecommendationRoutes(app, config, favorites);
   registerRequestRoutes(app, config, mediaCache, releaseSearch, mediaAttribution);
   registerActivityRoutes(app, config, releaseEvents);
   registerShowRoutes(app, config, releaseSearch, introDb, diskShares, mediaAttribution);

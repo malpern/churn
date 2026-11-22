@@ -1,4 +1,4 @@
-import { ChevronDownIcon, FingerprintIcon, KeyRoundIcon, LogOutIcon, UsersIcon } from "lucide-react";
+import { ChevronDownIcon, FingerprintIcon, KeyRoundIcon, LogOutIcon, SparklesIcon, UsersIcon } from "lucide-react";
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -105,6 +105,12 @@ export function AppHeader({ route, onManagePasskeys, onChangePassword }: AppHead
                       Change password
                     </DropdownMenuItem>
                   ) : null}
+                  <DropdownMenuItem asChild>
+                    <a href="#/recommendations">
+                      <SparklesIcon />
+                      Recommendations
+                    </a>
+                  </DropdownMenuItem>
                   <DropdownMenuItem
                     disabled={isPending}
                     onSelect={() => void logout()}
