@@ -12,6 +12,7 @@ import { useLibraryPosterNavigation } from "@/features/library/use-library-poste
 import { LibraryPage } from "@/pages/LibraryPage";
 import { LoginPage } from "@/pages/LoginPage";
 import { MoviePage } from "@/pages/MoviePage";
+import { PairPage } from "@/pages/PairPage";
 import { PeoplePage } from "@/pages/PeoplePage";
 import { PersonPage } from "@/pages/PersonPage";
 import { LearnPage } from "@/pages/LearnPage";
@@ -126,6 +127,7 @@ function Dashboard({ onManagePasskeys, onChangePassword }: {
         {route.page === "settings" && isAdmin ? <SettingsPage /> : null}
         {route.page === "person" ? <PersonPage key={route.id} id={route.id} /> : null}
         {route.page === "learn" ? <LearnPage subject={route.subject} /> : null}
+        {route.page === "pair" ? <PairPage key={route.code ?? ""} code={route.code} /> : null}
         {route.page === "play" ? (
           <PlayPage
             key={route.id}

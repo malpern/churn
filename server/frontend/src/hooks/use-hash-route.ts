@@ -21,7 +21,8 @@ export type AppRoute =
   | { page: "recommendations" }
   | { page: "person"; id: string }
   | { page: "settings" }
-  | { page: "learn"; subject?: string };
+  | { page: "learn"; subject?: string }
+  | { page: "pair"; code?: string };
 
 export function useHashRoute(
   onNavigate?: (previous: AppRoute, next: AppRoute, commit: () => void) => void,
@@ -147,6 +148,10 @@ export function parseHash(hash: string): AppRoute {
   }
   if (parts.length === 2 && parts[0] === "person" && parts[1]) {
     return { page: "person", id: decodeURIComponent(parts[1]) };
+  }
+  if (parts.length === 1 && parts[0] === "pair") {
+    const code = query.get("code")?.trim();
+    return code ? { page: "pair", code } : { page: "pair" };
   }
   if (parts.length === 2 && parts[0] === "play" && parts[1]) {
     const from = parseReturnContext(query);

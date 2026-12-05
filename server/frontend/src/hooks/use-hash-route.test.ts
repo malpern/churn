@@ -107,4 +107,9 @@ describe("hash routing", () => {
     expect(parseHash("#/learn")).toEqual({ page: "learn" });
     expect(parseHash("#/learn/science")).toEqual({ page: "learn", subject: "science" });
   });
+
+  it("routes the pairing page, with the code from a TV's QR code", () => {
+    expect(parseHash("#/pair")).toEqual({ page: "pair" });
+    expect(parseHash("#/pair?code=ABC234")).toEqual({ page: "pair", code: "ABC234" });
+  });
 });
