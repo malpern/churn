@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { access, rename, unlink } from "node:fs/promises";
+import { access, rename, unlink, writeFile } from "node:fs/promises";
 
 import type { ProbeResult } from "./plan.js";
 import type { RemuxDeps } from "./remux.js";
@@ -31,7 +31,7 @@ function run(command: string, args: string[], nice: boolean): Promise<string> {
 export async function probeFile(file: string, tools: FfmpegTools = DEFAULT_TOOLS): Promise<ProbeResult> {
   const output = await run(
     tools.ffprobe,
-    ["-v", "error", "-show_format", "-show_streams", "-of", "json", file],
+    ["-v", "error", "-show_format", "-show_streams", "-show_chapters", "-of", "json", file],
     false,
   );
   return JSON.parse(output) as ProbeResult;
@@ -61,6 +61,7 @@ export function ffmpegRemuxDeps(tools: FfmpegTools = DEFAULT_TOOLS): RemuxDeps {
         return false;
       }
     },
+    writeFile: (file, contents) => writeFile(file, contents, { mode: 0o644 }),
     rename,
     unlink,
   };

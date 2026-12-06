@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { planMedia, type ProbeResult, type ProbeStream } from "../../src/media/plan.js";
 import {
+  chaptersMetadata,
   checkRemux,
   isSeedingFrom,
   remuxArgs,
@@ -42,6 +43,7 @@ function goodOutput(overrides: Partial<ProbeResult> = {}): ProbeResult {
 /** In-memory files; records every call. */
 function fakeDeps(options: { existing?: string[]; output?: ProbeResult; ffmpegFails?: boolean } = {}) {
   const files = new Set([SOURCE, ...(options.existing ?? [])]);
+  const written = new Map<string, string>();
   const calls: string[] = [];
   let ffmpegArgs: string[] = [];
   const deps: RemuxDeps = {
@@ -64,6 +66,11 @@ function fakeDeps(options: { existing?: string[]; output?: ProbeResult; ffmpegFa
     async exists(file) {
       return files.has(file);
     },
+    async writeFile(file, contents) {
+      calls.push(`write ${file}`);
+      written.set(file, contents);
+      files.add(file);
+    },
     async rename(from, to) {
       calls.push(`rename ${from} -> ${to}`);
       files.delete(from);
@@ -74,7 +81,7 @@ function fakeDeps(options: { existing?: string[]; output?: ProbeResult; ffmpegFa
       files.delete(file);
     },
   };
-  return { deps, files, calls, args: () => ffmpegArgs };
+  return { deps, files, calls, written, args: () => ffmpegArgs };
 }
 
 describe("remux", () => {
@@ -174,6 +181,7 @@ describe("remux", () => {
         streams: [{ index: 0, codec_type: "video", codec_tag_string: "hvc1" }],
       }),
       exists: async (file) => file === source,
+      writeFile: async () => undefined,
       rename: async (from, to) => void calls.push(`rename ${from} -> ${to}`),
       unlink: async (file) => void calls.push(`unlink ${file}`),
     });
@@ -188,5 +196,76 @@ describe("remux", () => {
     expect(isSeedingFrom(SOURCE, torrents)).toBe(false);
     expect(isSeedingFrom("/data/media/movies/Movie (2001) Extended/Movie.mkv", torrents)).toBe(false);
     expect(isSeedingFrom(SOURCE, ["/data/torrents/tv/Show.S01E01.mkv"])).toBe(false);
+  });
+});
+
+describe("chapters", () => {
+  const chaptered = planMedia(
+    {
+      format: { format_name: "matroska,webm", duration: "1300" },
+      streams: [
+        { index: 0, codec_type: "video", codec_name: "h264", pix_fmt: "yuv420p" },
+        { index: 1, codec_type: "audio", codec_name: "aac", channels: 2 },
+      ],
+      chapters: [
+        { time_base: "1/1000000000", start: 43_000_000, end: 82_250_000_000, tags: { title: "" } },
+        { time_base: "1/1000000000", start: 82_250_000_000, end: 1_300_000_000_000, tags: { title: "Act=2; #1 \\ok" } },
+      ],
+    },
+    "Show.S01E01.mkv",
+  );
+  const withTrack = (overrides: Partial<ProbeResult> = {}): ProbeResult =>
+    goodOutput({
+      streams: [
+        { index: 0, codec_type: "video", codec_name: "h264" },
+        { index: 1, codec_type: "audio", codec_name: "aac" },
+        { index: 2, codec_type: "data", codec_name: "bin_data", codec_tag_string: "text" },
+      ],
+      ...overrides,
+    });
+
+  it("writes every chapter titled, escaped, as ffmetadata", () => {
+    expect(chaptersMetadata(chaptered.chapters)).toBe(
+      [
+        ";FFMETADATA1",
+        "[CHAPTER]",
+        "TIMEBASE=1/1000000000",
+        "START=43000000",
+        "END=82250000000",
+        "title=Chapter 1",
+        "[CHAPTER]",
+        "TIMEBASE=1/1000000000",
+        "START=82250000000",
+        "END=1300000000000",
+        "title=Act\\=2\\; \\#1 \\\\ok",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("feeds the chapters to ffmpeg as a second input", () => {
+    const outputs = remuxOutputs(SOURCE, chaptered);
+    expect(outputs.chapters).toBe(`${DIR}/.Show.S01E01.chapters.churn-part`);
+    const args = remuxArgs(SOURCE, chaptered, outputs);
+    expect(args.slice(4, 10)).toEqual(["-i", SOURCE, "-f", "ffmetadata", "-i", outputs.chapters]);
+    expect(args[args.indexOf("-map_chapters") + 1]).toBe("1");
+    expect(remuxArgs(SOURCE, plan, remuxOutputs(SOURCE, plan))).not.toContain("ffmetadata");
+  });
+
+  it("writes the metadata first and removes it afterwards", async () => {
+    const { deps, files, calls, written } = fakeDeps({ output: withTrack() });
+    const result = await remuxFile(SOURCE, chaptered, deps);
+    expect(result).toMatchObject({ ok: true });
+    const metadata = `${DIR}/.Show.S01E01.chapters.churn-part`;
+    expect(calls[0]).toBe(`write ${metadata}`);
+    expect(written.get(metadata)).toContain("title=Chapter 1");
+    expect(files.has(metadata)).toBe(false);
+  });
+
+  it("refuses an output without the chapter track, and cleans up", async () => {
+    const { deps, files } = fakeDeps({ output: goodOutput({ streams: withTrack().streams?.slice(0, 2) }) });
+    const result = await remuxFile(SOURCE, chaptered, deps);
+    expect(result).toEqual({ ok: false, problems: ["no chapter track Apple players can read"] });
+    expect([...files]).toEqual([SOURCE]);
   });
 });

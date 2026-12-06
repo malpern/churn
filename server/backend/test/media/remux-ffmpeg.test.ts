@@ -81,4 +81,35 @@ describe.skipIf(!ffmpegAvailable)("remux with real ffmpeg", () => {
     expect(atoms.indexOf("moov")).toBeGreaterThan(-1);
     expect(atoms.indexOf("moov")).toBeLessThan(atoms.indexOf("mdat"));
   });
+  it("keeps untitled chapters as a chapter track Apple players read", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "churn-remux-"));
+    dirs.push(dir);
+    const source = path.join(dir, "Movie.mkv");
+    const metadata = path.join(dir, "chapters.txt");
+    // No title lines: ffmpeg 5.1 then wrote a chapter reference but no chapter track.
+    await writeFile(
+      metadata,
+      ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1500\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=1500\nEND=3000\n",
+    );
+    execFileSync("ffmpeg", [
+      "-v", "error",
+      "-f", "lavfi", "-i", "testsrc2=duration=3:size=320x180:rate=24",
+      "-f", "lavfi", "-i", "sine=frequency=440:duration=3:sample_rate=48000",
+      "-i", metadata,
+      "-map", "0:v", "-map", "1:a", "-map_chapters", "2",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+      source,
+    ]);
+    const before = await probeFile(source);
+    expect(before.chapters?.map((chapter) => chapter.tags?.title)).toEqual([undefined, undefined]);
+
+    const plan = planMedia(before, "Movie.mkv");
+    const result = await remuxFile(source, plan, ffmpegRemuxDeps({ ffmpeg: "ffmpeg", ffprobe: "ffprobe" }));
+    expect(result).toMatchObject({ ok: true });
+    expect((await readdir(dir)).sort()).toEqual(["Movie.mp4", "chapters.txt"]);
+
+    const output = await probeFile(path.join(dir, "Movie.mp4"));
+    expect(output.chapters?.map((chapter) => chapter.tags?.title)).toEqual(["Chapter 1", "Chapter 2"]);
+    expect(planMedia(output, "Movie.mp4").verdict).toBe("direct");
+  });
 });

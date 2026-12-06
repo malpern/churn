@@ -25,9 +25,17 @@ export type MediaStatus =
   /** Repackaging failed; `problems` says why. Retried later. */
   | "failed";
 
+/**
+ * Bump when the planner starts finding something new, so files recorded by an
+ * older planner are looked at again (once).
+ */
+export const PLAN_VERSION = 2;
+
 export interface MediaRecord {
   /** `size:mtimeMs` when recorded; a change means the file is new again. */
   signature: string;
+  /** The planner that recorded it; older ones are looked at again. */
+  planVersion?: number;
   status: MediaStatus;
   reasons: string[];
   checkedAt: string;
@@ -96,7 +104,12 @@ export async function runMediaPass(
   for (const file of library) {
     const signature = `${file.size}:${Math.trunc(file.mtimeMs)}`;
     const known = previous.files[file.path];
-    if (known && known.signature === signature && !needsAnotherLook(known, now, retryAfterMs, maxFailures)) {
+    if (
+      known &&
+      known.signature === signature &&
+      known.planVersion === PLAN_VERSION &&
+      !needsAnotherLook(known, now, retryAfterMs, maxFailures)
+    ) {
       files[file.path] = known;
       continue;
     }
@@ -124,6 +137,7 @@ export async function runMediaPass(
     }
     const record = (status: MediaStatus, extra: Partial<MediaRecord> = {}): MediaRecord => ({
       signature,
+      planVersion: PLAN_VERSION,
       status,
       reasons: plan.reasons,
       checkedAt: new Date(now).toISOString(),

@@ -144,3 +144,33 @@ describe("media plan", () => {
     expect(planMedia({}, "broken.mkv").verdict).toBe("skip");
   });
 });
+
+describe("media plan chapters", () => {
+  const chapters = [
+    { time_base: "1/1000", start: 0, end: 60_000, tags: { title: " Opening " } },
+    { time_base: "1/1000", start: 60_000, end: 120_000 },
+    { time_base: "nonsense", start: 1, end: 2 },
+    { time_base: "1/1000", start: 5, end: 1 },
+  ];
+  const chapterTrack: ProbeStream = { index: 2, codec_type: "data", codec_name: "bin_data", codec_tag_string: "text" };
+
+  it("carries usable chapters into a repackage, titling blank ones", () => {
+    const plan = planMedia({ ...probe(MKV, [video(), audio(1, "aac")]), chapters }, "Movie.mkv");
+    expect(plan.chapters).toEqual([
+      { timeBase: "1/1000", start: 0, end: 60_000, title: "Opening" },
+      { timeBase: "1/1000", start: 60_000, end: 120_000, title: "Chapter 2" },
+    ]);
+  });
+
+  it("repackages an MP4 whose chapters Apple players can't read", () => {
+    const plan = planMedia({ ...probe(MP4, [video(), audio(1, "aac")]), chapters }, "Movie.mp4");
+    expect(plan).toMatchObject({ verdict: "remux", reasons: ["chapters Apple players can't read"] });
+  });
+
+  it("leaves an MP4 alone when its chapter track is there, or it has no chapters", () => {
+    expect(planMedia({ ...probe(MP4, [video(), audio(1, "aac"), chapterTrack]), chapters }, "Movie.mp4").verdict).toBe(
+      "direct",
+    );
+    expect(planMedia(probe(MP4, [video(), audio(1, "aac")]), "Movie.mp4").verdict).toBe("direct");
+  });
+});

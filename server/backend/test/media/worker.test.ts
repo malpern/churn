@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { ProbeResult } from "../../src/media/plan.js";
 import type { RemuxResult } from "../../src/media/remux.js";
-import { runMediaPass, type LibraryFile, type MediaState, type MediaWorkerDeps } from "../../src/media/worker.js";
+import { PLAN_VERSION, runMediaPass, type LibraryFile, type MediaState, type MediaWorkerDeps } from "../../src/media/worker.js";
 
 const NOW = Date.parse("2026-12-06T12:00:00Z");
 const HOUR = 60 * 60_000;
@@ -160,5 +160,31 @@ describe("media worker pass", () => {
     };
     await expect(runMediaPass(empty, run.deps)).rejects.toThrow("qBittorrent is down");
     expect(run.remuxed).toEqual([]);
+  });
+});
+
+describe("planner version", () => {
+  it("looks again at files an older planner recorded, and keeps current records", async () => {
+    const signature = (path: string) => {
+      const entry = file(path);
+      return `${entry.size}:${Math.trunc(entry.mtimeMs)}`;
+    };
+    const previous: MediaState = {
+      files: {
+        [READY]: { signature: signature(READY), status: "direct", reasons: [], checkedAt: "2026-12-01T00:00:00Z" },
+        [MOVIE]: {
+          signature: signature(MOVIE),
+          planVersion: PLAN_VERSION,
+          status: "hold",
+          reasons: ["kept"],
+          checkedAt: "2026-12-01T00:00:00Z",
+        },
+      },
+    };
+    const run = fake({ files: [file(READY), file(MOVIE)] });
+    const result = await runMediaPass(previous, run.deps);
+    expect(run.probed).toEqual([READY]);
+    expect(result.state.files[READY]?.planVersion).toBe(PLAN_VERSION);
+    expect(result.state.files[MOVIE]?.reasons).toEqual(["kept"]);
   });
 });
