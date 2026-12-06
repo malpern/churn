@@ -110,6 +110,20 @@ export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: nu
       });
     },
 
+    /** qBittorrent's default download folder, as seen inside its container. */
+    async getDefaultSavePath(): Promise<string> {
+      const response = await fetchWithTimeout(
+        "qbittorrent",
+        `${config.url}/api/v2/app/defaultSavePath`,
+        { headers: authHeaders() },
+        timeoutMs,
+      );
+      if (!response.ok) {
+        throw await upstreamResponseError("qbittorrent", response);
+      }
+      return (await response.text()).trim();
+    },
+
     /** Full sync payload; `server_state` carries the all-time totals and free space. */
     async getMainData(): Promise<QbittorrentMainData> {
       return fetchJson<QbittorrentMainData>("qbittorrent", `${config.url}/api/v2/sync/maindata`, {
@@ -224,6 +238,37 @@ export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: nu
       const response = await fetchWithTimeout(
         "qbittorrent",
         `${config.url}/api/v2/torrents/addTags`,
+        {
+          method: "POST",
+          headers: {
+            ...authHeaders(),
+            "content-type": "application/x-www-form-urlencoded",
+          },
+          body: body.toString(),
+        },
+        timeoutMs,
+      );
+      if (!response.ok) {
+        throw await upstreamResponseError("qbittorrent", response);
+      }
+      await response.arrayBuffer().catch(() => undefined);
+    },
+
+    async removeTags(hashes: string[], tags: string[]): Promise<void> {
+      const normalizedHashes = hashes
+        .map(normalizeInfoHash)
+        .filter((hash) => hash !== "");
+      const normalizedTags = tags.map((tag) => tag.trim()).filter((tag) => tag !== "");
+      if (normalizedHashes.length === 0 || normalizedTags.length === 0) {
+        return;
+      }
+      const body = new URLSearchParams({
+        hashes: normalizedHashes.join("|"),
+        tags: normalizedTags.join(","),
+      });
+      const response = await fetchWithTimeout(
+        "qbittorrent",
+        `${config.url}/api/v2/torrents/removeTags`,
         {
           method: "POST",
           headers: {

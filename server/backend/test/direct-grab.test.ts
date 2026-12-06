@@ -76,7 +76,7 @@ describe("direct grab media tags", () => {
     });
 
     expect(result.alreadyDownloading).toBe(false);
-    expect(bodies[0]?.get("tags")).toBe("churn-direct,churn-movie-7");
+    expect(bodies[0]?.get("tags")).toBe("churn-direct,churn-import,churn-movie-7");
     // Not "movies": Radarr watches that category and would import it again.
     expect(bodies[0]?.get("category")).toBe("churn-movies");
   });
@@ -88,6 +88,10 @@ describe("direct grab media tags", () => {
       vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
         const url = String(input);
         calls.push(url.replace("http://qbittorrent.test:8080/api/v2/torrents/", ""));
+        if (url.endsWith("/app/defaultSavePath")) {
+          // Not the installer default, so the answer must be used.
+          return new Response("/downloads/", { status: 200 });
+        }
         if (url.endsWith("/info")) {
           return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
         }
@@ -111,8 +115,14 @@ describe("direct grab media tags", () => {
       libraryPath: "/data/media/tv/Show",
     });
 
-    expect(result.savePath).toBe("/data/media/tv/Show/Season 1");
-    expect(calls).toEqual(["info", "createCategory", "add"]);
+    // Downloaded outside the library; churn imports it from there.
+    expect(result.savePath).toBe("/downloads/churn-tv");
+    expect(calls).toEqual([
+      "http://qbittorrent.test:8080/api/v2/app/defaultSavePath",
+      "info",
+      "createCategory",
+      "add",
+    ]);
   });
 
   it("backfills the media tag on an existing torrent", async () => {
@@ -191,7 +201,7 @@ describe("direct grab media tags", () => {
     );
 
     expect(bodies[0]?.get("tags")).toBe(
-      `churn-direct,churn-movie-7,${mediaOwnerTag(actor.id)}`,
+      `churn-direct,churn-import,churn-movie-7,${mediaOwnerTag(actor.id)}`,
     );
   });
 

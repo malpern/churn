@@ -1,5 +1,5 @@
 import { queueRecordSeasons } from "./activity.js";
-import { isDirectDownloadTorrent } from "./direct-grab.js";
+import { finishedDirectDownloadMessage, isDirectDownloadTorrent } from "./direct-grab.js";
 import {
   isAwaitingMetadata,
   metadataStatusMessage,
@@ -164,7 +164,7 @@ function torrentDownload(
   } else if (complete) {
     download.statusMessages = [
       isDirectDownloadTorrent(torrent)
-        ? "Download finished in qBittorrent. Jellyfin has not indexed it yet."
+        ? finishedDirectDownloadMessage(torrent, "Sonarr")
         : "Download finished in qBittorrent. Sonarr has not imported it yet.",
     ];
   } else if (state === "stalleddl") {

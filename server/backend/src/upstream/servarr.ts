@@ -103,6 +103,7 @@ export interface ServarrMovieResource extends ServarrLookupBase {
   studio?: string;
   tmdbId?: number;
   hasFile?: boolean;
+  movieFile?: { id?: number };
   statistics?: ServarrMovieStatistics;
   ratings?: {
     imdb?: ServarrRating;
@@ -313,6 +314,39 @@ export interface ServarrHistoryRecord {
   movieId?: number;
   sourceTitle?: string;
   downloadId?: string;
+}
+
+/** A reason the arr gives for not importing a file as is. */
+export interface ServarrImportRejection {
+  reason?: string;
+  type?: string;
+}
+
+/**
+ * One file from `/api/v3/manualimport`: what the arr would import from a
+ * folder, and as what. `quality` and `languages` are passed back unchanged.
+ */
+export interface ServarrManualImportItem {
+  path?: string;
+  series?: { id?: number };
+  movie?: { id?: number };
+  episodes?: { id?: number }[];
+  quality?: unknown;
+  languages?: unknown;
+  releaseGroup?: string;
+  indexerFlags?: number;
+  /** Sonarr: single episode, multi-episode or season pack. */
+  releaseType?: string;
+  rejections?: ServarrImportRejection[];
+}
+
+/** A queued or finished arr command. */
+export interface ServarrCommand {
+  id?: number;
+  name?: string;
+  /** queued, started, completed, failed, aborted or cancelled. */
+  status?: string;
+  message?: string;
 }
 
 /** Posters and fanart are a few hundred KB; anything huge is not artwork. */
@@ -528,6 +562,29 @@ export function createArrClient(service: ArrServiceId, config: ServiceConfig, ti
         timeoutMs,
         headers: authHeaders(),
       });
+    },
+
+    /**
+     * The files the arr would import from `folder` (a folder or a single file)
+     * for one series or movie. Nothing is imported.
+     */
+    async previewManualImport(input: {
+      folder: string;
+      seriesId?: number;
+      movieId?: number;
+    }): Promise<ServarrManualImportItem[]> {
+      const query = new URLSearchParams({ folder: input.folder, filterExistingFiles: "false" });
+      if (input.seriesId !== undefined) {
+        query.set("seriesId", String(input.seriesId));
+      }
+      if (input.movieId !== undefined) {
+        query.set("movieId", String(input.movieId));
+      }
+      return get<ServarrManualImportItem[]>(`/api/v3/manualimport?${query.toString()}`);
+    },
+
+    async getCommand(id: number): Promise<ServarrCommand> {
+      return get<ServarrCommand>(`/api/v3/command/${id}`);
     },
 
     async grabRelease(payload: Record<string, unknown>): Promise<unknown> {

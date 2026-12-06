@@ -91,6 +91,8 @@ function watcherFor(
     config?: AppConfig;
   } = {},
 ) {
+  // Stubbed so no test reaches a real arr; the importer has its own tests.
+  const importer = { poll: vi.fn(async (_torrents: QbittorrentTorrent[]) => undefined) };
   const refresh = vi.fn(overrides.refresh ?? (async () => undefined));
   const resolve = vi.fn(overrides.resolve ?? (async () => []));
   const resolveDirect = vi.fn(overrides.resolveDirect ?? (async () => false));
@@ -108,8 +110,9 @@ function watcherFor(
     resolveTimeoutMs: overrides.resolveTimeoutMs,
     directRefreshMs: overrides.directRefreshMs,
     directRetryWindowMs: overrides.directRetryWindowMs,
+    importer,
   });
-  return { watcher, refresh, resolve, resolveDirect, recategorize };
+  return { watcher, refresh, resolve, resolveDirect, recategorize, importer };
 }
 
 function jsonResponse(body: unknown): Response {
@@ -260,6 +263,40 @@ describe("library scan watcher", () => {
     expect(refresh).toHaveBeenCalledTimes(1);
 
     // The refresh throttle keeps the same torrent from scanning every poll.
+    await watcher.pollOnce();
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves direct downloads saved outside the library to the importer", async () => {
+    const nowMs = 1_000_000_000_000;
+    const torrent = {
+      hash: "direct-hash",
+      name: "Parks.and.Recreation.S01.1080p",
+      progress: 1,
+      completion_on: nowMs / 1_000 - 5,
+      tags: "churn-direct,churn-import,churn-series-2",
+    };
+    const { watcher, refresh, resolveDirect, importer } = watcherFor([], {
+      now: () => nowMs,
+      getTorrents: async () => [torrent],
+    });
+
+    await watcher.pollOnce();
+    expect(importer.poll).toHaveBeenCalledWith([torrent]);
+    // Its arr import shows up in import history, which triggers the scan.
+    expect(resolveDirect).not.toHaveBeenCalled();
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it("keeps scanning when the importer throws", async () => {
+    const nowMs = 1_000_000_000_000;
+    const { watcher, refresh, importer } = watcherFor([], {
+      now: () => nowMs,
+      getTorrents: async () => [
+        { hash: "h", progress: 1, completion_on: nowMs / 1_000 - 5, tags: "churn-direct" },
+      ],
+    });
+    importer.poll.mockRejectedValueOnce(new Error("boom"));
     await watcher.pollOnce();
     expect(refresh).toHaveBeenCalledTimes(1);
   });

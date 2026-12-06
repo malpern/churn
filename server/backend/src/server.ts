@@ -149,7 +149,9 @@ export async function buildServer(
   const releaseSearch = createReleaseSearchService(config, mediaCache, {
     cacheDir: path.join(cacheDir, "prowlarr"),
   });
-  const libraryScan = createLibraryScanWatcher(config);
+  const libraryScan = createLibraryScanWatcher(config, {
+    log: (message) => app.log.info(message),
+  });
   libraryScan.start();
 
   app.addHook("onClose", async () => {

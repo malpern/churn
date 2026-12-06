@@ -1,6 +1,11 @@
 import { seasonRangeFromTitle } from "./activity.js";
 import type { AppConfig } from "./config.js";
 import { isDirectDownloadTorrent, migrateDirectDownloadCategories } from "./direct-grab.js";
+import {
+  createDirectImporter,
+  isImportedDirectDownload,
+  type DirectImporter,
+} from "./direct-import.js";
 import { isCompletedTorrent } from "./download-import.js";
 import {
   createJellyfinClient,
@@ -67,6 +72,9 @@ export interface LibraryScanWatcherOptions {
   recategorizeRetryMs?: number;
   /** True once Jellyfin exposes a completed direct download. */
   resolveDirect?: (torrent: QbittorrentTorrent) => Promise<boolean>;
+  /** Imports finished direct downloads into the library through the arrs. */
+  importer?: DirectImporter;
+  log?: (message: string) => void;
   intervalMs?: number;
   recentImportMs?: number;
   resolveTimeoutMs?: number;
@@ -100,10 +108,12 @@ export async function refreshJellyfinLibrary(config: AppConfig): Promise<void> {
  * emitted after the move, so churn triggers on that instead, then checks that
  * the item actually became visible and rescans once if it did not.
  *
- * churn-direct downloads never reach an arr, so for those qBittorrent's
- * completion state is the signal: the files were saved straight into the
- * library path and only need a Jellyfin scan. They are tracked until Jellyfin
- * exposes them, with a refresh requested every 15 seconds for up to 10 minutes.
+ * churn-direct downloads are not grabbed by an arr. churn asks the arr to
+ * import them once qBittorrent finishes them (direct-import.ts), and the
+ * import then shows up in the same history as any other. Direct downloads from
+ * older churn versions were saved straight into the library path and only need
+ * a Jellyfin scan. Those are tracked until Jellyfin exposes them, with a
+ * refresh requested every 15 seconds for up to 10 minutes.
  *
  * The watcher runs independently of the dashboard so an import is not missed
  * when no browser is open.
@@ -141,6 +151,7 @@ export function createLibraryScanWatcher(
     options.resolve ?? ((imports: ImportEvent[]) => findUnresolved(config, imports));
   const resolveDirect =
     options.resolveDirect ?? ((torrent: QbittorrentTorrent) => isDirectDownloadIndexed(config, torrent));
+  const importer = options.importer ?? createDirectImporter(config, { log: options.log });
 
   const jellyfinEnabled = Boolean(config.services.jellyfin.apiKey);
   const directEnabled = jellyfinEnabled && Boolean(config.qbittorrent.apiKey);
@@ -166,9 +177,8 @@ export function createLibraryScanWatcher(
     }
     polling = true;
     try {
-      // Direct downloads never reach Sonarr/Radarr, so their imports do not
-      // appear in arr history. A finished churn-direct torrent is already in
-      // the library path; keep asking Jellyfin to index it until it appears.
+      // Start and follow imports of finished direct downloads, and keep asking
+      // Jellyfin to index older ones that were saved into the library.
       await pollDirectCompletions();
 
       let imports: ImportEvent[];
@@ -215,9 +225,19 @@ export function createLibraryScanWatcher(
 
     const current = now();
     await recategorizeDirect(torrents, current);
+    try {
+      await importer.poll(torrents);
+    } catch {
+      // An import problem must not stop the scans below.
+    }
     const cutoff = current - recentImportMs;
     for (const torrent of torrents) {
-      if (!isDirectDownloadTorrent(torrent) || !isCompletedTorrent(torrent)) {
+      if (
+        !isDirectDownloadTorrent(torrent) ||
+        // Imported through an arr: its history event triggers the scan.
+        isImportedDirectDownload(torrent) ||
+        !isCompletedTorrent(torrent)
+      ) {
         continue;
       }
       const completedAt = (torrent.completion_on ?? torrent.added_on ?? 0) * 1_000;

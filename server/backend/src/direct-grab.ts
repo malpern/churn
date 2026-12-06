@@ -9,25 +9,40 @@ import {
   normalizeInfoHash,
   type QbittorrentTorrent,
 } from "./upstream/qbittorrent.js";
-import { createArrClient } from "./upstream/servarr.js";
 import { errorMessage } from "./upstream/states.js";
 
 /** Applied to every download churn sends straight to qBittorrent. */
 export const DIRECT_DOWNLOAD_TAG = "churn-direct";
+
+/**
+ * Direct downloads save into qBittorrent's download folder, like Sonarr and
+ * Radarr grabs, and seed from there; churn has the arr import a copy into the
+ * library (direct-import.ts). The tags record where each torrent is, so a
+ * restart picks up where it left off without a state file:
+ * - `churn-import`: saved outside the library; churn imports it once finished.
+ *   Direct downloads without it predate this and were saved into the library.
+ * - `churn-imported`: the arr accepted the import. Set before the import is
+ *   sent, so a crash in between can never import the same files twice.
+ * - `churn-import-failed`: every attempt failed. Remove it in qBittorrent to
+ *   try again.
+ */
+export const DIRECT_IMPORT_TAG = "churn-import";
+export const DIRECT_IMPORTED_TAG = "churn-imported";
+export const DIRECT_IMPORT_FAILED_TAG = "churn-import-failed";
 
 const OWNER_TAG_PREFIX = "churn-user-";
 const OWNER_TAG_PATTERN = /^churn-user-([0-9a-f]{16})$/;
 
 const MEDIA_TAG_PATTERN = /^churn-(movie|series)-(\d+)$/;
 
-const DEFAULT_MEDIA_ROOT = "/data/media";
+/** qBittorrent's download folder as the installer sets it up (qbittorrent-init.sh). */
+const DEFAULT_DOWNLOAD_ROOT = "/data";
 
 /**
  * qBittorrent categories for direct downloads. They must differ from the
  * categories Sonarr and Radarr watch ("tv" and "movies"). Otherwise the arr's
- * completed-download handling imports the finished torrent as well, and since
- * a direct download is saved straight into the library folder, the import adds
- * a second hardlinked name beside it and Jellyfin lists the episode twice.
+ * completed-download handling would import the finished torrent on its own,
+ * guessing the title from the release name, alongside churn's own import.
  */
 export const DIRECT_TV_CATEGORY = "churn-tv";
 export const DIRECT_MOVIE_CATEGORY = "churn-movies";
@@ -95,6 +110,7 @@ export interface DirectGrabTarget {
 
 export interface DirectGrabResult {
   title: string;
+  /** Where qBittorrent downloads it; churn imports it into the library from there. */
   savePath: string;
   /** True when the same torrent was already present in qBittorrent. */
   alreadyDownloading: boolean;
@@ -107,6 +123,21 @@ export interface DirectGrabResult {
  */
 export function isDirectDownloadTorrent(torrent: QbittorrentTorrent): boolean {
   return splitTags(torrent.tags).includes(DIRECT_DOWNLOAD_TAG);
+}
+
+/** Status line for a finished direct download that is not playable yet. */
+export function finishedDirectDownloadMessage(
+  torrent: QbittorrentTorrent,
+  arrName: "Sonarr" | "Radarr",
+): string {
+  const tags = splitTags(torrent.tags);
+  if (tags.includes(DIRECT_IMPORT_FAILED_TAG)) {
+    return `Download finished, but ${arrName} could not import it into the library.`;
+  }
+  if (tags.includes(DIRECT_IMPORT_TAG)) {
+    return `Download finished in qBittorrent. ${arrName} is importing it into the library.`;
+  }
+  return "Download finished in qBittorrent. Jellyfin has not indexed it yet.";
 }
 
 /** Stable media link stored on the torrent so hash-named magnets stay attached. */
@@ -174,7 +205,8 @@ export async function grabTorrentDirect(
   }
 
   const client = createQbittorrentClient(config.qbittorrent, config.requestTimeoutMs);
-  const savePath = await resolveSavePath(config, target);
+  const category = directDownloadCategory(target.kind);
+  const savePath = await resolveDownloadPath(client, category);
   const mediaTag = mediaDownloadTag(target.kind, target.arrId);
   const ownerTag = options.actor ? mediaOwnerTag(options.actor.id) : undefined;
   const existing = await findExistingTorrent(client, release, false);
@@ -191,7 +223,6 @@ export async function grabTorrentDirect(
   if (options.quota && options.actor) {
     await options.quota.reserve(options.actor, bytes);
   }
-  const category = directDownloadCategory(target.kind);
   try {
     // qBittorrent creates a missing category on add as well; creating it
     // first just makes that explicit, so a failure here must not stop the grab.
@@ -202,15 +233,15 @@ export async function grabTorrentDirect(
       category,
       tags: [
         DIRECT_DOWNLOAD_TAG,
+        DIRECT_IMPORT_TAG,
         mediaTag,
         ...(ownerTag ? [ownerTag] : []),
       ],
-      // The save path is the finished library folder, so the payload has to
-      // land flat for Jellyfin to see it. The arr only learns about the file
-      // through a library scan, which the disk-share service triggers once the
-      // torrent finishes. The category keeps the arr's download client from
-      // importing it a second time.
-      contentLayout: "NoSubfolder",
+      // The torrent downloads and seeds in the download folder, like an arr
+      // grab. Once it finishes, churn has the arr import a copy into the
+      // library (direct-import.ts), so the library file can be renamed,
+      // upgraded or repackaged while the torrent keeps seeding.
+      contentLayout: "Original",
       autoTMM: false,
     });
   } catch (error) {
@@ -270,54 +301,24 @@ export function directGrabError(error: unknown): unknown {
   );
 }
 
-async function resolveSavePath(config: AppConfig, target: DirectGrabTarget): Promise<string> {
-  const folder = await resolveArrFolder(config, target);
-  if (target.kind === "movie") {
-    return folder;
-  }
-  if (target.multiSeason || target.seasonNumber === undefined) {
-    return folder;
-  }
-  return path.posix.join(folder, `Season ${target.seasonNumber}`);
-}
-
-async function resolveArrFolder(config: AppConfig, target: DirectGrabTarget): Promise<string> {
-  if (target.libraryPath && path.posix.isAbsolute(target.libraryPath)) {
-    return target.libraryPath;
-  }
-  const serviceId = target.kind === "movie" ? "radarr" : "sonarr";
-  const service = config.services[serviceId];
-  if (service.apiKey) {
-    try {
-      const client = createArrClient(serviceId, service, config.requestTimeoutMs);
-      const folder = target.kind === "movie"
-        ? (await client.getMovie(target.arrId)).path?.trim()
-        : (await client.getSeries(target.arrId)).path?.trim();
-      if (folder && path.posix.isAbsolute(folder)) {
-        return folder;
-      }
-    } catch {
-      // The release search itself already depends on the arr. If this lookup is
-      // temporarily unavailable, fall back to a deterministic library path.
+/**
+ * `<default save path>/<category>`, the folder qBittorrent itself would use for
+ * the category. Asked of qBittorrent so a changed default is respected.
+ */
+async function resolveDownloadPath(
+  client: Pick<ReturnType<typeof createQbittorrentClient>, "getDefaultSavePath">,
+  category: string,
+): Promise<string> {
+  let root = DEFAULT_DOWNLOAD_ROOT;
+  try {
+    const answer = (await client.getDefaultSavePath()).trim();
+    if (path.posix.isAbsolute(answer)) {
+      root = answer;
     }
+  } catch {
+    // The add itself will fail if qBittorrent is down; otherwise the installer default holds.
   }
-
-  const segment = safePathSegment(
-    target.year === undefined ? target.title : `${target.title} (${target.year})`,
-  );
-  return path.posix.join(
-    DEFAULT_MEDIA_ROOT,
-    target.kind === "movie" ? "movies" : "tv",
-    segment,
-  );
-}
-
-function safePathSegment(value: string): string {
-  const cleaned = value
-    .replace(/[\u0000-\u001f\u007f/\\:*?"<>|]+/g, "-")
-    .replace(/\s+/g, " ")
-    .replace(/^[.\s]+|[.\s]+$/g, "");
-  return cleaned || "Unknown";
+  return path.posix.join(root, category);
 }
 
 async function findExistingTorrent(

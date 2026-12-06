@@ -3291,12 +3291,12 @@ describe("create requests", () => {
     expect(qbittorrentAdd?.get("urls")).toBe(
       "https://prowlarr.test/2/download?link=dune",
     );
-    expect(qbittorrentAdd?.get("savepath")).toBe("/data/media/movies/Dune (2021)");
+    expect(qbittorrentAdd?.get("savepath")).toBe("/data/churn-movies");
     expect(qbittorrentAdd?.get("category")).toBe("churn-movies");
     const addedTags = qbittorrentAdd?.get("tags")?.split(",") ?? [];
-    expect(addedTags.slice(0, 2)).toEqual(["churn-direct", "churn-movie-7"]);
-    expect(addedTags[2]).toMatch(/^churn-user-[0-9a-f]{16}$/);
-    expect(qbittorrentAdd?.get("contentLayout")).toBe("NoSubfolder");
+    expect(addedTags.slice(0, 3)).toEqual(["churn-direct", "churn-import", "churn-movie-7"]);
+    expect(addedTags[3]).toMatch(/^churn-user-[0-9a-f]{16}$/);
+    expect(qbittorrentAdd?.get("contentLayout")).toBe("Original");
     expect(radarrReleaseSearches).toHaveLength(0);
     expect(radarrGrab).toBeUndefined();
     expect(radarrUpdate).toBeUndefined();
@@ -3719,8 +3719,8 @@ describe("disk shares", () => {
     expect(allowed.statusCode).toBe(200);
     expect(adds).toHaveLength(1);
     const tags = adds[0]?.get("tags")?.split(",") ?? [];
-    expect(tags.slice(0, 2)).toEqual(["churn-direct", "churn-movie-7"]);
-    expect(tags[2]).toBe(mediaOwnerTag("user-alex"));
+    expect(tags.slice(0, 3)).toEqual(["churn-direct", "churn-import", "churn-movie-7"]);
+    expect(tags[3]).toBe(mediaOwnerTag("user-alex"));
     await app.close();
   });
 
@@ -5524,12 +5524,12 @@ describe("show releases", () => {
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({ status: "grabbed", title: "Example.Show.S01-03" });
     expect(addBody?.get("urls")).toBe("https://prowlarr.test/2/download?link=pack");
-    expect(addBody?.get("savepath")).toBe("/data/media/tv/Example Show");
+    expect(addBody?.get("savepath")).toBe("/data/churn-tv");
     expect(addBody?.get("category")).toBe("churn-tv");
     const addedTags = addBody?.get("tags")?.split(",") ?? [];
-    expect(addedTags.slice(0, 2)).toEqual(["churn-direct", "churn-series-42"]);
-    expect(addedTags[2]).toMatch(/^churn-user-[0-9a-f]{16}$/);
-    expect(addBody?.get("contentLayout")).toBe("NoSubfolder");
+    expect(addedTags.slice(0, 3)).toEqual(["churn-direct", "churn-import", "churn-series-42"]);
+    expect(addedTags[3]).toMatch(/^churn-user-[0-9a-f]{16}$/);
+    expect(addBody?.get("contentLayout")).toBe("Original");
     await app.close();
   });
 
@@ -5562,9 +5562,7 @@ describe("show releases", () => {
 
     expect(response.statusCode).toBe(200);
     expect(addBody?.get("urls")).toBe("https://prowlarr.test/1/download?link=single");
-    expect(addBody?.get("savepath")).toBe(
-      "/data/media/tv/Example Show/Season 1",
-    );
+    expect(addBody?.get("savepath")).toBe("/data/churn-tv");
     await app.close();
   });
 
@@ -5704,7 +5702,7 @@ describe("show releases", () => {
       title: "Example.Show.S01E01.1080p",
     });
     expect(addBody?.get("urls")).toBe("https://prowlarr.test/1/download?link=single");
-    expect(addBody?.get("savepath")).toBe("/data/media/tv/Example Show/Season 1");
+    expect(addBody?.get("savepath")).toBe("/data/churn-tv");
     expect(addBody?.get("category")).toBe("churn-tv");
     await app.close();
   });

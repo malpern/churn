@@ -4,6 +4,7 @@ import {
   DIRECT_MOVIE_CATEGORY,
   DIRECT_TV_CATEGORY,
   isDirectDownloadTorrent,
+  finishedDirectDownloadMessage,
   parseMediaDownloadTag,
 } from "./direct-grab.js";
 import {
@@ -328,7 +329,10 @@ export function movieTorrentActivity(
   item.progress = 100;
   item.statusMessages = [
     completed.some(isDirectDownloadTorrent)
-      ? "Download finished in qBittorrent. Jellyfin has not indexed it yet."
+      ? finishedDirectDownloadMessage(
+          completed.find(isDirectDownloadTorrent) ?? {},
+          "Radarr",
+        )
       : "Download finished in qBittorrent. Radarr has not imported it yet.",
   ];
   return item;
@@ -576,7 +580,7 @@ function savePathTitle(savePath: string | undefined): string | undefined {
     .filter(Boolean)
     .pop()
     ?.trim();
-  if (!segment || /^(?:data|media|movies?|tv|series)$/i.test(segment)) {
+  if (!segment || /^(?:data|media|movies?|tv|series|churn-movies|churn-tv|incomplete)$/i.test(segment)) {
     return undefined;
   }
   return segment;

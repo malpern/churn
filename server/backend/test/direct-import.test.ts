@@ -1,0 +1,331 @@
+import { describe, expect, it } from "vitest";
+
+import type { AppConfig } from "../src/config.js";
+import {
+  createDirectImporter,
+  importLanded,
+  importableFiles,
+  type DirectImportFile,
+  type DirectImportFileIds,
+  type DirectImporterDeps,
+} from "../src/direct-import.js";
+import type { QbittorrentTorrent } from "../src/upstream/qbittorrent.js";
+import type { ServarrCommand, ServarrManualImportItem } from "../src/upstream/servarr.js";
+
+const HASH = "a".repeat(40);
+
+function config(): AppConfig {
+  return {
+    requestTimeoutMs: 500,
+    services: {
+      jellyfin: { id: "jellyfin", name: "Jellyfin", url: "http://jellyfin.test", apiKey: "j" },
+      sonarr: { id: "sonarr", name: "Sonarr", url: "http://sonarr.test", apiKey: "s" },
+      radarr: { id: "radarr", name: "Radarr", url: "http://radarr.test", apiKey: "r" },
+    },
+    qbittorrent: { url: "http://qbittorrent.test", apiKey: "q" },
+  } as unknown as AppConfig;
+}
+
+function torrent(overrides: Partial<QbittorrentTorrent> = {}): QbittorrentTorrent {
+  return {
+    hash: HASH,
+    name: "Show.S01E02.1080p",
+    progress: 1,
+    content_path: "/data/churn-tv/Show.S01E02.1080p.mkv",
+    tags: "churn-direct,churn-import,churn-series-3",
+    ...overrides,
+  };
+}
+
+const episodeItem: ServarrManualImportItem = {
+  path: "/data/churn-tv/Show.S01E02.1080p.mkv",
+  series: { id: 3 },
+  episodes: [{ id: 12 }],
+  quality: { quality: { id: 9 } },
+  languages: [{ id: 1 }],
+  releaseGroup: "GRP",
+  rejections: [],
+};
+
+/** A fake arr and qBittorrent that records what the importer asks of them. */
+function fakes(overrides: Partial<DirectImporterDeps> = {}) {
+  const calls: string[] = [];
+  const started: DirectImportFile[][] = [];
+  let fileId: number | undefined;
+  let status = "queued";
+  const deps: DirectImporterDeps = {
+    preview: async (service, input) => {
+      calls.push(`preview ${service} ${input.folder} ${input.seriesId ?? input.movieId}`);
+      return [episodeItem];
+    },
+    start: async (service, files) => {
+      calls.push(`start ${service}`);
+      started.push(files);
+      return { id: 77, status: "queued" };
+    },
+    command: async (_service, id): Promise<ServarrCommand> => {
+      calls.push(`command ${id}`);
+      return { id, status };
+    },
+    fileIds: async (target): Promise<DirectImportFileIds> =>
+      new Map(target.episodeIds.map((id) => [id, fileId])),
+    addTags: async (hash, tags) => {
+      calls.push(`add ${hash.slice(0, 4)} ${tags.join(",")}`);
+    },
+    removeTags: async (hash, tags) => {
+      calls.push(`remove ${hash.slice(0, 4)} ${tags.join(",")}`);
+    },
+    ...overrides,
+  };
+  return {
+    deps,
+    calls,
+    started,
+    finish(newFileId: number | undefined, newStatus = "completed") {
+      fileId = newFileId;
+      status = newStatus;
+    },
+  };
+}
+
+function importer(deps: DirectImporterDeps, clock: { t: number }, log: string[] = []) {
+  return createDirectImporter(config(), {
+    deps,
+    now: () => clock.t,
+    retryMs: 1_000,
+    timeoutMs: 60_000,
+    log: (message) => log.push(message),
+  });
+}
+
+describe("importableFiles", () => {
+  it("keeps the files the arr matched to the grabbed title, without samples", () => {
+    const files = importableFiles(
+      [
+        episodeItem,
+        { ...episodeItem, path: "/x/sample.mkv", rejections: [{ reason: "Sample" }] },
+        { ...episodeItem, path: "/x/other.mkv", series: { id: 4 } },
+        { ...episodeItem, path: "/x/unparsed.mkv", episodes: [] },
+        // The user picked this release, so an arr preference does not stop it.
+        { ...episodeItem, path: "/x/lower.mkv", rejections: [{ reason: "Not an upgrade" }] },
+      ],
+      "series",
+      3,
+    );
+    expect(files).toEqual([
+      {
+        path: "/data/churn-tv/Show.S01E02.1080p.mkv",
+        seriesId: 3,
+        episodeIds: [12],
+        quality: { quality: { id: 9 } },
+        languages: [{ id: 1 }],
+        releaseGroup: "GRP",
+      },
+      expect.objectContaining({ path: "/x/lower.mkv" }),
+    ]);
+  });
+
+  it("passes the arr's release details back unchanged", () => {
+    const [file] = importableFiles(
+      [{ ...episodeItem, indexerFlags: 8, releaseType: "singleEpisode" }],
+      "series",
+      3,
+    );
+    expect(file).toMatchObject({ indexerFlags: 8, releaseType: "singleEpisode" });
+  });
+
+  it("matches movies by id", () => {
+    expect(
+      importableFiles(
+        [
+          { path: "/data/churn-movies/Dune.mkv", movie: { id: 7 } },
+          { path: "/data/churn-movies/Other.mkv", movie: { id: 8 } },
+        ],
+        "movie",
+        7,
+      ),
+    ).toEqual([{ path: "/data/churn-movies/Dune.mkv", movieId: 7 }]);
+  });
+});
+
+describe("importLanded", () => {
+  it("needs a new file for every target", () => {
+    expect(importLanded(new Map([[1, undefined]]), new Map([[1, 5]]))).toBe(true);
+    expect(importLanded(new Map([[1, 4]]), new Map([[1, 5]]))).toBe(true);
+    expect(importLanded(new Map([[1, 5]]), new Map([[1, 5]]))).toBe(false);
+    expect(importLanded(new Map(), new Map([[1, undefined]]))).toBe(false);
+    expect(importLanded(new Map(), new Map())).toBe(false);
+  });
+});
+
+describe("createDirectImporter", () => {
+  it("tags, imports by copy and follows the import into the library", async () => {
+    const fake = fakes();
+    const clock = { t: 0 };
+    const log: string[] = [];
+    const run = importer(fake.deps, clock, log);
+
+    await run.poll([torrent()]);
+    expect(fake.calls).toEqual([
+      `preview sonarr /data/churn-tv/Show.S01E02.1080p.mkv 3`,
+      // Tagged before the import is sent, so a restart cannot send it twice.
+      "add aaaa churn-imported",
+      "start sonarr",
+    ]);
+    expect(fake.started[0]).toEqual([expect.objectContaining({ seriesId: 3, episodeIds: [12] })]);
+
+    const tagged = torrent({ tags: "churn-direct,churn-import,churn-imported,churn-series-3" });
+    await run.poll([tagged]);
+    expect(fake.calls.at(-1)).toBe("command 77");
+
+    fake.finish(501);
+    fake.calls.length = 0;
+    await run.poll([tagged]);
+    await run.poll([tagged]);
+    // Done: one status check, then nothing more for this torrent.
+    expect(fake.calls).toEqual(["command 77"]);
+    expect(log.at(-1)).toContain("is in the library");
+  });
+
+  it("leaves alone downloads that are unfinished, older, imported or given up", async () => {
+    const fake = fakes();
+    const run = importer(fake.deps, { t: 0 });
+    await run.poll([
+      torrent({ progress: 0.5 }),
+      torrent({ tags: "churn-direct,churn-series-3" }),
+      torrent({ tags: "churn-direct,churn-import,churn-imported,churn-series-3" }),
+      torrent({ tags: "churn-direct,churn-import,churn-import-failed,churn-series-3" }),
+      torrent({ tags: "churn-import,churn-series-3" }),
+    ]);
+    expect(fake.calls).toEqual([]);
+  });
+
+  it("retries after a wait and gives up after three attempts", async () => {
+    const fake = fakes({
+      preview: async () => {
+        fake.calls.push("preview");
+        return [{ path: "/x/a.mkv", rejections: [{ reason: "Unknown Series" }] }];
+      },
+    });
+    const clock = { t: 0 };
+    const log: string[] = [];
+    const run = importer(fake.deps, clock, log);
+
+    await run.poll([torrent()]);
+    await run.poll([torrent()]);
+    expect(fake.calls).toEqual(["preview"]);
+    expect(log.at(-1)).toContain("Unknown Series");
+
+    clock.t = 1_000;
+    await run.poll([torrent()]);
+    clock.t = 2_000;
+    await run.poll([torrent()]);
+    expect(fake.calls).toEqual(["preview", "preview", "preview", "add aaaa churn-import-failed"]);
+    expect(log.at(-1)).toContain("giving up");
+  });
+
+  it("removes the imported tag when the arr refuses the import", async () => {
+    const fake = fakes({
+      start: async () => {
+        throw new Error("400 bad request");
+      },
+    });
+    const run = importer(fake.deps, { t: 0 });
+    await run.poll([torrent()]);
+    expect(fake.calls.slice(-2)).toEqual(["add aaaa churn-imported", "remove aaaa churn-imported"]);
+  });
+
+  it("retries when the arr reports the import failed", async () => {
+    const fake = fakes();
+    const clock = { t: 0 };
+    const run = importer(fake.deps, clock);
+    const tagged = torrent({ tags: "churn-direct,churn-import,churn-imported,churn-series-3" });
+
+    await run.poll([torrent()]);
+    fake.finish(undefined, "failed");
+    await run.poll([tagged]);
+    expect(fake.calls.slice(-2)).toEqual(["command 77", "remove aaaa churn-imported"]);
+
+    clock.t = 1_000;
+    fake.calls.length = 0;
+    await run.poll([torrent()]);
+    expect(fake.calls).toContain("start sonarr");
+  });
+
+  it("does not trust a completed import that left the old file in place", async () => {
+    const fake = fakes();
+    let fileId = 400;
+    fake.deps.fileIds = async (target) => new Map(target.episodeIds.map((id) => [id, fileId]));
+    const log: string[] = [];
+    const run = importer(fake.deps, { t: 0 }, log);
+    const tagged = torrent({ tags: "churn-direct,churn-import,churn-imported,churn-series-3" });
+
+    await run.poll([torrent()]);
+    fake.finish(400);
+    fileId = 400;
+    await run.poll([tagged]);
+    expect(fake.calls.at(-1)).toBe("remove aaaa churn-imported");
+    expect(log.at(-1)).toContain("finished without importing it");
+  });
+
+  it("gives up on an import that never finishes", async () => {
+    const fake = fakes();
+    const clock = { t: 0 };
+    const log: string[] = [];
+    const run = importer(fake.deps, clock, log);
+    const tagged = torrent({ tags: "churn-direct,churn-import,churn-imported,churn-series-3" });
+
+    await run.poll([torrent()]);
+    clock.t = 60_000;
+    await run.poll([tagged]);
+    expect(fake.calls.at(-1)).toBe("remove aaaa churn-imported");
+    expect(log.at(-1)).toContain("did not finish in time");
+  });
+
+  it("previews without the title when its library folder does not exist yet", async () => {
+    const fake = fakes();
+    const byId = fake.deps.preview;
+    fake.deps.preview = async (service, input) => {
+      if (input.seriesId !== undefined) {
+        fake.calls.push("preview by id");
+        throw new Error("sonarr returned HTTP 500: Could not find a part of the path");
+      }
+      return byId(service, input);
+    };
+    const run = importer(fake.deps, { t: 0 });
+    await run.poll([torrent()]);
+    expect(fake.calls).toEqual([
+      "preview by id",
+      "preview sonarr /data/churn-tv/Show.S01E02.1080p.mkv undefined",
+      "add aaaa churn-imported",
+      "start sonarr",
+    ]);
+  });
+
+  it("starts at most two imports per poll", async () => {
+    const fake = fakes();
+    const run = importer(fake.deps, { t: 0 });
+    await run.poll(
+      ["b", "c", "d"].map((c) => torrent({ hash: c.repeat(40) })),
+    );
+    expect(fake.calls.filter((call) => call.startsWith("start"))).toHaveLength(2);
+  });
+
+  it("imports movies through Radarr", async () => {
+    const fake = fakes({
+      preview: async (service, input) => {
+        fake.calls.push(`preview ${service} ${input.movieId}`);
+        return [{ path: "/data/churn-movies/Dune/Dune.mkv", movie: { id: 7 } }];
+      },
+    });
+    const run = importer(fake.deps, { t: 0 });
+    await run.poll([
+      torrent({
+        content_path: "/data/churn-movies/Dune",
+        tags: "churn-direct,churn-import,churn-movie-7",
+      }),
+    ]);
+    expect(fake.calls).toEqual(["preview radarr 7", "add aaaa churn-imported", "start radarr"]);
+    expect(fake.started[0]).toEqual([{ path: "/data/churn-movies/Dune/Dune.mkv", movieId: 7 }]);
+  });
+});
