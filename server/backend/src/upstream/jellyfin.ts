@@ -684,6 +684,21 @@ export function createJellyfinClient(
       return response.Items ?? [];
     },
 
+    /** Paths of the files Jellyfin is playing right now, on any device. */
+    async listPlayingPaths(): Promise<string[]> {
+      if (!token) {
+        throw new UpstreamError("jellyfin", "unauthorized", "Jellyfin API key is not configured");
+      }
+      const sessions = await fetchJson<Array<{ NowPlayingItem?: { Path?: string } }>>(
+        "jellyfin",
+        `${config.url}/Sessions?ActiveWithinSeconds=600`,
+        { timeoutMs, headers: authHeaders() },
+      );
+      return sessions
+        .map((session) => session.NowPlayingItem?.Path)
+        .filter((value): value is string => typeof value === "string" && value.length > 0);
+    },
+
     async refreshLibrary(): Promise<void> {
       await postNoContent(`${config.url}/Library/Refresh`, {});
     },

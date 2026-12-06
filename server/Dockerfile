@@ -46,6 +46,13 @@ COPY --from=build /app/backend/package.json ./backend/package.json
 COPY --from=build /app/backend/dist ./backend/dist
 COPY --from=build /app/frontend/dist ./frontend/dist
 
+# ffmpeg for the optional media worker (backend/dist/media-worker.js), which
+# repackages library files so Apple devices play them directly. This is the
+# runtime stage's one emulated step on a foreign architecture.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
 # Fresh named volumes inherit these directories' ownership, so the non-root
 # `node` user can write the release/media cache and the auth state. They are
 # staged in the build stage and copied with --chown so the runtime stage runs
