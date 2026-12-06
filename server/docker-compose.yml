@@ -134,6 +134,50 @@ services:
       - /tmp
     restart: unless-stopped
 
+  # Optional: enable with COMPOSE_PROFILES=media-worker in .env. Repackages
+  # library files (MKV to MP4, DTS/TrueHD audio to E-AC3; video is never
+  # re-encoded) so Apple TV, iPhone and iPad play them without Jellyfin
+  # converting them. Same image as the dashboard, but only this service mounts
+  # the media folder writable; the web-facing dashboard never does. It leaves
+  # alone any file a torrent is still seeding from. MEDIA_WORKER_DRY_RUN=1
+  # logs what it would do and changes nothing.
+  media-worker:
+    profiles: [media-worker]
+    image: ${CHURN_DASHBOARD_IMAGE:-ghcr.io/git-monke/churn-dashboard:latest}
+    command: ["node", "backend/dist/media-worker.js"]
+    network_mode: host
+    init: true
+    user: "${PUID:-1000}:${PGID:-1000}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pull_policy: missing
+    environment:
+      - NODE_ENV=production
+      - CHURN_SERVER_DIR=/app
+      - CHURN_STATE_DIR=/app/state
+      - JELLYFIN_URL=http://127.0.0.1:${JELLYFIN_PORT:-8096}
+      - SONARR_URL=http://127.0.0.1:${SONARR_PORT:-8989}
+      - RADARR_URL=http://127.0.0.1:${RADARR_PORT:-7878}
+      - QBITTORRENT_URL=http://127.0.0.1:${QBITTORRENT_PORT:-8080}
+      - MEDIA_WORKER_DRY_RUN=${MEDIA_WORKER_DRY_RUN:-0}
+    volumes:
+      - ./.env:/app/.env:ro
+      - ./config:/app/config:ro
+      - ../torrent/config/qbittorrent:/torrent/config/qbittorrent:ro
+      - churn-state:/app/state
+      - "${MEDIA_DIR:-${DOWNLOAD_DIR:-${DATA_DIR:?run churn to set MEDIA_DIR}}/media}:/data/media"
+    depends_on:
+      cache-init:
+        condition: service_completed_successfully
+    # The image's health check probes the dashboard's port.
+    healthcheck:
+      disable: true
+    tmpfs:
+      - /tmp
+    restart: unless-stopped
+
 volumes:
   churn-cache:
   churn-state:
