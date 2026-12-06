@@ -1169,6 +1169,21 @@
         ],
         "type": "object"
       },
+      "PlaybackChapter": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "startTicks": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "startTicks"
+        ],
+        "type": "object"
+      },
       "PlaybackClientId": {
         "enum": [
           "web",
@@ -1179,6 +1194,12 @@
       "PlaybackItem": {
         "additionalProperties": false,
         "properties": {
+          "chapters": {
+            "items": {
+              "$ref": "#/components/schemas/PlaybackChapter"
+            },
+            "type": "array"
+          },
           "client": {
             "$ref": "#/components/schemas/PlaybackClientId"
           },
@@ -3559,7 +3580,7 @@
             "device": []
           }
         ],
-        "summary": "How to play an item: stream URL, quality options, subtitles, segments."
+        "summary": "How to play an item: stream URL, quality options, subtitles, segments, chapters."
       }
     },
     "/api/v1/playback/items/{itemId}/hls.m3u8": {

@@ -81,6 +81,13 @@ export interface JellyfinItem {
   BackdropImageTags?: string[];
   /** Poster tag of the series an episode belongs to. */
   SeriesPrimaryImageTag?: string;
+  /** Chapter marks read from the file; only returned when the query asks for Chapters. */
+  Chapters?: JellyfinChapter[];
+}
+
+export interface JellyfinChapter {
+  StartPositionTicks?: number;
+  Name?: string | null;
 }
 
 export interface JellyfinPerson {
@@ -525,11 +532,11 @@ export function createJellyfinClient(
       return response.Items ?? [];
     },
 
-    async getItem(itemId: string, userId?: string): Promise<JellyfinItem> {
+    async getItem(itemId: string, userId?: string, extraFields: string[] = []): Promise<JellyfinItem> {
       if (!token) {
         throw new UpstreamError("jellyfin", "unauthorized", "Jellyfin API key is not configured");
       }
-      const query = new URLSearchParams({ Fields: DETAIL_FIELDS });
+      const query = new URLSearchParams({ Fields: [DETAIL_FIELDS, ...extraFields].join(",") });
       if (userId) {
         query.set("userId", userId);
       }

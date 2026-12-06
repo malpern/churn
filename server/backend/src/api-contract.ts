@@ -353,7 +353,7 @@ export const API_ROUTES: RouteContract[] = [
   {
     method: "GET",
     path: "/api/playback/items/:itemId",
-    summary: "How to play an item: stream URL, quality options, subtitles, segments.",
+    summary: "How to play an item: stream URL, quality options, subtitles, segments, chapters.",
     auth: "user",
     params: { itemId: id("Jellyfin item id.") },
     query: [

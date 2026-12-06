@@ -107,7 +107,7 @@ export function registerPlaybackRoutes(
       let playbackInfo;
       try {
         [item, playbackInfo] = await Promise.all([
-          client.getItem(itemId, auth.user.id),
+          client.getItem(itemId, auth.user.id, ["Chapters"]),
           client.getPlaybackInfo(itemId, auth.user.id),
         ]);
       } catch (error) {

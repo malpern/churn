@@ -337,7 +337,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** How to play an item: stream URL, quality options, subtitles, segments. */
+        /** How to play an item: stream URL, quality options, subtitles, segments, chapters. */
         get: operations["getPlaybackItemsByItemId"];
         put?: never;
         post?: never;
@@ -989,9 +989,14 @@ export interface components {
         PasskeyAvailabilityResponse: {
             origin: string | null;
         };
+        PlaybackChapter: {
+            name?: string;
+            startTicks: number;
+        };
         /** @enum {string} */
         PlaybackClientId: "web" | "tvos";
         PlaybackItem: {
+            chapters?: components["schemas"]["PlaybackChapter"][];
             client: components["schemas"]["PlaybackClientId"];
             directPlay: boolean;
             episodeNumber?: number;

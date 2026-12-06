@@ -93,6 +93,17 @@ export interface PlaybackItem {
    * was grabbed. Absent when there is no cached data for this episode.
    */
   segments?: IntroDbSegments;
+  /**
+   * Chapter marks from the file, in order, as Jellyfin read them. Absent when
+   * the file has fewer than two usable chapters.
+   */
+  chapters?: PlaybackChapter[];
+}
+
+export interface PlaybackChapter {
+  startTicks: number;
+  /** The chapter's own title; absent when the file leaves it blank. */
+  name?: string;
 }
 
 export interface PlaybackNextEpisode {
@@ -658,8 +669,48 @@ export function mapPlaybackItem(
   );
   assignIfDefined(playback, "playSessionId", playSessionId);
   assignIfDefined(playback, "mediaSourceId", source?.Id);
+  assignIfDefined(playback, "chapters", mapChapters(item.Chapters, item.RunTimeTicks));
 
   return playback;
+}
+
+const TICKS_PER_SECOND = 10_000_000;
+
+/**
+ * Usable chapter marks: in order, inside the runtime, at least a second apart
+ * (the first of two marks at the same moment wins), names trimmed. Fewer than
+ * two marks tell the viewer nothing, so those give `undefined`.
+ */
+export function mapChapters(
+  chapters: JellyfinItem["Chapters"],
+  runtimeTicks: number | undefined,
+): PlaybackChapter[] | undefined {
+  const usable = (chapters ?? [])
+    .filter((chapter) => {
+      const start = chapter.StartPositionTicks;
+      return (
+        typeof start === "number" &&
+        Number.isFinite(start) &&
+        start >= 0 &&
+        (runtimeTicks === undefined || start < runtimeTicks - TICKS_PER_SECOND)
+      );
+    })
+    .map((chapter) => {
+      const name = chapter.Name?.trim();
+      return {
+        startTicks: Math.round(chapter.StartPositionTicks as number),
+        ...(name ? { name } : {}),
+      };
+    })
+    .sort((left, right) => left.startTicks - right.startTicks);
+  const kept: PlaybackChapter[] = [];
+  for (const chapter of usable) {
+    const last = kept[kept.length - 1];
+    if (!last || chapter.startTicks - last.startTicks >= TICKS_PER_SECOND) {
+      kept.push(chapter);
+    }
+  }
+  return kept.length >= 2 ? kept : undefined;
 }
 
 /** Validate a report body; unknown keys are ignored. */
