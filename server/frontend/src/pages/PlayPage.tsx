@@ -24,6 +24,7 @@ import {
   SkipIntroButton,
 } from "@/features/player/PlayerOverlays";
 import { PlaybackSettingsMenu } from "@/features/player/PlaybackSettingsMenu";
+import { PlaybackDownloadButton } from "@/features/player/PlaybackDownloadButton";
 import { PlaybackTitleRow } from "@/features/player/PlaybackTitleRow";
 import { UpNextCard } from "@/features/player/UpNextCard";
 import {
@@ -527,7 +528,25 @@ export function PlayPage({
       qualitySwitchRef.current?.quality === item.quality
         ? qualitySwitchRef.current
         : undefined;
-    const targetTicks = activeRecovery?.targetTicks ?? pendingSwitch?.ticks;
+    // Resume (or continue after a rebuilt stream) has to be the first fragment
+    // hls.js asks for: Jellyfin starts a transcode at that position only when a
+    // segment at it is requested. Asking for 0.ts first makes it restart the
+    // transcode from the beginning, so the player then waits for it to reach
+    // the resume point.
+    const resumeSeconds = resumeStartSeconds(item, {
+      restart: startAtBeginningRef.current,
+      durationSec:
+        item.runtimeTicks !== undefined
+          ? item.runtimeTicks / TICKS_PER_SECOND
+          : undefined,
+    });
+    const resumeTicks = resumeAppliedRef.current
+      ? currentTicks()
+      : resumeSeconds > 0
+        ? Math.round(resumeSeconds * TICKS_PER_SECOND)
+        : undefined;
+    const targetTicks =
+      activeRecovery?.targetTicks ?? pendingSwitch?.ticks ?? resumeTicks;
     const targetSeconds =
       targetTicks !== undefined ? targetTicks / TICKS_PER_SECOND : undefined;
     // A paused player stays paused across a quality switch; error recovery
@@ -1196,6 +1215,7 @@ export function PlayPage({
   const showPlaybackPrompt = !mediaIssue && !ended && !waiting && !recovering &&
     !switchingQuality && !seekingRef.current;
   const waitLabel = switchingQuality ? "Changing quality…" : recovering ? "Reconnecting…" : "Buffering…";
+  const download = <PlaybackDownloadButton item={item} />;
   const settings = (
     <PlaybackSettingsMenu
       qualities={item.qualities}
@@ -1262,6 +1282,7 @@ export function PlayPage({
         {canFullscreenFrame ? (
           <div className="absolute top-3 right-3 z-10 flex gap-2">
             {fullscreen ? settings : null}
+            {fullscreen ? download : null}
             <Button
               type="button"
               variant="outline"
@@ -1320,6 +1341,7 @@ export function PlayPage({
         item={item}
         from={from}
         onNext={item.nextEpisode ? () => advanceToNext(false) : undefined}
+        download={fullscreen ? undefined : download}
         settings={fullscreen ? undefined : settings}
       />
     </div>

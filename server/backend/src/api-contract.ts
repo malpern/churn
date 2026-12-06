@@ -376,6 +376,14 @@ export const API_ROUTES: RouteContract[] = [
   },
   {
     method: "GET",
+    path: "/api/playback/items/:itemId/download",
+    summary: "The original file as a download, proxied from Jellyfin, untouched.",
+    auth: "user",
+    params: { itemId: id("Jellyfin item id.") },
+    response: { contentType: "video/*" },
+  },
+  {
+    method: "GET",
     path: "/api/playback/items/:itemId/hls.m3u8",
     summary: "Jellyfin's HLS playlist, proxied, for sources the client can't play directly.",
     auth: "user",

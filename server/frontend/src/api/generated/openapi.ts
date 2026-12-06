@@ -347,6 +347,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/playback/items/{itemId}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The original file as a download, proxied from Jellyfin, untouched. */
+        get: operations["getPlaybackItemsByItemIdDownload"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/playback/items/{itemId}/hls.m3u8": {
         parameters: {
             query?: never;
@@ -999,6 +1016,7 @@ export interface components {
             chapters?: components["schemas"]["PlaybackChapter"][];
             client: components["schemas"]["PlaybackClientId"];
             directPlay: boolean;
+            downloadUrl: string;
             episodeNumber?: number;
             id: string;
             imageUrl?: string;
@@ -1996,6 +2014,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PlaybackItemResponse"];
+                };
+            };
+            /** @description An error, as `{ error: { code, message } }`. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getPlaybackItemsByItemIdDownload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Jellyfin item id. */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "video/*": unknown;
                 };
             };
             /** @description An error, as `{ error: { code, message } }`. */

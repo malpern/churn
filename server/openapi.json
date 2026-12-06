@@ -1206,6 +1206,9 @@
           "directPlay": {
             "type": "boolean"
           },
+          "downloadUrl": {
+            "type": "string"
+          },
           "episodeNumber": {
             "type": "number"
           },
@@ -1298,6 +1301,7 @@
           "type",
           "name",
           "streamUrl",
+          "downloadUrl",
           "directPlay",
           "playbackMethod",
           "client",
@@ -3581,6 +3585,49 @@
           }
         ],
         "summary": "How to play an item: stream URL, quality options, subtitles, segments, chapters."
+      }
+    },
+    "/api/v1/playback/items/{itemId}/download": {
+      "get": {
+        "operationId": "getPlaybackItemsByItemIdDownload",
+        "parameters": [
+          {
+            "description": "Jellyfin item id.",
+            "in": "path",
+            "name": "itemId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "video/*": {}
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "An error, as `{ error: { code, message } }`."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "The original file as a download, proxied from Jellyfin, untouched."
       }
     },
     "/api/v1/playback/items/{itemId}/hls.m3u8": {
