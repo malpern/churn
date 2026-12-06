@@ -1,6 +1,6 @@
 import path from "node:path";
 
-import type { MediaPlan, ProbeResult } from "./plan.js";
+import { hasChapterTrack, type MediaPlan, type PlanChapter, type ProbeResult } from "./plan.js";
 
 /**
  * Turn a `remux` plan into ffmpeg arguments and replace the library file with
@@ -21,6 +21,8 @@ export interface RemuxOutputs {
   temporary: string;
   /** PGS subtitles: hidden temporary `.sup` path and its final path. */
   sidecars: Array<{ temporary: string; output: string; index: number }>;
+  /** Hidden ffmetadata file carrying the chapters, when there are any. */
+  chapters?: string;
 }
 
 export function remuxOutputs(source: string, plan: MediaPlan): RemuxOutputs {
@@ -43,7 +45,24 @@ export function remuxOutputs(source: string, plan: MediaPlan): RemuxOutputs {
     output: path.join(dir, `${stem}.mp4`),
     temporary: path.join(dir, `.${stem}.mp4.churn-part`),
     sidecars,
+    ...(plan.chapters.length > 0 ? { chapters: path.join(dir, `.${stem}.chapters.churn-part`) } : {}),
   };
+}
+
+/** The plan's chapters as an ffmetadata file. */
+export function chaptersMetadata(chapters: PlanChapter[]): string {
+  const escape = (value: string) => value.replace(/[=;#\\\n]/g, (character) => `\\${character}`);
+  const lines = [";FFMETADATA1"];
+  for (const chapter of chapters) {
+    lines.push(
+      "[CHAPTER]",
+      `TIMEBASE=${chapter.timeBase}`,
+      `START=${chapter.start}`,
+      `END=${chapter.end}`,
+      `title=${escape(chapter.title)}`,
+    );
+  }
+  return `${lines.join("\n")}\n`;
 }
 
 export function remuxArgs(source: string, plan: MediaPlan, outputs: RemuxOutputs): string[] {
@@ -52,6 +71,9 @@ export function remuxArgs(source: string, plan: MediaPlan, outputs: RemuxOutputs
     throw new Error(`not a remux plan (${plan.verdict})`);
   }
   const args = ["-hide_banner", "-nostdin", "-loglevel", "error", "-i", source];
+  if (outputs.chapters) {
+    args.push("-f", "ffmetadata", "-i", outputs.chapters);
+  }
 
   args.push("-map", `0:${video.index}`);
   for (const track of plan.audio) {
@@ -60,7 +82,7 @@ export function remuxArgs(source: string, plan: MediaPlan, outputs: RemuxOutputs
   for (const index of plan.textSubtitles) {
     args.push("-map", `0:${index}`);
   }
-  args.push("-map_metadata", "0", "-map_chapters", "0", "-c:v", "copy");
+  args.push("-map_metadata", "0", "-map_chapters", outputs.chapters ? "1" : "0", "-c:v", "copy");
   if (video.tagHvc1) {
     args.push("-tag:v", "hvc1");
   }
@@ -122,6 +144,9 @@ export function checkRemux(plan: MediaPlan, result: ProbeResult): string[] {
       problems.push(`video is tagged ${tag ?? "nothing"}, not hvc1`);
     }
   }
+  if (plan.chapters.length > 0 && !hasChapterTrack(result)) {
+    problems.push("no chapter track Apple players can read");
+  }
   const expected = plan.durationSec;
   const actual = Number(result.format?.duration);
   if (expected !== undefined) {
@@ -138,6 +163,7 @@ export interface RemuxDeps {
   runFfmpeg(args: string[]): Promise<void>;
   probe(file: string): Promise<ProbeResult>;
   exists(file: string): Promise<boolean>;
+  writeFile(file: string, contents: string): Promise<void>;
   rename(from: string, to: string): Promise<void>;
   unlink(file: string): Promise<void>;
 }
@@ -153,7 +179,11 @@ export async function remuxFile(
 ): Promise<RemuxResult> {
   const outputs = remuxOutputs(source, plan);
   const finals = [outputs.output, ...outputs.sidecars.map((sidecar) => sidecar.output)];
-  const temporaries = [outputs.temporary, ...outputs.sidecars.map((sidecar) => sidecar.temporary)];
+  const temporaries = [
+    outputs.temporary,
+    ...outputs.sidecars.map((sidecar) => sidecar.temporary),
+    ...(outputs.chapters ? [outputs.chapters] : []),
+  ];
 
   for (const file of finals) {
     if (file !== source && (await deps.exists(file))) {
@@ -168,6 +198,9 @@ export async function remuxFile(
   };
 
   try {
+    if (outputs.chapters) {
+      await deps.writeFile(outputs.chapters, chaptersMetadata(plan.chapters));
+    }
     await deps.runFfmpeg(remuxArgs(source, plan, outputs));
   } catch (error) {
     await cleanUp();
@@ -185,6 +218,9 @@ export async function remuxFile(
     return { ok: false, problems };
   }
 
+  if (outputs.chapters) {
+    await deps.unlink(outputs.chapters).catch(() => undefined);
+  }
   for (const sidecar of outputs.sidecars) {
     await deps.rename(sidecar.temporary, sidecar.output);
   }

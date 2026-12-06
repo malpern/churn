@@ -20,9 +20,27 @@ export interface ProbeStream {
   side_data_list?: Array<Record<string, unknown>>;
 }
 
+export interface ProbeChapter {
+  time_base?: string;
+  start?: number;
+  end?: number;
+  tags?: Record<string, string | undefined>;
+}
+
 export interface ProbeResult {
   format?: { format_name?: string; duration?: string };
   streams?: ProbeStream[];
+  /** Present when ffprobe ran with `-show_chapters`. */
+  chapters?: ProbeChapter[];
+}
+
+/** A chapter as the MP4 will get it: every one titled. */
+export interface PlanChapter {
+  /** ffmetadata time base, e.g. `1/1000000000`. */
+  timeBase: string;
+  start: number;
+  end: number;
+  title: string;
 }
 
 export type MediaVerdict =
@@ -53,6 +71,11 @@ export interface MediaPlan {
   textSubtitles: number[];
   /** PGS subtitles, written beside the MP4 as `.sup` files. */
   imageSubtitles: Array<{ index: number; language?: string; forced: boolean }>;
+  /**
+   * Chapters to write. Every one has a title: ffmpeg writes no Apple-readable
+   * chapter track for untitled chapters (only a reference to a missing one).
+   */
+  chapters: PlanChapter[];
   /** Source duration in seconds, when known; used to check the result. */
   durationSec?: number;
 }
@@ -78,10 +101,12 @@ export function planMedia(
 ): MediaPlan {
   const streams = probe.streams ?? [];
   const durationSec = parseDuration(probe.format?.duration);
+  const chapters = planChapters(probe.chapters);
   const base = {
     audio: [],
     textSubtitles: [],
     imageSubtitles: [],
+    chapters: [],
     ...(durationSec !== undefined ? { durationSec } : {}),
   };
 
@@ -108,6 +133,9 @@ export function planMedia(
   const tagHvc1 = hevc && video.codec_tag_string !== "hvc1";
   if (isMp4 && tagHvc1) {
     reasons.push("HEVC is not tagged hvc1");
+  }
+  if (isMp4 && chapters.length > 0 && !hasChapterTrack(probe)) {
+    reasons.push("chapters Apple players can't read");
   }
   const stripDolbyVision = dolbyVisionProfile(video) === 7;
   if (stripDolbyVision) {
@@ -163,7 +191,38 @@ export function planMedia(
     audio,
     textSubtitles,
     imageSubtitles,
+    chapters,
   };
+}
+
+/**
+ * Chapters with a usable time base and times, in order, each titled; blank
+ * ones become "Chapter N".
+ */
+export function planChapters(chapters: ProbeChapter[] | undefined): PlanChapter[] {
+  return (chapters ?? [])
+    .filter(
+      (chapter) =>
+        typeof chapter.time_base === "string" &&
+        /^\d+\/\d+$/.test(chapter.time_base) &&
+        Number.isSafeInteger(chapter.start) &&
+        Number.isSafeInteger(chapter.end) &&
+        (chapter.start as number) >= 0 &&
+        (chapter.end as number) >= (chapter.start as number),
+    )
+    .map((chapter, position) => ({
+      timeBase: chapter.time_base as string,
+      start: chapter.start as number,
+      end: chapter.end as number,
+      title: chapter.tags?.title?.trim() || `Chapter ${position + 1}`,
+    }));
+}
+
+/** The QuickTime chapter track Apple players read: a `text` data track. */
+export function hasChapterTrack(probe: ProbeResult): boolean {
+  return (probe.streams ?? []).some(
+    (stream) => stream.codec_type === "data" && stream.codec_tag_string === "text",
+  );
 }
 
 function videoSwapReasons(video: ProbeStream, options: PlanOptions): string[] {
