@@ -23,7 +23,7 @@ const CARD_CACHES: QueryKey[] = [
 /**
  * Requesting a title from a card: the request options and defaults, the
  * request itself, per-card errors and the "Pick a version" link it leaves
- * behind. Shared by Find something new and the movie page's "More like this".
+ * behind. Shared by Find Something New and the movie page's "More like this".
  */
 export function useTitleRequests() {
   const queryClient = useQueryClient();
@@ -60,13 +60,13 @@ export function useTitleRequests() {
         ? { label: "Pick a version", onClick: () => { window.location.hash = href; } }
         : undefined;
       if (data.status === "added") {
-        toast.success(`Requested ${formatTitle(data.title, data.year)}`, {
-          description: "Added to the library. Searching for releases in the background.",
+        toast.success(`Getting ${formatTitle(data.title, data.year)}`, {
+          description: "It’s in On Its Way while Churn finds a release.",
           action: viewAction,
           duration: 12_000,
         });
       } else {
-        toast.info(`${formatTitle(data.title, data.year)} is already requested`, {
+        toast.info(`${formatTitle(data.title, data.year)} is already on its way`, {
           action: viewAction,
           duration: 12_000,
         });
@@ -108,7 +108,7 @@ export function useTitleRequests() {
     }
     const serviceDefaults = defaults[service];
     if (serviceDefaults.qualityProfileId === undefined || !serviceDefaults.rootFolderPath) {
-      reportRequestError(result.key, "Choose a quality profile and root folder in Request options, then retry.");
+      reportRequestError(result.key, "Choose a quality profile and root folder , then try again.");
       return;
     }
     const input: CreateRequestInput = {

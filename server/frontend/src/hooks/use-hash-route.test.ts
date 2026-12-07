@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { parseHash, personHash, playHash, showHash, stripRestartParam } from "./use-hash-route";
+import { libraryHash, parseHash, personHash, playHash, showHash, stripRestartParam } from "./use-hash-route";
 
 describe("hash routing", () => {
   it("parses the basic pages", () => {
@@ -10,6 +10,15 @@ describe("hash routing", () => {
     expect(parseHash("#/search")).toEqual({ page: "search" });
     expect(parseHash("#/people")).toEqual({ page: "people" });
     expect(parseHash("#/recommendations")).toEqual({ page: "recommendations" });
+  });
+
+  it("parses and builds the library views", () => {
+    for (const view of ["on-its-way", "all", "movies", "shows"] as const) {
+      expect(parseHash(libraryHash(view))).toEqual({ page: "library", view });
+    }
+    expect(libraryHash()).toBe("#/library");
+    expect(parseHash(libraryHash("home"))).toEqual({ page: "library" });
+    expect(parseHash("#/library/unknown")).toEqual({ page: "library" });
   });
 
   it("keeps the season on show routes", () => {

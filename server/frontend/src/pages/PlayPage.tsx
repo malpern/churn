@@ -37,6 +37,7 @@ import {
 } from "@/features/player/playback-meta";
 import { usePlayerShortcuts } from "@/features/player/use-player-shortcuts";
 import {
+  libraryBack,
   playHash,
   replaceHash,
   showHash,
@@ -1204,14 +1205,15 @@ export function PlayPage({
 
   // Return to the show the episode came from instead of dumping the user in the
   // library. Movies and context-less deep links keep the library link.
-  const backHref = from ? showHash(from.source, from.id, from.season) : "#/library";
+  const back = libraryBack();
+  const backHref = from ? showHash(from.source, from.id, from.season) : back.href;
   const backLabel = item?.seriesName
     ? `Back to ${item.seriesName}`
     : from
       ? from.season !== undefined
         ? `Back to season ${from.season}`
         : "Back to show"
-      : "Back to Library";
+      : `Back to ${back.label}`;
 
   if (playbackQuery.isLoading && !item) {
     return <PlaybackLoading />;
@@ -1400,8 +1402,8 @@ export function PlayPage({
 function PlaybackMessage({
   title,
   detail,
-  backHref = "#/library",
-  backLabel = "Back to Library",
+  backHref = libraryBack().href,
+  backLabel = `Back to ${libraryBack().label}`,
 }: {
   title: string;
   detail: string;

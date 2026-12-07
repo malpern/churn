@@ -62,7 +62,7 @@ export function LearningInterestsCard() {
         <CardTitle>What you want to learn</CardTitle>
         <CardDescription className="max-w-prose">
           Describe what you’re into and what you’d like to know more about. The Learn page on
-          Find something new gives each topic its own shelf, and still shows you subjects
+          Find Something New gives each topic its own shelf, and still shows you subjects
           outside them. This stays on the churn server and is only for you.
         </CardDescription>
       </CardHeader>

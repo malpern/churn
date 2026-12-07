@@ -2,7 +2,7 @@ import type { ContinueWatchingItem } from "@/api/types";
 import { resumeDetail } from "@/features/title/use-title-playback";
 import { playHash } from "@/hooks/use-hash-route";
 
-/** One card in the Continue watching row. */
+/** One card in the Continue Watching row. */
 export interface ContinueWatchingCard {
   id: string;
   /** Show name for episodes, movie title for films. */

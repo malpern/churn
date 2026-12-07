@@ -3,6 +3,41 @@ import { useEffect, useRef, useState } from "react";
 export type ShowSource = "jellyfin" | "sonarr";
 export type MovieSource = "jellyfin" | "radarr";
 
+/**
+ * The library page's views, as in the apps: Home (Continue Watching and a
+ * shelf of each kind), On Its Way, and the full grid of everything, movies or
+ * shows. They share one mounted page so the poster transition into a title
+ * page works from any of them.
+ */
+export type LibraryView = "home" | "on-its-way" | "all" | "movies" | "shows";
+
+const LIBRARY_VIEW_LABELS: Record<LibraryView, string> = {
+  home: "Home",
+  "on-its-way": "On Its Way",
+  all: "Library",
+  movies: "Movies",
+  shows: "Shows",
+};
+
+let lastLibraryView: LibraryView = "home";
+
+/** Called as the library view changes, so a title page can go back to it. */
+export function rememberLibraryView(view: LibraryView): void {
+  lastLibraryView = view;
+}
+
+/** Where a title page's back link goes: the library view it was opened from. */
+export function libraryBack(): { href: string; label: string } {
+  return { href: libraryHash(lastLibraryView), label: LIBRARY_VIEW_LABELS[lastLibraryView] };
+}
+
+/** Hash for a library view. */
+export function libraryHash(view: LibraryView = "home"): string {
+  if (view === "home") return "#/library";
+  if (view === "on-its-way") return "#/on-its-way";
+  return `#/library/${view}`;
+}
+
 /** Where playback was started from, so the player can return there. */
 export interface ShowReturnContext {
   source: ShowSource;
@@ -12,7 +47,7 @@ export interface ShowReturnContext {
 
 export type AppRoute =
   | { page: "services" }
-  | { page: "library" }
+  | { page: "library"; view?: LibraryView }
   | { page: "show"; source: ShowSource; id: string; season?: number }
   | { page: "movie"; source: MovieSource; id: string }
   | { page: "play"; id: string; from?: ShowReturnContext; restart?: boolean }
@@ -130,6 +165,16 @@ export function parseHash(hash: string): AppRoute {
   }
   if (parts.length === 1 && parts[0] === "library") {
     return { page: "library" };
+  }
+  if (parts.length === 1 && parts[0] === "on-its-way") {
+    return { page: "library", view: "on-its-way" };
+  }
+  if (
+    parts.length === 2 &&
+    parts[0] === "library" &&
+    (parts[1] === "all" || parts[1] === "movies" || parts[1] === "shows")
+  ) {
+    return { page: "library", view: parts[1] };
   }
   if (parts.length === 1 && parts[0] === "search") {
     return { page: "search" };

@@ -89,6 +89,7 @@ export function SearchSection() {
           onChange={(event) => setQuery(event.target.value)}
           placeholder="Type your search here…"
           aria-label="Search movies and series"
+          data-search-field
           autoComplete="off"
           className="h-full pl-3! text-lg caret-primary placeholder:text-muted-foreground md:text-lg"
         />

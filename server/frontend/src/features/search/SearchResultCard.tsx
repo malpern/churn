@@ -68,7 +68,7 @@ export function SearchResultCard({
 
   return (
     <Card
-      className={`group/result gap-0 py-0 ${current ? "ring-2 ring-primary" : ""}`}
+      className={`group/result motion-lift-card gap-0 py-0 ${current ? "ring-2 ring-primary" : ""}`}
       aria-current={current ? "page" : undefined}
     >
       <div className="relative aspect-[2/3] bg-muted">
@@ -148,7 +148,7 @@ export function SearchResultCard({
               </a>
             </Button>
           ) : requested ? (
-            <StatusState icon={<ClockIcon />} label="Requested" />
+            <StatusState icon={<ClockIcon />} label="On Its Way" />
           ) : (
             <Button
               size="sm"
@@ -165,7 +165,7 @@ export function SearchResultCard({
               ) : (
                 <PlusIcon data-icon="inline-start" />
               )}
-              {requesting ? "Requesting…" : requestError ? "Retry request" : "Request"}
+              {requesting ? "Getting…" : requestError ? "Try again" : "Get"}
             </Button>
           )}
         </div>

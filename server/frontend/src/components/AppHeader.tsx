@@ -1,4 +1,21 @@
-import { ChevronDownIcon, FingerprintIcon, KeyRoundIcon, LogOutIcon, SettingsIcon, SparklesIcon, TvIcon, UsersIcon } from "lucide-react";
+import {
+  ActivityIcon,
+  ChevronDownIcon,
+  FingerprintIcon,
+  HouseIcon,
+  KeyRoundIcon,
+  LogOutIcon,
+  MonitorSmartphoneIcon,
+  PackageIcon,
+  SearchIcon,
+  SettingsIcon,
+  SparklesIcon,
+  UsersIcon,
+  type LucideIcon,
+} from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+
+import { fetchActivity } from "@/api/client";
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -14,7 +31,7 @@ import {
 import { useAuth } from "@/features/auth/AuthProvider";
 import { usePasskeyAvailability } from "@/features/auth/passkeys";
 import { ShareMeter } from "@/features/disk-share/ShareMeter";
-import type { AppRoute } from "@/hooks/use-hash-route";
+import { libraryHash, type AppRoute } from "@/hooks/use-hash-route";
 import { useSelectionUnderline } from "@/hooks/use-selection-underline";
 import { cn } from "@/lib/utils";
 import { Wordmark } from "@/components/Wordmark";
@@ -25,19 +42,61 @@ interface AppHeaderProps {
   onChangePassword: () => void;
 }
 
-const NAV_ITEMS = [
-  { page: "library", label: "Library", href: "#/library" },
-  { page: "search", label: "Find something new", href: "#/search" },
-  { page: "services", label: "Status", href: "#/services" },
-] as const;
+type NavPage = "home" | "on-its-way" | "search";
+
+/** The apps' tabs: Home, On Its Way, and Find Something New. */
+const NAV_ITEMS: readonly { page: NavPage; label: string; short: string; href: string; icon: LucideIcon }[] = [
+  { page: "home", label: "Home", short: "Home", href: libraryHash(), icon: HouseIcon },
+  { page: "on-its-way", label: "On Its Way", short: "On Its Way", href: libraryHash("on-its-way"), icon: PackageIcon },
+  { page: "search", label: "Find Something New", short: "Find", href: "#/search", icon: SearchIcon },
+];
+
+/** Which tab a page belongs to; none for pages reached from the account menu. */
+export function navPage(route: AppRoute): NavPage | undefined {
+  switch (route.page) {
+    case "library":
+      return route.view === "on-its-way" ? "on-its-way" : "home";
+    case "show":
+    case "movie":
+    case "play":
+    case "person":
+      return "home";
+    case "search":
+    case "learn":
+      return "search";
+    default:
+      return undefined;
+  }
+}
+
+/** How many titles are downloading, for the On Its Way badge. */
+function useOnItsWayCount(): number {
+  // Shares the library's ["activity"] query and its polling.
+  const { data } = useQuery({ queryKey: ["activity"], queryFn: fetchActivity });
+  return data?.items.length ?? 0;
+}
+
+function CountBadge({ count, className }: { count: number; className?: string }) {
+  if (count <= 0) return null;
+  return (
+    <span
+      aria-label={`${count} downloading`}
+      className={cn(
+        "inline-flex min-w-4.5 items-center justify-center rounded-full bg-primary px-1 text-[0.6875rem] leading-4.5 font-semibold text-primary-foreground tabular-nums",
+        className,
+      )}
+    >
+      {count}
+    </span>
+  );
+}
 
 export function AppHeader({ route, onManagePasskeys, onChangePassword }: AppHeaderProps) {
   const { session, logout, isPending } = useAuth();
   const { available: passkeysAvailable } = usePasskeyAvailability();
-  const titlePage =
-    route.page === "show" || route.page === "movie" || route.page === "play" || route.page === "person";
-  const activePage = titlePage ? "library" : route.page === "learn" ? "search" : route.page;
-  const { track, indicator, onClick } = useSelectionUnderline<HTMLElement>(activePage);
+  const activePage = navPage(route);
+  const onItsWay = useOnItsWayCount();
+  const { track, indicator, onClick } = useSelectionUnderline<HTMLElement>(activePage ?? "none");
   const user = session?.user;
   const isAdmin = user?.isAdmin === true;
 
@@ -45,8 +104,8 @@ export function AppHeader({ route, onManagePasskeys, onChangePassword }: AppHead
     <header className="border-b">
       <div className="mx-auto flex w-full max-w-content flex-wrap items-center gap-x-6 px-4 sm:px-6 lg:px-10">
         <a
-          href="#/library"
-          aria-label="Churn, Library"
+          href={libraryHash()}
+          aria-label="Churn, Home"
           className="churn-wordmark-link flex h-17 items-center"
         >
           <Wordmark className="text-[1.75rem]" />
@@ -55,7 +114,7 @@ export function AppHeader({ route, onManagePasskeys, onChangePassword }: AppHead
         <nav
           ref={track}
           aria-label="Primary"
-          className="relative flex flex-wrap items-stretch gap-6 self-stretch"
+          className="relative hidden flex-wrap items-stretch gap-6 self-stretch sm:flex"
         >
           {NAV_ITEMS.map((item) => {
             const active = activePage === item.page;
@@ -74,6 +133,7 @@ export function AppHeader({ route, onManagePasskeys, onChangePassword }: AppHead
                 )}
               >
                 {item.label}
+                {item.page === "on-its-way" ? <CountBadge count={onItsWay} className="ml-1.5" /> : null}
               </a>
             );
           })}
@@ -99,8 +159,8 @@ export function AppHeader({ route, onManagePasskeys, onChangePassword }: AppHead
                 <DropdownMenuGroup>
                   <DropdownMenuItem asChild>
                     <a href="#/pair">
-                      <TvIcon />
-                      Pair a TV
+                      <MonitorSmartphoneIcon />
+                      Pair a device
                     </a>
                   </DropdownMenuItem>
                   {passkeysAvailable ? (
@@ -119,6 +179,12 @@ export function AppHeader({ route, onManagePasskeys, onChangePassword }: AppHead
                     <a href="#/recommendations">
                       <SparklesIcon />
                       Recommendations
+                    </a>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem asChild>
+                    <a href="#/services">
+                      <ActivityIcon />
+                      Status
                     </a>
                   </DropdownMenuItem>
                   <DropdownMenuItem
@@ -154,6 +220,52 @@ export function AppHeader({ route, onManagePasskeys, onChangePassword }: AppHead
         ) : null}
       </div>
     </header>
+  );
+}
+
+/**
+ * On a phone-width window the tabs move to the bottom of the screen, as in the
+ * iPhone app, where a thumb reaches them. Hidden from the sm breakpoint up,
+ * where the header has room for them.
+ */
+export function BottomTabBar({ route }: { route: AppRoute }) {
+  const activePage = navPage(route);
+  const onItsWay = useOnItsWayCount();
+  // The player has its own controls along the bottom.
+  if (route.page === "play") return null;
+  return (
+    <nav
+      aria-label="Tabs"
+      className="churn-tab-bar fixed inset-x-0 bottom-0 z-40 border-t pb-[env(safe-area-inset-bottom)] sm:hidden"
+    >
+      <ul className="mx-auto grid max-w-md grid-cols-3">
+        {NAV_ITEMS.map((item) => {
+          const active = activePage === item.page;
+          const Icon = item.icon;
+          return (
+            <li key={item.page}>
+              <a
+                href={item.href}
+                aria-current={active ? "page" : undefined}
+                aria-label={item.label}
+                className={cn(
+                  "flex h-14 flex-col items-center justify-center gap-0.5 text-[0.6875rem] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset",
+                  active ? "text-primary" : "text-muted-foreground active:text-foreground",
+                )}
+              >
+                <span className="relative">
+                  <Icon aria-hidden className="size-5.5" />
+                  {item.page === "on-its-way" ? (
+                    <CountBadge count={onItsWay} className="absolute -top-1.5 left-3.5" />
+                  ) : null}
+                </span>
+                {item.short}
+              </a>
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
   );
 }
 

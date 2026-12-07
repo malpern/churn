@@ -2,7 +2,7 @@ import { ArrowRightIcon, GraduationCapIcon } from "lucide-react";
 
 import { openAtTop } from "@/features/person/CastStrip";
 
-/** The way into the Learn page from Find something new. */
+/** The way into the Learn page from Find Something New. */
 export function LearnTile() {
   return (
     <a

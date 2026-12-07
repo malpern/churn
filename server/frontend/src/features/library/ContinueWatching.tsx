@@ -27,7 +27,7 @@ export function ContinueWatching() {
         id="continue-watching-heading"
         className="font-heading text-xl font-semibold tracking-tight"
       >
-        Continue watching
+        Continue Watching
       </h2>
       <ul className="flex gap-5 overflow-x-auto pb-1">
         {items.map((item) => (
