@@ -2,7 +2,7 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/inter";
-@import "@fontsource-variable/space-grotesk";
+@import "@fontsource-variable/nunito";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -13,7 +13,15 @@
         from { transform: translateX(0); }
         to { transform: translateX(200%); }
     }
-    --font-heading: "Space Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
+    --font-heading: "Inter Variable", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    /* The wordmark's face: the system's rounded design (SF Pro Rounded on
+       Apple devices, as the TV and iPhone apps draw it), Nunito elsewhere. */
+    --font-brand: ui-rounded, "SF Pro Rounded", "Nunito Variable", "Nunito", ui-sans-serif, system-ui, sans-serif;
+    --color-peach: var(--brand-peach);
+    --color-night: var(--brand-night);
+    --color-roast: var(--brand-roast);
+    --color-amber: var(--brand-amber);
+    --ease-out-soft: cubic-bezier(0.23, 1, 0.32, 1);
     --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
     --container-content: 87.5rem;
     --color-sidebar-ring: var(--sidebar-ring);
@@ -56,7 +64,7 @@
     --radius-4xl: calc(var(--radius) * 2.6);
     --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
     --font-serif: ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
-    --radius: 0rem;
+    --radius: 0.75rem;
     --tracking-tighter: calc(var(--tracking-normal) - 0.05em);
     --tracking-tight: calc(var(--tracking-normal) - 0.025em);
     --tracking-wide: calc(var(--tracking-normal) + 0.025em);
@@ -83,6 +91,12 @@
 }
 
 :root {
+    /* Churn Home's palette, from the TV and iPhone apps (App/Churn/Intro.swift). */
+    --brand-peach: #ffe0c2;      /* sRGB 1.0, 0.878, 0.761: the wordmark */
+    --brand-night: #111111;      /* the deepest background */
+    --brand-roast: #29211a;      /* sRGB 0.16, 0.13, 0.10: the gradient's warm top */
+    --brand-amber: #9e5c29;      /* the ember the intro settles to */
+    --brand-glow: rgb(255 224 194 / 0.35);
     --background: oklch(0.9821 0 0);
     --foreground: oklch(0.2435 0 0);
     --card: oklch(0.9911 0 0);
@@ -106,7 +120,7 @@
     --chart-3: oklch(0.9310 0 0);
     --chart-4: oklch(0.9367 0.0523 75.5009);
     --chart-5: oklch(0.4338 0.0437 41.6746);
-    --radius: 0rem;
+    --radius: 0.75rem;
     --sidebar: oklch(0.9881 0 0);
     --sidebar-foreground: oklch(0.2645 0 0);
     --sidebar-primary: oklch(0.3250 0 0);
@@ -138,57 +152,58 @@
 }
 
 .dark {
-    --background: oklch(0.1776 0 0);
-    --foreground: oklch(0.9491 0 0);
-    --card: oklch(0.2134 0 0);
-    --card-foreground: oklch(0.9491 0 0);
-    --popover: oklch(0.2134 0 0);
-    --popover-foreground: oklch(0.9491 0 0);
-    --primary: oklch(0.9247 0.0524 66.1732);
-    --primary-foreground: oklch(0.2029 0.0240 200.1962);
-    --secondary: oklch(0.3163 0.0190 63.6992);
-    --secondary-foreground: oklch(0.9247 0.0524 66.1732);
-    --muted: oklch(0.2520 0 0);
-    --muted-foreground: oklch(0.7699 0 0);
-    --accent: oklch(0.2850 0 0);
-    --accent-foreground: oklch(0.9491 0 0);
+    /* Dark, warm and simple, like the TV app: night background, peach accent. */
+    --background: #111111;
+    --foreground: #f6efe8;
+    --card: #1a1613;
+    --card-foreground: #f6efe8;
+    --popover: #1d1915;
+    --popover-foreground: #f6efe8;
+    --primary: #ffe0c2;
+    --primary-foreground: #111111;
+    --secondary: #29211a;
+    --secondary-foreground: #ffe0c2;
+    --muted: #211c18;
+    --muted-foreground: #b7ab9e;
+    --accent: #2a241e;
+    --accent-foreground: #f6efe8;
     --destructive: oklch(0.6271 0.1936 33.3390);
-    --border: oklch(0.2351 0.0115 91.7467);
-    --input: oklch(0.4017 0 0);
-    --ring: oklch(0.9247 0.0524 66.1732);
-    --chart-1: oklch(0.9247 0.0524 66.1732);
-    --chart-2: oklch(0.3163 0.0190 63.6992);
-    --chart-3: oklch(0.2850 0 0);
-    --chart-4: oklch(0.3481 0.0219 67.0001);
-    --chart-5: oklch(0.9245 0.0533 67.0855);
-    --sidebar: oklch(0.2103 0.0059 285.8852);
-    --sidebar-foreground: oklch(0.9674 0.0013 286.3752);
-    --sidebar-primary: oklch(0.4882 0.2172 264.3763);
-    --sidebar-primary-foreground: oklch(1.0000 0 0);
-    --sidebar-accent: oklch(0.2739 0.0055 286.0326);
-    --sidebar-accent-foreground: oklch(0.9674 0.0013 286.3752);
-    --sidebar-border: oklch(0.2739 0.0055 286.0326);
-    --sidebar-ring: oklch(0.8711 0.0055 286.2860);
+    --border: rgb(255 224 194 / 0.1);
+    --input: rgb(255 224 194 / 0.16);
+    --ring: #ffe0c2;
+    --chart-1: #ffe0c2;
+    --chart-2: #d99a63;
+    --chart-3: #9e5c29;
+    --chart-4: #6b4a33;
+    --chart-5: #3d2f24;
+    --sidebar: #1a1613;
+    --sidebar-foreground: #f6efe8;
+    --sidebar-primary: #ffe0c2;
+    --sidebar-primary-foreground: #111111;
+    --sidebar-accent: #2a241e;
+    --sidebar-accent-foreground: #f6efe8;
+    --sidebar-border: rgb(255 224 194 / 0.1);
+    --sidebar-ring: #ffe0c2;
     --destructive-foreground: oklch(1.0000 0 0);
-    --radius: 0rem;
+    --radius: 0.75rem;
     --font-serif: ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
     --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
     --shadow-color: oklch(0 0 0);
-    --shadow-opacity: 0.1;
+    --shadow-opacity: 0.4;
     --shadow-blur: 3px;
     --shadow-spread: 0px;
     --shadow-offset-x: 0;
     --shadow-offset-y: 1px;
     --letter-spacing: 0em;
     --spacing: 0.25rem;
-    --shadow-2xs: 0 1px 3px 0px hsl(0 0% 0% / 0.05);
-    --shadow-xs: 0 1px 3px 0px hsl(0 0% 0% / 0.05);
-    --shadow-sm: 0 1px 3px 0px hsl(0 0% 0% / 0.10), 0 1px 2px -1px hsl(0 0% 0% / 0.10);
-    --shadow: 0 1px 3px 0px hsl(0 0% 0% / 0.10), 0 1px 2px -1px hsl(0 0% 0% / 0.10);
-    --shadow-md: 0 1px 3px 0px hsl(0 0% 0% / 0.10), 0 2px 4px -1px hsl(0 0% 0% / 0.10);
-    --shadow-lg: 0 1px 3px 0px hsl(0 0% 0% / 0.10), 0 4px 6px -1px hsl(0 0% 0% / 0.10);
-    --shadow-xl: 0 1px 3px 0px hsl(0 0% 0% / 0.10), 0 8px 10px -1px hsl(0 0% 0% / 0.10);
-    --shadow-2xl: 0 1px 3px 0px hsl(0 0% 0% / 0.25);
+    --shadow-2xs: 0 1px 2px 0px rgb(0 0 0 / 0.3);
+    --shadow-xs: 0 1px 2px 0px rgb(0 0 0 / 0.3);
+    --shadow-sm: 0 1px 3px 0px rgb(0 0 0 / 0.4), 0 1px 2px -1px rgb(0 0 0 / 0.4);
+    --shadow: 0 1px 3px 0px rgb(0 0 0 / 0.4), 0 1px 2px -1px rgb(0 0 0 / 0.4);
+    --shadow-md: 0 4px 12px -2px rgb(0 0 0 / 0.5);
+    --shadow-lg: 0 10px 24px -6px rgb(0 0 0 / 0.55);
+    --shadow-xl: 0 18px 40px -12px rgb(0 0 0 / 0.6);
+    --shadow-2xl: 0 28px 60px -16px rgb(0 0 0 / 0.7);
 }
 
 @layer components {
@@ -249,10 +264,35 @@
   * {
     @apply border-border outline-ring/50;
     }
+  html {
+    background-color: var(--background);
+  }
   body {
     @apply bg-background text-foreground;
     letter-spacing: var(--tracking-normal);
+    /* The icon's dark warm gradient, from roast at the top to night. */
+    background-image:
+      radial-gradient(120% 60rem at 50% -24rem, rgb(41 33 26 / 0.95), transparent 70%),
+      radial-gradient(40rem 22rem at 85% -6rem, rgb(158 92 41 / 0.14), transparent 70%);
+    background-repeat: no-repeat;
+    -webkit-font-smoothing: antialiased;
     }
+  h1, h2, h3 {
+    letter-spacing: -0.015em;
+  }
+  /* Keyboard focus is always visible: a peach ring, never only a colour change. */
+  a:focus-visible,
+  summary:focus-visible,
+  [role="tab"]:focus-visible,
+  [role="link"]:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 3px;
+    border-radius: 0.375rem;
+  }
+  ::selection {
+    background: rgb(255 224 194 / 0.3);
+    color: var(--foreground);
+  }
   html {
     @apply font-sans;
     }
@@ -451,4 +491,175 @@
 
 @keyframes churn-signin-fade {
   from { opacity: 0; }
+}
+
+/* ── Churn Home brand ─────────────────────────────────────────────────────
+   The wordmark, loading and motion details shared with the TV and iPhone
+   apps. Motion is short and soft, and every piece has a reduced-motion form. */
+
+/* "Churn" as the icon draws it: rounded, heavy, peach, slightly tight, with
+   the soft glow the icon has behind it. */
+.churn-wordmark {
+  font-family: var(--font-brand);
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  color: var(--brand-peach);
+  text-shadow: 0 0 0.6em rgb(255 224 194 / 0.28), 0 0 0.12em rgb(255 224 194 / 0.15);
+}
+
+.churn-wordmark-link {
+  border-radius: 0.5rem;
+  transition: filter 200ms var(--ease-out-soft, ease), transform 200ms var(--ease-out-soft, ease);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .churn-wordmark-link:hover {
+    filter: brightness(1.06) drop-shadow(0 0 0.5rem rgb(255 224 194 / 0.25));
+  }
+}
+
+/* Skeletons: a slow warm sheen instead of a pulse. */
+.churn-skeleton {
+  background-color: var(--muted);
+  background-image: linear-gradient(
+    100deg,
+    transparent 30%,
+    rgb(255 224 194 / 0.06) 45%,
+    rgb(255 224 194 / 0.1) 50%,
+    rgb(255 224 194 / 0.06) 55%,
+    transparent 70%
+  );
+  background-size: 220% 100%;
+  background-repeat: no-repeat;
+  animation: churn-shimmer 1.6s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .churn-skeleton {
+    animation: none;
+    background-image: none;
+  }
+}
+
+@keyframes churn-shimmer {
+  from { background-position: 160% 0; }
+  to { background-position: -60% 0; }
+}
+
+/* Thin indeterminate progress line, for work in the background (a search). */
+.churn-progress-line {
+  position: absolute;
+  inset-inline: 0;
+  bottom: -1px;
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.churn-progress-line::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  width: 35%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, var(--brand-peach), transparent);
+  box-shadow: 0 0 10px var(--brand-glow);
+  animation: churn-progress-sweep 1.1s var(--ease-out-soft, ease) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .churn-progress-line::before {
+    width: 100%;
+    animation: churn-progress-breathe 1.6s ease-in-out infinite alternate;
+  }
+}
+
+@keyframes churn-progress-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(290%); }
+}
+
+@keyframes churn-progress-breathe {
+  from { opacity: 0.35; }
+  to { opacity: 0.8; }
+}
+
+/* Posters: the art lifts and catches a little peach light on hover or focus,
+   like a focused poster on the TV. */
+[data-poster-art] {
+  transition:
+    box-shadow 220ms var(--ease-out-soft, ease),
+    outline-color 220ms var(--ease-out-soft, ease);
+  outline: 1px solid rgb(255 255 255 / 0.04);
+  outline-offset: -1px;
+}
+
+[data-poster-art] img {
+  transition: transform 420ms var(--ease-out-soft, ease);
+}
+
+.motion-poster-card:focus-visible [data-poster-art] {
+  outline: 2px solid var(--brand-peach);
+  outline-offset: 2px;
+  box-shadow: 0 0 28px -6px var(--brand-glow);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .motion-poster-card:hover [data-poster-art] {
+    outline-color: rgb(255 224 194 / 0.3);
+    box-shadow:
+      0 18px 36px -16px rgb(0 0 0 / 0.85),
+      0 0 26px -10px var(--brand-glow);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) {
+  .motion-poster-card:hover [data-poster-art] img {
+    transform: scale(1.035);
+  }
+}
+
+/* The play bubble on a Continue watching card fills with peach on hover. */
+.churn-play-bubble {
+  background: rgb(17 17 17 / 0.55);
+  backdrop-filter: blur(12px) saturate(1.4);
+  -webkit-backdrop-filter: blur(12px) saturate(1.4);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12), 0 8px 24px -8px rgb(0 0 0 / 0.7);
+  transition:
+    background-color 200ms var(--ease-out-soft, ease),
+    color 200ms var(--ease-out-soft, ease),
+    transform 200ms var(--ease-out-soft, ease);
+}
+
+.group:hover .churn-play-bubble,
+.group:focus-visible .churn-play-bubble {
+  background: var(--brand-peach);
+  color: var(--brand-night);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .group:hover .churn-play-bubble {
+    transform: scale(1.08);
+  }
+}
+
+/* Glass, as the iPhone app's buttons are: for secondary buttons over the
+   page. */
+.churn-glass {
+  background-color: rgb(255 255 255 / 0.06);
+  backdrop-filter: blur(16px) saturate(1.5);
+  -webkit-backdrop-filter: blur(16px) saturate(1.5);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06);
+}
+
+/* Switching pages: the new page settles in from just below. */
+@keyframes churn-page-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes churn-page-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }

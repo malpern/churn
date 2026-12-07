@@ -24,6 +24,7 @@ import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/ui/password-input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Wordmark } from "@/components/Wordmark";
 import { useAuth } from "@/features/auth/AuthProvider";
 import {
   canUsePasskeys,
@@ -217,7 +218,9 @@ export function LoginPage() {
     <main className="flex min-h-dvh items-center justify-center px-4 py-8">
       <div className="flex w-full max-w-2xl flex-col gap-6">
         <div className="flex flex-col gap-1 text-center">
-          <h1 className="font-heading text-3xl font-semibold tracking-tight">Churn</h1>
+          <h1 className="mb-2">
+            <Wordmark className="text-5xl" />
+          </h1>
           <p className="text-sm text-muted-foreground">
             {passwordMode
               ? "Sign in with a Jellyfin account."
@@ -414,7 +417,7 @@ export function LoginPage() {
                             (passkeySetup && !profile.passwordSet)
                           }
                           onClick={() => void selectProfile(profile)}
-                          className="flex size-24 items-center justify-center border border-border bg-muted font-heading font-semibold tracking-tight text-foreground transition-colors hover:border-primary hover:bg-primary/10 disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-primary sm:size-26"
+                          className="flex size-24 items-center justify-center rounded-2xl border border-border bg-muted font-heading font-semibold tracking-tight text-foreground transition-[background-color,border-color,box-shadow,transform] duration-200 hover:border-primary hover:bg-primary/10 hover:shadow-[0_0_28px_-8px_var(--brand-glow)] motion-safe:hover:-translate-y-0.5 motion-safe:active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-primary sm:size-26"
                         >
                           <span
                             className={
@@ -454,7 +457,7 @@ export function LoginPage() {
                         setPasswordMode(passkeySetup ? "setup" : "sign-in");
                         setError(null);
                       }}
-                      className="flex size-24 items-center justify-center border border-input text-muted-foreground transition-colors hover:border-primary hover:text-primary disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-primary sm:size-26"
+                      className="flex size-24 items-center justify-center rounded-2xl border border-input text-muted-foreground transition-[background-color,border-color,color,transform] duration-200 hover:border-primary hover:text-primary motion-safe:hover:-translate-y-0.5 motion-safe:active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-primary sm:size-26"
                     >
                       <ShieldIcon className="size-8" strokeWidth={1.5} />
                     </button>

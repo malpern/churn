@@ -46,7 +46,7 @@ function ResumeCard({ item }: { item: ContinueWatchingCard }) {
       href={item.href}
       className="group flex h-full flex-col gap-3 rounded-lg motion-poster-card focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
     >
-      <div className="relative aspect-video overflow-hidden rounded-lg bg-secondary">
+      <div data-poster-art className="relative aspect-video overflow-hidden rounded-lg bg-secondary">
         {item.imageUrl ? (
           <MotionImage
             src={item.imageUrl}
@@ -58,7 +58,7 @@ function ResumeCard({ item }: { item: ContinueWatchingCard }) {
           <div className="size-full bg-gradient-to-br from-secondary via-secondary/60 to-background" />
         )}
         <span className="absolute inset-0 flex items-center justify-center">
-          <span className="flex size-13 items-center justify-center rounded-full bg-background/70 text-foreground shadow-lg">
+          <span className="churn-play-bubble flex size-13 items-center justify-center rounded-full text-foreground">
             <PlayIcon className="size-5 translate-x-px" fill="currentColor" />
           </span>
         </span>

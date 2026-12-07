@@ -17,6 +17,7 @@ import { ShareMeter } from "@/features/disk-share/ShareMeter";
 import type { AppRoute } from "@/hooks/use-hash-route";
 import { useSelectionUnderline } from "@/hooks/use-selection-underline";
 import { cn } from "@/lib/utils";
+import { Wordmark } from "@/components/Wordmark";
 
 interface AppHeaderProps {
   route: AppRoute;
@@ -45,9 +46,10 @@ export function AppHeader({ route, onManagePasskeys, onChangePassword }: AppHead
       <div className="mx-auto flex w-full max-w-content flex-wrap items-center gap-x-6 px-4 sm:px-6 lg:px-10">
         <a
           href="#/library"
-          className="flex h-17 items-center font-heading text-2xl font-semibold tracking-tight lowercase"
+          aria-label="Churn, Library"
+          className="churn-wordmark-link flex h-17 items-center"
         >
-          churn
+          <Wordmark className="text-[1.75rem]" />
         </a>
 
         <nav
@@ -65,7 +67,7 @@ export function AppHeader({ route, onManagePasskeys, onChangePassword }: AppHead
                 data-underline-active={active ? "" : undefined}
                 onClick={(event) => onClick(event, !active)}
                 className={cn(
-                  "flex h-17 items-center border-b-2 px-1 text-sm font-medium transition-colors",
+                  "flex h-17 items-center border-b-2 px-1 text-sm font-medium transition-colors duration-200",
                   active
                     ? "border-transparent text-foreground"
                     : "border-transparent text-muted-foreground hover:text-foreground",

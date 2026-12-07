@@ -36,7 +36,7 @@ function LibraryCard({ entry, ready }: { entry: LibraryEntry; ready: boolean }) 
   const showPoster = Boolean(imageUrl) && failedPosterUrl !== imageUrl;
 
   const poster = (
-    <div className="relative aspect-[2/3] overflow-hidden rounded-lg bg-muted">
+    <div data-poster-art className="relative aspect-[2/3] overflow-hidden rounded-lg bg-muted">
       {showPoster ? (
         <MotionImage
           src={imageUrl}
@@ -55,7 +55,7 @@ function LibraryCard({ entry, ready }: { entry: LibraryEntry; ready: boolean }) 
       {ready ? (
         <span
           role="status"
-          className="motion-ready absolute top-2 left-2 rounded bg-background px-2 py-1 text-xs font-medium text-primary"
+          className="motion-ready absolute top-2 left-2 rounded-full bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground shadow-md"
         >
           Ready to play
         </span>
