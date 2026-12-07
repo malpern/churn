@@ -3,6 +3,7 @@ import { ChevronLeftIcon, FilmIcon } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { Synopsis } from "@/features/title/Synopsis";
+import { libraryBack } from "@/hooks/use-hash-route";
 
 export interface TitleHeaderProps {
   poster: { imageUrl?: string; alt: string };
@@ -35,9 +36,10 @@ export function TitleHeader({
   action,
   menu,
   attribution,
-  backHref = "#/library",
-  backLabel = "Library",
+  backHref,
+  backLabel,
 }: TitleHeaderProps) {
+  const back = libraryBack();
   const values = metadata.filter((value): value is string => Boolean(value));
 
   return (
@@ -64,11 +66,11 @@ export function TitleHeader({
 
       <div className="motion-title-copy flex min-w-0 flex-[999_1_480px] flex-col gap-4.5">
         <a
-          href={backHref}
+          href={backHref ?? back.href}
           className="inline-flex w-fit items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground"
         >
           <ChevronLeftIcon className="size-4" aria-hidden="true" />
-          {backLabel}
+          {backLabel ?? back.label}
         </a>
 
         <h1 className="font-heading text-3xl leading-[1.05] font-semibold tracking-tight text-balance sm:text-5xl">

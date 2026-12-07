@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckIcon, Loader2Icon, TvIcon, XIcon } from "lucide-react";
+import { CheckIcon, Loader2Icon, MonitorSmartphoneIcon, SmartphoneIcon, TabletIcon, TvIcon, XIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import {
@@ -12,6 +12,7 @@ import {
   revokePairedDevice,
 } from "@/api/client";
 import type { PairedDevice } from "@/api/types";
+import { deviceKind, deviceNoun, type DeviceKind } from "@/lib/device-kind";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -37,8 +38,8 @@ import { useAuth } from "@/features/auth/AuthProvider";
 const DEVICES_QUERY_KEY = ["paired-devices"] as const;
 
 /**
- * Pair a TV: the TV shows a code (and a QR code that opens this page with it
- * filled in); someone signed in here approves it. Below, every paired device,
+ * Pair a device: an Apple TV, iPhone or iPad shows a code (and a QR code that
+ * opens this page with it filled in); someone signed in here approves it. Below, every paired device,
  * each of which can be revoked.
  */
 export function PairPage({ code }: { code?: string }) {
@@ -64,10 +65,10 @@ function EnterCodeCard() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Pair a TV</CardTitle>
+        <CardTitle>Pair a device</CardTitle>
         <CardDescription>
-          Start pairing on the TV, then type the six-character code it shows, or scan its QR
-          code with your phone.
+          Start pairing on the Apple TV, iPhone or iPad, then type the six-character code it
+          shows, or scan its QR code with your phone.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -111,20 +112,22 @@ function ApproveCard({ code }: { code: string }) {
       setOutcome("approved");
       void queryClient.invalidateQueries({ queryKey: DEVICES_QUERY_KEY });
     },
-    onError: (error) => toast.error("Could not pair that TV", { description: error.message }),
+    onError: (error) => toast.error(`Could not pair that ${noun}`, { description: error.message }),
   });
   const denyMutation = useMutation({
     mutationFn: () => denyPairing(code),
     onSuccess: () => setOutcome("denied"),
-    onError: (error) => toast.error("Could not refuse that TV", { description: error.message }),
+    onError: (error) => toast.error(`Could not refuse that ${noun}`, { description: error.message }),
   });
+  const kind = detailsQuery.data ? deviceKind(detailsQuery.data.deviceName) : undefined;
+  const noun = kind ? deviceNoun(kind) : "device";
   const busy = approveMutation.isPending || denyMutation.isPending;
   const details = detailsQuery.data;
 
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Pair a TV</CardTitle>
+        <CardTitle>{kind ? `Pair this ${noun}` : "Pair a device"}</CardTitle>
         {details && !outcome ? (
           <CardDescription>
             It will be signed in as you, on its own, until you revoke it below. It can watch
@@ -139,7 +142,7 @@ function ApproveCard({ code }: { code: string }) {
           <div className="flex flex-col gap-3">
             <p className="text-sm text-muted-foreground">
               {detailsQuery.error instanceof ApiClientError && detailsQuery.error.status === 404
-                ? `Code ${code} has expired or doesn't exist. Start pairing again on the TV.`
+                ? `Code ${code} has expired or doesn't exist. Start pairing again on the device.`
                 : "Could not look up that code."}
             </p>
             <Button variant="outline" className="w-fit" asChild>
@@ -159,7 +162,7 @@ function ApproveCard({ code }: { code: string }) {
           <>
             <div className="flex items-center gap-4">
               <span className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-muted">
-                <TvIcon className="size-6" />
+                <DeviceIcon kind={kind ?? "device"} className="size-6" />
               </span>
               <div className="flex min-w-0 flex-col">
                 <span className="truncate text-base font-medium">{details.deviceName}</span>
@@ -167,7 +170,7 @@ function ApproveCard({ code }: { code: string }) {
               </div>
             </div>
             <p className="text-sm text-muted-foreground">
-              Check that the TV shows this code before you pair it.
+              Check that the {noun} shows this code before you pair it.
             </p>
             <div className="flex flex-wrap gap-2">
               <Button disabled={busy} onClick={() => approveMutation.mutate()}>
@@ -176,7 +179,7 @@ function ApproveCard({ code }: { code: string }) {
                 ) : (
                   <CheckIcon data-icon="inline-start" />
                 )}
-                Pair this TV
+                Pair this {noun}
               </Button>
               <Button variant="outline" disabled={busy} onClick={() => denyMutation.mutate()}>
                 <XIcon data-icon="inline-start" />
@@ -212,7 +215,7 @@ function DevicesCard() {
       <CardHeader>
         <CardTitle>Paired devices</CardTitle>
         <CardDescription>
-          {isAdmin ? "Every paired TV in the household." : "TVs paired as you."} A TV stays signed in
+          {isAdmin ? "Every paired device in the household." : "Devices paired as you."} A device stays signed in
           while it's used at least every six months.
         </CardDescription>
       </CardHeader>
@@ -228,7 +231,7 @@ function DevicesCard() {
             {devices.map((device) => (
               <li key={device.id} className="flex items-center justify-between gap-4 py-3">
                 <div className="flex min-w-0 items-center gap-3">
-                  <TvIcon className="size-5 shrink-0 text-muted-foreground" />
+                  <DeviceIcon kind={deviceKind(device.name)} className="size-5 shrink-0 text-muted-foreground" />
                   <div className="flex min-w-0 flex-col">
                     <span className="truncate font-medium">{device.name}</span>
                     <span className="text-sm text-muted-foreground">
@@ -284,4 +287,17 @@ function formatDate(iso: string): string {
   return Number.isNaN(date.getTime())
     ? iso
     : new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" }).format(date);
+}
+
+function DeviceIcon({ kind, className }: { kind: DeviceKind; className?: string }) {
+  switch (kind) {
+    case "tv":
+      return <TvIcon className={className} />;
+    case "iphone":
+      return <SmartphoneIcon className={className} />;
+    case "ipad":
+      return <TabletIcon className={className} />;
+    case "device":
+      return <MonitorSmartphoneIcon className={className} />;
+  }
 }

@@ -38,12 +38,12 @@ export function OnTheWay({ entries }: { entries: LibraryEntry[] }) {
   );
 
   return (
-    <section aria-labelledby="on-the-way-heading" className="flex flex-col gap-4">
+    <section aria-labelledby="on-its-way-heading" className="flex flex-col gap-4">
       <h2
-        id="on-the-way-heading"
+        id="on-its-way-heading"
         className="font-heading text-xl font-semibold tracking-tight"
       >
-        On the way
+        On Its Way
       </h2>
       <ul className="grid grid-cols-[repeat(auto-fill,minmax(320px,1fr))] gap-4">
         {ordered.map((entry) => (
@@ -78,7 +78,7 @@ function OnTheWayCard({ entry }: { entry: LibraryEntry }) {
         "relative gap-0 p-3.5",
         pickHref && "ring-primary/40",
         href &&
-          "motion-poster-card focus-within:ring-2 focus-within:ring-ring/50",
+          "motion-poster-card motion-lift-card focus-within:ring-2 focus-within:ring-ring/50",
       )}
     >
       {href ? (
@@ -161,7 +161,7 @@ function OnTheWayCard({ entry }: { entry: LibraryEntry }) {
 }
 
 /** A requested movie with nothing downloading is waiting on a release pick. */
-function needsPick(entry: LibraryEntry): boolean {
+export function needsPick(entry: LibraryEntry): boolean {
   return (
     entry.type === "Movie" &&
     !entry.library &&

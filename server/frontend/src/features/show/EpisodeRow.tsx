@@ -76,8 +76,8 @@ function PlayableEpisodeRow({
       href={playHref}
       aria-label={playLabel(episode)}
       className={cn(
-        "-mx-3 flex flex-wrap items-center gap-5 px-3 py-4 transition-colors",
-        "hover:bg-foreground/[0.03] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
+        "motion-episode-row -mx-3 flex flex-wrap items-center gap-5 rounded-lg px-3 py-4 transition-colors",
+        "hover:bg-foreground/[0.04] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
       )}
     >
       <Thumbnail episode={episode} />
@@ -221,7 +221,7 @@ function WatchedLabel() {
 
 function Thumbnail({ episode }: { episode: ShowEpisode }) {
   return (
-    <div className="relative aspect-video w-32 shrink-0 overflow-hidden rounded-lg bg-muted sm:w-48">
+    <div data-episode-thumb className="relative aspect-video w-32 shrink-0 overflow-hidden rounded-lg bg-muted sm:w-48">
       {episode.imageUrl ? (
         <img
           src={episode.imageUrl}

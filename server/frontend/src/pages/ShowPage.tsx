@@ -35,7 +35,7 @@ import {
   type TitleAction,
 } from "@/features/title/TitlePrimaryAction";
 import { useTitleAttribution } from "@/features/title/use-title-attribution";
-import { playHash, replaceHash, showHash, type ShowSource } from "@/hooks/use-hash-route";
+import { libraryBack, playHash, replaceHash, showHash, type ShowSource } from "@/hooks/use-hash-route";
 import { formatCompletionAbout, formatTimeLeftAbout } from "@/lib/format";
 
 export function ShowPage({
@@ -205,11 +205,11 @@ export function ShowPage({
       {/* The header owns the back link once the show is loaded. */}
       {showQuery.data?.state === "ok" ? null : (
         <a
-          href="#/library"
+          href={libraryBack().href}
           className="inline-flex w-fit items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
         >
           <ChevronLeftIcon className="size-4" />
-          Back to Library
+          {libraryBack().label}
         </a>
       )}
 
@@ -228,7 +228,10 @@ export function ShowPage({
       ) : null}
 
       {showQuery.data?.state === "ok" ? (
-        <>
+        // On a wide window, two columns as on iPad: the show on the left,
+        // its seasons and episodes on the right.
+        <div className="flex flex-col gap-8 lg:grid lg:grid-cols-[minmax(280px,340px)_minmax(0,1fr)] lg:items-start lg:gap-x-12">
+          <div className="flex min-w-0 flex-col gap-8 lg:[&_h1]:text-4xl">
           <ShowHeader
             data={showQuery.data}
             source={source}
@@ -243,6 +246,9 @@ export function ShowPage({
               <AlertDescription>{warning}</AlertDescription>
             </Alert>
           ))}
+          </div>
+
+          <div className="flex min-w-0 flex-col gap-8">
 
           {showQuery.data.seasons.length > 0 ? (
             <section className="flex flex-col gap-5">
@@ -455,7 +461,8 @@ export function ShowPage({
             </Empty>
           )}
           {source === "jellyfin" ? <CastStrip itemId={id} /> : null}
-        </>
+          </div>
+        </div>
       ) : null}
     </div>
   );

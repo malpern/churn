@@ -11,7 +11,7 @@ const DISMISSED_KEY = "churn:tmdb-suggestion-dismissed";
  * A quiet line suggesting the optional TMDB key. It appears only for an
  * administrator, only once someone in the household has finished a movie or an
  * episode (so churn is set up and in use), and never once a key is added.
- * On Find something new it can be dismissed for good in this browser; on a
+ * On Find Something New it can be dismissed for good in this browser; on a
  * person's page it stays, because that is where the key makes a difference.
  */
 export function TmdbSuggestion({ placement }: { placement: "search" | "person" }) {

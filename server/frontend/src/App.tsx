@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { fetchStatus } from "@/api/client";
 import { Toaster } from "@/components/ui/sonner";
 import { Wordmark } from "@/components/Wordmark";
-import { AppHeader } from "@/components/AppHeader";
+import { AppHeader, BottomTabBar } from "@/components/AppHeader";
 import { AuthProvider, useAuth } from "@/features/auth/AuthProvider";
 import { PasskeySettings } from "@/features/auth/PasskeySettings";
 import { PasswordSettings } from "@/features/auth/PasswordSettings";
@@ -23,6 +23,8 @@ import { ServicesPage } from "@/pages/ServicesPage";
 import { SettingsPage } from "@/pages/SettingsPage";
 import { ShowPage } from "@/pages/ShowPage";
 import { dismissSplash } from "@/lib/splash";
+import { useAppShortcuts } from "@/hooks/use-app-shortcuts";
+import { rememberLibraryView, type LibraryView } from "@/hooks/use-hash-route";
 
 export default function App() {
   return (
@@ -77,6 +79,14 @@ function Dashboard({ onManagePasskeys, onChangePassword }: {
   const { route, poster, keepLibrary, main, onLibraryClick } = useLibraryPosterNavigation();
   const { session, signedIn } = useAuth();
   const isAdmin = session?.user?.isAdmin === true;
+  useAppShortcuts(route);
+  // The library stays mounted behind a title page; keep the view it was on so
+  // going back returns to it.
+  const libraryView = useRef<LibraryView>("home");
+  if (route.page === "library") {
+    libraryView.current = route.view ?? "home";
+    rememberLibraryView(libraryView.current);
+  }
 
   useEffect(() => {
     if ((route.page === "people" || route.page === "settings") && !isAdmin) {
@@ -103,7 +113,7 @@ function Dashboard({ onManagePasskeys, onChangePassword }: {
         onManagePasskeys={onManagePasskeys}
         onChangePassword={onChangePassword}
       />
-      <main ref={main} tabIndex={-1} data-title-from-library={poster ? "" : undefined} className="mx-auto flex w-full max-w-content flex-1 flex-col gap-8 px-4 py-6 sm:px-6 lg:px-10">
+      <main ref={main} tabIndex={-1} data-title-from-library={poster ? "" : undefined} className={`mx-auto flex w-full max-w-content flex-1 flex-col gap-8 px-4 py-6 sm:px-6 sm:pb-6 lg:px-10${route.page === "play" ? "" : " pb-[calc(5rem+env(safe-area-inset-bottom))]"}`}>
         {route.page === "services" ? (
           <ServicesPage
             status={statusQuery.data}
@@ -113,7 +123,7 @@ function Dashboard({ onManagePasskeys, onChangePassword }: {
         ) : null}
         {keepLibrary ? (
           <div hidden={route.page !== "library"} onClick={onLibraryClick}>
-            <LibraryPage jellyfinUrl={jellyfinUrl} />
+            <LibraryPage jellyfinUrl={jellyfinUrl} view={libraryView.current} />
           </div>
         ) : null}
         {route.page === "show" ? (
@@ -144,6 +154,7 @@ function Dashboard({ onManagePasskeys, onChangePassword }: {
           />
         ) : null}
       </main>
+      <BottomTabBar route={route} />
     </div>
   );
 }

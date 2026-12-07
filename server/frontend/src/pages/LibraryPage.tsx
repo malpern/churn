@@ -2,8 +2,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRightLeftIcon,
+  ChevronRightIcon,
   CircleAlertIcon,
   FilmIcon,
+  PackageIcon,
   SearchIcon,
   XIcon,
 } from "lucide-react";
@@ -36,21 +38,32 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useAuth } from "@/features/auth/AuthProvider";
 import { NearLimitBanner } from "@/features/disk-share/NearLimitBanner";
 import { ContinueWatching } from "@/features/library/ContinueWatching";
-import { LibraryGrid, LibraryGridSkeleton } from "@/features/library/LibraryGrid";
-import { OnTheWay } from "@/features/library/OnTheWay";
+import {
+  LibraryGrid,
+  LibraryGridSkeleton,
+  LibraryShelf,
+  LibraryShelfSkeleton,
+} from "@/features/library/LibraryGrid";
+import { needsPick, OnTheWay } from "@/features/library/OnTheWay";
 import { searchLibraryEntries } from "@/features/library/library-search";
 import { LibraryStateNotice } from "@/features/library/LibraryStateNotice";
-import { mergeLibraryEntries, type LibraryEntryStatus } from "@/features/library/library-entries";
+import { mergeLibraryEntries, type LibraryEntry, type LibraryEntryStatus } from "@/features/library/library-entries";
 import { useLibraryScanState } from "@/features/library/use-library-scan-state";
+import { libraryHash, type LibraryView } from "@/hooks/use-hash-route";
 import { cn } from "@/lib/utils";
 
 type Filter = "all" | "Movie" | "Series";
 
-export function LibraryPage({ jellyfinUrl }: { jellyfinUrl?: string }) {
+/**
+ * The library, in the views the apps have: Home (Continue Watching, what is on
+ * its way, and a shelf each of movies and shows), On Its Way, and the full
+ * grid of everything, movies or shows.
+ */
+export function LibraryPage({ jellyfinUrl, view = "home" }: { jellyfinUrl?: string; view?: LibraryView }) {
   const queryClient = useQueryClient();
   const { session } = useAuth();
   const currentUserId = session?.user?.id;
-  const [filter, setFilter] = useState<Filter>("all");
+  const filter: Filter = view === "movies" ? "Movie" : view === "shows" ? "Series" : "all";
   const [query, setQuery] = useState("");
   const [addedByMe, setAddedByMe] = useState(false);
   const [dismissedRepicks, setDismissedRepicks] = useState<number[]>([]);
@@ -91,7 +104,7 @@ export function LibraryPage({ jellyfinUrl }: { jellyfinUrl?: string }) {
   const displayEntries = useLibraryScanState(entries);
   // Shows always live in the grid, even before anything is playable: their page
   // is where seasons and releases get picked. Movies only join the grid once
-  // Jellyfin has them; until then they are "On the way".
+  // Jellyfin has them; until then they are On Its Way.
   const browseable = useMemo(
     () =>
       displayEntries.filter(
@@ -106,6 +119,8 @@ export function LibraryPage({ jellyfinUrl }: { jellyfinUrl?: string }) {
       ),
     [browseable, displayEntries],
   );
+  const movies = useMemo(() => browseable.filter((entry) => entry.type === "Movie"), [browseable]);
+  const shows = useMemo(() => browseable.filter((entry) => entry.type === "Series"), [browseable]);
   const searched = useMemo(
     () => searchLibraryEntries(browseable, query),
     [browseable, query],
@@ -177,6 +192,12 @@ export function LibraryPage({ jellyfinUrl }: { jellyfinUrl?: string }) {
     activityQuery.data?.services.every((service) => service.state === "ok") ?? false;
   const requestedSettled =
     requestedQuery.data?.services.every((service) => service.state === "ok") ?? false;
+  const libraryEmpty =
+    !loading &&
+    browseable.length === 0 &&
+    Boolean(activityQuery.data) &&
+    activitySettled &&
+    requestedSettled;
   const repicks = (activityQuery.data?.repicks ?? []).filter(
     (event) => !dismissedRepicks.includes(event.id),
   );
@@ -198,10 +219,46 @@ export function LibraryPage({ jellyfinUrl }: { jellyfinUrl?: string }) {
         }
       />
 
-      <ContinueWatching />
+      {view === "home" ? (
+        <>
+          <ContinueWatching />
+          <OnItsWayLink entries={onTheWay} />
+          {loading ? (
+            <>
+              <LibraryShelfSkeleton />
+              <LibraryShelfSkeleton />
+            </>
+          ) : (
+            <>
+              <LibraryShelf
+                id="movies-shelf-heading"
+                title="Movies"
+                entries={movies}
+                newlyReady={newlyReady}
+                seeAllHref={libraryHash("movies")}
+              />
+              <LibraryShelf
+                id="shows-shelf-heading"
+                title="Shows"
+                entries={shows}
+                newlyReady={newlyReady}
+                seeAllHref={libraryHash("shows")}
+              />
+            </>
+          )}
+          {libraryEmpty ? <EmptyLibrary /> : null}
+        </>
+      ) : null}
 
-      <OnTheWay entries={onTheWay} />
+      {view === "on-its-way" ? (
+        onTheWay.length > 0 ? (
+          <OnTheWay entries={onTheWay} />
+        ) : activityQuery.data && activitySettled && requestedSettled ? (
+          <NothingOnItsWay />
+        ) : null
+      ) : null}
 
+      {view === "all" || view === "movies" || view === "shows" ? (
       <section aria-labelledby="library-heading" className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
           <div className="flex items-baseline gap-2">
@@ -209,7 +266,7 @@ export function LibraryPage({ jellyfinUrl }: { jellyfinUrl?: string }) {
               id="library-heading"
               className="font-heading text-xl font-semibold tracking-tight"
             >
-              Library
+              {filter === "Movie" ? "Movies" : filter === "Series" ? "Shows" : "Library"}
             </h2>
             <span className="text-sm text-muted-foreground">
               {filtered.length} {filtered.length === 1 ? "title" : "titles"}
@@ -220,7 +277,7 @@ export function LibraryPage({ jellyfinUrl }: { jellyfinUrl?: string }) {
             <ToggleGroup
               type="single"
               value={filter}
-              onValueChange={(value) => setLibraryFilter(value, setFilter)}
+              onValueChange={setLibraryFilter}
               aria-label="Filter the library"
               className="gap-1 bg-card p-1"
             >
@@ -298,14 +355,9 @@ export function LibraryPage({ jellyfinUrl }: { jellyfinUrl?: string }) {
           />
         ) : null}
 
-        {!loading &&
-        browseable.length === 0 &&
-        activityQuery.data &&
-        activitySettled &&
-        requestedSettled ? (
-          <EmptyLibrary />
-        ) : null}
+        {libraryEmpty ? <EmptyLibrary /> : null}
       </section>
+      ) : null}
     </div>
   );
 }
@@ -541,7 +593,7 @@ function EmptyLibrary() {
         </EmptyMedia>
         <EmptyTitle>Nothing in the library yet</EmptyTitle>
         <EmptyDescription>
-          Request a movie or show from Find something new, or add media under{" "}
+          Get a movie or show from Find Something New, or add media under{" "}
           <code>/data/media</code> and scan it in Jellyfin.
         </EmptyDescription>
       </EmptyHeader>
@@ -549,7 +601,7 @@ function EmptyLibrary() {
         <Button asChild variant="outline" size="sm">
           <a href="#/search">
             <SearchIcon data-icon="inline-start" />
-            Find something new
+            Find Something New
           </a>
         </Button>
       </EmptyContent>
@@ -557,8 +609,59 @@ function EmptyLibrary() {
   );
 }
 
-function setLibraryFilter(value: string, setFilter: (value: Filter) => void): void {
-  if (value === "all" || value === "Movie" || value === "Series") {
-    setFilter(value);
-  }
+/** The filter is the view: All, Movies and Shows each have their own address. */
+function setLibraryFilter(value: string): void {
+  const view = value === "Movie" ? "movies" : value === "Series" ? "shows" : value === "all" ? "all" : undefined;
+  if (view) window.location.hash = libraryHash(view);
+}
+
+/**
+ * Home's way into On Its Way: how many titles are coming, and whether any
+ * is waiting for someone to pick a version.
+ */
+function OnItsWayLink({ entries }: { entries: LibraryEntry[] }) {
+  if (entries.length === 0) return null;
+  const picks = entries.filter(needsPick).length;
+  return (
+    <a
+      href={libraryHash("on-its-way")}
+      className="motion-lift-card flex items-center gap-4 rounded-xl border bg-card px-4 py-3.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+    >
+      <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
+        <PackageIcon aria-hidden className="size-5" />
+      </span>
+      <span className="flex min-w-0 flex-col">
+        <span className="font-heading font-semibold">On Its Way</span>
+        <span className="truncate text-sm text-muted-foreground">
+          {entries.length} {entries.length === 1 ? "title" : "titles"}
+          {picks > 0 ? ` · ${picks} ${picks === 1 ? "needs" : "need"} a version picked` : ""}
+        </span>
+      </span>
+      <ChevronRightIcon aria-hidden className="ml-auto size-5 text-muted-foreground" />
+    </a>
+  );
+}
+
+function NothingOnItsWay() {
+  return (
+    <Empty className="border">
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <PackageIcon />
+        </EmptyMedia>
+        <EmptyTitle>Nothing on its way</EmptyTitle>
+        <EmptyDescription>
+          Titles you get from Find Something New wait here until they are ready to play.
+        </EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent>
+        <Button asChild variant="outline" size="sm">
+          <a href="#/search">
+            <SearchIcon data-icon="inline-start" />
+            Find Something New
+          </a>
+        </Button>
+      </EmptyContent>
+    </Empty>
+  );
 }
