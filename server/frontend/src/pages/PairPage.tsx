@@ -131,7 +131,7 @@ function ApproveCard({ code }: { code: string }) {
         {details && !outcome ? (
           <CardDescription>
             It will be signed in as you, on its own, until you revoke it below. It can watch
-            and request, but can't change settings or people.
+            and get new things, but can't change settings or people.
           </CardDescription>
         ) : null}
       </CardHeader>

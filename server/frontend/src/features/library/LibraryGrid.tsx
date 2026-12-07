@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { ChevronRightIcon } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 
 import { MotionImage } from "@/components/MotionImage";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -8,7 +8,7 @@ import { entryHref, entryTitle } from "@/features/library/library-entries";
 
 export function LibraryGrid({ entries, newlyReady }: { entries: LibraryEntry[]; newlyReady: ReadonlySet<string> }) {
   return (
-    <ul className="grid grid-cols-[repeat(auto-fill,minmax(clamp(140px,13vw,220px),1fr))] gap-x-5 gap-y-6">
+    <ul className="grid grid-cols-[repeat(auto-fill,minmax(clamp(140px,11vw,220px),1fr))] gap-x-5 gap-y-6">
       {entries.map((entry) => (
         <li key={entry.key}>
           <LibraryCard entry={entry} ready={newlyReady.has(entry.key)} />
@@ -57,14 +57,69 @@ export function LibraryShelf({
           See all
         </a>
       </div>
-      <ul className="-mx-1 flex snap-x gap-5 overflow-x-auto px-1 pt-1 pb-2">
+      <ShelfScroller label={title}>
         {shown.map((entry) => (
           <li key={entry.key} className="w-[clamp(132px,13vw,200px)] shrink-0 snap-start">
             <LibraryCard entry={entry} ready={newlyReady.has(entry.key)} />
           </li>
         ))}
-      </ul>
+      </ShelfScroller>
     </section>
+  );
+}
+
+/**
+ * A row that scrolls sideways. A trackpad or a finger scrolls it directly; a
+ * mouse gets a button at each end, shown on hover, as in Apple's TV app.
+ */
+function ShelfScroller({ label, children }: { label: string; children: ReactNode }) {
+  const list = useRef<HTMLUListElement>(null);
+  const [edges, setEdges] = useState({ start: true, end: true });
+
+  useEffect(() => {
+    const element = list.current;
+    if (!element) return;
+    const update = () =>
+      setEdges({
+        start: element.scrollLeft <= 8,
+        end: element.scrollLeft + element.clientWidth >= element.scrollWidth - 8,
+      });
+    update();
+    element.addEventListener("scroll", update, { passive: true });
+    const resize = new ResizeObserver(update);
+    resize.observe(element);
+    return () => {
+      element.removeEventListener("scroll", update);
+      resize.disconnect();
+    };
+  }, []);
+
+  const page = (direction: 1 | -1) => {
+    const element = list.current;
+    if (!element) return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    element.scrollBy({ left: direction * element.clientWidth * 0.85, behavior: reduced ? "auto" : "smooth" });
+  };
+
+  const button =
+    "absolute top-[calc(50%-1.25rem)] z-10 hidden size-10 items-center justify-center rounded-full bg-background/80 text-foreground shadow-md backdrop-blur-sm transition-opacity duration-150 hover:bg-background focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:flex opacity-0 group-hover/shelf:opacity-100";
+
+  return (
+    <div className="group/shelf relative">
+      <ul ref={list} className="-mx-1 flex snap-x scroll-px-1 gap-5 overflow-x-auto px-1 pt-1 pb-2 [scrollbar-width:none]">
+        {children}
+      </ul>
+      {edges.start ? null : (
+        <button type="button" aria-label={`Scroll ${label} back`} onClick={() => page(-1)} className={`${button} -left-3`}>
+          <ChevronLeftIcon className="size-5" />
+        </button>
+      )}
+      {edges.end ? null : (
+        <button type="button" aria-label={`Scroll ${label} forward`} onClick={() => page(1)} className={`${button} -right-3`}>
+          <ChevronRightIcon className="size-5" />
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -83,7 +138,7 @@ export function LibraryShelfSkeleton() {
 
 export function LibraryGridSkeleton() {
   return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(clamp(140px,13vw,220px),1fr))] gap-x-5 gap-y-6">
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(clamp(140px,11vw,220px),1fr))] gap-x-5 gap-y-6">
       {Array.from({ length: 12 }).map((_, index) => (
         <Skeleton key={index} className="aspect-[2/3] w-full rounded-lg" />
       ))}

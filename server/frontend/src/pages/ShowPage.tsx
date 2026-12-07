@@ -231,7 +231,15 @@ export function ShowPage({
         // On a wide window, two columns as on iPad: the show on the left,
         // its seasons and episodes on the right.
         <div className="flex flex-col gap-8 lg:grid lg:grid-cols-[minmax(280px,340px)_minmax(0,1fr)] lg:items-start lg:gap-x-12">
-          <div className="flex min-w-0 flex-col gap-8 lg:[&_h1]:text-4xl">
+          <div className="flex min-w-0 flex-col gap-8 lg:[&_[data-title-back]]:hidden lg:[&_h1]:text-4xl">
+          {/* In two columns the back link leads the column, above the poster. */}
+          <a
+            href={libraryBack().href}
+            className="-mb-4 hidden w-fit items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground lg:inline-flex"
+          >
+            <ChevronLeftIcon className="size-4" aria-hidden="true" />
+            {libraryBack().label}
+          </a>
           <ShowHeader
             data={showQuery.data}
             source={source}

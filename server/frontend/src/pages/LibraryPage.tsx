@@ -622,10 +622,13 @@ function setLibraryFilter(value: string): void {
 function OnItsWayLink({ entries }: { entries: LibraryEntry[] }) {
   if (entries.length === 0) return null;
   const picks = entries.filter(needsPick).length;
+  // Wrapped: the page spaces and rules its direct children, which would land
+  // on the card's own padding.
   return (
+    <div>
     <a
       href={libraryHash("on-its-way")}
-      className="motion-lift-card flex items-center gap-4 rounded-xl border bg-card px-4 py-3.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      className="motion-lift-card flex items-center gap-4 rounded-xl border bg-card px-4 py-3.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:max-w-md"
     >
       <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
         <PackageIcon aria-hidden className="size-5" />
@@ -639,6 +642,7 @@ function OnItsWayLink({ entries }: { entries: LibraryEntry[] }) {
       </span>
       <ChevronRightIcon aria-hidden className="ml-auto size-5 text-muted-foreground" />
     </a>
+    </div>
   );
 }
 

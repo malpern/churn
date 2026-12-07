@@ -66,6 +66,7 @@ export function TitleHeader({
 
       <div className="motion-title-copy flex min-w-0 flex-[999_1_480px] flex-col gap-4.5">
         <a
+          data-title-back
           href={backHref ?? back.href}
           className="inline-flex w-fit items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground"
         >
