@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 
-import { createActivityFeed } from "../activity-feed.js";
+import { createActivityFeed, type ActivityFeed } from "../activity-feed.js";
 import type { AppConfig } from "../config.js";
 import type { ReleaseEventStore } from "../release-events.js";
 
@@ -8,8 +8,8 @@ export function registerActivityRoutes(
   app: FastifyInstance,
   config: AppConfig,
   events?: ReleaseEventStore,
+  feed: ActivityFeed = createActivityFeed(config),
 ): void {
-  const feed = createActivityFeed(config);
 
   app.get("/api/activity", async (_request, reply) => {
     reply.header("cache-control", "no-store");

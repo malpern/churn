@@ -3,7 +3,14 @@ import type { FastifyInstance } from "fastify";
 import { API_FEATURES, API_VERSIONS, CURRENT_API_VERSION } from "../api-version.js";
 import type { HealthResponse, MetaResponse } from "../types.js";
 
-export function registerHealthRoutes(app: FastifyInstance): void {
+/** Optional features that depend on how this server is set up. */
+export const LIVE_ACTIVITY_PUSH_FEATURE = "live-activity-push";
+
+export function registerHealthRoutes(
+  app: FastifyInstance,
+  options: { liveActivityPush?: boolean } = {},
+): void {
+  const features = [...API_FEATURES, ...(options.liveActivityPush ? [LIVE_ACTIVITY_PUSH_FEATURE] : [])];
   app.get("/api/health", async (_request, reply): Promise<HealthResponse> => {
     reply.header("cache-control", "no-store");
     return { status: "ok" };
@@ -14,7 +21,7 @@ export function registerHealthRoutes(app: FastifyInstance): void {
     reply.header("cache-control", "no-store");
     return {
       api: { versions: [...API_VERSIONS], current: CURRENT_API_VERSION },
-      features: [...API_FEATURES],
+      features: [...features],
     };
   });
 }
