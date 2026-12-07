@@ -23,6 +23,7 @@ import {
   PlaybackErrorOverlay,
   SkipIntroButton,
 } from "@/features/player/PlayerOverlays";
+import { CaptionsButton } from "@/features/player/CaptionsButton";
 import { PlaybackSettingsMenu } from "@/features/player/PlaybackSettingsMenu";
 import { PlaybackDownloadButton } from "@/features/player/PlaybackDownloadButton";
 import { PlaybackTitleRow } from "@/features/player/PlaybackTitleRow";
@@ -48,6 +49,14 @@ import {
   writeAutoplay,
   writePlaybackQuality,
 } from "@/lib/playback-preferences";
+import {
+  chooseCaptionTrack,
+  initialCaptionTrack,
+  preferenceAfterChoice,
+  preferredCaptionLanguages,
+  readCaptionPreference,
+  writeCaptionPreference,
+} from "@/lib/captions";
 import { isInsideSegment } from "@/lib/playback-segments";
 
 // One report per second keeps Jellyfin's resume point within a second of the
@@ -93,6 +102,9 @@ export function PlayPage({
   const [quality, setQuality] = useState<PlaybackQuality>(readPlaybackQuality);
   // Jellyfin stream index of the chosen text track; indexes differ per episode.
   const [subtitle, setSubtitle] = useState<number | null>(null);
+  // Captions on/off and language, remembered per browser across videos.
+  const [captionPreference, setCaptionPreference] = useState(readCaptionPreference);
+  const [captionsAnnouncement, setCaptionsAnnouncement] = useState("");
   const [autoplay, setAutoplay] = useState(readAutoplay);
   const playbackQuery = useQuery({
     queryKey: ["playback", id, quality],
@@ -392,7 +404,9 @@ export function PlayPage({
     setWaiting(false);
     setNextPrompt(null);
     setEnded(false);
-    setSubtitle(null);
+    // Start with captions when they were on last time, in the best language.
+    setSubtitle(initialCaptionTrack(item?.subtitles ?? [], readCaptionPreference()));
+    setCaptionsAnnouncement("");
     promptShownRef.current = false;
     promptDismissedRef.current = false;
     advancingRef.current = false;
@@ -1156,6 +1170,26 @@ export function PlayPage({
     }
   }
 
+  /** Pick a track (or none) from the menu, the button or the C key, and remember it. */
+  function chooseSubtitle(index: number | null) {
+    const track = index === null ? undefined : item?.subtitles.find((option) => option.index === index);
+    setSubtitle(track ? track.index : null);
+    const next = preferenceAfterChoice(captionPreference, track);
+    setCaptionPreference(next);
+    writeCaptionPreference(next);
+    setCaptionsAnnouncement(track ? `Captions on, ${subtitleLabel(track)}` : "Captions off");
+  }
+
+  function toggleCaptions() {
+    const tracks = item?.subtitles ?? [];
+    if (tracks.length === 0) return;
+    if (subtitle !== null) {
+      chooseSubtitle(null);
+      return;
+    }
+    chooseSubtitle(chooseCaptionTrack(tracks, preferredCaptionLanguages(captionPreference))?.index ?? null);
+  }
+
   usePlayerShortcuts(
     {
       onTogglePlay: togglePlay,
@@ -1163,6 +1197,7 @@ export function PlayPage({
       onFullscreen: toggleFullscreen,
       onMute: toggleMute,
       onNext: () => advanceToNext(false),
+      onCaptions: toggleCaptions,
     },
     item !== undefined,
   );
@@ -1223,7 +1258,7 @@ export function PlayPage({
       onQualityChange={handleQualityChange}
       subtitles={item.subtitles}
       subtitle={subtitle}
-      onSubtitleChange={setSubtitle}
+      onSubtitleChange={chooseSubtitle}
       autoplay={item.type === "Episode" ? autoplay : undefined}
       onAutoplayChange={item.type === "Episode" ? handleAutoplayChange : undefined}
       onStartOver={startFromBeginning}
@@ -1232,8 +1267,20 @@ export function PlayPage({
     />
   );
 
+  const activeTrack = item.subtitles.find((track) => track.index === subtitle);
+  const captions = (
+    <CaptionsButton
+      available={item.subtitles.length > 0}
+      on={activeTrack !== undefined}
+      trackLabel={activeTrack ? subtitleLabel(activeTrack) : undefined}
+      onToggle={toggleCaptions}
+      portalContainer={fullscreen ? frameRef.current : undefined}
+    />
+  );
+
   return (
     <div className="flex flex-col gap-5">
+      <span role="status" className="sr-only">{captionsAnnouncement}</span>
       <a
         href={backHref}
         className="inline-flex w-fit items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
@@ -1281,6 +1328,7 @@ export function PlayPage({
         </video>
         {canFullscreenFrame ? (
           <div className="absolute top-3 right-3 z-10 flex gap-2">
+            {fullscreen ? captions : null}
             {fullscreen ? settings : null}
             {fullscreen ? download : null}
             <Button
@@ -1342,7 +1390,7 @@ export function PlayPage({
         from={from}
         onNext={item.nextEpisode ? () => advanceToNext(false) : undefined}
         download={fullscreen ? undefined : download}
-        settings={fullscreen ? undefined : settings}
+        settings={fullscreen ? undefined : <>{captions}{settings}</>}
       />
     </div>
   );

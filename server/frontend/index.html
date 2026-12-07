@@ -4,9 +4,90 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#111111" />
     <title>Churn</title>
+    <!--
+      The splash is drawn before any script runs, so the first paint is already
+      Churn: warm light opens out in the middle and the letters rise into place,
+      a short form of the TV app's intro (App/Churn/Intro.swift in churn-tvos).
+      Its CSS is inline because the app's stylesheet may not have loaded yet;
+      the CSP allows inline styles but not inline scripts. src/lib/splash.ts
+      removes it once the app knows who is signed in.
+    -->
+    <style>
+      html { background: #111111; }
+      #churn-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 100;
+        display: grid;
+        place-items: center;
+        overflow: hidden;
+        background:
+          radial-gradient(120% 60rem at 50% -24rem, rgb(41 33 26 / 0.95), transparent 70%),
+          #111111;
+        transition: opacity 320ms cubic-bezier(0.23, 1, 0.32, 1), visibility 0s linear 320ms;
+      }
+      #churn-splash[data-leaving] { opacity: 0; visibility: hidden; }
+      #churn-splash .cs-glow {
+        position: absolute;
+        width: 60vmax;
+        height: 60vmax;
+        border-radius: 50%;
+        background: radial-gradient(closest-side, rgb(255 224 194 / 0.22), rgb(158 92 41 / 0.12) 45%, transparent 75%);
+        animation:
+          cs-bloom 1100ms cubic-bezier(0.23, 1, 0.32, 1) both,
+          cs-breathe 2.8s ease-in-out 1300ms infinite alternate;
+      }
+      #churn-splash .cs-mark {
+        position: relative;
+        display: flex;
+        font-family: ui-rounded, "SF Pro Rounded", "Nunito Variable", "Nunito", ui-sans-serif, system-ui, sans-serif;
+        font-weight: 900;
+        font-size: clamp(3.5rem, 11vw, 6rem);
+        line-height: 1;
+        letter-spacing: -0.02em;
+        color: #ffe0c2;
+        text-shadow: 0 0 0.6em rgb(255 224 194 / 0.3);
+      }
+      #churn-splash .cs-mark span {
+        display: inline-block;
+        animation: cs-letter 900ms cubic-bezier(0.22, 1, 0.36, 1) both;
+        animation-delay: calc(250ms + var(--i) * 70ms);
+      }
+      #churn-splash .cs-status {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+      @keyframes cs-bloom {
+        from { opacity: 0; transform: scale(0.15); }
+        to { opacity: 1; transform: scale(1); }
+      }
+      @keyframes cs-breathe {
+        from { opacity: 1; }
+        to { opacity: 0.6; }
+      }
+      @keyframes cs-letter {
+        from { opacity: 0; transform: translateY(0.35em); filter: blur(0.12em); }
+        to { opacity: 1; transform: none; filter: none; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #churn-splash .cs-glow { animation: cs-fade 600ms ease both; }
+        #churn-splash .cs-mark span { animation: cs-fade 600ms ease 200ms both; }
+        @keyframes cs-fade { from { opacity: 0; } }
+      }
+    </style>
   </head>
   <body>
+    <div id="churn-splash">
+      <div class="cs-glow" aria-hidden="true"></div>
+      <div class="cs-mark" aria-hidden="true"><span style="--i: 0">C</span><span style="--i: 1">h</span><span style="--i: 2">u</span><span style="--i: 3">r</span><span style="--i: 4">n</span></div>
+      <p class="cs-status" role="status">Loading Churn</p>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

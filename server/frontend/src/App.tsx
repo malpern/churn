@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { fetchStatus } from "@/api/client";
 import { Toaster } from "@/components/ui/sonner";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Wordmark } from "@/components/Wordmark";
 import { AppHeader } from "@/components/AppHeader";
 import { AuthProvider, useAuth } from "@/features/auth/AuthProvider";
 import { PasskeySettings } from "@/features/auth/PasskeySettings";
@@ -22,6 +22,7 @@ import { SearchPage } from "@/pages/SearchPage";
 import { ServicesPage } from "@/pages/ServicesPage";
 import { SettingsPage } from "@/pages/SettingsPage";
 import { ShowPage } from "@/pages/ShowPage";
+import { dismissSplash } from "@/lib/splash";
 
 export default function App() {
   return (
@@ -39,6 +40,10 @@ function AppShell() {
   const [showPasskeys, setShowPasskeys] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const authenticated = session?.authenticated === true && !!session.user;
+
+  useEffect(() => {
+    if (!isLoading) dismissSplash();
+  }, [isLoading]);
 
   useEffect(() => {
     if (!authenticated) {
@@ -83,6 +88,8 @@ function Dashboard({ onManagePasskeys, onChangePassword }: {
     queryFn: fetchStatus,
     refetchInterval: 30_000,
   });
+
+  usePageArrival(main, route.page, Boolean(poster));
 
   const jellyfinUrl = useMemo(
     () => statusQuery.data?.services.find((service) => service.id === "jellyfin")?.url,
@@ -141,19 +148,42 @@ function Dashboard({ onManagePasskeys, onChangePassword }: {
   );
 }
 
+/**
+ * Shown while the session loads. On a cold start the splash in index.html
+ * covers it; this is the same picture at rest, for when the app has to look
+ * again (after switching person, say).
+ */
 function AppLoading() {
   return (
-    <div className="flex min-h-dvh w-full flex-col">
-      <div className="flex h-17 items-center border-b">
-        <div className="mx-auto flex w-full max-w-content items-center gap-8 px-4 sm:px-6 lg:px-10">
-          <Skeleton className="h-6 w-20" />
-          <Skeleton className="h-4 w-24" />
-          <Skeleton className="ml-auto h-8 w-32" />
-        </div>
-      </div>
-      <div className="mx-auto flex w-full max-w-content flex-col gap-8 px-4 py-6 sm:px-6 lg:px-10">
-        <Skeleton className="h-64 w-full rounded-xl" />
-      </div>
+    <div role="status" className="relative grid min-h-dvh w-full place-items-center overflow-hidden">
+      <span className="sr-only">Loading Churn</span>
+      <div
+        aria-hidden="true"
+        className="absolute size-[60vmax] rounded-full bg-[radial-gradient(closest-side,rgb(255_224_194/0.2),rgb(158_92_41/0.1)_45%,transparent_75%)] motion-safe:animate-pulse"
+      />
+      <Wordmark className="relative text-[clamp(3.5rem,11vw,6rem)]" />
     </div>
   );
+}
+
+/**
+ * Moving between pages, the new one settles in from just below. Skipped when
+ * a poster is flying into its title page (that has its own transition) and
+ * on the first render.
+ */
+function usePageArrival(main: RefObject<HTMLElement | null>, page: string, posterTransition: boolean) {
+  const previous = useRef(page);
+  useEffect(() => {
+    if (previous.current === page) return;
+    previous.current = page;
+    const element = main.current;
+    if (!element || posterTransition || typeof element.animate !== "function") return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    element.animate(
+      reduced
+        ? [{ opacity: 0 }, { opacity: 1 }]
+        : [{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }],
+      { duration: reduced ? 120 : 260, easing: "cubic-bezier(0.23, 1, 0.32, 1)" },
+    );
+  }, [main, page, posterTransition]);
 }

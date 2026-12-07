@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { CircleAlertIcon, Loader2Icon, SearchIcon } from "lucide-react";
+import { CircleAlertIcon, SearchIcon } from "lucide-react";
 
 import {
   fetchDiscoverMovies,
@@ -93,9 +93,9 @@ export function SearchSection() {
           className="h-full pl-3! text-lg caret-primary placeholder:text-muted-foreground md:text-lg"
         />
         {searchQuery.isFetching ? (
-          <InputGroupAddon align="inline-end" className="pr-0">
-            <Loader2Icon className="animate-spin" />
-          </InputGroupAddon>
+          <span role="status" className="churn-progress-line">
+            <span className="sr-only">Searching</span>
+          </span>
         ) : null}
       </InputGroup>
 

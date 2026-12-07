@@ -6,7 +6,8 @@ export type PlayerShortcut =
   | "seek-forward"
   | "fullscreen"
   | "mute"
-  | "next";
+  | "next"
+  | "captions";
 
 /** The parts of a keydown the shortcut resolution needs, kept DOM-free for tests. */
 export interface ShortcutKeyEvent {
@@ -100,6 +101,9 @@ export function resolvePlayerShortcut(
     case "n":
     case "N":
       return "next";
+    case "c":
+    case "C":
+      return "captions";
     default:
       return undefined;
   }
@@ -113,11 +117,12 @@ export interface PlayerShortcutHandlers {
   onFullscreen: () => void;
   onMute: () => void;
   onNext: () => void;
+  onCaptions: () => void;
 }
 
-/** Page-level player keys: Space/K, ←/→, F, M, N. */
+/** Page-level player keys: Space/K, ←/→, F, M, N, C. */
 export function usePlayerShortcuts(handlers: PlayerShortcutHandlers, enabled = true): void {
-  const { onTogglePlay, onSeek, onFullscreen, onMute, onNext } = handlers;
+  const { onTogglePlay, onSeek, onFullscreen, onMute, onNext, onCaptions } = handlers;
 
   useEffect(() => {
     if (!enabled) {
@@ -149,9 +154,12 @@ export function usePlayerShortcuts(handlers: PlayerShortcutHandlers, enabled = t
         case "next":
           onNext();
           break;
+        case "captions":
+          onCaptions();
+          break;
       }
     };
     window.addEventListener("keydown", listener);
     return () => window.removeEventListener("keydown", listener);
-  }, [enabled, onTogglePlay, onSeek, onFullscreen, onMute, onNext]);
+  }, [enabled, onTogglePlay, onSeek, onFullscreen, onMute, onNext, onCaptions]);
 }
