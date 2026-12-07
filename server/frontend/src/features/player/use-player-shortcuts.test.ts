@@ -14,6 +14,9 @@ describe("player shortcuts", () => {
     expect(resolvePlayerShortcut({ key: "f", target: body })).toBe("fullscreen");
     expect(resolvePlayerShortcut({ key: "m", target: body })).toBe("mute");
     expect(resolvePlayerShortcut({ key: "n", target: body })).toBe("next");
+    expect(resolvePlayerShortcut({ key: "c", target: body })).toBe("captions");
+    expect(resolvePlayerShortcut({ key: "C", target: body })).toBe("captions");
+    expect(resolvePlayerShortcut({ key: "c", target: body, metaKey: true })).toBeUndefined();
     expect(resolvePlayerShortcut({ key: "q", target: body })).toBeUndefined();
   });
 
