@@ -1,4 +1,5 @@
 import type { AppConfig } from "./config.js";
+import { parseMediaDownloadTag } from "./direct-grab.js";
 import {
   buildQbittorrentActivity,
   isActiveTorrent,
@@ -25,6 +26,13 @@ export interface ActivityFeedOptions {
   snapshotTtlMs?: number;
   /** How long the Sonarr/Radarr catalog used for title matching is reused. */
   metadataTtlMs?: number;
+  /**
+   * The shortest gap between early catalog reloads. A download tagged with a
+   * movie or series the cached catalog lacks (one added seconds ago) reloads
+   * it before the TTL runs out, but no more often than this, so a tag that
+   * names something deleted does not reload it on every poll.
+   */
+  catalogRefreshMs?: number;
 }
 
 export interface ActivityFeed {
@@ -38,6 +46,7 @@ export interface ActivityFeed {
  */
 const DEFAULT_SNAPSHOT_TTL_MS = 400;
 const DEFAULT_METADATA_TTL_MS = 5 * 60_000;
+const DEFAULT_CATALOG_REFRESH_MS = 15_000;
 
 export function createActivityFeed(
   config: AppConfig,
@@ -46,6 +55,8 @@ export function createActivityFeed(
   const now = options.now ?? Date.now;
   const snapshotTtlMs = options.snapshotTtlMs ?? DEFAULT_SNAPSHOT_TTL_MS;
   const catalogTtlMs = options.metadataTtlMs ?? DEFAULT_METADATA_TTL_MS;
+  const catalogRefreshMs = options.catalogRefreshMs ?? DEFAULT_CATALOG_REFRESH_MS;
+  let lastEarlyRefresh = Number.NEGATIVE_INFINITY;
 
   let snapshot: CacheEntry<ActivityResponse> | undefined;
   let inFlight: Promise<ActivityResponse> | undefined;
@@ -65,10 +76,25 @@ export function createActivityFeed(
   }
 
   async function load(): Promise<ActivityResponse> {
-    const [catalog, qbittorrent] = await Promise.all([
+    const [loaded, qbittorrent] = await Promise.all([
       loadCatalog(),
       loadQbittorrent(config),
     ]);
+    let catalog = loaded;
+    // A download Churn started for a title added moments ago names it in its
+    // tag, but the cached catalog may predate it. Reload rather than show the
+    // download without its title for the rest of the TTL.
+    const missing = missingTaggedKinds(qbittorrent.torrents, catalog);
+    if (missing.size > 0 && now() - lastEarlyRefresh >= catalogRefreshMs) {
+      lastEarlyRefresh = now();
+      if (missing.has("series")) {
+        seriesCache = undefined;
+      }
+      if (missing.has("movie")) {
+        movieCache = undefined;
+      }
+      catalog = await loadCatalog();
+    }
     const items = buildQbittorrentActivity(qbittorrent.torrents, catalog);
 
     // A finished torrent whose Radarr movie still has no file is mid-import.
@@ -114,6 +140,31 @@ export function createActivityFeed(
       return inFlight;
     },
   };
+}
+
+/** The kinds whose catalog lacks a title some active download is tagged with. */
+function missingTaggedKinds(
+  torrents: Parameters<typeof buildQbittorrentActivity>[0],
+  catalog: ActivityCatalog,
+): Set<"movie" | "series"> {
+  const missing = new Set<"movie" | "series">();
+  for (const torrent of torrents) {
+    if (!isActiveTorrent(torrent)) {
+      continue;
+    }
+    const link = parseMediaDownloadTag(torrent.tags);
+    if (!link) {
+      continue;
+    }
+    const known =
+      link.kind === "movie"
+        ? catalog.movies.some((movie) => movie.id === link.arrId)
+        : catalog.series.some((series) => series.id === link.arrId);
+    if (!known) {
+      missing.add(link.kind);
+    }
+  }
+  return missing;
 }
 
 async function loadCachedSeries(

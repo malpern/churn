@@ -157,6 +157,70 @@ describe("qBittorrent activity feed caching", () => {
     expect(calls.filter((url) => url.endsWith("/api/v3/series"))).toHaveLength(2);
   });
 
+  it("reloads the catalog early for a download tagged with a movie added after it was cached", async () => {
+    let movies: unknown[] = [{ id: 7, title: "Example Movie", year: 2022, tmdbId: 9876 }];
+    let torrents: unknown[] = [];
+    const calls = installFetch({ movies: () => movies, torrents: () => torrents });
+    let clock = 0;
+    const feed = createActivityFeed(makeConfig(), {
+      now: () => clock,
+      snapshotTtlMs: 1000,
+      metadataTtlMs: 60_000,
+    });
+    await feed.get();
+
+    // Requested and grabbed seconds later: Radarr has it, the cache does not.
+    movies = [...movies, { id: 8, title: "New Movie", year: 1989, tmdbId: 5825 }];
+    torrents = [
+      activeTorrent({
+        name: "New.Movie.1989.1080p.WEB.h264",
+        category: "churn-movies",
+        tags: "churn-direct,churn-movie-8",
+      }),
+    ];
+    clock = 2000;
+    const response = await feed.get();
+
+    expect(response.items).toHaveLength(1);
+    expect(response.items[0]).toMatchObject({
+      key: "movie:5825",
+      title: "New Movie",
+      tmdbId: 5825,
+      movieId: 8,
+    });
+    expect(calls.filter((url) => url.endsWith("/api/v3/movie"))).toHaveLength(2);
+    expect(calls.filter((url) => url.endsWith("/api/v3/series"))).toHaveLength(1);
+  });
+
+  it("does not reload on every poll for a tag naming a deleted movie", async () => {
+    const calls = installFetch({
+      torrents: () => [
+        activeTorrent({
+          name: "Gone.Movie.2001.1080p",
+          category: "churn-movies",
+          tags: "churn-movie-99",
+        }),
+      ],
+    });
+    let clock = 0;
+    const feed = createActivityFeed(makeConfig(), {
+      now: () => clock,
+      snapshotTtlMs: 1000,
+      metadataTtlMs: 60_000,
+      catalogRefreshMs: 15_000,
+    });
+
+    for (clock = 0; clock < 15_000; clock += 2000) {
+      await feed.get();
+    }
+    // The first poll's early reload, then nothing until 15 s have passed.
+    expect(calls.filter((url) => url.endsWith("/api/v3/movie"))).toHaveLength(2);
+
+    clock = 16_000;
+    await feed.get();
+    expect(calls.filter((url) => url.endsWith("/api/v3/movie"))).toHaveLength(3);
+  });
+
   it("omits completed and seeding torrents", async () => {
     installFetch({
       torrents: () => [
