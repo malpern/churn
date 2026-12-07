@@ -50,6 +50,14 @@ import { registerVpnRoutes } from "./routes/vpn.js";
 import { API_VERSIONS, routeUrlFor, unsupportedVersion } from "./api-version.js";
 import { createPairingStore } from "./device-pairing.js";
 import { registerPairingRoutes } from "./routes/pairing.js";
+import { createActivityFeed } from "./activity-feed.js";
+import { createApnsTokenSigner, createHttp2ApnsSender, type ApnsSender } from "./apns.js";
+import {
+  createLiveActivityPusher,
+  createLiveActivityStore,
+  type LiveActivityPusherOptions,
+} from "./live-activity-push.js";
+import { registerLiveActivityRoutes } from "./routes/live-activity.js";
 
 /** One response, as `BuildServerOptions.onResponse` sees it. */
 export interface ServedResponse {
@@ -70,6 +78,11 @@ interface BuildServerOptions {
   onResponse?: (response: ServedResponse) => void;
   /** Sees every route as it is registered; tests use it to check the contract covers them. */
   onRoute?: (route: { method: string | string[]; url: string }) => void;
+  /** Fakes for Live Activity pushes; tests use them, production never sets them. */
+  liveActivity?: {
+    /** Replaces the HTTP/2 APNs sender. */
+    sender?: ApnsSender;
+  } & Partial<Pick<LiveActivityPusherOptions, "activity" | "now" | "setTimer" | "clearTimer" | "intervalMs">>;
 }
 
 export async function buildServer(
@@ -154,7 +167,38 @@ export async function buildServer(
   });
   libraryScan.start();
 
+  const activityFeed = createActivityFeed(config);
+  const liveActivityStore = createLiveActivityStore({
+    stateDir: config.stateDir,
+    onWarning: (message) => app.log.warn(message),
+  });
+  let apnsSender: ApnsSender | undefined;
+  const liveActivityPusher = (() => {
+    if (!config.apns) return undefined;
+    const fakes: NonNullable<BuildServerOptions["liveActivity"]> = options.liveActivity ?? {};
+    const signer = createApnsTokenSigner(config.apns, fakes.now ? { now: fakes.now } : {});
+    const sender = fakes.sender ?? createHttp2ApnsSender(signer);
+    apnsSender = sender;
+    return createLiveActivityPusher({
+      store: liveActivityStore,
+      activity: fakes.activity ?? (() => activityFeed.get()),
+      sender,
+      ...(fakes.now ? { now: fakes.now } : {}),
+      ...(fakes.setTimer ? { setTimer: fakes.setTimer } : {}),
+      ...(fakes.clearTimer ? { clearTimer: fakes.clearTimer } : {}),
+      ...(fakes.intervalMs ? { intervalMs: fakes.intervalMs } : {}),
+      isDeviceActive: (deviceId) => sessionStore.listDevices().some((device) => device.deviceId === deviceId),
+      onProviderTokenRejected: () => signer.reset(),
+      log: { info: (message) => app.log.info(message), warn: (message) => app.log.warn(message) },
+    });
+  })();
+  app.decorate("liveActivityPusher", liveActivityPusher);
+  // Registrations saved before a restart pick up where they left off.
+  liveActivityPusher?.wake();
+
   app.addHook("onClose", async () => {
+    liveActivityPusher?.stop();
+    apnsSender?.close();
     libraryScan.stop();
     await sessionStore.flush();
     sessionStore.close();
@@ -269,7 +313,7 @@ export async function buildServer(
     };
   });
 
-  registerHealthRoutes(app);
+  registerHealthRoutes(app, { liveActivityPush: liveActivityPusher !== undefined });
   registerAuthRoutes(app, config, { store: sessionStore, throttle: loginThrottle });
   const passkeys = registerPasskeyRoutes(app, config, passkeyStore, sessionStore, loginThrottle);
   registerProfileRoutes(app, config, {
@@ -290,10 +334,15 @@ export async function buildServer(
   registerPersonRoutes(app, config, tmdbKey);
   registerLearnRoutes(app, config, tmdbKey, learningInterests);
   registerRequestRoutes(app, config, mediaCache, releaseSearch, mediaAttribution);
-  registerActivityRoutes(app, config, releaseEvents);
+  registerActivityRoutes(app, config, releaseEvents, activityFeed);
   registerShowRoutes(app, config, releaseSearch, introDb, diskShares, mediaAttribution);
   registerServiceRoutes(app, config);
   registerPairingRoutes(app, config, { store: sessionStore, pairings: createPairingStore() });
+  registerLiveActivityRoutes(app, {
+    store: liveActivityStore,
+    pusher: liveActivityPusher,
+    ...(options.liveActivity?.now ? { now: options.liveActivity.now } : {}),
+  });
 
   const hasFrontend = existsSync(path.join(config.frontendDist, "index.html"));
   if (hasFrontend) {

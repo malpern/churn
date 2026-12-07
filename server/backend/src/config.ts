@@ -1,9 +1,11 @@
+import { createPrivateKey } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import dotenv from "dotenv";
 
+import type { ApnsCredentials } from "./apns.js";
 import { detectLanAddress } from "./lan.js";
 
 export type ServiceId = "jellyfin" | "sonarr" | "radarr";
@@ -80,6 +82,11 @@ export interface AppConfig {
   prowlarr: ProwlarrConfig;
   introdb: IntroDbConfig;
   vpn: VpnConfig;
+  /**
+   * APNs token auth for Live Activity pushes. Set only when the key, key id
+   * and team id are all present and the key parses; otherwise the feature is off.
+   */
+  apns?: ApnsCredentials;
 }
 
 interface LoadConfigOptions {
@@ -265,7 +272,45 @@ export function loadConfig(options: LoadConfigOptions = {}): AppConfig {
     prowlarr,
     introdb,
     vpn,
+    apns: parseApnsCredentials(values),
   };
+}
+
+/**
+ * `CHURN_APNS_KEY` (the .p8 key's PEM text; `\n` escapes are accepted, for a
+ * one-line .env value) or `CHURN_APNS_KEY_FILE` (a path to the .p8 file), plus
+ * `CHURN_APNS_KEY_ID` and `CHURN_APNS_TEAM_ID`. All or nothing.
+ */
+export function parseApnsCredentials(values: NodeJS.ProcessEnv): ApnsCredentials | undefined {
+  const keyId = nonEmpty(values.CHURN_APNS_KEY_ID);
+  const teamId = nonEmpty(values.CHURN_APNS_TEAM_ID);
+  let key = nonEmpty(values.CHURN_APNS_KEY)?.replace(/\\n/g, "\n");
+  const keyFile = nonEmpty(values.CHURN_APNS_KEY_FILE);
+  if (!key && !keyFile && !keyId && !teamId) {
+    return undefined;
+  }
+  if (!key && keyFile) {
+    try {
+      key = readFileSync(keyFile, "utf8");
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? "unknown";
+      console.warn(`churn: cannot read CHURN_APNS_KEY_FILE ${keyFile} (${code}); Live Activity pushes are off.`);
+      return undefined;
+    }
+  }
+  if (!key || !keyId || !teamId) {
+    console.warn(
+      "churn: Live Activity pushes need CHURN_APNS_KEY (or CHURN_APNS_KEY_FILE), CHURN_APNS_KEY_ID and CHURN_APNS_TEAM_ID; they are off.",
+    );
+    return undefined;
+  }
+  try {
+    createPrivateKey(key);
+  } catch {
+    console.warn("churn: the APNs key is not a valid PEM private key; Live Activity pushes are off.");
+    return undefined;
+  }
+  return { key, keyId, teamId };
 }
 
 function readDotEnv(serverDir: string): NodeJS.ProcessEnv {
