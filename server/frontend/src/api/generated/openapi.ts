@@ -637,10 +637,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Pair the device as the person approving it.
-         * @description From the dashboard; a paired device can't call it.
-         */
+        /** Pair the device as the person approving it, from the dashboard or a paired app. */
         post: operations["postTvPairByCodeApprove"];
         delete?: never;
         options?: never;
@@ -657,10 +654,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Refuse to pair the device.
-         * @description From the dashboard; a paired device can't call it.
-         */
+        /** Refuse to pair the device. */
         post: operations["postTvPairByCodeDeny"];
         delete?: never;
         options?: never;
@@ -697,6 +691,23 @@ export interface paths {
         };
         /** The device's own sign-in page: which device the code is for. Looks only; never collects the token. */
         get: operations["getTvPairByCodePreview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tv/pairings/waiting": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Devices waiting to be signed in, for a signed-in app to offer to approve. */
+        get: operations["getTvPairingsWaiting"];
         put?: never;
         post?: never;
         delete?: never;
@@ -854,6 +865,8 @@ export interface components {
             source: "jellyfin";
             state: components["schemas"]["LibraryState"];
         };
+        /** @enum {string} */
+        DeviceKind: "tv" | "phone" | "computer";
         DiskShareAdminResponse: {
             detail?: string;
             enabled: boolean;
@@ -1010,6 +1023,7 @@ export interface components {
             status: "pending" | "approved" | "denied";
         };
         PairingStartRequest: {
+            deviceKind?: components["schemas"]["DeviceKind"];
             deviceName: string;
         };
         PairingStartResponse: {
@@ -1408,6 +1422,14 @@ export interface components {
             protocol: string;
             provider: string;
             secure: boolean;
+        };
+        WaitingPairing: {
+            code: string;
+            deviceName: string;
+            expiresAt: string;
+        };
+        WaitingPairingsResponse: {
+            pairings: components["schemas"]["WaitingPairing"][];
         };
     };
     responses: never;
@@ -2675,6 +2697,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PairingPreviewResponse"];
+                };
+            };
+            /** @description An error, as `{ error: { code, message } }`. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getTvPairingsWaiting: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaitingPairingsResponse"];
                 };
             };
             /** @description An error, as `{ error: { code, message } }`. */

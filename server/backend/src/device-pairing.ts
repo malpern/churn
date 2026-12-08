@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 
 import type { AuthUser } from "./auth.js";
+import type { DeviceKind } from "./types.js";
 
 /** No 0/O, 1/I/L: easy to read off a TV and type on a phone. */
 const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -22,6 +23,8 @@ export interface Pairing {
   /** sha256 of the token the device polls with. */
   pollTokenHash: string;
   deviceName: string;
+  /** What sort of device asked: only a phone or computer may approve others later. */
+  deviceKind: DeviceKind;
   /** The Jellyfin device id the paired session will use. */
   deviceId: string;
   /** Jellyfin Quick Connect: the code to authorize and the secret to redeem. */
@@ -38,6 +41,7 @@ export interface PairingStore {
   /** Returns undefined when too many pairings are already waiting. */
   create(input: {
     deviceName: string;
+    deviceKind: DeviceKind;
     deviceId: string;
     quickConnectCode: string;
     quickConnectSecret: string;
@@ -46,6 +50,8 @@ export interface PairingStore {
   get(code: string): Pairing | undefined;
   /** The pairing, if the poll token matches it. */
   getForDevice(code: string, pollToken: string): Pairing | undefined;
+  /** Pairings still waiting for someone to approve them, oldest first. */
+  listPending(): Pairing[];
   delete(code: string): void;
 }
 
@@ -92,6 +98,12 @@ export function createPairingStore(options: { now?: () => number; ttlMs?: number
       const expected = Buffer.from(pairing.pollTokenHash, "hex");
       const actual = Buffer.from(hash(pollToken), "hex");
       return expected.length === actual.length && timingSafeEqual(expected, actual) ? pairing : undefined;
+    },
+    listPending() {
+      sweep();
+      return [...pairings.values()]
+        .filter((pairing) => pairing.status === "pending")
+        .sort((a, b) => a.createdAt - b.createdAt);
     },
     delete(code) {
       pairings.delete(normalizeCode(code));

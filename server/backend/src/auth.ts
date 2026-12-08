@@ -7,6 +7,7 @@ import type { FastifyRequest } from "fastify";
 
 import type { CookieSecureSetting } from "./config.js";
 import { ApiError } from "./errors.js";
+import type { DeviceKind } from "./types.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -35,6 +36,10 @@ export interface AuthUser {
  */
 export type AuthSessionKind = "admin" | "profile" | "direct" | "device";
 
+export function isDeviceKind(value: unknown): value is DeviceKind {
+  return value === "tv" || value === "phone" || value === "computer";
+}
+
 /** Paired devices stay signed in while used at least this often. */
 export const DEVICE_SESSION_TTL_MS = 180 * 24 * 60 * 60 * 1000;
 
@@ -57,6 +62,8 @@ export interface AuthContext {
   /** Unique per Churn session so Jellyfin never revokes another login. */
   deviceId: string;
   kind: AuthSessionKind;
+  /** For a paired device: what sort it is, if it said. */
+  deviceKind?: DeviceKind;
   profileId?: string;
   /** Invalidate this session in the server-side store. */
   destroySession: () => void;
@@ -73,6 +80,10 @@ export interface SessionRecord {
   profileId?: string;
   /** For a paired device: the name it gave itself, such as "Living Room TV". */
   deviceName?: string;
+  /** For a paired device: what sort it said it was. Unset for older pairings. */
+  deviceKind?: DeviceKind;
+  /** For a paired device signed in by another one: that device's id. */
+  approvedBy?: string;
   passkeyId?: string;
   createdAt: number;
   lastSeenAt: number;
@@ -88,6 +99,8 @@ export interface SessionCreateOptions {
   profileId?: string;
   deviceId?: string;
   deviceName?: string;
+  deviceKind?: DeviceKind;
+  approvedBy?: string;
   passkeyId?: string;
 }
 
@@ -231,6 +244,8 @@ function parseSessionRecord(value: unknown): SessionRecord | undefined {
   if (value.deviceName !== undefined && typeof value.deviceName !== "string") {
     return undefined;
   }
+  const deviceKind = isDeviceKind(value.deviceKind) ? value.deviceKind : undefined;
+  const approvedBy = typeof value.approvedBy === "string" ? value.approvedBy : undefined;
   return {
     idHash: value.idHash,
     user,
@@ -239,6 +254,8 @@ function parseSessionRecord(value: unknown): SessionRecord | undefined {
     kind: value.kind,
     profileId: value.profileId,
     ...(value.deviceName !== undefined ? { deviceName: value.deviceName } : {}),
+    ...(deviceKind !== undefined ? { deviceKind } : {}),
+    ...(approvedBy !== undefined ? { approvedBy } : {}),
     passkeyId: typeof value.passkeyId === "string" ? value.passkeyId : undefined,
     createdAt: value.createdAt,
     lastSeenAt: value.lastSeenAt,
@@ -461,6 +478,8 @@ export function createMemorySessionStore(options: MemorySessionStoreOptions): Se
         kind: createOptions.kind ?? "direct",
         profileId: createOptions.profileId,
         ...(createOptions.deviceName !== undefined ? { deviceName: createOptions.deviceName } : {}),
+        ...(createOptions.deviceKind !== undefined ? { deviceKind: createOptions.deviceKind } : {}),
+        ...(createOptions.approvedBy !== undefined ? { approvedBy: createOptions.approvedBy } : {}),
         passkeyId: createOptions.passkeyId,
         createdAt: currentTime,
         lastSeenAt: currentTime,
