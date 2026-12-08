@@ -344,8 +344,15 @@ describe("device pairing", () => {
     installJellyfin();
     const app = await buildServer(makeConfig());
     const cookie = await signIn(app);
-    for (const kind of ["tv", undefined]) {
-      const token = await pairFromDashboard(app, cookie, `Device ${kind ?? "unknown"}`, kind);
+    // A TV, and a phone paired before devices said what they were.
+    const tv = await pairFromDashboard(app, cookie, "Bedroom TV", "tv");
+    const legacy = app.sessionStore.create({ id: "user-1", name: "Ada", isAdmin: true }, "jellyfin-token", {
+      kind: "device",
+      deviceId: "old-phone",
+      deviceName: "Ada's old iPhone",
+    }).cookieValue;
+    expect(app.sessionStore.listDevices().find((record) => record.deviceId === "old-phone")?.deviceKind).toBeUndefined();
+    for (const token of [tv, legacy]) {
       const bearer = { authorization: `Bearer ${token}` };
       const waiting = await startPairing(app, "Den TV");
       expect((await app.inject({ method: "GET", url: "/api/v1/tv/pairings/waiting", headers: bearer })).statusCode).toBe(403);
