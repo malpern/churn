@@ -165,8 +165,10 @@ export function createSignInAlertSender(options: SignInAlertSenderOptions) {
                   },
                   sound: "default",
                   "thread-id": "churn-sign-in",
+                  // The app's Sign In and Don't Allow buttons, which need the phone unlocked.
+                  category: "CHURN_SIGN_IN",
                 },
-                churnSignIn: { code: pairing.code },
+                churnSignIn: { code: pairing.code, deviceName: pairing.deviceName },
               },
             });
             if (result.status >= 200 && result.status < 300) return;

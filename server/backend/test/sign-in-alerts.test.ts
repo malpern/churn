@@ -130,8 +130,8 @@ describe("sign-in alerts", () => {
       "apns-collapse-id": `churn-sign-in-${code}`,
     });
     expect(push.payload).toMatchObject({
-      aps: { alert: { title: "Sign in Living Room TV?" }, "thread-id": "churn-sign-in" },
-      churnSignIn: { code },
+      aps: { alert: { title: "Sign in Living Room TV?" }, "thread-id": "churn-sign-in", category: "CHURN_SIGN_IN" },
+      churnSignIn: { code, deviceName: "Living Room TV" },
     });
 
     // A phone or computer signing itself in with a passkey alerts nobody.
