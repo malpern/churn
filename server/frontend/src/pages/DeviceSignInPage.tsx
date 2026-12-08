@@ -106,9 +106,18 @@ export function DeviceSignInPage({ code, token }: DeviceSignIn) {
         {preview.isLoading ? (
           <Loader2Icon className="size-6 animate-spin text-muted-foreground" aria-label="Loading" />
         ) : !preview.data ? (
-          <p className="text-sm text-muted-foreground">
-            This sign-in has expired. Close this and start again in the app.
-          </p>
+          preview.error instanceof ApiClientError && preview.error.status === 404 ? (
+            <p className="text-sm text-muted-foreground">
+              This sign-in has expired. Close this and start again in the app.
+            </p>
+          ) : (
+            <div className="flex flex-col items-center gap-3">
+              <p className="text-sm text-muted-foreground">Couldn't reach Churn.</p>
+              <Button variant="outline" onClick={() => void preview.refetch()}>
+                Try Again
+              </Button>
+            </div>
+          )
         ) : done || preview.data.status === "approved" ? (
           <p className="flex items-center gap-2 text-sm">
             <CheckIcon className="size-4 text-primary" />
