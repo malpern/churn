@@ -45,7 +45,12 @@ const MAX_STARTS = 20;
 export function registerPairingRoutes(
   app: FastifyInstance,
   config: AppConfig,
-  deps: { store: SessionStore; pairings: PairingStore },
+  deps: {
+    store: SessionStore;
+    pairings: PairingStore;
+    /** A device started pairing: tell phones that may approve it. */
+    onWaiting?: (pairing: Pairing) => void;
+  },
 ): void {
   const startThrottle = createLoginThrottle({ maxFailures: MAX_STARTS });
   const jellyfin = config.services.jellyfin;
@@ -96,6 +101,8 @@ export function registerPairingRoutes(
     if (!created) {
       throw new ApiError(429, "too_many_requests", "Too many devices are waiting to pair. Try again in a few minutes.");
     }
+    // A TV waits for someone; a phone or computer signs itself in with a passkey.
+    if (deviceKind === "tv") deps.onWaiting?.(created.pairing);
     return {
       code: created.pairing.code,
       pollToken: created.pollToken,

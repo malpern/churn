@@ -50,6 +50,8 @@ import { registerVpnRoutes } from "./routes/vpn.js";
 import { API_VERSIONS, routeUrlFor, unsupportedVersion } from "./api-version.js";
 import { createPairingStore } from "./device-pairing.js";
 import { registerPairingRoutes } from "./routes/pairing.js";
+import { registerSignInAlertRoutes } from "./routes/sign-in-alerts.js";
+import { createSignInAlertSender, createSignInAlertStore } from "./sign-in-alerts.js";
 import { createActivityFeed } from "./activity-feed.js";
 import { createApnsTokenSigner, createHttp2ApnsSender, type ApnsSender } from "./apns.js";
 import {
@@ -172,13 +174,18 @@ export async function buildServer(
     stateDir: config.stateDir,
     onWarning: (message) => app.log.warn(message),
   });
-  let apnsSender: ApnsSender | undefined;
-  const liveActivityPusher = (() => {
+  // One APNs connection for Live Activity updates and sign-in alerts.
+  const apns = (() => {
     if (!config.apns) return undefined;
     const fakes: NonNullable<BuildServerOptions["liveActivity"]> = options.liveActivity ?? {};
     const signer = createApnsTokenSigner(config.apns, fakes.now ? { now: fakes.now } : {});
-    const sender = fakes.sender ?? createHttp2ApnsSender(signer);
-    apnsSender = sender;
+    return { signer, sender: fakes.sender ?? createHttp2ApnsSender(signer) };
+  })();
+  const apnsSender: ApnsSender | undefined = apns?.sender;
+  const liveActivityPusher = (() => {
+    if (!apns) return undefined;
+    const fakes: NonNullable<BuildServerOptions["liveActivity"]> = options.liveActivity ?? {};
+    const { signer, sender } = apns;
     return createLiveActivityPusher({
       store: liveActivityStore,
       activity: fakes.activity ?? (() => activityFeed.get()),
@@ -193,6 +200,22 @@ export async function buildServer(
     });
   })();
   app.decorate("liveActivityPusher", liveActivityPusher);
+  const signInAlertStore = createSignInAlertStore({
+    stateDir: config.stateDir,
+    onWarning: (message) => app.log.warn(message),
+  });
+  const signInAlerts = apns
+    ? createSignInAlertSender({
+        store: signInAlertStore,
+        sender: apns.sender,
+        canApprove: (deviceId) =>
+          sessionStore
+            .listDevices()
+            .some((device) => device.deviceId === deviceId && (device.deviceKind === "phone" || device.deviceKind === "computer")),
+        onProviderTokenRejected: () => apns.signer.reset(),
+        log: { info: (message) => app.log.info(message), warn: (message) => app.log.warn(message) },
+      })
+    : undefined;
   // Registrations saved before a restart pick up where they left off.
   liveActivityPusher?.wake();
 
@@ -314,7 +337,10 @@ export async function buildServer(
     };
   });
 
-  registerHealthRoutes(app, { liveActivityPush: liveActivityPusher !== undefined });
+  registerHealthRoutes(app, {
+    liveActivityPush: liveActivityPusher !== undefined,
+    signInAlerts: signInAlerts !== undefined,
+  });
   registerAuthRoutes(app, config, { store: sessionStore, throttle: loginThrottle });
   const passkeys = registerPasskeyRoutes(app, config, passkeyStore, sessionStore, loginThrottle);
   registerProfileRoutes(app, config, {
@@ -338,7 +364,13 @@ export async function buildServer(
   registerActivityRoutes(app, config, releaseEvents, activityFeed);
   registerShowRoutes(app, config, releaseSearch, introDb, diskShares, mediaAttribution);
   registerServiceRoutes(app, config);
-  registerPairingRoutes(app, config, { store: sessionStore, pairings: createPairingStore() });
+  registerPairingRoutes(app, config, {
+    store: sessionStore,
+    pairings: createPairingStore(),
+    // Tell signed-in phones, without holding up the device that asked.
+    onWaiting: signInAlerts ? (pairing) => void signInAlerts.deviceWaiting(pairing) : undefined,
+  });
+  registerSignInAlertRoutes(app, { store: signInAlertStore, sender: signInAlerts });
   registerLiveActivityRoutes(app, {
     store: liveActivityStore,
     pusher: liveActivityPusher,
