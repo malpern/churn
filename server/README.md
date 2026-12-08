@@ -644,6 +644,33 @@ npm run build
 Backend tests use Vitest and Fastify's `inject`; no running containers are
 required.
 
+### Demo mode and browser tests
+
+```bash
+npm run dev:demo -w frontend        # http://localhost:5173, made-up data
+npx playwright install chromium     # once
+npm run test:e2e -w frontend        # the browser tests, desktop and phone width
+```
+
+Demo mode (`vite --mode demo`, data in `frontend/demo/demo-api.ts`) serves the
+dashboard with a made-up library and no backend. It answers GETs only and
+refuses every change, so nothing in it can reach a real service. The
+Playwright tests in `frontend/e2e/` run against it at 1440×900 and 390×844, in
+parallel. When a page needs data the demo lacks, add it to the fixtures.
+
+### CI and deploying
+
+The `dashboard image` workflow runs the tests, the browser tests and the image
+build on every pull request (skipped when nothing under `server/` changed).
+A push to `main` or `deploy/**` publishes the image to
+`ghcr.io/malpern/churn-dashboard`, tagged `sha-<short commit>`; deploy
+branches build amd64 only. To deploy a merged commit, pull the image CI
+tested rather than building one:
+
+```bash
+churn update --to <churn version> --image ghcr.io/malpern/churn-dashboard:sha-<short commit> --yes
+```
+
 ## Roadmap
 
 1. **Library + service status dashboard** — done

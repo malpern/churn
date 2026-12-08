@@ -1,0 +1,152 @@
+import { expect, test, type Page } from "@playwright/test";
+
+/**
+ * The dashboard's main flows, rendered, at a desktop and a phone width. Demo
+ * mode (demo/demo-api.ts) answers every request; each test has its own page.
+ */
+
+const desktop = (page: Page) => (page.viewportSize()?.width ?? 0) >= 1024;
+
+test.describe("navigation", () => {
+  test("desktop has its tabs in the header, the phone at the bottom", async ({ page }) => {
+    await page.goto("/#/library");
+    const header = page.getByRole("navigation", { name: "Primary" });
+    const tabBar = page.getByRole("navigation", { name: "Tabs" });
+    if (desktop(page)) {
+      await expect(header.getByRole("link", { name: "Home" })).toBeVisible();
+      await expect(header.getByRole("link", { name: /On Its Way/ })).toBeVisible();
+      await expect(header.getByRole("link", { name: "Find Something New" })).toBeVisible();
+      await expect(tabBar).toBeHidden();
+    } else {
+      await expect(header).toBeHidden();
+      await expect(tabBar.getByRole("link", { name: "Home" })).toHaveAttribute("aria-current", "page");
+      await expect(tabBar.getByRole("link", { name: "On Its Way" })).toBeVisible();
+      await expect(tabBar.getByRole("link", { name: "Find Something New" })).toBeVisible();
+    }
+  });
+
+  test("On Its Way shows how many are downloading", async ({ page }) => {
+    await page.goto("/#/library");
+    await expect(page.getByLabel("2 downloading").filter({ visible: true })).toHaveCount(1);
+  });
+
+  test("the end of a page stays clear of the phone's tab bar", async ({ page }) => {
+    test.skip(desktop(page), "phone only");
+    await page.goto("/#/library/show/jellyfin/s0");
+    await expect(page.getByRole("heading", { name: "Severance" })).toBeVisible();
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    const last = page.locator("main li").last();
+    const bar = page.getByRole("navigation", { name: "Tabs" });
+    const lastBox = await last.boundingBox();
+    const barBox = await bar.boundingBox();
+    expect(lastBox && barBox && lastBox.y + lastBox.height <= barBox.y).toBeTruthy();
+  });
+});
+
+test.describe("Home", () => {
+  test("has Continue Watching, On Its Way, and a shelf of each kind", async ({ page }) => {
+    await page.goto("/#/library");
+    await expect(page.getByRole("heading", { name: "Continue Watching" })).toBeVisible();
+    await expect(page.getByRole("link", { name: /On Its Way.*3 titles · 1 needs a version picked/ })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Movies" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Shows" })).toBeVisible();
+    await expect(page.getByRole("img", { name: "Arrival poster" })).toBeVisible();
+  });
+
+  test("See all opens the full grid of that kind", async ({ page }) => {
+    await page.goto("/#/library");
+    await page.getByRole("link", { name: "See all" }).first().click();
+    await expect(page).toHaveURL(/#\/library\/movies$/);
+    await expect(page.getByText("14 titles")).toBeVisible();
+    await expect(page.getByRole("img", { name: "Severance poster" })).toHaveCount(0);
+  });
+
+  test("a shelf's arrows appear only where there is more to see", async ({ page }) => {
+    test.skip(!desktop(page), "pointer only");
+    await page.goto("/#/library");
+    const shelf = page.getByRole("region", { name: "Movies" });
+    await shelf.getByRole("list").hover();
+    await expect(shelf.getByRole("button", { name: "Scroll Movies back" })).toHaveCount(0);
+    await shelf.getByRole("button", { name: "Scroll Movies forward" }).click();
+    await expect(shelf.getByRole("button", { name: "Scroll Movies back" })).toBeVisible();
+  });
+});
+
+test.describe("On Its Way", () => {
+  test("lists what is coming, picks first", async ({ page }) => {
+    await page.goto("/#/on-its-way");
+    await expect(page.getByRole("heading", { name: "On Its Way", level: 2 })).toBeVisible();
+    const titles = page.getByRole("region", { name: "On Its Way" }).getByRole("heading", { level: 3 });
+    await expect(titles).toHaveText(["The Zone of Interest", "Perfect Days", /Pluribus/]);
+    await expect(page.getByRole("link", { name: "Pick a version" })).toBeVisible();
+  });
+});
+
+test.describe("a show page", () => {
+  test("lists its episodes, in two columns on a wide window", async ({ page }) => {
+    await page.goto("/#/library/show/jellyfin/s0");
+    const title = page.getByRole("heading", { name: "Severance", level: 1 });
+    const firstEpisode = page.getByRole("link", { name: /Play episode 1:/ });
+    await expect(title).toBeVisible();
+    await expect(firstEpisode).toBeVisible();
+    const titleBox = await title.boundingBox();
+    const episodeBox = await firstEpisode.boundingBox();
+    if (desktop(page)) {
+      // Side by side: the episodes start right of the title, near the top.
+      expect(episodeBox!.x).toBeGreaterThan(titleBox!.x + titleBox!.width);
+      expect(episodeBox!.y).toBeLessThan(titleBox!.y);
+    } else {
+      expect(episodeBox!.y).toBeGreaterThan(titleBox!.y);
+    }
+  });
+
+  test("its back link comes first, above the poster", async ({ page }) => {
+    await page.goto("/#/library/show/jellyfin/s0");
+    const back = page.getByRole("link", { name: "Home" }).filter({ visible: true }).last();
+    const poster = page.getByRole("img", { name: "Severance poster" });
+    await expect(poster).toBeVisible();
+    if (desktop(page)) {
+      expect((await back.boundingBox())!.y).toBeLessThan((await poster.boundingBox())!.y);
+    }
+  });
+});
+
+test.describe("pairing", () => {
+  test("names the device asking", async ({ page }) => {
+    await page.goto("/#/pair?code=PHONE1");
+    await expect(page.getByRole("button", { name: "Pair this iPhone" })).toBeVisible();
+    await expect(page.getByText("Check that the iPhone shows this code")).toBeVisible();
+  });
+
+  test("calls an Apple TV a TV", async ({ page }) => {
+    await page.goto("/#/pair?code=TVTV12");
+    await expect(page.getByRole("button", { name: "Pair this TV" })).toBeVisible();
+  });
+
+  test("lists every paired device", async ({ page }) => {
+    await page.goto("/#/pair");
+    await expect(page.getByText("Pair a device", { exact: true })).toBeVisible();
+    for (const name of ["Living Room", "Churn on iPhone", "Churn on iPad"]) {
+      await expect(page.getByText(name, { exact: true })).toBeVisible();
+    }
+  });
+});
+
+test.describe("Find Something New", () => {
+  test("/ opens search with the cursor in the field", async ({ page }) => {
+    test.skip(!desktop(page), "keyboard only");
+    await page.goto("/#/library");
+    await expect(page.getByRole("heading", { name: "Continue Watching" })).toBeVisible();
+    await page.keyboard.press("/");
+    await expect(page).toHaveURL(/#\/search$/);
+    await expect(page.getByRole("textbox", { name: "Search movies and series" })).toBeFocused();
+  });
+
+  test("results offer Get, or say they are on their way", async ({ page }) => {
+    await page.goto("/#/search");
+    await page.getByRole("textbox", { name: "Search movies and series" }).fill("dune");
+    await expect(page.getByRole("button", { name: "Get" })).toBeVisible();
+    await expect(page.getByText("On Its Way", { exact: true }).last()).toBeVisible();
+    await expect(page.getByText("Available", { exact: true })).toBeVisible();
+  });
+});

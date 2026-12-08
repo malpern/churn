@@ -18,3 +18,7 @@ dist/
 # Pre-migration backups created by `churn migrate`
 .env.churn-migrate.json
 .env.churn-migrate.bak
+
+# Playwright
+server/frontend/test-results/
+server/frontend/playwright-report/
