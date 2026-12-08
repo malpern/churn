@@ -46,6 +46,8 @@ export interface PairingStore {
   get(code: string): Pairing | undefined;
   /** The pairing, if the poll token matches it. */
   getForDevice(code: string, pollToken: string): Pairing | undefined;
+  /** Pairings still waiting for someone to approve them, oldest first. */
+  listPending(): Pairing[];
   delete(code: string): void;
 }
 
@@ -92,6 +94,12 @@ export function createPairingStore(options: { now?: () => number; ttlMs?: number
       const expected = Buffer.from(pairing.pollTokenHash, "hex");
       const actual = Buffer.from(hash(pollToken), "hex");
       return expected.length === actual.length && timingSafeEqual(expected, actual) ? pairing : undefined;
+    },
+    listPending() {
+      sweep();
+      return [...pairings.values()]
+        .filter((pairing) => pairing.status === "pending")
+        .sort((a, b) => a.createdAt - b.createdAt);
     },
     delete(code) {
       pairings.delete(normalizeCode(code));

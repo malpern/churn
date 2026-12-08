@@ -958,6 +958,17 @@ export interface PairingStatusResponse {
 }
 
 /** `GET /api/tv/pair/{code}/preview`: what the device's own sign-in page shows. */
+/** Devices waiting to be signed in, which a signed-in app may approve. */
+export interface WaitingPairingsResponse {
+  pairings: WaitingPairing[];
+}
+
+export interface WaitingPairing {
+  code: string;
+  deviceName: string;
+  expiresAt: string;
+}
+
 export interface PairingPreviewResponse {
   deviceName: string;
   status: "pending" | "approved" | "denied";

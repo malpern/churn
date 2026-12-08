@@ -21,6 +21,7 @@ import type {
   PairingPreviewResponse,
   PairingStartResponse,
   PairingStatusResponse,
+  WaitingPairingsResponse,
 } from "../types.js";
 import { createJellyfinClient } from "../upstream/jellyfin.js";
 
@@ -31,6 +32,10 @@ const MAX_STARTS = 20;
 /**
  * Device pairing (`churn-6nfv`): a TV shows a code, someone signed in
  * approves it in the dashboard, and the TV gets a token of its own.
+ *
+ * A paired phone or Mac may approve too: the Churn app lists the devices
+ * waiting (`/api/tv/pairings/waiting`) and asks its person, after Face ID or
+ * Touch ID, to allow one. It approves as that person, with its own session.
  *
  * The TV's Jellyfin session comes from Jellyfin's Quick Connect, authorized
  * as the person approving, so it is separate from theirs: signing out on the
@@ -147,11 +152,26 @@ export function registerPairingRoutes(
     },
   );
 
+  // Devices waiting to be signed in, for a signed-in app to offer to approve.
+  // Not under /api/tv/pair/: a code goes there, and those paths are public.
+  app.get("/api/tv/pairings/waiting", async (request, reply): Promise<WaitingPairingsResponse> => {
+    reply.header("cache-control", "no-store");
+    requireAuth(request);
+    return {
+      pairings: deps.pairings.listPending().map((pairing) => ({
+        code: pairing.code,
+        deviceName: pairing.deviceName,
+        expiresAt: new Date(pairing.expiresAt).toISOString(),
+      })),
+    };
+  });
+
   app.post<{ Params: { code: string } }>(
     "/api/tv/pair/:code/approve",
     async (request, reply): Promise<PairingApproveResponse> => {
       reply.header("cache-control", "no-store");
-      const auth = requirePerson(request);
+      // A person in the dashboard, or a paired phone or Mac signing in a TV.
+      const auth = requireAuth(request);
       const pairing = findPairing(deps.pairings, request.params.code);
       if (pairing.status !== "pending") throw alreadyDecided();
 
@@ -196,7 +216,7 @@ export function registerPairingRoutes(
 
   app.post<{ Params: { code: string } }>("/api/tv/pair/:code/deny", async (request, reply) => {
     reply.header("cache-control", "no-store");
-    requirePerson(request);
+    requireAuth(request);
     const pairing = findPairing(deps.pairings, request.params.code);
     if (pairing.status !== "pending") throw alreadyDecided();
     pairing.status = "denied";
@@ -232,7 +252,7 @@ export function registerPairingRoutes(
   });
 }
 
-/** Pairing is managed by people, never by a paired device. */
+/** Paired devices are listed and revoked by people, never by a paired device. */
 function requirePerson(request: FastifyRequest): AuthContext {
   const auth = requireAuth(request);
   if (auth.kind === "device") {

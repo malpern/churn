@@ -143,8 +143,8 @@ export const API_ROUTES: RouteContract[] = [
   {
     method: "POST",
     path: "/api/tv/pair/:code/approve",
-    summary: "Pair the device as the person approving it.",
-    auth: "person",
+    summary: "Pair the device as the person approving it, from the dashboard or a paired app.",
+    auth: "user",
     params: { code: { ...id("The pairing code."), name: "code" } },
     response: { json: "PairingApproveResponse" },
   },
@@ -152,9 +152,16 @@ export const API_ROUTES: RouteContract[] = [
     method: "POST",
     path: "/api/tv/pair/:code/deny",
     summary: "Refuse to pair the device.",
-    auth: "person",
+    auth: "user",
     params: { code: { ...id("The pairing code."), name: "code" } },
     response: { empty: true, status: 204 },
+  },
+  {
+    method: "GET",
+    path: "/api/tv/pairings/waiting",
+    summary: "Devices waiting to be signed in, for a signed-in app to offer to approve.",
+    auth: "user",
+    response: { json: "WaitingPairingsResponse" },
   },
   {
     method: "GET",

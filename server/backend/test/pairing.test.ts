@@ -89,8 +89,11 @@ function installJellyfin(): FakeJellyfin {
         return jsonResponse({ Code: `QC${next}`, Secret: `secret-${next}`, Authenticated: false });
       }
       if (url.pathname === "/QuickConnect/Authorize") {
-        // Authorized as the person approving, with their own token.
-        if (headers.get("x-emby-token") !== "browser-token" || url.searchParams.get("userId") !== admin.Id) {
+        // Authorized as the person approving, with their own token: the
+        // browser's, or a paired app's own device session.
+        const token = headers.get("x-emby-token") ?? "";
+        const approver = token === "browser-token" || token.startsWith("device-token-for-");
+        if (!approver || url.searchParams.get("userId") !== admin.Id) {
           return jsonResponse({}, 401);
         }
         fake.authorized.add(url.searchParams.get("code") ?? "");
@@ -263,6 +266,47 @@ describe("device pairing", () => {
     });
     expect(delivered.json()).toMatchObject({ status: "approved" });
     expect(typeof delivered.json().token).toBe("string");
+    await app.close();
+  });
+
+  it("lets a paired phone see a waiting TV and sign it in, as its person", async () => {
+    installJellyfin();
+    const app = await buildServer(makeConfig());
+    const cookie = await signIn(app);
+
+    // The phone was paired once, from the dashboard.
+    const phone = await startPairing(app, "Ada's iPhone");
+    await app.inject({ method: "POST", url: `/api/tv/pair/${phone.code}/approve`, headers: { cookie } });
+    const phoneToken = (
+      await app.inject({ method: "GET", url: `/api/tv/pair/${phone.code}`, headers: { "x-churn-pair-token": phone.pollToken } })
+    ).json().token as string;
+    const bearer = { authorization: `Bearer ${phoneToken}` };
+    const waiting = () => app.inject({ method: "GET", url: "/api/v1/tv/pairings/waiting", headers: bearer });
+    expect((await waiting()).json()).toEqual({ pairings: [] });
+
+    // A TV starts signing in; the phone sees it, by name and code.
+    const tv = await startPairing(app, "Living Room TV");
+    const listed = (await waiting()).json().pairings;
+    expect(listed).toEqual([{ code: tv.code, deviceName: "Living Room TV", expiresAt: expect.any(String) }]);
+
+    // The phone approves it; the TV gets a token of its own, for the same person.
+    const approved = await app.inject({ method: "POST", url: `/api/v1/tv/pair/${tv.code}/approve`, headers: bearer });
+    expect(approved.statusCode).toBe(200);
+    expect(approved.json().device).toMatchObject({ name: "Living Room TV", user: { id: "user-1" } });
+    const delivered = (
+      await app.inject({ method: "GET", url: `/api/tv/pair/${tv.code}`, headers: { "x-churn-pair-token": tv.pollToken } })
+    ).json();
+    expect(delivered).toMatchObject({ status: "approved", user: { id: "user-1" } });
+    expect(delivered.token).not.toBe(phoneToken);
+    expect((await waiting()).json()).toEqual({ pairings: [] });
+
+    // Declining from the phone tells the TV.
+    const other = await startPairing(app, "Den TV");
+    expect((await app.inject({ method: "POST", url: `/api/v1/tv/pair/${other.code}/deny`, headers: bearer })).statusCode).toBe(204);
+    expect((await waiting()).json()).toEqual({ pairings: [] });
+
+    // Signed out, nobody sees what is waiting.
+    expect((await app.inject({ method: "GET", url: "/api/v1/tv/pairings/waiting" })).statusCode).toBe(401);
     await app.close();
   });
 

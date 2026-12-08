@@ -2667,6 +2667,41 @@
           "dnsNameservers"
         ],
         "type": "object"
+      },
+      "WaitingPairing": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "deviceName": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "deviceName",
+          "expiresAt"
+        ],
+        "type": "object"
+      },
+      "WaitingPairingsResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "pairings": {
+            "items": {
+              "$ref": "#/components/schemas/WaitingPairing"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "pairings"
+        ],
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -4327,7 +4362,6 @@
     },
     "/api/v1/tv/pair/{code}/approve": {
       "post": {
-        "description": "From the dashboard; a paired device can't call it.",
         "operationId": "postTvPairByCodeApprove",
         "parameters": [
           {
@@ -4365,14 +4399,16 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "device": []
           }
         ],
-        "summary": "Pair the device as the person approving it."
+        "summary": "Pair the device as the person approving it, from the dashboard or a paired app."
       }
     },
     "/api/v1/tv/pair/{code}/deny": {
       "post": {
-        "description": "From the dashboard; a paired device can't call it.",
         "operationId": "postTvPairByCodeDeny",
         "parameters": [
           {
@@ -4403,6 +4439,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "device": []
           }
         ],
         "summary": "Refuse to pair the device."
@@ -4500,6 +4539,42 @@
         },
         "security": [],
         "summary": "The device's own sign-in page: which device the code is for. Looks only; never collects the token."
+      }
+    },
+    "/api/v1/tv/pairings/waiting": {
+      "get": {
+        "operationId": "getTvPairingsWaiting",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaitingPairingsResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "An error, as `{ error: { code, message } }`."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "device": []
+          }
+        ],
+        "summary": "Devices waiting to be signed in, for a signed-in app to offer to approve."
       }
     },
     "/api/v1/vpn": {
