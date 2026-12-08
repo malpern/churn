@@ -5,12 +5,18 @@ import type { HealthResponse, MetaResponse } from "../types.js";
 
 /** Optional features that depend on how this server is set up. */
 export const LIVE_ACTIVITY_PUSH_FEATURE = "live-activity-push";
+/** Phones can be alerted when a device starts signing in. */
+export const SIGN_IN_ALERTS_FEATURE = "sign-in-alerts";
 
 export function registerHealthRoutes(
   app: FastifyInstance,
-  options: { liveActivityPush?: boolean } = {},
+  options: { liveActivityPush?: boolean; signInAlerts?: boolean } = {},
 ): void {
-  const features = [...API_FEATURES, ...(options.liveActivityPush ? [LIVE_ACTIVITY_PUSH_FEATURE] : [])];
+  const features = [
+    ...API_FEATURES,
+    ...(options.liveActivityPush ? [LIVE_ACTIVITY_PUSH_FEATURE] : []),
+    ...(options.signInAlerts ? [SIGN_IN_ALERTS_FEATURE] : []),
+  ];
   app.get("/api/health", async (_request, reply): Promise<HealthResponse> => {
     reply.header("cache-control", "no-store");
     return { status: "ok" };

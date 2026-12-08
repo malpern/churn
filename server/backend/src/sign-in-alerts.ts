@@ -1,0 +1,158 @@
+import { randomUUID } from "node:crypto";
+import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
+import type { ApnsEnvironment, ApnsSender } from "./apns.js";
+import { tokenTail } from "./live-activity-push.js";
+
+/**
+ * Sign-in alerts: a paired iPhone hands Churn its APNs device token, and
+ * when a TV starts signing in Churn sends it "Sign in Living Room TV?", so
+ * the person can allow it from the Lock Screen without having the app open.
+ * Only phones and computers register (they are the devices that may approve).
+ */
+
+export interface SignInAlertRegistration {
+  /** The signed-in device's id. */
+  deviceId: string;
+  /** Its APNs device token, lowercase hex. */
+  token: string;
+  environment: ApnsEnvironment;
+  bundleId: string;
+  registeredAt: number;
+}
+
+const STORE_FILE = "sign-in-alerts.json";
+/** Reasons APNs gives for a token that will never work again. */
+const DEAD_TOKEN_REASONS = new Set(["BadDeviceToken", "DeviceTokenNotForTopic", "ExpiredToken", "Unregistered"]);
+
+function isRegistration(value: unknown): value is SignInAlertRegistration {
+  if (!value || typeof value !== "object") return false;
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.deviceId === "string" &&
+    typeof record.token === "string" &&
+    (record.environment === "development" || record.environment === "production") &&
+    typeof record.bundleId === "string" &&
+    typeof record.registeredAt === "number"
+  );
+}
+
+/** One registration per device, persisted 0600 in the state directory. */
+export function createSignInAlertStore(options: { stateDir: string; onWarning?: (message: string) => void }) {
+  const file = path.join(options.stateDir, STORE_FILE);
+  let records = new Map<string, SignInAlertRegistration>();
+  try {
+    const saved: unknown = JSON.parse(readFileSync(file, "utf8"));
+    if (!Array.isArray(saved)) throw new Error("not a list");
+    records = new Map(saved.filter(isRegistration).map((record) => [record.deviceId, record]));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      options.onWarning?.(`sign-in alerts: ignoring unreadable ${file}: ${(error as Error).message}`);
+    }
+  }
+
+  function persist(): void {
+    const temp = `${file}.${randomUUID()}.tmp`;
+    try {
+      writeFileSync(temp, JSON.stringify([...records.values()]), { mode: 0o600, flag: "wx" });
+      renameSync(temp, file);
+    } finally {
+      rmSync(temp, { force: true });
+    }
+  }
+
+  return {
+    get: (deviceId: string) => records.get(deviceId),
+    list: () => [...records.values()],
+    /** Adds or replaces the device's registration. */
+    put(record: SignInAlertRegistration): void {
+      const existing = records.get(record.deviceId);
+      if (
+        existing?.token === record.token &&
+        existing.environment === record.environment &&
+        existing.bundleId === record.bundleId
+      ) {
+        return;
+      }
+      records.set(record.deviceId, record);
+      persist();
+    },
+    remove(deviceId: string): boolean {
+      if (!records.delete(deviceId)) return false;
+      persist();
+      return true;
+    },
+  };
+}
+
+export type SignInAlertStore = ReturnType<typeof createSignInAlertStore>;
+
+export interface SignInAlertSenderOptions {
+  store: SignInAlertStore;
+  sender: ApnsSender;
+  /** Whether a device is still signed in and may approve; others are skipped and forgotten. */
+  canApprove: (deviceId: string) => boolean;
+  /** Called when APNs rejects the provider token, so it is signed again. */
+  onProviderTokenRejected?: () => void;
+  log?: { info: (message: string) => void; warn: (message: string) => void };
+}
+
+/** Sends "Sign in <device>?" to every registered phone that may approve it. */
+export function createSignInAlertSender(options: SignInAlertSenderOptions) {
+  const { store, sender } = options;
+  const log = options.log ?? { info: () => {}, warn: () => {} };
+
+  return {
+    async deviceWaiting(pairing: { code: string; deviceName: string; expiresAt: number }): Promise<void> {
+      const records = store.list();
+      await Promise.all(
+        records.map(async (record) => {
+          if (!options.canApprove(record.deviceId)) {
+            store.remove(record.deviceId);
+            return;
+          }
+          try {
+            const result = await sender.send({
+              environment: record.environment,
+              token: record.token,
+              headers: {
+                "apns-push-type": "alert",
+                "apns-topic": record.bundleId,
+                "apns-priority": "10",
+                // Useless once the code has expired; one alert per code.
+                "apns-expiration": String(Math.floor(pairing.expiresAt / 1000)),
+                "apns-collapse-id": `churn-sign-in-${pairing.code}`,
+              },
+              payload: {
+                aps: {
+                  alert: {
+                    title: `Sign in ${pairing.deviceName}?`,
+                    body: `Open Churn to check the code ${pairing.code} and allow it.`,
+                  },
+                  sound: "default",
+                  "thread-id": "churn-sign-in",
+                },
+                churnSignIn: { code: pairing.code },
+              },
+            });
+            if (result.status >= 200 && result.status < 300) return;
+            if (result.status === 410 || (result.status === 400 && DEAD_TOKEN_REASONS.has(result.reason ?? ""))) {
+              log.info(`sign-in alerts: token ${tokenTail(record.token)} is gone (${result.reason ?? result.status}); forgetting it`);
+              if (store.get(record.deviceId)?.token === record.token) store.remove(record.deviceId);
+              return;
+            }
+            if (result.status === 403 && (result.reason === "ExpiredProviderToken" || result.reason === "InvalidProviderToken")) {
+              options.onProviderTokenRejected?.();
+            }
+            log.warn(`sign-in alerts: APNs refused ${tokenTail(record.token)}: ${result.status} ${result.reason ?? ""}`);
+          } catch (error) {
+            log.warn(`sign-in alerts: push to ${tokenTail(record.token)} failed: ${(error as Error).message}`);
+          }
+        }),
+      );
+    },
+  };
+}
+
+export type SignInAlertSender = ReturnType<typeof createSignInAlertSender>;

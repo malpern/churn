@@ -500,6 +500,9 @@ export const UNDESCRIBED_ROUTES: Array<{ method: HttpMethod; path: string }> = [
   // Deploy-only: Live Activity push registration for the iPhone app.
   { method: "POST", path: "/api/live-activity" },
   { method: "DELETE", path: "/api/live-activity" },
+  // Deploy-only: sign-in alert registration for the iPhone app.
+  { method: "POST", path: "/api/sign-in-alerts" },
+  { method: "DELETE", path: "/api/sign-in-alerts" },
 ];
 
 /** The contract for a request, matching Fastify's route path. */
