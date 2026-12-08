@@ -308,6 +308,7 @@ export async function buildServer(
       sessionId: cookieValue,
       deviceId: record.deviceId,
       kind: record.kind,
+      ...(record.deviceKind !== undefined ? { deviceKind: record.deviceKind } : {}),
       profileId: record.profileId,
       destroySession: () => sessionStore.destroy(cookieValue),
     };

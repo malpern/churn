@@ -126,8 +126,13 @@ async function signIn(app: Awaited<ReturnType<typeof buildServer>>): Promise<str
   return (Array.isArray(header) ? header[0] : header)!.split(";")[0]!;
 }
 
-async function startPairing(app: Awaited<ReturnType<typeof buildServer>>, deviceName = "Living Room TV") {
-  const response = await app.inject({ method: "POST", url: "/api/v1/tv/pair/start", payload: { deviceName } });
+async function startPairing(
+  app: Awaited<ReturnType<typeof buildServer>>,
+  deviceName = "Living Room TV",
+  deviceKind?: string,
+) {
+  const payload = deviceKind === undefined ? { deviceName } : { deviceName, deviceKind };
+  const response = await app.inject({ method: "POST", url: "/api/v1/tv/pair/start", payload });
   expect(response.statusCode).toBe(200);
   return response.json() as { code: string; pollToken: string; approvePath: string; signInPath: string; pollIntervalSeconds: number };
 }
@@ -147,7 +152,7 @@ describe("pairing codes", () => {
   it("expire, and only the device's own token can poll them", () => {
     let now = 1_000;
     const store = createPairingStore({ now: () => now, ttlMs: 60_000 });
-    const created = store.create({ deviceName: "TV", deviceId: "d1", quickConnectCode: "Q", quickConnectSecret: "S" })!;
+    const created = store.create({ deviceName: "TV", deviceKind: "tv", deviceId: "d1", quickConnectCode: "Q", quickConnectSecret: "S" })!;
     expect(store.getForDevice(created.pairing.code, created.pollToken)).toBeDefined();
     expect(store.getForDevice(created.pairing.code, "someone-else")).toBeUndefined();
     expect(store.get(created.pairing.code.toLowerCase())).toBeDefined();
@@ -165,6 +170,23 @@ describe("device names", () => {
     expect(cleanDeviceName(42)).toBeUndefined();
   });
 });
+
+/** Pairs a device from the dashboard and returns its token. */
+async function pairFromDashboard(
+  app: Awaited<ReturnType<typeof buildServer>>,
+  cookie: string,
+  deviceName: string,
+  deviceKind?: string,
+): Promise<string> {
+  const started = await startPairing(app, deviceName, deviceKind);
+  await app.inject({ method: "POST", url: `/api/tv/pair/${started.code}/approve`, headers: { cookie } });
+  const delivered = await app.inject({
+    method: "GET",
+    url: `/api/tv/pair/${started.code}`,
+    headers: { "x-churn-pair-token": started.pollToken },
+  });
+  return delivered.json().token as string;
+}
 
 describe("device pairing", () => {
   it("pairs a TV approved from the dashboard, and the TV signs in with its own token", async () => {
@@ -275,11 +297,7 @@ describe("device pairing", () => {
     const cookie = await signIn(app);
 
     // The phone was paired once, from the dashboard.
-    const phone = await startPairing(app, "Ada's iPhone");
-    await app.inject({ method: "POST", url: `/api/tv/pair/${phone.code}/approve`, headers: { cookie } });
-    const phoneToken = (
-      await app.inject({ method: "GET", url: `/api/tv/pair/${phone.code}`, headers: { "x-churn-pair-token": phone.pollToken } })
-    ).json().token as string;
+    const phoneToken = await pairFromDashboard(app, cookie, "Ada's iPhone", "phone");
     const bearer = { authorization: `Bearer ${phoneToken}` };
     const waiting = () => app.inject({ method: "GET", url: "/api/v1/tv/pairings/waiting", headers: bearer });
     expect((await waiting()).json()).toEqual({ pairings: [] });
@@ -307,6 +325,41 @@ describe("device pairing", () => {
 
     // Signed out, nobody sees what is waiting.
     expect((await app.inject({ method: "GET", url: "/api/v1/tv/pairings/waiting" })).statusCode).toBe(401);
+
+    // Revoking the phone revokes the TV it signed in.
+    const devices = (await app.inject({ method: "GET", url: "/api/tv/devices", headers: { cookie } })).json().devices;
+    const phoneId = devices.find((device: { name: string }) => device.name === "Ada's iPhone").id;
+    await app.inject({ method: "DELETE", url: `/api/tv/devices/${phoneId}`, headers: { cookie } });
+    const tvAfter = await app.inject({
+      method: "GET",
+      url: "/api/v1/library",
+      headers: { authorization: `Bearer ${delivered.token}` },
+    });
+    expect(tvAfter.statusCode).toBe(401);
+    expect((await app.inject({ method: "GET", url: "/api/tv/devices", headers: { cookie } })).json().devices).toEqual([]);
+    await app.close();
+  });
+
+  it("never lets a TV, or a device paired before kinds, sign in another device", async () => {
+    installJellyfin();
+    const app = await buildServer(makeConfig());
+    const cookie = await signIn(app);
+    for (const kind of ["tv", undefined]) {
+      const token = await pairFromDashboard(app, cookie, `Device ${kind ?? "unknown"}`, kind);
+      const bearer = { authorization: `Bearer ${token}` };
+      const waiting = await startPairing(app, "Den TV");
+      expect((await app.inject({ method: "GET", url: "/api/v1/tv/pairings/waiting", headers: bearer })).statusCode).toBe(403);
+      for (const action of ["approve", "deny"]) {
+        const refused = await app.inject({ method: "POST", url: `/api/v1/tv/pair/${waiting.code}/${action}`, headers: bearer });
+        expect(refused.statusCode).toBe(403);
+      }
+    }
+    const badKind = await app.inject({
+      method: "POST",
+      url: "/api/v1/tv/pair/start",
+      payload: { deviceName: "Fridge", deviceKind: "fridge" },
+    });
+    expect(badKind.statusCode).toBe(400);
     await app.close();
   });
 
@@ -401,14 +454,25 @@ describe("device sessions", () => {
     const store = createMemorySessionStore(options);
     const user = { id: "u", name: "Ada", isAdmin: false };
     const browser = store.create(user, "t1");
-    const device = store.create(user, "t2", { kind: "device", deviceId: "tv-1", deviceName: "Den TV" });
+    const device = store.create(user, "t2", {
+      kind: "device",
+      deviceId: "tv-1",
+      deviceName: "Den TV",
+      deviceKind: "tv",
+      approvedBy: "phone-1",
+    });
     await store.flush();
     store.close();
 
     now = 5_000;
     const reloaded = createMemorySessionStore(options);
     expect(reloaded.get(browser.cookieValue)).toBeUndefined();
-    expect(reloaded.get(device.cookieValue)).toMatchObject({ kind: "device", deviceName: "Den TV" });
+    expect(reloaded.get(device.cookieValue)).toMatchObject({
+      kind: "device",
+      deviceName: "Den TV",
+      deviceKind: "tv",
+      approvedBy: "phone-1",
+    });
     expect(reloaded.listDevices().map((record) => record.deviceId)).toEqual(["tv-1"]);
     expect(reloaded.destroyDevice("tv-1")).toBeDefined();
     expect(reloaded.get(device.cookieValue)).toBeUndefined();

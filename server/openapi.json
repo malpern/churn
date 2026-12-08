@@ -499,6 +499,14 @@
         ],
         "type": "object"
       },
+      "DeviceKind": {
+        "enum": [
+          "tv",
+          "phone",
+          "computer"
+        ],
+        "type": "string"
+      },
       "DiskShareAdminResponse": {
         "additionalProperties": false,
         "properties": {
@@ -1116,6 +1124,9 @@
       "PairingStartRequest": {
         "additionalProperties": false,
         "properties": {
+          "deviceKind": {
+            "$ref": "#/components/schemas/DeviceKind"
+          },
           "deviceName": {
             "type": "string"
           }

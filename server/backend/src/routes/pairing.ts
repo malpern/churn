@@ -4,6 +4,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 
 import {
   createLoginThrottle,
+  isDeviceKind,
   requireAuth,
   sessionExpiresAt,
   type AuthContext,
@@ -33,7 +34,7 @@ const MAX_STARTS = 20;
  * Device pairing (`churn-6nfv`): a TV shows a code, someone signed in
  * approves it in the dashboard, and the TV gets a token of its own.
  *
- * A paired phone or Mac may approve too: the Churn app lists the devices
+ * A paired phone or Mac may approve too (never a TV): the Churn app lists the devices
  * waiting (`/api/tv/pairings/waiting`) and asks its person, after Face ID or
  * Touch ID, to allow one. It approves as that person, with its own session.
  *
@@ -57,7 +58,13 @@ export function registerPairingRoutes(
       throw new ApiError(429, "too_many_requests", "Too many pairing attempts. Try again later.");
     }
     startThrottle.recordFailure(request.ip);
-    const deviceName = cleanDeviceName((request.body as { deviceName?: unknown } | null)?.deviceName);
+    const body = request.body as { deviceName?: unknown; deviceKind?: unknown } | null;
+    const deviceName = cleanDeviceName(body?.deviceName);
+    // A TV unless it says otherwise; older TVs don't say.
+    const deviceKind = body?.deviceKind === undefined ? "tv" : body.deviceKind;
+    if (!isDeviceKind(deviceKind)) {
+      throw new ApiError(400, "invalid_request", "deviceKind is tv, phone or computer");
+    }
     if (!deviceName) {
       throw new ApiError(400, "invalid_request", "Give the device a name, such as \"Living Room TV\"");
     }
@@ -81,6 +88,7 @@ export function registerPairingRoutes(
     }
     const created = deps.pairings.create({
       deviceName,
+      deviceKind,
       deviceId,
       quickConnectCode: quickConnect.Code,
       quickConnectSecret: quickConnect.Secret,
@@ -156,7 +164,7 @@ export function registerPairingRoutes(
   // Not under /api/tv/pair/: a code goes there, and those paths are public.
   app.get("/api/tv/pairings/waiting", async (request, reply): Promise<WaitingPairingsResponse> => {
     reply.header("cache-control", "no-store");
-    requireAuth(request);
+    requireApprover(request);
     return {
       pairings: deps.pairings.listPending().map((pairing) => ({
         code: pairing.code,
@@ -171,7 +179,7 @@ export function registerPairingRoutes(
     async (request, reply): Promise<PairingApproveResponse> => {
       reply.header("cache-control", "no-store");
       // A person in the dashboard, or a paired phone or Mac signing in a TV.
-      const auth = requireAuth(request);
+      const auth = requireApprover(request);
       const pairing = findPairing(deps.pairings, request.params.code);
       if (pairing.status !== "pending") throw alreadyDecided();
 
@@ -202,6 +210,9 @@ export function registerPairingRoutes(
         kind: "device",
         deviceId: pairing.deviceId,
         deviceName: pairing.deviceName,
+        deviceKind: pairing.deviceKind,
+        // Revoking the approving device revokes this one too.
+        ...(auth.kind === "device" ? { approvedBy: auth.deviceId } : {}),
         ...(auth.profileId ? { profileId: auth.profileId } : {}),
       });
       pairing.status = "approved";
@@ -216,7 +227,7 @@ export function registerPairingRoutes(
 
   app.post<{ Params: { code: string } }>("/api/tv/pair/:code/deny", async (request, reply) => {
     reply.header("cache-control", "no-store");
-    requireAuth(request);
+    requireApprover(request);
     const pairing = findPairing(deps.pairings, request.params.code);
     if (pairing.status !== "pending") throw alreadyDecided();
     pairing.status = "denied";
@@ -240,16 +251,41 @@ export function registerPairingRoutes(
     if (!target || (!auth.user.isAdmin && target.user.id !== auth.user.id)) {
       throw new ApiError(404, "device_not_found", "No such paired device");
     }
-    deps.store.destroyDevice(target.deviceId);
-    try {
-      await createJellyfinClient(jellyfin, config.requestTimeoutMs, target.accessToken, {
-        deviceId: target.deviceId,
-      }).logout(target.accessToken);
-    } catch {
-      // Revoking in churn must not depend on Jellyfin being reachable.
+    // The device, and every device it signed in, and so on.
+    const revoked: SessionRecord[] = [];
+    const queue = [target.deviceId];
+    while (queue.length > 0) {
+      const record = deps.store.destroyDevice(queue.shift()!);
+      if (!record) continue;
+      revoked.push(record);
+      for (const signedIn of deps.store.listDevices()) {
+        if (signedIn.approvedBy === record.deviceId) queue.push(signedIn.deviceId);
+      }
+    }
+    for (const record of revoked) {
+      try {
+        await createJellyfinClient(jellyfin, config.requestTimeoutMs, record.accessToken, {
+          deviceId: record.deviceId,
+        }).logout(record.accessToken);
+      } catch {
+        // Revoking in churn must not depend on Jellyfin being reachable.
+      }
     }
     return reply.code(204).send();
   });
+}
+
+/**
+ * Signs in other devices: a person in the dashboard, or a paired phone or
+ * computer. A TV can't, and neither can a device paired before Churn asked
+ * what sort it was.
+ */
+function requireApprover(request: FastifyRequest): AuthContext {
+  const auth = requireAuth(request);
+  if (auth.kind === "device" && auth.deviceKind !== "phone" && auth.deviceKind !== "computer") {
+    throw new ApiError(403, "forbidden", "Sign in other devices from a phone, a computer or the dashboard");
+  }
+  return auth;
 }
 
 /** Paired devices are listed and revoked by people, never by a paired device. */

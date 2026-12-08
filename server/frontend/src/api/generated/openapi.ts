@@ -865,6 +865,8 @@ export interface components {
             source: "jellyfin";
             state: components["schemas"]["LibraryState"];
         };
+        /** @enum {string} */
+        DeviceKind: "tv" | "phone" | "computer";
         DiskShareAdminResponse: {
             detail?: string;
             enabled: boolean;
@@ -1021,6 +1023,7 @@ export interface components {
             status: "pending" | "approved" | "denied";
         };
         PairingStartRequest: {
+            deviceKind?: components["schemas"]["DeviceKind"];
             deviceName: string;
         };
         PairingStartResponse: {

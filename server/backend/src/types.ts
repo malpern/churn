@@ -921,7 +921,15 @@ export interface LearnSubjectResponse {
 export interface PairingStartRequest {
   /** What to call the device in the dashboard, such as "Living Room TV". */
   deviceName: string;
+  /**
+   * What sort of device it is; "tv" if left out. Only a phone or a computer
+   * may later sign in other devices.
+   */
+  deviceKind?: DeviceKind;
 }
+
+/** A TV; a phone or tablet; a computer. */
+export type DeviceKind = "tv" | "phone" | "computer";
 
 export interface PairingStartResponse {
   /** Six characters to show on the TV; someone signed in approves it. */
@@ -957,8 +965,10 @@ export interface PairingStatusResponse {
   expiresAt?: string;
 }
 
-/** `GET /api/tv/pair/{code}/preview`: what the device's own sign-in page shows. */
-/** Devices waiting to be signed in, which a signed-in app may approve. */
+/**
+ * `GET /api/tv/pairings/waiting`: devices waiting to be signed in, which a
+ * signed-in phone or computer may approve.
+ */
 export interface WaitingPairingsResponse {
   pairings: WaitingPairing[];
 }
@@ -969,6 +979,7 @@ export interface WaitingPairing {
   expiresAt: string;
 }
 
+/** `GET /api/tv/pair/{code}/preview`: what the device's own sign-in page shows. */
 export interface PairingPreviewResponse {
   deviceName: string;
   status: "pending" | "approved" | "denied";
