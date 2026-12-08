@@ -1088,6 +1088,31 @@
         ],
         "type": "object"
       },
+      "PairingPreviewResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "deviceName": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "approved",
+              "denied"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "deviceName",
+          "status",
+          "expiresAt"
+        ],
+        "type": "object"
+      },
       "PairingStartRequest": {
         "additionalProperties": false,
         "properties": {
@@ -1117,6 +1142,9 @@
           },
           "pollToken": {
             "type": "string"
+          },
+          "signInPath": {
+            "type": "string"
           }
         },
         "required": [
@@ -1124,6 +1152,7 @@
           "pollToken",
           "expiresAt",
           "approvePath",
+          "signInPath",
           "pollIntervalSeconds"
         ],
         "type": "object"
@@ -4422,6 +4451,55 @@
           }
         ],
         "summary": "What a person is about to approve: the device's name and the code's state."
+      }
+    },
+    "/api/v1/tv/pair/{code}/preview": {
+      "get": {
+        "operationId": "getTvPairByCodePreview",
+        "parameters": [
+          {
+            "description": "The pairing code.",
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The pollToken from starting the pairing.",
+            "in": "header",
+            "name": "x-churn-pair-token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PairingPreviewResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "An error, as `{ error: { code, message } }`."
+          }
+        },
+        "security": [],
+        "summary": "The device's own sign-in page: which device the code is for. Looks only; never collects the token."
       }
     },
     "/api/v1/vpn": {

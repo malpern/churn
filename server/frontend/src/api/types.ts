@@ -336,6 +336,7 @@ export interface PlaybackReport {
 }
 
 export type PairingDetailsResponse = Schemas["PairingDetailsResponse"];
+export type PairingPreviewResponse = Schemas["PairingPreviewResponse"];
 export type PairingApproveResponse = Schemas["PairingApproveResponse"];
 export type PairedDevice = Schemas["PairedDevice"];
 export type PairedDevicesResponse = Schemas["PairedDevicesResponse"];

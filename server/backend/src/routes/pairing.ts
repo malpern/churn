@@ -18,6 +18,7 @@ import type {
   PairedDevicesResponse,
   PairingApproveResponse,
   PairingDetailsResponse,
+  PairingPreviewResponse,
   PairingStartResponse,
   PairingStatusResponse,
 } from "../types.js";
@@ -87,6 +88,7 @@ export function registerPairingRoutes(
       pollToken: created.pollToken,
       expiresAt: new Date(created.pairing.expiresAt).toISOString(),
       approvePath: `/#/pair?code=${created.pairing.code}`,
+      signInPath: `/#/sign-in-device?code=${created.pairing.code}`,
       pollIntervalSeconds: POLL_INTERVAL_SECONDS,
     };
   });
@@ -107,6 +109,25 @@ export function registerPairingRoutes(
         token: pairing.issued.token,
         user: pairing.issued.user,
         expiresAt: new Date(pairing.issued.expiresAt).toISOString(),
+      };
+    },
+  );
+
+  // The device's own sign-in page shows which device it is signing in. It
+  // holds the poll token, as the device does, but this only looks: unlike
+  // polling, it never collects the token, so the device still gets it.
+  app.get<{ Params: { code: string } }>(
+    "/api/tv/pair/:code/preview",
+    async (request, reply): Promise<PairingPreviewResponse> => {
+      reply.header("cache-control", "no-store");
+      const pollToken = request.headers["x-churn-pair-token"];
+      const pairing =
+        typeof pollToken === "string" ? deps.pairings.getForDevice(request.params.code, pollToken) : undefined;
+      if (!pairing) throw notFound();
+      return {
+        deviceName: pairing.deviceName,
+        status: pairing.status,
+        expiresAt: new Date(pairing.expiresAt).toISOString(),
       };
     },
   );

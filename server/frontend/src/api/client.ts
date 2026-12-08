@@ -16,6 +16,7 @@ import type {
   PairedDevicesResponse,
   PairingApproveResponse,
   PairingDetailsResponse,
+  PairingPreviewResponse,
   AuthSessionResponse,
   CancelJellyfinItemResponse,
   CancelLibraryItemResponse,
@@ -560,6 +561,13 @@ function isErrorEnvelope(value: unknown): value is { error: { code?: string; mes
 /** What a TV that shows this code is asking for. */
 export function fetchPairingDetails(code: string): Promise<PairingDetailsResponse> {
   return getJson<PairingDetailsResponse>(`/api/tv/pair/${encodeURIComponent(code)}/details`);
+}
+
+/** What the device's own sign-in page shows; looks without collecting the device's token. */
+export function previewPairing(code: string, token: string): Promise<PairingPreviewResponse> {
+  return requestJson<PairingPreviewResponse>(`/api/tv/pair/${encodeURIComponent(code)}/preview`, {
+    headers: { "x-churn-pair-token": token },
+  });
 }
 
 export function approvePairing(code: string): Promise<PairingApproveResponse> {
