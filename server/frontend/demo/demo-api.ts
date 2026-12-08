@@ -1,0 +1,142 @@
+/**
+ * Demo mode (`npm run dev:demo -w frontend`): the dashboard with made-up data
+ * and no Churn server, for looking at the UI and for the browser tests in
+ * `e2e/`. It answers GETs from the fixtures below and refuses every change,
+ * so nothing a test clicks can reach a real service.
+ */
+import type { Plugin } from "vite";
+
+const NOW = "2026-12-07T12:00:00.000Z";
+const ME = { id: "u1", name: "Sam", isAdmin: true };
+const PALETTE = ["#7a3b2e", "#2e4a7a", "#3b6b4a", "#6b3b6b", "#7a6a2e", "#2e6b6b", "#4a3b7a", "#7a2e4a"];
+
+/** Poster art drawn here, so the demo needs no network. */
+function poster(title: string, index: number): string {
+  return `/demo/poster/${index}.svg?t=${encodeURIComponent(title)}`;
+}
+
+export const DEMO_MOVIES = ["Arrival", "Paddington 2", "Dune: Part Two", "The Iron Giant", "Spirited Away", "Knives Out", "Moonlight", "Heat", "Amélie", "Inside Out", "Past Lives", "Sicario", "Up", "Her"];
+export const DEMO_SHOWS = ["Severance", "The Bear", "Bluey", "Slow Horses", "Andor", "Shōgun", "Reservation Dogs", "Mythic Quest", "Taskmaster"];
+
+const library = [
+  ...DEMO_MOVIES.map((name, i) => ({ id: `m${i}`, name, type: "Movie", year: 2000 + i, imageUrl: poster(name, i), overview: `${name}, a film.`, runtimeMinutes: 100 + i })),
+  ...DEMO_SHOWS.map((name, i) => ({ id: `s${i}`, name, type: "Series", year: 2015 + i, imageUrl: poster(name, i + 3) })),
+];
+
+const activity = [
+  { key: "a1", kind: "movie", title: "Perfect Days", year: 2023, progress: 42, status: "downloading", downloadClients: ["qbittorrent"], protocols: ["torrent"], queueCount: 1, service: "radarr", movieId: 41, downloadSpeedBytes: 4_200_000, sizeBytes: 3e9, sizeLeftBytes: 1.7e9, timeLeft: "00:07:10", imageUrl: poster("Perfect Days", 5) },
+  { key: "a2", kind: "series", title: "Pluribus", year: 2025, progress: 10, status: "downloading", downloadClients: ["qbittorrent"], protocols: ["torrent"], queueCount: 1, service: "sonarr", seriesId: 9, seasons: [1], imageUrl: poster("Pluribus", 6) },
+];
+
+const requested = [
+  { key: "r1", arrId: 77, available: false, kind: "movie", service: "radarr", title: "The Zone of Interest", year: 2023, addedBy: { id: "u1", name: "Sam" }, imageUrl: poster("The Zone of Interest", 2) },
+];
+
+const EPISODE_TITLES = ["Good News About Hell", "Half Loop", "In Perpetuity", "The You You Are", "The Grim Barbarity", "Hide and Seek", "Defiant Jazz", "What's for Dinner?", "The We We Are", "Cold Harbor"];
+
+function episodes(season: number, count: number) {
+  return Array.from({ length: count }, (_, i) => ({
+    key: `e${season}-${i + 1}`,
+    seasonNumber: season,
+    episodeNumber: i + 1,
+    title: EPISODE_TITLES[i % EPISODE_TITLES.length],
+    availability: season === 2 && i > 5 ? "missing" : "jellyfin",
+    jellyfinId: `ep${season}${i}`,
+    runtimeMinutes: 50,
+    overview: "Mark and the team find something unsettling about their work.",
+    played: season === 1,
+    progressPercent: season === 2 && i === 1 ? 40 : undefined,
+  }));
+}
+
+const device = (id: string, name: string) => ({ id, name, pairedAt: NOW, lastSeenAt: NOW, user: { id: ME.id, name: ME.name } });
+
+const ROUTES: Record<string, unknown> = {
+  "/api/auth/session": { authenticated: true, kind: "admin", user: ME },
+  "/api/status": {
+    checkedAt: NOW,
+    services: [
+      { id: "jellyfin", name: "Jellyfin", state: "ok", url: "http://jellyfin.demo" },
+      { id: "sonarr", name: "Sonarr", state: "ok", url: "http://sonarr.demo" },
+      { id: "radarr", name: "Radarr", state: "ok", url: "http://radarr.demo" },
+    ],
+  },
+  "/api/library": { source: "jellyfin", state: "ok", items: library, total: library.length },
+  "/api/library/requested": {
+    checkedAt: NOW, items: requested, total: requested.length,
+    services: [{ id: "sonarr", state: "ok", count: 0 }, { id: "radarr", state: "ok", count: 1 }],
+  },
+  "/api/activity": { checkedAt: NOW, items: activity, total: activity.length, services: [{ id: "qbittorrent", state: "ok", count: 2 }] },
+  "/api/library/resume": {
+    source: "jellyfin", state: "ok",
+    items: [
+      { id: "ep21", kind: "episode", title: "Severance", seriesId: "s0", seasonNumber: 2, episodeNumber: 2, episodeTitle: "Half Loop", playedPercentage: 40, positionTicks: 1.2e10, runtimeTicks: 3e10, imageUrl: poster("Severance", 3) },
+      { id: "m0", kind: "movie", title: "Arrival", playedPercentage: 65, positionTicks: 4e10, runtimeTicks: 6.9e10, imageUrl: poster("Arrival", 0) },
+    ],
+  },
+  "/api/library/shows/jellyfin/s0": {
+    source: "jellyfin", state: "ok", defaultSeason: 2,
+    series: { title: "Severance", year: 2022, network: "Apple TV+", rating: 8.7, imageUrl: poster("Severance", 3), overview: "Mark leads a team of office workers whose memories have been surgically divided between their work and personal lives." },
+    seasons: [
+      { seasonNumber: 1, name: "Season 1", episodeCount: 9, availableCount: 9, downloadingCount: 0 },
+      { seasonNumber: 2, name: "Season 2", episodeCount: 10, availableCount: 6, downloadingCount: 0 },
+    ],
+    episodes: [...episodes(1, 9), ...episodes(2, 10)],
+  },
+  "/api/library/shows/jellyfin/s0/downloads": { ready: true, downloads: {} },
+  "/api/tv/devices": { devices: [device("d1", "Living Room"), device("d2", "Churn on iPhone"), device("d3", "Churn on iPad")] },
+  "/api/tv/pair/PHONE1/details": { code: "PHONE1", deviceName: "Churn on iPhone", expiresAt: NOW, status: "pending" },
+  "/api/tv/pair/TVTV12/details": { code: "TVTV12", deviceName: "Living Room", expiresAt: NOW, status: "pending" },
+  "/api/search": {
+    query: "dune", searchedAt: NOW,
+    services: [{ id: "radarr", state: "ok", count: 3 }, { id: "sonarr", state: "ok", count: 0 }],
+    results: [
+      { key: "k1", kind: "movie", service: "radarr", title: "Dune: Part Two", year: 2024, inLibrary: true, available: true, rating: 8.5, votes: 9000, overview: "Paul Atreides unites with the Fremen.", imageUrl: poster("Dune: Part Two", 1) },
+      { key: "k2", kind: "movie", service: "radarr", title: "Dune", year: 2021, inLibrary: false, rating: 8.0, votes: 12000, overview: "A noble family becomes embroiled in a war.", imageUrl: poster("Dune", 4) },
+      { key: "k3", kind: "movie", service: "radarr", title: "Dune", year: 1984, inLibrary: true, available: false, rating: 6.3, votes: 3000, overview: "Lynch's adaptation.", imageUrl: poster("Dune 1984", 7) },
+    ],
+  },
+  "/api/disk-share": { state: "ok", enabled: false, customLimit: false, downloadBytes: 0, libraryBytes: 0, limitBytes: null, nearLimit: false, remainingBytes: null, usedBytes: 0, usedPercent: null, userCount: 1 },
+};
+
+function escapeXml(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+export function demoApi(): Plugin {
+  return {
+    name: "churn-demo-api",
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const url = new URL(req.url ?? "/", "http://demo");
+        if (url.pathname.startsWith("/demo/poster/")) {
+          const index = Number(url.pathname.split("/").pop()?.replace(".svg", "")) || 0;
+          const title = escapeXml(url.searchParams.get("t") ?? "");
+          const color = PALETTE[index % PALETTE.length];
+          res.setHeader("content-type", "image/svg+xml");
+          res.end(
+            `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="600"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}"/><stop offset="1" stop-color="#111"/></linearGradient></defs><rect width="400" height="600" fill="url(#g)"/><text x="200" y="520" font-family="Helvetica" font-size="34" font-weight="700" fill="#ffe0c2" text-anchor="middle">${title}</text></svg>`,
+          );
+          return;
+        }
+        if (!url.pathname.startsWith("/api/")) {
+          next();
+          return;
+        }
+        res.setHeader("content-type", "application/json");
+        if (req.method !== "GET") {
+          res.statusCode = 501;
+          res.end(JSON.stringify({ error: { code: "demo", message: "The demo makes no changes." } }));
+          return;
+        }
+        const body = ROUTES[url.pathname];
+        if (body === undefined) {
+          res.statusCode = 404;
+          res.end(JSON.stringify({ error: { code: "not_found", message: "Not in the demo." } }));
+          return;
+        }
+        res.end(JSON.stringify(body));
+      });
+    },
+  };
+}

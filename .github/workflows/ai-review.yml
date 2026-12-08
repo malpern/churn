@@ -1,0 +1,84 @@
+name: AI review
+
+# Claude reviews every pull request before it can merge: "AI review" is a
+# required check. It reads the diff, posts inline comments on real problems
+# and one summary comment, and runs again on every push.
+#
+# Needs the repository secret CLAUDE_CODE_OAUTH_TOKEN, made with
+# `claude setup-token` (it uses the Claude subscription, not API billing).
+#
+# The action runs only when this file matches the copy on the repository's
+# default branch, and otherwise skips without failing. Keep the copies on the
+# default branch and on every branch PRs target identical. The last step fails
+# the job unless a review was actually posted, so a skip never passes.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+  id-token: write
+
+concurrency:
+  group: ai-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: AI review
+    # Forks get no secrets, so a review from one could only fail.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Note the start time
+        id: start
+        run: echo "at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ github.event.pull_request.number }}
+
+            Review this pull request. Read the diff with `gh pr diff`, and the
+            surrounding code wherever the diff alone can't settle a question.
+            Follow the repository's AGENTS.md or CLAUDE.md if there is one.
+
+            Report only real problems, most severe first:
+            - bugs: wrong behaviour, crashes, races, data loss, broken edge cases
+            - security: secrets, injection, auth, unsafe input handling
+            - tests: new behaviour without a test, or a test that cannot fail
+            Skip style and naming unless it hides a bug.
+
+            For each problem, post an inline comment on the line with
+            mcp__github_inline_comment__create_inline_comment: what goes wrong,
+            when, and the fix. Then post one summary comment with
+            `gh pr comment`: a verdict line ("No problems found." or
+            "N problems: X important."), then a bullet per problem. If an
+            earlier review of this PR flagged something now fixed, say so.
+          claude_args: |
+            --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh pr comment:*),Read,Grep,Glob"
+
+      - name: A review was posted
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          SINCE: ${{ steps.start.outputs.at }}
+        run: |
+          count="$(gh api "repos/$REPO/issues/$PR/comments" --paginate \
+            --jq "[.[] | select(.user.type == \"Bot\" and .created_at >= \"$SINCE\")] | length" \
+            | awk '{ n += $1 } END { print n + 0 }')"
+          if [ "$count" -eq 0 ]; then
+            echo "::error::Claude posted no review. If the log says the workflow failed validation, this file differs from the default branch's copy."
+            exit 1
+          fi
+          echo "Claude posted $count review comment(s)."
