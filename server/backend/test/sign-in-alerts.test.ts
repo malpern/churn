@@ -1,5 +1,5 @@
 import { generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, readFileSync, statSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -236,5 +236,38 @@ describe("the sign-in alert sender", () => {
     expect(reset).toHaveBeenCalledOnce();
     expect(warn).toHaveBeenCalledTimes(2);
     expect(store.list()).toHaveLength(2);
+  });
+
+  it("sends at most a few alerts a minute, however many devices start signing in", async () => {
+    const store = createSignInAlertStore({ stateDir: tempDir() });
+    store.put(record("phone-1"));
+    const apns = new FakeApns();
+    let clock = 0;
+    const sender = createSignInAlertSender({
+      store,
+      sender: apns,
+      canApprove: () => true,
+      limit: { alerts: 2, perMs: 60_000 },
+      now: () => clock,
+    });
+    for (const code of ["AAA111", "BBB222", "CCC333"]) await sender.deviceWaiting({ ...waiting, code });
+    expect(apns.requests).toHaveLength(2);
+    clock = 60_000;
+    await sender.deviceWaiting({ ...waiting, code: "DDD444" });
+    expect(apns.requests).toHaveLength(3);
+  });
+
+  it("keeps memory and disk the same when saving fails", () => {
+    const dir = tempDir();
+    const store = createSignInAlertStore({ stateDir: dir });
+    store.put(record("phone-1"));
+    chmodSync(dir, 0o500);
+    try {
+      expect(() => store.put(record("phone-2", OTHER_TOKEN))).toThrow();
+      expect(() => store.remove("phone-1")).toThrow();
+      expect(store.list().map((entry) => entry.deviceId)).toEqual(["phone-1"]);
+    } finally {
+      chmodSync(dir, 0o700);
+    }
   });
 });

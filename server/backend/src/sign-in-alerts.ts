@@ -76,11 +76,25 @@ export function createSignInAlertStore(options: { stateDir: string; onWarning?: 
         return;
       }
       records.set(record.deviceId, record);
-      persist();
+      try {
+        persist();
+      } catch (error) {
+        // Memory and disk agree: the phone is told it failed, and nothing is sent to it.
+        if (existing) records.set(record.deviceId, existing);
+        else records.delete(record.deviceId);
+        throw error;
+      }
     },
     remove(deviceId: string): boolean {
-      if (!records.delete(deviceId)) return false;
-      persist();
+      const existing = records.get(deviceId);
+      if (!existing) return false;
+      records.delete(deviceId);
+      try {
+        persist();
+      } catch (error) {
+        records.set(deviceId, existing);
+        throw error;
+      }
       return true;
     },
   };
@@ -96,16 +110,34 @@ export interface SignInAlertSenderOptions {
   /** Called when APNs rejects the provider token, so it is signed again. */
   onProviderTokenRejected?: () => void;
   log?: { info: (message: string) => void; warn: (message: string) => void };
+  /**
+   * At most this many alerts in this window, across every pairing. Starting
+   * a pairing needs no sign-in, so this keeps anyone who can reach Churn
+   * from buzzing every phone over and over. Default: 3 a minute.
+   */
+  limit?: { alerts: number; perMs: number };
+  now?: () => number;
 }
 
 /** Sends "Sign in <device>?" to every registered phone that may approve it. */
 export function createSignInAlertSender(options: SignInAlertSenderOptions) {
   const { store, sender } = options;
   const log = options.log ?? { info: () => {}, warn: () => {} };
+  const limit = options.limit ?? { alerts: 3, perMs: 60_000 };
+  const now = options.now ?? Date.now;
+  let sentAt: number[] = [];
 
   return {
     async deviceWaiting(pairing: { code: string; deviceName: string; expiresAt: number }): Promise<void> {
       const records = store.list();
+      if (records.length === 0) return;
+      const at = now();
+      sentAt = sentAt.filter((time) => at - time < limit.perMs);
+      if (sentAt.length >= limit.alerts) {
+        log.warn(`sign-in alerts: not alerting for ${pairing.code}; ${limit.alerts} sent in the last ${limit.perMs / 1000}s`);
+        return;
+      }
+      sentAt.push(at);
       await Promise.all(
         records.map(async (record) => {
           if (!options.canApprove(record.deviceId)) {
@@ -128,7 +160,8 @@ export function createSignInAlertSender(options: SignInAlertSenderOptions) {
                 aps: {
                   alert: {
                     title: `Sign in ${pairing.deviceName}?`,
-                    body: `Open Churn to check the code ${pairing.code} and allow it.`,
+                    // The name is whatever the device says; the code on the screen is what counts.
+                    body: `Allow it only if your TV shows the code ${pairing.code}.`,
                   },
                   sound: "default",
                   "thread-id": "churn-sign-in",
