@@ -234,7 +234,7 @@ export async function buildServer(
     if (method === "POST" && pathname === "/api/tv/pair/start") {
       return true;
     }
-    if (method === "GET" && /^\/api\/tv\/pair\/[^/]+$/.test(pathname)) {
+    if (method === "GET" && /^\/api\/tv\/pair\/[^/]+(\/preview)?$/.test(pathname)) {
       return true;
     }
     if (method === "POST" && pathname === "/api/auth/login") {

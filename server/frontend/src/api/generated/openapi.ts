@@ -688,6 +688,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tv/pair/{code}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The device's own sign-in page: which device the code is for. Looks only; never collects the token. */
+        get: operations["getTvPairByCodePreview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/vpn": {
         parameters: {
             query?: never;
@@ -986,6 +1003,12 @@ export interface components {
             /** @enum {string} */
             status: "pending" | "approved" | "denied";
         };
+        PairingPreviewResponse: {
+            deviceName: string;
+            expiresAt: string;
+            /** @enum {string} */
+            status: "pending" | "approved" | "denied";
+        };
         PairingStartRequest: {
             deviceName: string;
         };
@@ -995,6 +1018,7 @@ export interface components {
             expiresAt: string;
             pollIntervalSeconds: number;
             pollToken: string;
+            signInPath: string;
         };
         PairingStatusResponse: {
             expiresAt?: string;
@@ -2616,6 +2640,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PairingDetailsResponse"];
+                };
+            };
+            /** @description An error, as `{ error: { code, message } }`. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getTvPairByCodePreview: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The pollToken from starting the pairing. */
+                "x-churn-pair-token": string;
+            };
+            path: {
+                /** @description The pairing code. */
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PairingPreviewResponse"];
                 };
             };
             /** @description An error, as `{ error: { code, message } }`. */

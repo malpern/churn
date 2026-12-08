@@ -932,6 +932,13 @@ export interface PairingStartResponse {
   expiresAt: string;
   /** Where to approve it, relative to the server: put it in a QR code. */
   approvePath: string;
+  /**
+   * A page that signs this same device in, in one step with a passkey: open it
+   * in a browser sheet on the device, with `&token=<pollToken>` added (it stays
+   * in the address's fragment, so it never reaches the server). The page
+   * redirects to `churn://signed-in` when done.
+   */
+  signInPath: string;
   /** How often to poll `GET /api/tv/pair/{code}`. */
   pollIntervalSeconds: number;
 }
@@ -948,6 +955,14 @@ export interface PairingStatusResponse {
   user?: AuthUser;
   /** ISO time the token stops working if the device goes unused. */
   expiresAt?: string;
+}
+
+/** `GET /api/tv/pair/{code}/preview`: what the device's own sign-in page shows. */
+export interface PairingPreviewResponse {
+  deviceName: string;
+  status: "pending" | "approved" | "denied";
+  /** ISO time the code stops working. */
+  expiresAt: string;
 }
 
 /** `GET /api/tv/pair/{code}/details`: what a person is about to approve. */

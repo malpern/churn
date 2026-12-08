@@ -126,7 +126,7 @@ async function signIn(app: Awaited<ReturnType<typeof buildServer>>): Promise<str
 async function startPairing(app: Awaited<ReturnType<typeof buildServer>>, deviceName = "Living Room TV") {
   const response = await app.inject({ method: "POST", url: "/api/v1/tv/pair/start", payload: { deviceName } });
   expect(response.statusCode).toBe(200);
-  return response.json() as { code: string; pollToken: string; approvePath: string; pollIntervalSeconds: number };
+  return response.json() as { code: string; pollToken: string; approvePath: string; signInPath: string; pollIntervalSeconds: number };
 }
 
 describe("pairing codes", () => {
@@ -173,6 +173,7 @@ describe("device pairing", () => {
     const started = await startPairing(app);
     expect(started.code).toMatch(/^[A-HJKMNP-Z2-9]{6}$/);
     expect(started.approvePath).toBe(`/#/pair?code=${started.code}`);
+    expect(started.signInPath).toBe(`/#/sign-in-device?code=${started.code}`);
     expect(jellyfin.deviceHeaders).toEqual(["Living Room TV"]);
     const poll = () =>
       app.inject({
@@ -233,6 +234,35 @@ describe("device pairing", () => {
     // The browser that approved it is still signed in.
     const browser = await app.inject({ method: "GET", url: "/api/auth/session", headers: { cookie } });
     expect(browser.json()).toMatchObject({ authenticated: true, kind: "admin" });
+    await app.close();
+  });
+
+  it("lets the device's own sign-in page see which device it is, without taking its token", async () => {
+    installJellyfin();
+    const app = await buildServer(makeConfig());
+    const started = await startPairing(app);
+    const preview = (token?: string) =>
+      app.inject({
+        method: "GET",
+        url: `/api/tv/pair/${started.code}/preview`,
+        headers: token ? { "x-churn-pair-token": token } : {},
+      });
+    expect((await preview(started.pollToken)).json()).toMatchObject({ deviceName: "Living Room TV", status: "pending" });
+    expect((await preview("guess")).statusCode).toBe(404);
+    expect((await preview()).statusCode).toBe(404);
+
+    // Signed in with a passkey on that page, the person approves; looking again
+    // leaves the token for the device.
+    const cookie = await signIn(app);
+    await app.inject({ method: "POST", url: `/api/tv/pair/${started.code}/approve`, headers: { cookie } });
+    expect((await preview(started.pollToken)).json()).toMatchObject({ status: "approved" });
+    const delivered = await app.inject({
+      method: "GET",
+      url: `/api/tv/pair/${started.code}`,
+      headers: { "x-churn-pair-token": started.pollToken },
+    });
+    expect(delivered.json()).toMatchObject({ status: "approved" });
+    expect(typeof delivered.json().token).toBe("string");
     await app.close();
   });
 

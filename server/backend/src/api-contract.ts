@@ -118,6 +118,22 @@ export const API_ROUTES: RouteContract[] = [
   },
   {
     method: "GET",
+    path: "/api/tv/pair/:code/preview",
+    summary: "The device's own sign-in page: which device the code is for. Looks only; never collects the token.",
+    auth: "none",
+    params: { code: { ...id("The pairing code."), name: "code" } },
+    headers: [
+      {
+        name: "x-churn-pair-token",
+        required: true,
+        description: "The pollToken from starting the pairing.",
+        schema: { type: "string" },
+      },
+    ],
+    response: { json: "PairingPreviewResponse" },
+  },
+  {
+    method: "GET",
     path: "/api/tv/pair/:code/details",
     summary: "What a person is about to approve: the device's name and the code's state.",
     auth: "person",
