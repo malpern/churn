@@ -367,6 +367,12 @@ describe("device pairing", () => {
       payload: { deviceName: "Fridge", deviceKind: "fridge" },
     });
     expect(badKind.statusCode).toBe(400);
+    const badAsk = await app.inject({
+      method: "POST",
+      url: "/api/v1/tv/pair/start",
+      payload: { deviceName: "Mac", deviceKind: "computer", askPhones: "yes" },
+    });
+    expect(badAsk.statusCode).toBe(400);
     await app.close();
   });
 

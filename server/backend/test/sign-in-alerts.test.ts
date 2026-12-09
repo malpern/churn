@@ -138,6 +138,20 @@ describe("sign-in alerts", () => {
     await app.inject({ method: "POST", url: "/api/v1/tv/pair/start", payload: { deviceName: "Sam's iPhone", deviceKind: "phone" } });
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(apns.requests).toHaveLength(1);
+    expect(push.payload).toMatchObject({ aps: { alert: { body: `Allow it only if your TV shows the code ${code}.` } } });
+
+    // A Mac whose person chose to sign it in from their iPhone asks too.
+    const mac = await app.inject({
+      method: "POST",
+      url: "/api/v1/tv/pair/start",
+      payload: { deviceName: "Churn on Sam's Mac", deviceKind: "computer", askPhones: true },
+    });
+    const macCode = mac.json().code as string;
+    await vi.waitFor(() => expect(apns.requests).toHaveLength(2));
+    expect(apns.requests[1]!.payload).toMatchObject({
+      aps: { alert: { title: "Sign in Churn on Sam's Mac?", body: `Allow it only if your screen shows the code ${macCode}.` } },
+      churnSignIn: { code: macCode, deviceName: "Churn on Sam's Mac" },
+    });
     await app.close();
   });
 
@@ -187,7 +201,7 @@ describe("sign-in alerts", () => {
 });
 
 describe("the sign-in alert sender", () => {
-  const waiting = { code: "ABC123", deviceName: "Living Room TV", expiresAt: Date.UTC(2026, 11, 8, 12, 10) };
+  const waiting = { code: "ABC123", deviceName: "Living Room TV", expiresAt: Date.UTC(2026, 11, 8, 12, 10), deviceKind: "tv" as const };
   const record = (deviceId: string, token = TOKEN) => ({
     deviceId,
     token,

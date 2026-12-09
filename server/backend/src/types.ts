@@ -926,6 +926,12 @@ export interface PairingStartRequest {
    * may later sign in other devices.
    */
   deviceKind?: DeviceKind;
+  /**
+   * Ask the person's phones to sign it in (a push to each phone that asked
+   * for sign-in alerts). Always so for a TV; a computer asks when its person
+   * chose to sign in from their iPhone rather than with a passkey here.
+   */
+  askPhones?: boolean;
 }
 
 /** A TV; a phone or tablet; a computer. */

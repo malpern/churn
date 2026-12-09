@@ -1023,6 +1023,7 @@ export interface components {
             status: "pending" | "approved" | "denied";
         };
         PairingStartRequest: {
+            askPhones?: boolean;
             deviceKind?: components["schemas"]["DeviceKind"];
             deviceName: string;
         };
