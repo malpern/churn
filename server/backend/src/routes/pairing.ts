@@ -63,12 +63,15 @@ export function registerPairingRoutes(
       throw new ApiError(429, "too_many_requests", "Too many pairing attempts. Try again later.");
     }
     startThrottle.recordFailure(request.ip);
-    const body = request.body as { deviceName?: unknown; deviceKind?: unknown } | null;
+    const body = request.body as { deviceName?: unknown; deviceKind?: unknown; askPhones?: unknown } | null;
     const deviceName = cleanDeviceName(body?.deviceName);
     // A TV unless it says otherwise; older TVs don't say.
     const deviceKind = body?.deviceKind === undefined ? "tv" : body.deviceKind;
     if (!isDeviceKind(deviceKind)) {
       throw new ApiError(400, "invalid_request", "deviceKind is tv, phone or computer");
+    }
+    if (body?.askPhones !== undefined && typeof body.askPhones !== "boolean") {
+      throw new ApiError(400, "invalid_request", "askPhones is true or false");
     }
     if (!deviceName) {
       throw new ApiError(400, "invalid_request", "Give the device a name, such as \"Living Room TV\"");
@@ -101,8 +104,9 @@ export function registerPairingRoutes(
     if (!created) {
       throw new ApiError(429, "too_many_requests", "Too many devices are waiting to pair. Try again in a few minutes.");
     }
-    // A TV waits for someone; a phone or computer signs itself in with a passkey.
-    if (deviceKind === "tv") deps.onWaiting?.(created.pairing);
+    // A TV waits for someone. A phone or computer signs itself in with a
+    // passkey, unless it asks to be signed in from its person's phone.
+    if (deviceKind === "tv" || body?.askPhones === true) deps.onWaiting?.(created.pairing);
     return {
       code: created.pairing.code,
       pollToken: created.pollToken,

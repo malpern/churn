@@ -1124,6 +1124,9 @@
       "PairingStartRequest": {
         "additionalProperties": false,
         "properties": {
+          "askPhones": {
+            "type": "boolean"
+          },
           "deviceKind": {
             "$ref": "#/components/schemas/DeviceKind"
           },

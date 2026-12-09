@@ -4,6 +4,7 @@ import path from "node:path";
 
 import type { ApnsEnvironment, ApnsSender } from "./apns.js";
 import { tokenTail } from "./live-activity-push.js";
+import type { DeviceKind } from "./types.js";
 
 /**
  * Sign-in alerts: a paired iPhone hands Churn its APNs device token, and
@@ -128,7 +129,7 @@ export function createSignInAlertSender(options: SignInAlertSenderOptions) {
   let sentAt: number[] = [];
 
   return {
-    async deviceWaiting(pairing: { code: string; deviceName: string; expiresAt: number }): Promise<void> {
+    async deviceWaiting(pairing: { code: string; deviceName: string; expiresAt: number; deviceKind: DeviceKind }): Promise<void> {
       const records = store.list();
       if (records.length === 0) return;
       const at = now();
@@ -161,7 +162,7 @@ export function createSignInAlertSender(options: SignInAlertSenderOptions) {
                   alert: {
                     title: `Sign in ${pairing.deviceName}?`,
                     // The name is whatever the device says; the code on the screen is what counts.
-                    body: `Allow it only if your TV shows the code ${pairing.code}.`,
+                    body: `Allow it only if your ${pairing.deviceKind === "tv" ? "TV" : "screen"} shows the code ${pairing.code}.`,
                   },
                   sound: "default",
                   "thread-id": "churn-sign-in",
