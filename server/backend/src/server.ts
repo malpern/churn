@@ -4,7 +4,7 @@ import path from "node:path";
 
 import cookie from "@fastify/cookie";
 import fastifyStatic from "@fastify/static";
-import Fastify, { type FastifyInstance } from "fastify";
+import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
 
 import {
   createLoginThrottle,
@@ -18,17 +18,21 @@ import { createLibraryScanWatcher } from "./library-scan.js";
 import { createIntroDbCache } from "./introdb-cache.js";
 import { createIntroDbService } from "./introdb-warm.js";
 import { createDiskShareService } from "./disk-shares.js";
+import { createIndexerService } from "./indexers.js";
 import { createMediaAttributionStore } from "./media-attribution.js";
 import { createMediaCache } from "./media-cache.js";
-import { createPasskeyStore } from "./passkey-store.js";
+import { createPasskeyOriginStore, createPasskeyStore } from "./passkey-store.js";
 import { registerPasskeyRoutes } from "./routes/passkeys.js";
 import { createReleaseSearchService } from "./release-search.js";
 import { createReleaseEventStore } from "./release-events.js";
+import { registerModels } from "./schemas/common.js";
 import { registerSecurityHeaders } from "./security-headers.js";
 import { registerAuthRoutes } from "./routes/auth.js";
 import { registerActivityRoutes } from "./routes/activity.js";
+import { registerDiscoverRoutes } from "./routes/discover.js";
 import { registerDiskShareRoutes } from "./routes/disk-share.js";
 import { registerHealthRoutes } from "./routes/health.js";
+import { registerIndexerRoutes } from "./routes/indexers.js";
 import { registerLibraryRoutes } from "./routes/library.js";
 import { registerMovieRoutes } from "./routes/movies.js";
 import { registerPlaybackRoutes } from "./routes/playback.js";
@@ -71,7 +75,7 @@ export interface ServedResponse {
   payload: unknown;
 }
 
-interface BuildServerOptions {
+export interface BuildServerOptions {
   logger?: boolean;
   /**
    * Sees every response before it is sent. Tests use it to check JSON
@@ -85,6 +89,11 @@ interface BuildServerOptions {
     /** Replaces the HTTP/2 APNs sender. */
     sender?: ApnsSender;
   } & Partial<Pick<LiveActivityPusherOptions, "activity" | "now" | "setTimer" | "clearTimer" | "intervalMs">>;
+  /**
+   * Runs before any route is registered, so the OpenAPI generator and the tests
+   * can observe routes. Production never sets it.
+   */
+  beforeRoutes?: (app: FastifyInstance) => Promise<void> | void;
 }
 
 export async function buildServer(
@@ -99,7 +108,16 @@ export async function buildServer(
     trustProxy: "loopback",
     // `/api/v1/...` is served by the same routes as `/api/...`.
     rewriteUrl: (request) => routeUrlFor(request.url ?? "/"),
+    // Validate requests without rewriting them. Coercion would turn a null
+    // season into season 0 and a null position into the start of the film.
+    ajv: { customOptions: { coerceTypes: false, useDefaults: false, removeAdditional: false } },
   });
+  // Response schemas describe what is sent; they must not change it. Fastify's
+  // own serializer drops undeclared fields, turns null into 0 or "", and fails
+  // the request when upstream data lacks a required field. Handler types and
+  // the tests' response checker hold responses to their schemas instead.
+  app.setSerializerCompiler(() => (data) => JSON.stringify(data));
+  registerModels(app);
   registerSecurityHeaders(app);
   if (options.onRoute) {
     const onRoute = options.onRoute;
@@ -120,10 +138,13 @@ export async function buildServer(
   }
   mkdirSync(config.stateDir, { recursive: true });
   const passkeyStore = createPasskeyStore(config.stateDir);
+  const passkeyOriginStore = createPasskeyOriginStore(config.stateDir, config.passkeyOrigin);
   const sessionStore = createMemorySessionStore({
     ttlMs: config.sessionTtlMs,
     stateDir: config.stateDir,
-    passkeyIsValid: (id) => !!config.passkeyOrigin && passkeyStore.get(id)?.origin === config.passkeyOrigin,
+    // Old-origin passkeys are kept so a domain switch can be reversed; their
+    // sessions stay valid as long as the credential itself still exists.
+    passkeyIsValid: (id) => passkeyStore.get(id) !== undefined,
     onWarning: (message) => app.log.warn(message),
   });
   app.decorate("sessionStore", sessionStore);
@@ -163,6 +184,9 @@ export async function buildServer(
   });
   const releaseSearch = createReleaseSearchService(config, mediaCache, {
     cacheDir: path.join(cacheDir, "prowlarr"),
+  });
+  const indexers = createIndexerService(config, {
+    onChanged: () => releaseSearch.markIndexersChanged(),
   });
   const libraryScan = createLibraryScanWatcher(config, {
     log: (message) => app.log.info(message),
@@ -223,11 +247,10 @@ export async function buildServer(
     liveActivityPusher?.stop();
     apnsSender?.close();
     libraryScan.stop();
-    await sessionStore.flush();
-    sessionStore.close();
+    await sessionStore.close();
   });
 
-  app.setErrorHandler((error, request, reply) => {
+  app.setErrorHandler<FastifyError>((error, request, reply) => {
     if (error instanceof ApiError) {
       return reply
         .code(error.statusCode)
@@ -237,6 +260,21 @@ export async function buildServer(
       return reply
         .code(502)
         .send({ error: { code: "upstream_error", message: error.message } });
+    }
+    const status = error.statusCode ?? 500;
+    if (error.validation || (status >= 400 && status < 500)) {
+      // The request never reached its handler: it did not match the route's
+      // schema, or Fastify could not read the body.
+      const readable = error.validation || error.code?.startsWith("FST_");
+      return reply
+        .code(error.validation ? 400 : status)
+        .header("cache-control", "no-store")
+        .send({
+          error: {
+            code: "invalid_request",
+            message: readable ? error.message : "The request could not be read",
+          },
+        });
     }
     request.log.error({ err: error }, "request failed");
     return reply
@@ -337,18 +375,21 @@ export async function buildServer(
     };
   });
 
+  await options.beforeRoutes?.(app);
+
   registerHealthRoutes(app, {
     liveActivityPush: liveActivityPusher !== undefined,
     signInAlerts: signInAlerts !== undefined,
   });
   registerAuthRoutes(app, config, { store: sessionStore, throttle: loginThrottle });
-  const passkeys = registerPasskeyRoutes(app, config, passkeyStore, sessionStore, loginThrottle);
+  const passkeys = registerPasskeyRoutes(app, config, passkeyStore, passkeyOriginStore, sessionStore, loginThrottle);
   registerProfileRoutes(app, config, {
     store: sessionStore,
     revokePasskeys: passkeys.revokeForUser,
     diskShares,
   });
   registerDiskShareRoutes(app, { service: diskShares, sessions: sessionStore });
+  registerIndexerRoutes(app, indexers);
   registerStatusRoutes(app, config);
   registerStatsRoutes(app, config);
   registerVpnRoutes(app, config);
@@ -360,6 +401,7 @@ export async function buildServer(
   registerRecommendationRoutes(app, config, favorites);
   registerPersonRoutes(app, config, tmdbKey);
   registerLearnRoutes(app, config, tmdbKey, learningInterests);
+  registerDiscoverRoutes(app, config);
   registerRequestRoutes(app, config, mediaCache, releaseSearch, mediaAttribution);
   registerActivityRoutes(app, config, releaseEvents, activityFeed);
   registerShowRoutes(app, config, releaseSearch, introDb, diskShares, mediaAttribution);

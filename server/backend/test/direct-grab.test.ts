@@ -6,8 +6,10 @@ import {
   DIRECT_TV_CATEGORY,
   grabTorrentDirect,
   migrateDirectDownloadCategories,
+  coverageTag,
   mediaDownloadTag,
   mediaOwnerTag,
+  parseCoverageTag,
   parseMediaDownloadTag,
   type GrabQuota,
 } from "../src/direct-grab.js";
@@ -45,6 +47,20 @@ describe("direct grab media tags", () => {
     });
     expect(parseMediaDownloadTag("churn-direct")).toBeUndefined();
     expect(parseMediaDownloadTag("churn-movie-0")).toBeUndefined();
+  });
+
+  it("records what a release covers unless its season folder says it", () => {
+    for (const [coverage, tag] of [
+      [{ seasonNumbers: [1, 2], episodeNumbers: [] }, "churn-covers-s1+2"],
+      [{ seasonNumbers: [2], episodeNumbers: [5, 6] }, "churn-covers-s2-e5+6"],
+    ] as const) {
+      const copy = { seasonNumbers: [...coverage.seasonNumbers], episodeNumbers: [...coverage.episodeNumbers] };
+      expect(coverageTag(copy)).toBe(tag);
+      expect(parseCoverageTag(`churn-direct, ${tag}`)).toEqual(copy);
+    }
+    expect(coverageTag({ seasonNumbers: [1], episodeNumbers: [] })).toBeUndefined();
+    expect(coverageTag(undefined)).toBeUndefined();
+    expect(parseCoverageTag("churn-direct")).toBeUndefined();
   });
 
   it("tags a new direct download with its media link", async () => {

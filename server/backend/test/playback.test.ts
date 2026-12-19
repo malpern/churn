@@ -1,5 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 
+import type { LightMyRequestResponse } from "fastify";
+import { describe, expect, it, vi, type Mock } from "vitest";
+
+import { SESSION_COOKIE_NAME } from "../src/auth.js";
+import { loadConfig } from "../src/config.js";
 import {
   availablePlaybackQualities,
   buildJellyfinHlsUrl,
@@ -7,18 +14,23 @@ import {
   canBrowserDirectPlay,
   canDirectPlay,
   mapPlaybackItem,
-  parsePlaybackQuality,
-  parsePlaybackReport,
   playbackHlsPath,
   playbackReportBodies,
   playbackStreamPath,
   pickMediaSource,
   pickNextEpisode,
+  resolveTracks,
   rewriteHlsPlaylist,
+  tracksAllowDirectPlay,
 } from "../src/playback.js";
 import { parsePlaybackClient } from "../src/playback-clients.js";
-import { ApiError } from "../src/errors.js";
-import type { JellyfinItem } from "../src/upstream/jellyfin.js";
+import type { PlaybackQuality } from "../src/schemas/playback.js";
+import type {
+  JellyfinItem,
+  JellyfinMediaSource,
+  JellyfinMediaStream,
+} from "../src/upstream/jellyfin.js";
+import { buildServer } from "./support/build-server.js";
 
 describe("playback URLs", () => {
   it("builds a same-origin stream path without a token", () => {
@@ -33,6 +45,18 @@ describe("playback URLs", () => {
   it("builds a same-origin HLS manifest path", () => {
     expect(playbackHlsPath("item-1", "source-1", "session-1")).toBe(
       "/api/playback/items/item-1/hls.m3u8?mediaSourceId=source-1&playSessionId=session-1",
+    );
+    expect(
+      playbackHlsPath(
+        "item-1",
+        "source-1",
+        "session-1",
+        "max",
+        {},
+        "mp4-hvc1-main10,hls-vp9-10",
+      ),
+    ).toBe(
+      "/api/playback/items/item-1/hls.m3u8?mediaSourceId=source-1&playSessionId=session-1&direct=mp4-hvc1-main10%2Chls-vp9-10",
     );
   });
 
@@ -70,12 +94,201 @@ describe("playback URLs", () => {
       "https://media.example.test/jellyfin/Videos/item-1/master.m3u8?",
     );
     expect(url).toContain("VideoCodec=h264");
+    // Without these Jellyfin passes 10-bit H.264 through unconverted.
+    const params = new URL(url).searchParams;
+    expect(params.get("h264-profile")?.split(",")[0]).toBe("high");
+    expect(params.get("h264-profile")).not.toContain("high10");
+    expect(params.get("h264-videobitdepth")).toBe("8");
     expect(url).toContain("AudioCodec=aac");
     expect(url).toContain("MaxHeight=822");
     expect(url).toContain("VideoBitrate=8785944");
     expect(url).toContain("MediaSourceId=source-1");
     expect(url).toContain("PlaySessionId=session-1");
     expect(url).not.toContain("api_key");
+  });
+});
+
+describe("HLS video copy", () => {
+  const hlsParams = (
+    source: JellyfinMediaSource,
+    {
+      quality = "max",
+      tracks = {},
+      formats = [],
+    }: {
+      quality?: PlaybackQuality;
+      tracks?: { audio?: number; subtitle?: number };
+      formats?: string[];
+    } = {},
+  ): URLSearchParams =>
+    new URL(
+      buildJellyfinHlsUrl(
+        "https://media.example.test/jellyfin",
+        "item-1",
+        source,
+        "session-1",
+        quality,
+        tracks,
+        new Set(formats),
+      ),
+    ).searchParams;
+
+  const sourceWith = (
+    video: JellyfinMediaStream,
+    audio: JellyfinMediaStream = { Type: "Audio", Codec: "eac3", Channels: 6 },
+  ): JellyfinMediaSource => ({
+    Id: "source-1",
+    Bitrate: 15_000_000,
+    MediaStreams: [video, audio],
+  });
+
+  it("copies HEVC Main 10 into fMP4 while encoding AAC audio", () => {
+    const arrival = sourceWith({
+      Type: "Video",
+      Codec: "hevc",
+      Profile: "Main 10",
+      Width: 1920,
+      Height: 1080,
+    });
+    const baseline = hlsParams(arrival);
+    for (const format of ["mp4-hvc1-main10", "mp4-hev1-main10"]) {
+      const params = hlsParams(arrival, { formats: [format] });
+      expect(params.get("VideoCodec")).toBe("h264,hevc");
+      expect(params.get("SegmentContainer")).toBe("mp4");
+      expect(params.get("AudioCodec")).toBe("aac");
+      expect(params.get("h264-profile")?.split(",")[0]).toBe("high");
+      expect(params.get("h264-videobitdepth")).toBe("8");
+      expect(params.get("AudioBitrate")).toBe("192000");
+      expect(params.get("MaxAudioChannels")).toBe("2");
+      expect(params.get("MaxHeight")).toBe(baseline.get("MaxHeight"));
+      expect(params.get("VideoBitrate")).toBe(baseline.get("VideoBitrate"));
+    }
+  });
+
+  it("copies VP9 only with a matching bit-depth decoder", () => {
+    const vp9 = sourceWith({
+      Type: "Video",
+      Codec: "vp9",
+      Profile: "Profile 0",
+      BitDepth: 8,
+      Height: 1080,
+    });
+    const eightBit = hlsParams(vp9, { formats: ["hls-vp9-8"] });
+    expect(eightBit.get("VideoCodec")).toBe("h264,vp9");
+    expect(eightBit.get("SegmentContainer")).toBe("mp4");
+
+    const tenBit = sourceWith({
+      Type: "Video",
+      Codec: "vp9",
+      Profile: "Profile 2",
+      BitDepth: 10,
+      Height: 1080,
+    });
+    const copied = hlsParams(tenBit, { formats: ["hls-vp9-10"] });
+    expect(copied.get("VideoCodec")).toBe("h264,vp9");
+    expect(copied.get("SegmentContainer")).toBe("mp4");
+    const wrongDepth = hlsParams(tenBit, { formats: ["hls-vp9-8"] });
+    expect(wrongDepth.get("VideoCodec")).toBe("h264");
+    expect(wrongDepth.get("SegmentContainer")).toBe("ts");
+  });
+
+  it("copies AV1 only with a matching bit-depth decoder", () => {
+    for (const bitDepth of [8, 10]) {
+      const av1 = sourceWith({
+        Type: "Video",
+        Codec: "av1",
+        Profile: "Main",
+        BitDepth: bitDepth,
+        Height: 1080,
+      });
+      const copied = hlsParams(av1, { formats: [`hls-av1-${bitDepth}`] });
+      expect(copied.get("VideoCodec")).toBe("h264,av1");
+      expect(copied.get("SegmentContainer")).toBe("mp4");
+      const wrongDepth = hlsParams(av1, {
+        formats: [`hls-av1-${bitDepth === 8 ? 10 : 8}`],
+      });
+      expect(wrongDepth.get("VideoCodec")).toBe("h264");
+      expect(wrongDepth.get("SegmentContainer")).toBe("ts");
+    }
+  });
+
+  it("keeps H.264/TS for every stream that must be re-encoded", () => {
+    const cases: Array<{ source: JellyfinMediaSource; formats?: string[]; options?: { quality?: PlaybackQuality; tracks?: { subtitle?: number } } }> = [
+      {
+        source: sourceWith({ Type: "Video", Codec: "hevc", Profile: "Main 10" }),
+      },
+      {
+        source: sourceWith({ Type: "Video", Codec: "hevc", Profile: "Main 10" }),
+        formats: ["mkv-hevc-main10"],
+      },
+      {
+        source: sourceWith({ Type: "Video", Codec: "hevc", Profile: "Main 10" }),
+        formats: ["mp4-hvc1-main10"],
+        options: { quality: "medium" },
+      },
+      {
+        source: sourceWith({ Type: "Video", Codec: "hevc", Profile: "Main 10" }),
+        formats: ["mp4-hvc1-main10"],
+        options: { tracks: { subtitle: 2 } },
+      },
+      {
+        source: sourceWith({
+          Type: "Video",
+          Codec: "hevc",
+          Profile: "Main 10",
+          VideoRangeType: "DOVI",
+        }),
+        formats: ["mp4-hvc1-main10"],
+      },
+      {
+        source: sourceWith({ Type: "Video", Codec: "hevc", Profile: "Main 12" }),
+        formats: ["mp4-hvc1-main10"],
+      },
+      {
+        source: sourceWith({ Type: "Video", Codec: "h264", Profile: "High" }),
+        formats: ["mp4-hvc1-main10", "hls-vp9-8", "hls-av1-8"],
+      },
+      {
+        source: sourceWith({ Type: "Video", Codec: "vp9", Profile: "Profile 1", BitDepth: 8 }),
+        formats: ["hls-vp9-8"],
+      },
+      {
+        source: sourceWith({ Type: "Video", Codec: "vp9", Profile: "Profile 0", BitDepth: 12 }),
+        formats: ["hls-vp9-10"],
+      },
+      {
+        source: sourceWith({ Type: "Video", Codec: "av1", Profile: "High", BitDepth: 8 }),
+        formats: ["hls-av1-8"],
+      },
+      {
+        source: sourceWith({ Type: "Video", Codec: "av1", Profile: "Main", BitDepth: 12 }),
+        formats: ["hls-av1-10"],
+      },
+      {
+        source: sourceWith({ Type: "Video", Codec: "vp9", Profile: "Profile 0", BitDepth: 8 }),
+        formats: ["hls-vp9-10"],
+      },
+      {
+        source: sourceWith({ Type: "Video", Codec: "av1", Profile: "Main", BitDepth: 8 }),
+        formats: ["hls-av1-10"],
+      },
+      {
+        source: {
+          Id: "source-1",
+          MediaStreams: [
+            { Type: "Video", Codec: "hevc", Profile: "Main 10" },
+            { Type: "Video", Codec: "vp9", Profile: "Profile 0", BitDepth: 8 },
+          ],
+        },
+        formats: ["mp4-hvc1-main10", "hls-vp9-8"],
+      },
+    ];
+
+    for (const { source, formats = [], options = {} } of cases) {
+      const params = hlsParams(source, { ...options, formats });
+      expect(params.get("VideoCodec"), JSON.stringify(source)).toBe("h264");
+      expect(params.get("SegmentContainer"), JSON.stringify(source)).toBe("ts");
+    }
   });
 });
 
@@ -181,6 +394,50 @@ describe("browser direct play compatibility", () => {
     ).toBe(false);
   });
 
+  const source = (
+    Container: string,
+    video: Record<string, string>,
+    ...audio: string[]
+  ) => ({
+    Id: "source-1",
+    Container,
+    SupportsDirectPlay: true,
+    MediaStreams: [
+      { Type: "Video", ...video },
+      ...audio.map((Codec) => ({ Type: "Audio", Codec })),
+    ],
+  });
+  const hevc10 = { Codec: "hevc", Profile: "Main 10" };
+
+  it.each([
+    ["mp4-hvc1-main", source("mp4", { Codec: "hevc", Profile: "Main", CodecTag: "hvc1" }, "aac")],
+    ["mp4-hev1-main10", source("mov,mp4,m4a", { ...hevc10, CodecTag: "hev1" }, "aac")],
+    ["mkv-hevc-main10", source("mkv", hevc10, "aac")],
+    ["mkv-h264", source("mkv", { Codec: "h264", Profile: "High" }, "aac")],
+  ])("direct-plays %s only when the browser reports it", (format, file) => {
+    expect(canBrowserDirectPlay(file)).toBe(false);
+    expect(canBrowserDirectPlay(file, new Set(["something-else"]))).toBe(false);
+    expect(canBrowserDirectPlay(file, new Set([format]))).toBe(true);
+  });
+
+  it.each([
+    ["AC3 audio", source("mkv", hevc10, "ac3")],
+    ["one unsupported audio track", source("mkv", hevc10, "aac", "eac3")],
+    ["DTS audio", source("mkv", { Codec: "h264", Profile: "High" }, "dts")],
+    ["10-bit H.264", source("mkv", { Codec: "h264", Profile: "High 10" }, "aac")],
+    ["10-bit H.264 in MP4", source("mp4", { Codec: "h264", Profile: "High 10" }, "aac")],
+    ["an unknown HEVC profile", source("mkv", { Codec: "hevc", Profile: "Rext" }, "aac")],
+    ["an unknown MP4 tag", source("mp4", hevc10, "aac")],
+    ["Dolby Vision only", source("mkv", { ...hevc10, VideoRangeType: "DOVI" }, "aac")],
+    ["another container", source("avi", hevc10, "aac")],
+  ])("converts %s whatever the browser reports", (_name, file) => {
+    const everything = new Set([
+      "mp4-hvc1-main", "mp4-hvc1-main10", "mp4-hev1-main", "mp4-hev1-main10",
+      "mkv-h264", "mkv-hevc-main", "mkv-hevc-main10",
+    ]);
+    expect(canBrowserDirectPlay(file, everything)).toBe(false);
+  });
+
   it("accepts MP4 with H.264 and AAC", () => {
     expect(
       canBrowserDirectPlay({
@@ -283,7 +540,7 @@ describe("playback item mapping", () => {
     expect(mapPlaybackItem({ Name: "No id", Type: "Movie" }, undefined, undefined, "/x")).toBeNull();
   });
 
-  it("lists text subtitle tracks and skips bitmap ones", () => {
+  it("lists text subtitle tracks and marks image ones for burn-in", () => {
     const playback = mapPlaybackItem(
       item,
       {
@@ -301,9 +558,12 @@ describe("playback item mapping", () => {
           {
             Type: "Subtitle",
             Index: 3,
-            Codec: "hdmv_pgs_subtitle",
+            Codec: "PGSSUB",
             Language: "eng",
+            DisplayTitle: "English - Forced - PGSSUB",
+            IsForced: true,
           },
+          { Type: "Subtitle", Index: 5, Codec: "unknown" },
           { Type: "Subtitle", Index: 4, Codec: "ass", Language: "jpn" },
         ],
       },
@@ -315,50 +575,80 @@ describe("playback item mapping", () => {
     expect(playback?.subtitles).toEqual([
       {
         index: 2,
+        label: "English [Forced]",
         title: "English [Forced]",
         language: "eng",
+        forced: false,
+        burnIn: false,
         url: "/api/playback/items/item-1/subtitles/2?mediaSourceId=source-1",
       },
       {
+        index: 3,
+        label: "English - Forced - PGSSUB",
+        language: "eng",
+        forced: true,
+        burnIn: true,
+      },
+      {
         index: 4,
+        label: "jpn",
         language: "jpn",
+        forced: false,
+        burnIn: false,
         url: "/api/playback/items/item-1/subtitles/4?mediaSourceId=source-1",
       },
     ]);
   });
 });
 
-describe("playback report parsing", () => {
-  it("accepts a complete report", () => {
+describe("track selection", () => {
+  const source = {
+    Id: "source-1",
+    MediaStreams: [
+      { Type: "Video", Index: 0, Codec: "h264", Height: 1080 },
+      { Type: "Audio", Index: 1, Codec: "aac", Language: "eng" },
+      { Type: "Audio", Index: 2, Codec: "flac", Language: "jpn", Channels: 6, IsDefault: true },
+      { Type: "Subtitle", Index: 3, Codec: "ass" },
+      { Type: "Subtitle", Index: 4, Codec: "PGSSUB" },
+    ],
+  };
+
+  it("uses the requested audio, then the default, then the first", () => {
+    expect(resolveTracks(source)).toEqual({ audio: 2 });
+    expect(resolveTracks(source, { audio: 1, subtitle: 4 })).toEqual({ audio: 1, subtitle: 4 });
     expect(
-      parsePlaybackReport({
-        positionTicks: 123,
-        playSessionId: "session-1",
-        mediaSourceId: "source-1",
-        isPaused: true,
-        ignored: "x",
-      }),
-    ).toEqual({
-      positionTicks: 123,
-      playSessionId: "session-1",
-      mediaSourceId: "source-1",
-      isPaused: true,
-    });
+      resolveTracks({ MediaStreams: [{ Type: "Audio", Index: 1 }, { Type: "Audio", Index: 2 }] }),
+    ).toEqual({ audio: 1 });
+    expect(resolveTracks(undefined)).toEqual({});
   });
 
-  it("accepts an empty report", () => {
-    expect(parsePlaybackReport(undefined)).toEqual({});
+  it("rejects indexes that are not such a track", () => {
+    for (const requested of [{ audio: 4 }, { audio: 9 }, { subtitle: 2 }, { subtitle: 3 }]) {
+      expect(() => resolveTracks(source, requested)).toThrow(/no such/);
+    }
   });
 
-  it("rejects invalid ticks, booleans and ids", () => {
-    expect(() => parsePlaybackReport({ positionTicks: -1 })).toThrow(ApiError);
-    expect(() => parsePlaybackReport({ positionTicks: 1.5 })).toThrow(ApiError);
-    expect(() => parsePlaybackReport({ positionTicks: "1" })).toThrow(ApiError);
-    expect(() => parsePlaybackReport({ isPaused: "yes" })).toThrow(ApiError);
-    expect(() => parsePlaybackReport({ playSessionId: "bad id" })).toThrow(ApiError);
-    expect(() => parsePlaybackReport({ mediaSourceId: "" })).toThrow(ApiError);
+  it("only direct-plays the first audio track without burned subtitles", () => {
+    expect(tracksAllowDirectPlay(source, { audio: 1 })).toBe(true);
+    expect(tracksAllowDirectPlay(source, { audio: 2 })).toBe(false);
+    expect(tracksAllowDirectPlay(source, { audio: 1, subtitle: 4 })).toBe(false);
+    expect(tracksAllowDirectPlay({ MediaStreams: [{ Type: "Video", Index: 0 }] }, {})).toBe(true);
   });
 
+  it("names the tracks in the Jellyfin URL", () => {
+    const params = (tracks: { audio?: number; subtitle?: number }) =>
+      new URL(buildJellyfinHlsUrl("http://jellyfin", "item-1", source, "s", "max", tracks))
+        .searchParams;
+    const burned = params({ audio: 2, subtitle: 4 });
+    expect(burned.get("AudioStreamIndex")).toBe("2");
+    expect(burned.get("SubtitleStreamIndex")).toBe("4");
+    expect(burned.get("SubtitleMethod")).toBe("Encode");
+    expect(params({ audio: 1 }).has("SubtitleStreamIndex")).toBe(false);
+    expect(params({ audio: 1 }).has("SubtitleMethod")).toBe(false);
+  });
+});
+
+describe("playback report payloads", () => {
   it("builds PascalCase start, progress and stop payloads", () => {
     const bodies = playbackReportBodies("item-1", {
       positionTicks: 500,
@@ -565,13 +855,6 @@ describe("playback quality presets", () => {
     ]);
   });
 
-  it("parses valid quality values and rejects the rest", () => {
-    expect(parsePlaybackQuality(undefined)).toBe("max");
-    expect(parsePlaybackQuality("medium")).toBe("medium");
-    expect(() => parsePlaybackQuality("ultra")).toThrow(ApiError);
-    expect(() => parsePlaybackQuality(720)).toThrow(ApiError);
-  });
-
   it("adds the quality to the same-origin HLS path only when transcoding", () => {
     expect(playbackHlsPath("item-1", "source-1", "session-1", "medium")).toBe(
       "/api/playback/items/item-1/hls.m3u8?mediaSourceId=source-1&playSessionId=session-1&quality=medium",
@@ -601,10 +884,6 @@ describe("playback quality presets", () => {
 
 describe("playback report play method", () => {
   it("reports HLS sessions as transcodes", () => {
-    expect(parsePlaybackReport({ playbackMethod: "hls" })).toEqual({
-      playbackMethod: "hls",
-    });
-    expect(() => parsePlaybackReport({ playbackMethod: "stream" })).toThrow(ApiError);
     expect(
       playbackReportBodies("item-1", {
         playbackMethod: "hls",
@@ -644,7 +923,7 @@ describe("playback client profiles", () => {
 
   it("repackages an MKV for Apple TV without re-encoding it, with subtitles in the playlist", () => {
     const url = new URL(
-      buildJellyfinHlsUrl("https://media.test", "item-1", mkvHevc, "session-1", "max", "tvos"),
+      buildJellyfinHlsUrl("https://media.test", "item-1", mkvHevc, "session-1", "max", {}, undefined, "tvos"),
     );
     const params = url.searchParams;
     expect(params.get("VideoCodec")).toBe("hevc,h264");
@@ -662,7 +941,7 @@ describe("playback client profiles", () => {
 
   it("re-encodes for Apple TV only when a lower quality is chosen", () => {
     const params = new URL(
-      buildJellyfinHlsUrl("https://media.test", "item-1", mkvHevc, "session-1", "high", "tvos"),
+      buildJellyfinHlsUrl("https://media.test", "item-1", mkvHevc, "session-1", "high", {}, undefined, "tvos"),
     ).searchParams;
     expect(params.get("VideoCodec")).toBe("h264");
     expect(params.has("AllowVideoStreamCopy")).toBe(false);
@@ -684,12 +963,194 @@ describe("playback client profiles", () => {
   });
 
   it("names the client in the HLS path, and refuses unknown clients", () => {
-    expect(playbackHlsPath("item-1", "source-1", "session-1", "max", "tvos")).toBe(
+    expect(playbackHlsPath("item-1", "source-1", "session-1", "max", {}, undefined, "tvos")).toBe(
       "/api/playback/items/item-1/hls.m3u8?mediaSourceId=source-1&playSessionId=session-1&client=tvos",
     );
     expect(playbackHlsPath("item-1", "source-1", "session-1")).not.toContain("client=");
     expect(parsePlaybackClient(undefined)).toBe("web");
     expect(parsePlaybackClient("tvos")).toBe("tvos");
     expect(() => parsePlaybackClient("smart-fridge")).toThrow(/client must be one of/);
+  });
+});
+
+describe("playback trickplay", () => {
+  const jsonResponse = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
+
+  const info = (width: number) => ({
+    Width: width,
+    Height: Math.round((width * 9) / 16),
+    TileWidth: 5,
+    TileHeight: 4,
+    ThumbnailCount: 100,
+    Interval: 10_000,
+  });
+
+  const baseItem = {
+    Id: "item-1",
+    Name: "Example Movie",
+    Type: "Movie",
+    RunTimeTicks: 7_200_000_000,
+  };
+
+  const playbackInfo = {
+    PlaySessionId: "session-1",
+    MediaSources: [{ Id: "source-1", SupportsDirectPlay: true }],
+  };
+
+  async function withPlaybackServer<T>(
+    item: Record<string, unknown>,
+    tileResponse: (url: string) => Response | undefined,
+    run: (
+      get: (url: string) => Promise<LightMyRequestResponse>,
+      fetchMock: Mock,
+    ) => Promise<T>,
+  ): Promise<T> {
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes("/PlaybackInfo?")) {
+        return jsonResponse(playbackInfo);
+      }
+      if (/\/Items\/item-1\?/.test(url)) {
+        return jsonResponse(item);
+      }
+      const tile = tileResponse(url);
+      if (tile) {
+        return tile;
+      }
+      throw new Error(`unexpected URL ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const dir = mkdtempSync(path.join(tmpdir(), "churn-playback-"));
+    const app = await buildServer(
+      loadConfig({
+        serverDir: dir,
+        readDotEnv: false,
+        detectLan: () => undefined,
+        env: {
+          CHURN_STATE_DIR: dir,
+          JELLYFIN_URL: "http://jellyfin.test:8096",
+        },
+      }),
+    );
+    const session = app.sessionStore.create(
+      { id: "user-1", name: "tester", isAdmin: false },
+      "token",
+      { kind: "direct", deviceId: "device" },
+    );
+    const headers = { cookie: `${SESSION_COOKIE_NAME}=${session.cookieValue}` };
+    const get = (url: string): Promise<LightMyRequestResponse> =>
+      app.inject({ method: "GET", url, headers });
+    try {
+      return await run(get, fetchMock);
+    } finally {
+      await app.close();
+      vi.unstubAllGlobals();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it("selects the smallest Trickplay width at least 320", async () => {
+    const item = {
+      ...baseItem,
+      Trickplay: {
+        "source-1": {
+          "160": info(160),
+          "320": info(320),
+          "640": info(640),
+        },
+      },
+    };
+    await withPlaybackServer(
+      item,
+      () => undefined,
+      async (get) => {
+        const response = await get("/api/playback/items/item-1");
+        expect(response.statusCode).toBe(200);
+        expect(response.json().item.trickplay).toEqual({
+          width: 320,
+          height: 180,
+          tileWidth: 5,
+          tileHeight: 4,
+          intervalMs: 10_000,
+          thumbnailCount: 100,
+        });
+      },
+    );
+  });
+
+  it("selects the largest Trickplay width below 320 and omits missing metadata", async () => {
+    const narrow = {
+      ...baseItem,
+      Trickplay: { "source-1": { "160": info(160) } },
+    };
+    await withPlaybackServer(narrow, () => undefined, async (get) => {
+      const response = await get("/api/playback/items/item-1");
+      expect(response.statusCode).toBe(200);
+      expect(response.json().item.trickplay).toMatchObject({ width: 160, height: 90 });
+    });
+
+    await withPlaybackServer(baseItem, () => undefined, async (get) => {
+      const response = await get("/api/playback/items/item-1");
+      expect(response.statusCode).toBe(200);
+      expect(response.json().item).not.toHaveProperty("trickplay");
+    });
+  });
+
+  it("proxies sprite sheets with private caching", async () => {
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+    await withPlaybackServer(
+      baseItem,
+      (url) => {
+        if (
+          url ===
+          "http://jellyfin.test:8096/Videos/item-1/Trickplay/320/2.jpg?MediaSourceId=source-1"
+        ) {
+          return new Response(jpeg, { headers: { "content-type": "image/jpeg" } });
+        }
+        return undefined;
+      },
+      async (get, fetchMock) => {
+        const response = await get(
+          "/api/playback/items/item-1/trickplay/320/2?mediaSourceId=source-1",
+        );
+        expect(response.statusCode).toBe(200);
+        expect(response.headers["content-type"]).toBe("image/jpeg");
+        expect(response.headers["cache-control"]).toBe("private, max-age=3600");
+        expect(response.rawPayload.equals(Buffer.from(jpeg))).toBe(true);
+        expect(fetchMock.mock.calls.map(([url]) => String(url))).toContain(
+          "http://jellyfin.test:8096/Videos/item-1/Trickplay/320/2.jpg?MediaSourceId=source-1",
+        );
+      },
+    );
+  });
+
+  it("rejects path traversal and malformed tile paths", async () => {
+    await withPlaybackServer(baseItem, () => undefined, async (get, fetchMock) => {
+      // The router normalises a `..` segment to a path that matches no route.
+      for (const url of [
+        "/api/playback/items/item-1/trickplay/%2e%2e/2?mediaSourceId=source-1",
+        "/api/playback/items/item-1/trickplay/320/%2e%2e?mediaSourceId=source-1",
+      ]) {
+        const response = await get(url);
+        expect(response.statusCode, url).toBe(404);
+      }
+      for (const url of [
+        "/api/playback/items/item-1/trickplay/..%2F320/2",
+        "/api/playback/items/item-1/trickplay/320x/2",
+        "/api/playback/items/item-1/trickplay/3..0/2",
+        "/api/playback/items/item-1/trickplay/320/abc",
+        "/api/playback/items/item-1/trickplay/320/2..0",
+      ]) {
+        const response = await get(url);
+        expect(response.statusCode, url).toBe(400);
+        expect(response.json().error.code, url).toBe("invalid_request");
+      }
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
   });
 });

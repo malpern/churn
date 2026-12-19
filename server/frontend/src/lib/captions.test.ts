@@ -13,6 +13,9 @@ import {
 
 const track = (index: number, language?: string): PlaybackSubtitle => ({
   index,
+  label: language ?? "Unknown",
+  forced: false,
+  burnIn: false,
   url: `/api/playback/items/x/subtitles/${index}`,
   ...(language ? { language } : {}),
 });

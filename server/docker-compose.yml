@@ -90,7 +90,7 @@ services:
   # Web dashboard. The image is built by CI and pinned in .env by the
   # installer. Host networking keeps every upstream on 127.0.0.1 (including
   # the loopback-only VPN status agent). The dashboard itself binds
-  # 127.0.0.1 and is reached by browsers through the Tailscale Funnel URL,
+  # 127.0.0.1 and is reached by browsers through the Tailscale HTTPS proxy,
   # not through the host's LAN address.
   dashboard:
     # The installer pins CHURN_DASHBOARD_IMAGE to the matching release tag.

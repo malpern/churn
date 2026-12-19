@@ -10,6 +10,7 @@ import {
   toReleaseGroups,
   toShowReleases,
 } from "../src/releases.js";
+import { PLAYBACK_RANK } from "../src/release-compat.js";
 import type { ServarrRelease } from "../src/upstream/servarr.js";
 
 function release(overrides: Partial<ServarrRelease> = {}): ServarrRelease {
@@ -34,6 +35,18 @@ function release(overrides: Partial<ServarrRelease> = {}): ServarrRelease {
 }
 
 describe("show releases", () => {
+  it("reports what the release name says about playback", () => {
+    const [hd] = toShowReleases([
+      release({
+        title: "Example.Show.S01E01.1080p.WEB-DL.AV1.Opus-GROUP",
+        approved: true,
+        rejected: false,
+        downloadAllowed: true,
+      }),
+    ]);
+    expect(hd?.playback).toEqual({ rank: PLAYBACK_RANK.unlikely, codec: "AV1" });
+  });
+
   it("prefers automatic releases, then grab-able overrides by size", () => {
     const automatic = release({
       guid: "automatic",
@@ -299,5 +312,36 @@ describe("release order within a tier", () => {
       "Movie.2001.1080p.WEB-DL.AV1-GROUP",
       "Movie.2001.1080p.WEB-DL.H264-OTHER",
     ]);
+  });
+});
+
+describe("cinema recordings in the chooser", () => {
+  it("tags them and sorts them after every proper rip in the tier", () => {
+    const groups = groupShowReleases(
+      toShowReleases([
+        release({
+          guid: "magnet:?xt=urn:btih:ts",
+          title: "Example.Show.S01.1080p.TELESYNC.x264",
+          quality: { quality: { id: 9, name: "HDTV-1080p", resolution: 1080 } },
+          seeders: 900,
+          approved: true,
+          rejected: false,
+        }),
+        release({
+          guid: "magnet:?xt=urn:btih:web",
+          title: "Example.Show.S01.1080p.WEB-DL.H264",
+          quality: { quality: { id: 3, name: "WEBDL-1080p", resolution: 1080 } },
+          seeders: 12,
+          approved: true,
+          rejected: false,
+        }),
+      ]),
+    );
+    const releases = groups.flatMap((group) => group.releases);
+    expect(releases.map((item) => [item.source, item.cam])).toEqual([
+      ["webdl", false],
+      ["telesync", true],
+    ]);
+    expect(releases.find((item) => item.recommended)?.cam).toBe(false);
   });
 });

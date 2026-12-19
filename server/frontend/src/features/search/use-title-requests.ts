@@ -108,28 +108,26 @@ export function useTitleRequests() {
     }
     const serviceDefaults = defaults[service];
     if (serviceDefaults.qualityProfileId === undefined || !serviceDefaults.rootFolderPath) {
-      reportRequestError(result.key, "Choose a quality profile and root folder , then try again.");
+      reportRequestError(result.key, "Choose a quality profile and root folder, then try again.");
       return;
     }
-    const input: CreateRequestInput = {
-      kind: result.kind,
-      options: {
-        qualityProfileId: serviceDefaults.qualityProfileId,
-        rootFolderPath: serviceDefaults.rootFolderPath,
-      },
+    const options = {
+      qualityProfileId: serviceDefaults.qualityProfileId,
+      rootFolderPath: serviceDefaults.rootFolderPath,
     };
+    let input: CreateRequestInput;
     if (result.kind === "movie") {
       if (result.tmdbId === undefined) {
         reportRequestError(result.key, "This movie cannot be requested because it has no TMDB ID.");
         return;
       }
-      input.tmdbId = result.tmdbId;
+      input = { kind: "movie", tmdbId: result.tmdbId, options };
     } else {
       if (result.tvdbId === undefined) {
         reportRequestError(result.key, "This series cannot be requested because it has no TVDB ID.");
         return;
       }
-      input.tvdbId = result.tvdbId;
+      input = { kind: "series", tvdbId: result.tvdbId, options };
     }
     setRequestErrors((errors) => {
       const next = { ...errors };

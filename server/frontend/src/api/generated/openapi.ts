@@ -4,15 +4,15 @@
  */
 
 export interface paths {
-    "/api/v1/activity": {
+    "/health": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Downloads in progress, queued or needing attention. */
-        get: operations["getActivity"];
+        /** Check that the backend is running */
+        get: operations["getHealth"];
         put?: never;
         post?: never;
         delete?: never;
@@ -21,15 +21,14 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/auth/passkeys": {
+    "/meta": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** The signed-in person's saved passkeys. */
-        get: operations["getAuthPasskeys"];
+        get: operations["getMeta"];
         put?: never;
         post?: never;
         delete?: never;
@@ -38,15 +37,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/auth/passkeys/available": {
+    "/auth/login": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Whether passkey sign-in is on, and for which origin. */
-        get: operations["getAuthPasskeysAvailable"];
+        get?: never;
+        put?: never;
+        /** Sign in with a Jellyfin account */
+        post: operations["login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List people who can sign in */
+        get: operations["listSignInProfiles"];
         put?: never;
         post?: never;
         delete?: never;
@@ -55,15 +71,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/auth/profiles": {
+    "/auth/profile-login": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Household members to pick from on the sign-in screen. */
-        get: operations["getAuthProfiles"];
+        get?: never;
+        put?: never;
+        /** Sign in as a person */
+        post: operations["profileLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/profile-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Change the signed-in person's password */
+        post: operations["changeProfilePassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sign out */
+        post: operations["logout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the current session */
+        get: operations["getSession"];
         put?: never;
         post?: never;
         delete?: never;
@@ -72,15 +139,15 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/auth/session": {
+    "/auth/passkeys/available": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Who is signed in, if anyone. */
-        get: operations["getAuthSession"];
+        /** Check whether passkeys can be used */
+        get: operations["getPasskeyAvailability"];
         put?: never;
         post?: never;
         delete?: never;
@@ -89,14 +156,235 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/disk-share": {
+    "/auth/passkeys/origin": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** The signed-in person's share of the library disk, when shares are on. */
+        get?: never;
+        /**
+         * Change the address passkeys use
+         * @description Administrators only. Existing passkeys are kept for the old address.
+         */
+        put: operations["updatePasskeyOrigin"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/passkeys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the signed-in person's passkeys */
+        get: operations["listPasskeys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/passkeys/register/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start adding a passkey
+         * @description Only from churn's configured origin.
+         */
+        post: operations["startPasskeyRegistration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/passkeys/register/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Abandon adding a passkey
+         * @description Only from churn's configured origin.
+         */
+        post: operations["cancelPasskeyRegistration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/passkeys/register/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finish adding a passkey and sign in
+         * @description Only from churn's configured origin.
+         */
+        post: operations["finishPasskeyRegistration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/passkeys/authenticate/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start signing in with a passkey
+         * @description Only from churn's configured origin.
+         */
+        post: operations["startPasskeySignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/passkeys/authenticate/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finish signing in with a passkey
+         * @description Only from churn's configured origin.
+         */
+        post: operations["finishPasskeySignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/passkeys/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a passkey
+         * @description Only from churn's configured origin.
+         */
+        delete: operations["deletePasskey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List people and any PINs still pending
+         * @description Administrators only.
+         */
+        get: operations["listProfiles"];
+        put?: never;
+        /**
+         * Add a person and their Jellyfin user
+         * @description Administrators only.
+         */
+        post: operations["createProfile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/profiles/{id}/pin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset a person's PIN and sign them out
+         * @description Administrators only.
+         */
+        post: operations["resetProfilePin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/profiles/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a person and their Jellyfin user
+         * @description Administrators only.
+         */
+        delete: operations["deleteProfile"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/disk-share": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the signed-in person's share of the disk */
         get: operations["getDiskShare"];
         put?: never;
         post?: never;
@@ -106,7 +394,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/disk-share/admin": {
+    "/disk-share/suggestions": {
         parameters: {
             query?: never;
             header?: never;
@@ -114,7 +402,27 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Every person's disk share and usage, and whether shares are on.
+         * List titles that could be deleted to make room
+         * @description `service` and `id` together leave out the title being downloaded; send both or neither.
+         */
+        get: operations["getDeleteSuggestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/disk-share/admin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get everyone's share of the disk
          * @description Administrators only.
          */
         get: operations["getDiskShareAdmin"];
@@ -126,16 +434,19 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/health": {
+    "/disk-share/settings": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Liveness check. */
-        get: operations["getHealth"];
-        put?: never;
+        get?: never;
+        /**
+         * Turn disk shares on or off
+         * @description Administrators only.
+         */
+        put: operations["updateDiskShareSettings"];
         post?: never;
         delete?: never;
         options?: never;
@@ -143,16 +454,19 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/library": {
+    "/disk-share/users/{profileId}": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Every movie and show in Jellyfin that the signed-in person can see. */
-        get: operations["getLibrary"];
-        put?: never;
+        get?: never;
+        /**
+         * Set a person's limit
+         * @description Administrators only.
+         */
+        put: operations["setDiskShareLimit"];
         post?: never;
         delete?: never;
         options?: never;
@@ -160,279 +474,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/library/images/{itemId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** A Jellyfin poster or backdrop, proxied so the token stays on the server. */
-        get: operations["getLibraryImagesByItemId"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/library/movies/{id}/releases": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Cached release search results for a movie. */
-        get: operations["getLibraryMoviesByIdReleases"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/library/movies/{source}/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** A movie: details and download state. */
-        get: operations["getLibraryMoviesBySourceById"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/library/movies/{source}/{id}/download": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** A movie's download progress. */
-        get: operations["getLibraryMoviesBySourceByIdDownload"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/library/requested": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Titles requested in Sonarr and Radarr that are not in Jellyfin yet. */
-        get: operations["getLibraryRequested"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/library/resume": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Continue watching: items in progress and next episodes. */
-        get: operations["getLibraryResume"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/library/shows/{source}/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** A show: its seasons, episodes and what is downloaded. */
-        get: operations["getLibraryShowsBySourceById"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/library/shows/{source}/{id}/downloads": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Episode downloads in progress for a show. */
-        get: operations["getLibraryShowsBySourceByIdDownloads"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/library/shows/{source}/{id}/releases": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Cached release search results for a season or episode. */
-        get: operations["getLibraryShowsBySourceByIdReleases"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/meta": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** API versions and optional features this server has. Check it before signing in. */
-        get: operations["getMeta"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/playback/items/{itemId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** How to play an item: stream URL, quality options, subtitles, segments, chapters. */
-        get: operations["getPlaybackItemsByItemId"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/playback/items/{itemId}/download": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The original file as a download, proxied from Jellyfin, untouched. */
-        get: operations["getPlaybackItemsByItemIdDownload"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/playback/items/{itemId}/hls.m3u8": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Jellyfin's HLS playlist, proxied, for sources the client can't play directly. */
-        get: operations["getPlaybackItemsByItemIdHlsM3u8"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/playback/items/{itemId}/jellyfin/{path}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** HLS segments and playlists the proxied playlist points to. */
-        get: operations["getPlaybackItemsByItemIdJellyfin*"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/playback/items/{itemId}/stream": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The original file, proxied from Jellyfin for direct play (supports ranges). */
-        get: operations["getPlaybackItemsByItemIdStream"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/playback/items/{itemId}/subtitles/{index}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** A text subtitle track as WebVTT. */
-        get: operations["getPlaybackItemsByItemIdSubtitlesByIndex"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/profiles": {
+    "/indexers": {
         parameters: {
             query?: never;
             header?: never;
@@ -440,10 +482,34 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Household members, for an administrator to manage.
+         * List the indexers set up in Prowlarr
          * @description Administrators only.
          */
-        get: operations["getProfiles"];
+        get: operations["listIndexers"];
+        put?: never;
+        /**
+         * Add a public indexer
+         * @description Administrators only. Prowlarr tests the connection first; a failed test answers 422 `indexer_test_failed` and adds nothing unless `force` is set.
+         */
+        post: operations["addIndexer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/indexers/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List public indexers that can be added
+         * @description Administrators only. Covers public torrent sites with movies or TV; trackers that need an account are set up in Prowlarr.
+         */
+        get: operations["listIndexerCatalog"];
         put?: never;
         post?: never;
         delete?: never;
@@ -452,99 +518,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/requests/options": {
+    "/indexers/{id}": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Quality profiles, root folders and defaults for a new request. */
-        get: operations["getRequestsOptions"];
+        get?: never;
         put?: never;
         post?: never;
+        /**
+         * Remove an indexer from Prowlarr
+         * @description Administrators only.
+         */
+        delete: operations["removeIndexer"];
+        options?: never;
+        head?: never;
+        /**
+         * Turn an indexer on or off
+         * @description Administrators only.
+         */
+        patch: operations["updateIndexer"];
+        trace?: never;
+    };
+    "/indexers/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test the connection to an indexer
+         * @description Administrators only. A passing test also ends Prowlarr's back-off.
+         */
+        post: operations["testIndexer"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/search": {
+    "/status": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Search Sonarr and Radarr for titles to request. */
-        get: operations["getSearch"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/search/images/{service}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** A Sonarr or Radarr poster from an allowed artwork host, proxied. */
-        get: operations["getSearchImagesByService"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/services/{id}/open": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Redirect to a service's own web page. */
-        get: operations["getServicesByIdOpen"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/stats": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Torrent, disk and library statistics. */
-        get: operations["getStats"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Health of Jellyfin, Sonarr and Radarr. */
+        /** Check Jellyfin, Sonarr and Radarr */
         get: operations["getStatus"];
         put?: never;
         post?: never;
@@ -554,7 +579,126 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/tv/devices": {
+    "/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get transfer, disk and storage statistics */
+        get: operations["getStats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vpn": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Run a live VPN leak test */
+        get: operations["getVpnStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/library": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the library */
+        get: operations["getLibrary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/library/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List what to continue watching */
+        get: operations["getContinueWatching"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/library/jellyfin/{itemId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a movie or show and its files */
+        delete: operations["deleteLibraryItem"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/library/images/{itemId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a poster, still or backdrop */
+        get: operations["getLibraryImage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playback/items/{itemId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get how to play a movie or episode */
+        get: operations["getPlaybackItem"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playback/items/{itemId}/hls.m3u8": {
         parameters: {
             query?: never;
             header?: never;
@@ -562,10 +706,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Paired devices: your own, or everyone's for an administrator.
-         * @description From the dashboard; a paired device can't call it.
+         * Get the playlist of a converted stream
+         * @description Use the item's `streamUrl`.
          */
-        get: operations["getTvDevices"];
+        get: operations["getHlsPlaylist"];
         put?: never;
         post?: never;
         delete?: never;
@@ -574,95 +718,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/tv/devices/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Revoke a paired device. It has to be paired again to sign in.
-         * @description From the dashboard; a paired device can't call it.
-         */
-        delete: operations["deleteTvDevicesById"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/tv/pair/start": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** A device asks to be paired: returns a code to show and a token to poll with. */
-        post: operations["postTvPairStart"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/tv/pair/{code}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The device polls until the code is approved or denied; approval carries its token, once. */
-        get: operations["getTvPairByCode"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/tv/pair/{code}/approve": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Pair the device as the person approving it, from the dashboard or a paired app. */
-        post: operations["postTvPairByCodeApprove"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/tv/pair/{code}/deny": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Refuse to pair the device. */
-        post: operations["postTvPairByCodeDeny"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/tv/pair/{code}/details": {
+    "/playback/items/{itemId}/stream": {
         parameters: {
             query?: never;
             header?: never;
@@ -670,10 +726,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * What a person is about to approve: the device's name and the code's state.
-         * @description From the dashboard; a paired device can't call it.
+         * Stream the original file
+         * @description Use the item's `streamUrl`. Supports `Range` requests.
          */
-        get: operations["getTvPairByCodeDetails"];
+        get: operations["streamOriginal"];
         put?: never;
         post?: never;
         delete?: never;
@@ -682,15 +738,18 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/tv/pair/{code}/preview": {
+    "/playback/items/{itemId}/download": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** The device's own sign-in page: which device the code is for. Looks only; never collects the token. */
-        get: operations["getTvPairByCodePreview"];
+        /**
+         * Download the original file
+         * @description Use the item's `downloadUrl`. Supports `Range` requests.
+         */
+        get: operations["downloadOriginal"];
         put?: never;
         post?: never;
         delete?: never;
@@ -699,15 +758,18 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/tv/pairings/waiting": {
+    "/playback/items/{itemId}/jellyfin/{path}": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Devices waiting to be signed in, for a signed-in app to offer to approve. */
-        get: operations["getTvPairingsWaiting"];
+        /**
+         * Get a playlist or segment of a converted stream
+         * @description Addresses come from the HLS playlist, with their query; do not build them.
+         */
+        get: operations["getHlsAsset"];
         put?: never;
         post?: never;
         delete?: never;
@@ -716,18 +778,855 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/vpn": {
+    "/playback/items/{itemId}/trickplay/{width}/{tileIndex}": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** The VPN check: whether downloads leave through the VPN. */
-        get: operations["getVpn"];
+        /** Get a sprite sheet of scrub preview thumbnails */
+        get: operations["getTrickplayTile"];
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playback/items/{itemId}/subtitles/{index}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a subtitle track as WebVTT */
+        get: operations["getSubtitles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playback/items/{itemId}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Report that playback started */
+        post: operations["reportPlaybackStart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playback/items/{itemId}/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Report the playback position */
+        post: operations["reportPlaybackProgress"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/playback/items/{itemId}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Report that playback stopped */
+        post: operations["reportPlaybackStop"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/library/requested": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List titles tracked by Sonarr and Radarr */
+        get: operations["getRequestedLibrary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/library/requested/{service}/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a tracked title, its downloads and its files */
+        delete: operations["deleteRequestedTitle"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/library/movies/{source}/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a movie */
+        get: operations["getMovie"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/library/movies/{source}/{id}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get live download progress
+         * @description Call getMovie first; until then `ready` is false.
+         */
+        get: operations["getMovieDownload"];
+        put?: never;
+        post?: never;
+        /** Cancel an active download */
+        delete: operations["cancelMovieDownload"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/library/movies/{id}/releases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Search for releases of a movie */
+        get: operations["getMovieReleases"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/library/movies/{id}/releases/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start a fresh search for a movie */
+        post: operations["refreshMovieReleases"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/library/movies/{id}/releases/grab": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Download a release of a movie */
+        post: operations["grabMovieRelease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Search for movies and series to request */
+        get: operations["search"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/search/images/{service}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get artwork for a search result
+         * @description Use the `imageUrl` of a search result; it already points here.
+         */
+        get: operations["getSearchImage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/recommendations/movies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["recommendedMovies"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/discover/movies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["discoverMovies"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/recommendations/similar/{tmdbId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["similarMovies"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/recommendations/collection/{tmdbId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["movieCollection"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/recommendations/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getRecommendationPreferences"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/recommendations/favorites/{tmdbId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["saveFavorite"];
+        post?: never;
+        delete: operations["removeFavorite"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/recommendations/hidden": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["hideMovie"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/recommendations/hidden/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["unhideMovie"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cast/{itemId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getCast"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/person/{personId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getPerson"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/tmdb": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getTmdbSettings"];
+        put: operations["saveTmdbKey"];
+        post?: never;
+        delete: operations["removeTmdbKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/learn/interests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getInterests"];
+        put: operations["saveInterests"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/learn": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getLearn"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/learn/subjects/{subjectId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getSubject"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/discover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Top-rated titles from the local IMDb catalogue */
+        get: operations["discover"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/requests/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List quality profiles and folders */
+        get: operations["getRequestOptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request a movie or series
+         * @description Adds the title and starts a release search. It does not start a download.
+         */
+        post: operations["createRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List active downloads */
+        get: operations["getActivity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/library/shows/{source}/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a show with its seasons and episodes */
+        get: operations["getShow"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/library/shows/{source}/{id}/downloads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get live download progress per episode
+         * @description Call getShow first; until then `ready` is false.
+         */
+        get: operations["getShowDownloads"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/library/shows/{source}/{id}/releases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Search for releases of a season or episode */
+        get: operations["getShowReleases"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/library/shows/{source}/{id}/releases/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start a fresh search for a season or episode */
+        post: operations["refreshShowReleases"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/library/shows/{source}/{id}/releases/grab": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Download a release of a season or episode */
+        post: operations["grabShowRelease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/library/shows/{source}/{id}/episodes/{season}/{episode}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Cancel an episode's active download */
+        delete: operations["cancelEpisodeDownload"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/services/{id}/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Redirect to a service's own web interface */
+        get: operations["openService"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/services/{id}/icon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getServiceIcon"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tv/pair/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["startPairing"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tv/pair/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["pollPairing"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tv/pair/{code}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["previewPairing"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tv/pair/{code}/details": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getPairingDetails"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tv/pairings/waiting": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listWaitingPairings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tv/pair/{code}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["approvePairing"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tv/pair/{code}/deny": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["denyPairing"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tv/devices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listPairedDevices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tv/devices/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["revokePairedDevice"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sign-in-alerts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["registerSignInAlerts"];
+        delete: operations["removeSignInAlerts"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/live-activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["registerLiveActivity"];
+        delete: operations["removeLiveActivity"];
         options?: never;
         head?: never;
         patch?: never;
@@ -738,55 +1637,71 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         ActivityItem: {
-            connectedSeeders?: number;
-            downloadClients: string[];
-            downloadSpeedBytes?: number;
-            estimatedCompletionTime?: string;
-            imageUrl?: string;
-            imdbId?: string;
             key: string;
-            kind: components["schemas"]["RequestKind"];
-            movieId?: number;
-            network?: string;
+            /**
+             * @description Present only when the qBittorrent download matched a local arr title.
+             * @enum {string}
+             */
+            service?: "sonarr" | "radarr";
+            /** @enum {string} */
+            kind: "movie" | "series";
+            title: string;
+            year?: number;
             overview?: string;
-            progress: number;
-            protocols: ("torrent" | "usenet")[];
-            quality?: string;
-            queueCount: number;
+            network?: string;
             rating?: number;
             runtimeMinutes?: number;
-            seasons?: number[];
-            seriesId?: number;
-            /** @enum {string} */
-            service?: "sonarr" | "radarr";
-            sizeBytes?: number;
-            sizeLeftBytes?: number;
-            status: components["schemas"]["ActivityStatus"];
-            statusMessages?: string[];
-            swarmSeeders?: number;
-            timeLeft?: string;
-            title: string;
+            imageUrl?: string;
             tmdbId?: number;
             tvdbId?: number;
-            year?: number;
+            imdbId?: string;
+            movieId?: number;
+            seriesId?: number;
+            seasons?: number[];
+            /** @description Number of active qBittorrent torrents represented by this item. */
+            queueCount: number;
+            /** @enum {string} */
+            status: "queued" | "downloading" | "importing" | "warning";
+            progress: number;
+            sizeBytes?: number;
+            sizeLeftBytes?: number;
+            /** @description Sum of live qBittorrent download speeds over unique downloads. */
+            downloadSpeedBytes?: number;
+            /** @description Seeds currently connected to the torrents in this item. */
+            connectedSeeders?: number;
+            /** @description Seeds the trackers report for the swarm. */
+            swarmSeeders?: number;
+            timeLeft?: string;
+            estimatedCompletionTime?: string;
+            downloadClients: string[];
+            protocols: ("torrent" | "usenet")[];
+            quality?: string;
+            statusMessages?: string[];
         };
+        /** @description Active downloads grouped by title. */
         ActivityResponse: {
+            /** Format: date-time */
             checkedAt: string;
-            detail?: string;
-            items: components["schemas"]["ActivityItem"][];
-            repicks?: components["schemas"]["ReleaseRepickEvent"][];
             services: components["schemas"]["ActivityServiceState"][];
+            items: components["schemas"]["ActivityItem"][];
             total: number;
+            detail?: string;
+            /** @description Recent automatic release re-picks, newest first. */
+            repicks?: components["schemas"]["ReleaseRepickEvent"][];
         };
         ActivityServiceState: {
-            count: number;
-            detail?: string;
-            /** @constant */
+            /** @enum {string} */
             id: "qbittorrent";
-            state: components["schemas"]["ArrServiceState"];
+            /** @enum {string} */
+            state: "ok" | "unconfigured" | "unauthorized" | "unreachable";
+            detail?: string;
+            count: number;
         };
-        /** @enum {string} */
-        ActivityStatus: "queued" | "downloading" | "importing" | "warning";
+        AddIndexerRequest: {
+            definition: string;
+            /** @description Add it without testing the connection first. */
+            force?: boolean;
+        };
         ArrQualityProfile: {
             id: number;
             name: string;
@@ -796,633 +1711,1259 @@ export interface components {
             rootFolderPath?: string;
         };
         ArrRequestOptions: {
-            defaults: components["schemas"]["ArrRequestDefaults"];
-            detail?: string;
             /** @enum {string} */
             id: "sonarr" | "radarr";
+            /** @enum {string} */
+            state: "ok" | "unconfigured" | "unauthorized" | "unreachable";
+            detail?: string;
             qualityProfiles: components["schemas"]["ArrQualityProfile"][];
             rootFolders: components["schemas"]["ArrRootFolder"][];
-            state: components["schemas"]["ArrServiceState"];
+            defaults: components["schemas"]["ArrRequestDefaults"];
         };
         ArrRootFolder: {
+            path: string;
             accessible: boolean;
             freeSpace?: number;
-            path: string;
-        };
-        /** @enum {string} */
-        ArrServiceState: "ok" | "unconfigured" | "unauthorized" | "unreachable";
-        /** @enum {string} */
-        AuthSessionKind: "admin" | "profile" | "direct" | "device";
-        AuthSessionResponse: {
-            authenticated: boolean;
-            expiresAt?: string;
-            kind?: components["schemas"]["AuthSessionKind"];
-            profileId?: string;
-            user?: components["schemas"]["AuthUser"];
         };
         AuthUser: {
+            /** @description Jellyfin user id. */
             id: string;
-            isAdmin: boolean;
             name: string;
+            /** @description Jellyfin administrator flag; gates profile management in Churn. */
+            isAdmin: boolean;
         };
+        /** @description Releases found so far. Poll while `state` is `searching`. */
         CachedReleasesResponse: {
-            detail?: string;
-            episodeNumber?: number;
-            fetchedAt?: string;
-            groups: components["schemas"]["ReleaseGroup"][];
             /** @enum {string} */
             kind: "movie" | "series-season";
-            progress?: components["schemas"]["ReleaseSearchProgress"];
-            refreshing: boolean;
-            releaseCount: number;
-            seasonNumber?: number;
             /** @enum {string} */
             service: "radarr" | "sonarr";
+            targetId: number;
+            seasonNumber?: number;
+            /** @description Set when the season results were narrowed to one episode. */
+            episodeNumber?: number;
             /** @enum {string} */
             state: "ready" | "searching" | "error";
-            targetId: number;
+            refreshing: boolean;
+            detail?: string;
+            fetchedAt?: string;
+            releaseCount: number;
+            groups: components["schemas"]["ReleaseGroup"][];
+            progress?: components["schemas"]["ReleaseSearchProgress"];
         };
-        ContinueWatchingItem: {
-            episodeNumber?: number;
-            episodeTitle?: string;
+        /** @description The episode's download was cancelled. */
+        CancelEpisodeDownloadResponse: {
+            /** @enum {string} */
+            status: "cancelled";
+            /** @enum {string} */
+            service: "sonarr";
+            seriesId: number;
+            seasonNumber: number;
+            episodeNumber: number;
+            /** @description Number of Sonarr queue records removed for this episode's download. */
+            queueRemoved: number;
+            /** @description Number of untracked qBittorrent torrents removed directly. */
+            downloadClientRemoved?: number;
+            /** @description True when the cancelled download was a season pack. */
+            seasonPack: boolean;
+        };
+        /** @description The title was removed from Jellyfin. */
+        CancelJellyfinItemResponse: {
+            /** @enum {string} */
+            status: "cancelled";
+            /** @enum {string} */
+            service: "jellyfin";
+            /** @enum {string} */
+            kind: "movie" | "series";
             id: string;
-            imageUrl?: string;
+        };
+        /** @description The title was removed from Sonarr or Radarr. */
+        CancelLibraryItemResponse: {
+            /** @enum {string} */
+            status: "cancelled";
+            /** @enum {string} */
+            service: "sonarr" | "radarr";
+            /** @enum {string} */
+            kind: "movie" | "series";
+            id: number;
+            /** @description Number of Sonarr/Radarr queue records removed for this title. */
+            queueRemoved: number;
+        };
+        /** @description The movie's download was cancelled. */
+        CancelMovieDownloadResponse: {
+            /** @enum {string} */
+            status: "cancelled";
+            /** @enum {string} */
+            service: "radarr";
+            /** @description Number of Radarr queue records removed for this movie. */
+            queueRemoved: number;
+            /** @description Number of untracked qBittorrent torrents removed directly. */
+            downloadClientRemoved?: number;
+        };
+        /** @description A public indexer Prowlarr knows how to search. */
+        CatalogIndexer: {
+            /** @description Pass this to `POST /api/indexers`. */
+            definition: string;
+            name: string;
+            description?: string;
+            /** @description Language tag such as `en-US`. */
+            language?: string;
+            /** @description What churn can find there. Anime is also listed as `tv`. */
+            contentTypes: ("movies" | "tv" | "anime")[];
+            /** @description Already set up in Prowlarr. */
+            added: boolean;
+        };
+        ChangePasswordRequest: {
+            currentPassword: string;
+            /** @description At least 12 characters with lower case, upper case, a number and a symbol. */
+            newPassword: string;
+        };
+        /** @description The password changed and every session of this person was signed out. */
+        ChangePasswordResponse: {
+            /** @enum {boolean} */
+            updated: true;
+        };
+        CollectionResponse: {
+            /** @enum {string} */
+            state: "ok" | "unconfigured" | "unauthorized" | "unreachable";
+            detail?: string;
+            collection?: {
+                tmdbId: number;
+                name: string;
+                overview?: string;
+                results: components["schemas"]["SearchResult"][];
+            };
+        };
+        /** @description One partly watched title, straight from Jellyfin's per-user resume list. */
+        ContinueWatchingItem: {
+            id: string;
             /** @enum {string} */
             kind: "movie" | "episode";
-            lastPlayedDate?: string;
-            playedPercentage: number;
-            positionTicks: number;
-            runtimeTicks?: number;
-            seasonNumber?: number;
-            seriesId?: string;
+            /** @description Series name for episodes, movie title for films. */
             title: string;
+            /** @description Episode title; absent for movies. */
+            episodeTitle?: string;
+            seriesId?: string;
+            seasonNumber?: number;
+            episodeNumber?: number;
+            runtimeTicks?: number;
+            positionTicks: number;
+            /** @description Played percentage, 0–100. */
+            playedPercentage: number;
+            /** @description The episode after the last completed one, offered before it is started. `positionTicks` and `playedPercentage` are 0 for these cards. */
             upNext?: boolean;
+            imageUrl?: string;
+            lastPlayedDate?: string;
         };
+        /** @description Partly watched titles and next episodes. Upstream problems are reported in `state`. */
         ContinueWatchingResponse: {
-            detail?: string;
-            items: components["schemas"]["ContinueWatchingItem"][];
-            /** @constant */
+            /** @enum {string} */
             source: "jellyfin";
-            state: components["schemas"]["LibraryState"];
+            /** @enum {string} */
+            state: "ok" | "setup_required" | "unconfigured" | "unauthorized" | "unreachable";
+            items: components["schemas"]["ContinueWatchingItem"][];
+            detail?: string;
+        };
+        CreateMovieRequest: {
+            /** @enum {string} */
+            kind: "movie";
+            tmdbId?: number;
+            imdbId?: string;
+            options?: components["schemas"]["RequestOptionsInput"];
+        };
+        CreateProfileRequest: {
+            /** @description 1–32 characters after trimming. */
+            name: string;
+        };
+        /** @description The title was added, or was already there. */
+        CreateRequestResponse: {
+            /** @enum {string} */
+            status: "added" | "already_exists";
+            /** @enum {string} */
+            service: "sonarr" | "radarr";
+            title: string;
+            year?: number;
+            id?: number;
+            /** @description True when churn started warming the release cache in the background. */
+            searching?: boolean;
+        };
+        CreateSeriesRequest: {
+            /** @enum {string} */
+            kind: "series";
+            tvdbId?: number;
+            imdbId?: string;
+            options?: components["schemas"]["RequestOptionsInput"];
+        };
+        CreditsResponse: {
+            /** @enum {string} */
+            state: "ok" | "setup_required" | "unconfigured" | "unauthorized" | "unreachable";
+            detail?: string;
+            cast: components["schemas"]["PersonCredit"][];
+            crew: components["schemas"]["PersonCredit"][];
+        };
+        /** @description A title the person could delete to make room, stalest first. */
+        DeleteSuggestion: {
+            /** @enum {string} */
+            service: "sonarr" | "radarr";
+            /** @enum {string} */
+            kind: "movie" | "series";
+            arrId: number;
+            title: string;
+            year?: number;
+            imageUrl?: string;
+            sizeBytes: number;
+            /** @description Most recent watch by anyone on the server; absent when never watched. */
+            lastWatchedAt?: string;
+            /** @description When the newest file was added to Jellyfin. */
+            downloadedAt?: string;
+        };
+        /** @description Titles that could be deleted to make room. */
+        DeleteSuggestionsResponse: {
+            /** @enum {string} */
+            state: "ok" | "unavailable";
+            detail?: string;
+            items: components["schemas"]["DeleteSuggestion"][];
         };
         /** @enum {string} */
         DeviceKind: "tv" | "phone" | "computer";
+        DiscoverResponse: {
+            results: components["schemas"]["DiscoverResult"][];
+            /** @description Titles matching the type and genre filters. */
+            total: number;
+            /** @description 1-based page number, clamped to the page count. */
+            page: number;
+            pageCount: number;
+            /** @description Genres available for the selected type. */
+            genres: string[];
+        };
+        DiscoverResult: {
+            key: string;
+            /** @enum {string} */
+            kind: "movie" | "series";
+            imdbId: string;
+            title: string;
+            year?: number;
+            rating: number;
+            votes: number;
+            genres: string[];
+            imageUrl?: string;
+            inLibrary: boolean | null;
+            libraryHref?: string;
+        };
+        DiscoverRow: {
+            id: string;
+            title: string;
+            subtitle?: string;
+            results: components["schemas"]["SearchResult"][];
+        };
+        /** @description Everyone's share of the disk. */
         DiskShareAdminResponse: {
-            detail?: string;
             enabled: boolean;
-            equalShareBytes?: number;
             /** @enum {string} */
             state: "ok" | "unavailable";
+            detail?: string;
             totalBytes?: number;
+            equalShareBytes?: number;
             userCount: number;
             users: components["schemas"]["DiskShareUserShare"][];
         };
-        DiskShareSummary: {
-            customLimit: boolean;
-            detail?: string;
-            downloadBytes: number;
-            enabled: boolean;
-            libraryBytes: number;
+        /** @description The person's new limit. */
+        DiskShareLimitResponse: {
+            profileId: string;
             limitBytes: number | null;
-            nearLimit: boolean;
-            remainingBytes: number | null;
+        };
+        /** @description Whether disk shares are enforced. */
+        DiskShareSettings: {
+            enabled: boolean;
+        };
+        /** @description The signed-in person's share of the disk. */
+        DiskShareSummary: {
+            enabled: boolean;
             /** @enum {string} */
             state: "ok" | "unavailable";
-            usedBytes: number;
-            usedPercent: number | null;
+            detail?: string;
             userCount: number;
+            limitBytes: number | null;
+            usedBytes: number;
+            libraryBytes: number;
+            downloadBytes: number;
+            remainingBytes: number | null;
+            usedPercent: number | null;
+            nearLimit: boolean;
+            customLimit: boolean;
         };
         DiskShareUserShare: {
-            customLimit: boolean;
-            jellyfinUserId: string;
-            limitBytes: number | null;
-            name: string;
-            nearLimit: boolean;
             profileId: string;
+            jellyfinUserId: string;
+            name: string;
+            limitBytes: number | null;
+            customLimit: boolean;
             usedBytes: number;
+            nearLimit: boolean;
         };
+        /** @description The request failed. */
         ErrorResponse: {
             error: {
+                /** @description Stable, machine-readable reason. */
                 code: string;
+                /** @description Explanation that is safe to show to a person. */
                 message: string;
             };
         };
+        FavoriteMovieSummary: {
+            tmdbId: number;
+            title: string;
+            year?: number;
+            genres: string[];
+            imageUrl?: string;
+        };
+        GrabMovieReleaseRequest: {
+            /** @description The `id` of a release from the release search. */
+            releaseId: string;
+        };
+        GrabShowReleaseRequest: {
+            seasonNumber: number;
+            episodeNumber?: number;
+            /** @description The release's own `searchSeasonNumber`, when it has one. */
+            searchSeasonNumber?: number;
+            /** @description The `id` of a release from the release search. */
+            releaseId: string;
+        };
+        /** @description The release was sent to qBittorrent. */
+        GrabShowReleaseResponse: {
+            /** @enum {string} */
+            status: "grabbed";
+            title: string;
+        };
+        /** @description The backend is running. */
         HealthResponse: {
-            /** @constant */
+            /** @enum {string} */
             status: "ok";
         };
+        HiddenMovie: {
+            id: number;
+            tmdbId: number;
+            title: string;
+            year?: number;
+        };
+        IndexerCatalog: {
+            /** Format: date-time */
+            fetchedAt: string;
+            indexers: components["schemas"]["CatalogIndexer"][];
+        };
+        IndexerTestResult: {
+            ok: boolean;
+            /** @description Why the test failed. */
+            detail?: string;
+        };
+        /** @description One intro/recap/outro range, in seconds from the start of the item. */
         IntroDbSegment: {
-            endSec: number;
             startSec: number;
+            endSec: number;
         };
         IntroDbSegments: {
             intro?: components["schemas"]["IntroDbSegment"];
+            recap?: components["schemas"]["IntroDbSegment"];
             outro?: components["schemas"]["IntroDbSegment"];
             postCredits?: components["schemas"]["IntroDbSegment"];
-            recap?: components["schemas"]["IntroDbSegment"];
+        };
+        LearnInterestsResponse: {
+            text: string;
+            updatedAt?: string;
+            topics: string[];
+        };
+        LearnResponse: {
+            state: components["schemas"]["LearnState"];
+            interests: {
+                set: boolean;
+                topics: string[];
+                unmatched: string[];
+            };
+            rows: components["schemas"]["DiscoverRow"][];
+            subjects: {
+                id: string;
+                label: string;
+            }[];
+        };
+        /** @enum {string} */
+        LearnState: "ok" | "no_key" | "invalid_key" | "unavailable";
+        LearnSubjectResponse: {
+            state: components["schemas"]["LearnState"];
+            subject: {
+                id: string;
+                label: string;
+            };
+            rows: components["schemas"]["DiscoverRow"][];
         };
         LibraryItem: {
-            addedBy?: components["schemas"]["MediaAddedBy"];
             id: string;
-            imageUrl?: string;
-            imdbId?: string;
             name: string;
-            officialRating?: string;
-            overview?: string;
-            rating?: number;
-            runtimeMinutes?: number;
-            tmdbId?: number;
-            tvdbId?: number;
             /** @enum {string} */
             type: "Movie" | "Series";
             year?: number;
+            overview?: string;
+            rating?: number;
+            officialRating?: string;
+            genres?: string[];
+            runtimeMinutes?: number;
+            imageUrl?: string;
+            tmdbId?: number;
+            tvdbId?: number;
+            imdbId?: string;
+            /**
+             * Format: date-time
+             * @description When Jellyfin added the title or, for a series, its newest episode if that is later.
+             */
+            addedAt?: string;
+            addedBy?: components["schemas"]["MediaAddedBy"];
         };
+        /** @description The signed-in person's library. Upstream problems are reported in `state`, not as an error. */
         LibraryResponse: {
-            detail?: string;
-            items: components["schemas"]["LibraryItem"][];
-            /** @constant */
+            /** @enum {string} */
             source: "jellyfin";
-            state: components["schemas"]["LibraryState"];
+            /** @enum {string} */
+            state: "ok" | "setup_required" | "unconfigured" | "unauthorized" | "unreachable";
+            items: components["schemas"]["LibraryItem"][];
             total: number;
+            detail?: string;
         };
-        /** @enum {string} */
-        LibraryState: "ok" | "setup_required" | "unconfigured" | "unauthorized" | "unreachable";
-        ManagedProfile: {
-            createdAt: number;
-            id: string;
-            initialPin: string | null;
+        LoginRequest: {
+            username: string;
+            password: string;
+        };
+        /** @description An indexer set up in Prowlarr. */
+        ManagedIndexer: {
+            id: number;
             name: string;
-            passwordSet: boolean;
+            enabled: boolean;
+            /** @enum {string} */
+            privacy: "public" | "semiPrivate" | "private";
+            /** @description What churn can find there. Anime is also listed as `tv`. */
+            contentTypes: ("movies" | "tv" | "anime")[];
+            /**
+             * Format: date-time
+             * @description Set while Prowlarr is skipping this indexer after repeated failures.
+             */
+            retryAt?: string;
         };
-        MediaAddedBy: {
+        ManagedProfile: {
             id: string;
+            name: string;
+            /** @description One-time PIN, until the person sets a password. */
+            initialPin: string | null;
+            passwordSet: boolean;
+            /** @description Milliseconds since the Unix epoch. */
+            createdAt: number;
+        };
+        /** @description The Jellyfin user that requested a title through Churn. */
+        MediaAddedBy: {
+            /** @description Jellyfin user id; stable across renames. */
+            id: string;
+            /** @description Display name captured when the title was added. */
             name: string;
         };
         MetaResponse: {
             api: {
-                current: number;
                 versions: number[];
+                current: number;
             };
             features: string[];
         };
+        /** @description Movie details, with any active download. */
         MovieDetailResponse: {
-            detail?: string;
-            download?: components["schemas"]["ActivityItem"];
-            imported?: boolean;
-            jellyfinId?: string;
-            movie: {
-                imageUrl?: string;
-                imdbId?: string;
-                network?: string;
-                overview?: string;
-                rating?: number;
-                runtimeMinutes?: number;
-                title: string;
-                tmdbId?: number;
-                year?: number;
-            };
-            radarrId?: number;
             /** @enum {string} */
             source: "jellyfin" | "radarr";
-            state: components["schemas"]["ArrServiceState"];
-        };
-        MovieDownloadResponse: {
-            checkedAt: string;
+            /** @enum {string} */
+            state: "ok" | "unconfigured" | "unauthorized" | "unreachable";
+            detail?: string;
+            movie: {
+                title: string;
+                year?: number;
+                overview?: string;
+                network?: string;
+                rating?: number;
+                runtimeMinutes?: number;
+                imageUrl?: string;
+                tmdbId?: number;
+                imdbId?: string;
+            };
+            /** @description Jellyfin item id, when the movie is available to play. */
+            jellyfinId?: string;
+            /** @description Radarr movie id, when the movie is tracked in Radarr. */
+            radarrId?: number;
+            /** @description Radarr imported the file but Jellyfin does not list the movie yet: the in-between state between a finished download and a playable title. */
+            imported?: boolean;
             download?: components["schemas"]["ActivityItem"];
+        };
+        /** @description Live download progress for the movie. */
+        MovieDownloadResponse: {
+            /** Format: date-time */
+            checkedAt: string;
+            /** @description False until the full movie detail route has populated the identity cache. */
             ready: boolean;
+            download?: components["schemas"]["ActivityItem"];
+        };
+        MovieRowsResponse: {
+            /** @enum {string} */
+            state: "ok" | "unconfigured" | "unauthorized" | "unreachable";
+            detail?: string;
+            rows: components["schemas"]["DiscoverRow"][];
         };
         PairedDevice: {
             id: string;
-            lastSeenAt: string;
             name: string;
-            pairedAt: string;
             user: {
                 id: string;
                 name: string;
             };
+            pairedAt: string;
+            lastSeenAt: string;
         };
         PairedDevicesResponse: {
             devices: components["schemas"]["PairedDevice"][];
         };
         PairingApproveResponse: {
-            device: components["schemas"]["PairedDevice"];
-            /** @constant */
+            /** @enum {string} */
             status: "approved";
+            device: components["schemas"]["PairedDevice"];
         };
         PairingDetailsResponse: {
             code: string;
             deviceName: string;
-            expiresAt: string;
             /** @enum {string} */
             status: "pending" | "approved" | "denied";
+            expiresAt: string;
         };
         PairingPreviewResponse: {
             deviceName: string;
-            expiresAt: string;
             /** @enum {string} */
             status: "pending" | "approved" | "denied";
+            expiresAt: string;
         };
         PairingStartRequest: {
-            askPhones?: boolean;
-            deviceKind?: components["schemas"]["DeviceKind"];
             deviceName: string;
+            deviceKind?: components["schemas"]["DeviceKind"];
+            askPhones?: boolean;
         };
         PairingStartResponse: {
-            approvePath: string;
             code: string;
-            expiresAt: string;
-            pollIntervalSeconds: number;
             pollToken: string;
+            expiresAt: string;
+            approvePath: string;
             signInPath: string;
+            pollIntervalSeconds: number;
         };
         PairingStatusResponse: {
-            expiresAt?: string;
             /** @enum {string} */
             status: "pending" | "approved" | "denied";
             token?: string;
             user?: components["schemas"]["AuthUser"];
+            expiresAt?: string;
         };
-        PasskeyAvailabilityResponse: {
+        Passkey: {
+            id: string;
+            label: string;
+            createdAt: string;
+            lastUsedAt?: string;
+        };
+        /** @description WebAuthn request options; pass them to the platform's passkey API. */
+        PasskeyAuthenticationOptions: {
+            challenge: string;
+            timeout?: number;
+            rpId?: string;
+            allowCredentials?: {
+                id: string;
+                /** @enum {string} */
+                type: "public-key";
+                transports?: string[];
+            }[];
+            userVerification?: string;
+            hints?: string[];
+            extensions?: {
+                [key: string]: unknown;
+            };
+        };
+        /** @description The platform's WebAuthn authentication response. */
+        PasskeyAuthenticationResult: {
+            id: string;
+            rawId: string;
+            /** @enum {string} */
+            type: "public-key";
+            response: {
+                clientDataJSON: string;
+                authenticatorData: string;
+                signature: string;
+                userHandle?: string;
+            };
+            authenticatorAttachment?: string;
+            clientExtensionResults: {
+                [key: string]: unknown;
+            };
+        };
+        /** @description Whether passkeys can be used. */
+        PasskeyAvailability: {
+            /** @description The only web origin passkeys work on; null when they are not set up. */
             origin: string | null;
         };
-        PlaybackChapter: {
-            name?: string;
-            startTicks: number;
+        /** @description The address passkeys now use. */
+        PasskeyOrigin: {
+            origin: string;
+        };
+        /** @description The address people open Churn at. */
+        PasskeyOriginRequest: {
+            /** @description HTTPS origin, or http://localhost for development. */
+            origin: string;
+        };
+        /** @description WebAuthn creation options; pass them to the platform's passkey API. */
+        PasskeyRegistrationOptions: {
+            rp: {
+                name: string;
+                id?: string;
+            };
+            user: {
+                id: string;
+                name: string;
+                displayName: string;
+            };
+            challenge: string;
+            pubKeyCredParams: {
+                alg: number;
+                /** @enum {string} */
+                type: "public-key";
+            }[];
+            timeout?: number;
+            excludeCredentials?: {
+                id: string;
+                /** @enum {string} */
+                type: "public-key";
+                transports?: string[];
+            }[];
+            authenticatorSelection?: {
+                authenticatorAttachment?: string;
+                requireResidentKey?: boolean;
+                residentKey?: string;
+                userVerification?: string;
+            };
+            hints?: string[];
+            attestation?: string;
+            extensions?: {
+                [key: string]: unknown;
+            };
+        };
+        /** @description Send exactly one of `profileId` and `username`. */
+        PasskeyRegistrationRequest: {
+            profileId?: string;
+            username?: string;
+            password: string;
+            /** @description Name for the passkey, 1–50 characters after trimming. */
+            label: string;
+        };
+        /** @description The platform's WebAuthn registration response. */
+        PasskeyRegistrationResult: {
+            id: string;
+            rawId: string;
+            /** @enum {string} */
+            type: "public-key";
+            response: {
+                clientDataJSON: string;
+                attestationObject: string;
+                authenticatorData?: string;
+                transports?: string[];
+                publicKeyAlgorithm?: number;
+                publicKey?: string;
+            };
+            authenticatorAttachment?: string;
+            clientExtensionResults: {
+                [key: string]: unknown;
+            };
+        };
+        /** @description The PIN was right; sign in again with a `newPassword` to finish. */
+        PasswordSetupRequired: {
+            /** @enum {boolean} */
+            passwordSetupRequired: true;
+            profile: components["schemas"]["ProfileSummary"];
+        };
+        PersonCredit: {
+            id: string;
+            name: string;
+            role?: string;
+            imageUrl?: string;
         };
         /** @enum {string} */
-        PlaybackClientId: "web" | "tvos";
+        PersonMoreState: "no_key" | "no_tmdb_id" | "invalid_key" | "unavailable" | "ok";
+        PersonResponse: {
+            person: {
+                id: string;
+                name: string;
+                overview?: string;
+                born?: string;
+                birthplace?: string;
+                imageUrl?: string;
+                tmdbId?: number;
+            };
+            library: components["schemas"]["LibraryItem"][];
+            more: {
+                state: components["schemas"]["PersonMoreState"];
+                results: components["schemas"]["SearchResult"][];
+            };
+        };
+        PlaybackAudioTrack: {
+            /** @description Jellyfin stream index; stable per item, not across episodes. */
+            index: number;
+            /** @description Name to show, e.g. "Japanese - FLAC - 5.1 - Default". */
+            label: string;
+            /** @description Container track name, when tagged. */
+            title?: string;
+            language?: string;
+            channels?: number;
+            /** @description The file marks this track as its default. */
+            default: boolean;
+        };
         PlaybackItem: {
-            chapters?: components["schemas"]["PlaybackChapter"][];
-            client: components["schemas"]["PlaybackClientId"];
-            directPlay: boolean;
-            downloadUrl: string;
-            episodeNumber?: number;
             id: string;
-            imageUrl?: string;
-            mediaSourceId?: string;
-            name: string;
-            nextEpisode?: components["schemas"]["PlaybackNextEpisode"];
-            officialRating?: string;
-            overview?: string;
-            playSessionId?: string;
-            /** @enum {string} */
-            playbackMethod: "direct" | "hls";
-            played?: boolean;
-            positionTicks?: number;
-            premiereDate?: string;
-            qualities: components["schemas"]["PlaybackQualityOption"][];
-            quality: components["schemas"]["PlaybackQuality"];
-            runtimeTicks?: number;
-            seasonNumber?: number;
-            segments?: components["schemas"]["IntroDbSegments"];
-            seriesId?: string;
-            seriesName?: string;
-            streamUrl: string;
-            subtitles: components["schemas"]["PlaybackSubtitle"][];
             /** @enum {string} */
             type: "Movie" | "Episode";
+            name: string;
+            seriesName?: string;
+            seriesId?: string;
+            seasonNumber?: number;
+            episodeNumber?: number;
             year?: number;
+            /** @description Content rating such as `TV-PG`; movies only in practice. */
+            officialRating?: string;
+            /** @description ISO air date for episodes (`2009-04-16T00:00:00.0000000Z`). */
+            premiereDate?: string;
+            overview?: string;
+            runtimeTicks?: number;
+            positionTicks?: number;
+            played?: boolean;
+            imageUrl?: string;
+            /** @description Same-origin stream or HLS playlist; never contains the Jellyfin token. */
+            streamUrl: string;
+            /** @description Same-origin download of the original file; never contains the token. */
+            downloadUrl: string;
+            playSessionId?: string;
+            mediaSourceId?: string;
+            /** @enum {string} */
+            client: "web" | "tvos";
+            chapters?: {
+                startTicks: number;
+                name?: string;
+            }[];
+            directPlay: boolean;
+            /** @enum {string} */
+            playbackMethod: "direct" | "hls";
+            /** @enum {string} */
+            quality: "max" | "high" | "medium" | "low";
+            /** @description Selectable presets for this source; always contains `max`. */
+            qualities: components["schemas"]["PlaybackQualityOption"][];
+            audioTracks: components["schemas"]["PlaybackAudioTrack"][];
+            /** @description Index of the audio track in `streamUrl`. */
+            audioTrack?: number;
+            /** @description Text tracks to overlay as WebVTT, and image tracks that must be burned in. */
+            subtitles: components["schemas"]["PlaybackSubtitle"][];
+            /** @description Index of the image subtitle track burned into `streamUrl`. */
+            burnedSubtitle?: number;
+            nextEpisode?: components["schemas"]["PlaybackNextEpisode"];
+            segments?: components["schemas"]["IntroDbSegments"];
+            trickplay?: components["schemas"]["PlaybackTrickplay"];
         };
+        /** @description How to play the item. Upstream problems are reported in `state`. */
         PlaybackItemResponse: {
+            /** @enum {string} */
+            state: "ok" | "unauthorized" | "unreachable";
             detail?: string;
             item?: components["schemas"]["PlaybackItem"];
-            state: components["schemas"]["PlaybackState"];
         };
         PlaybackNextEpisode: {
-            episodeNumber: number;
             id: string;
             name: string;
             seasonNumber: number;
+            episodeNumber: number;
         };
-        /** @enum {string} */
-        PlaybackQuality: "max" | "high" | "medium" | "low";
         PlaybackQualityOption: {
-            detail: string;
-            id: components["schemas"]["PlaybackQuality"];
+            /** @enum {string} */
+            id: "max" | "high" | "medium" | "low";
             label: string;
+            /** @description Pre-formatted caps, e.g. "720p · 5 Mbps". */
+            detail: string;
         };
-        /** @enum {string} */
-        PlaybackState: "ok" | "unauthorized" | "unreachable";
+        PlaybackReport: {
+            positionTicks?: number;
+            playSessionId?: string;
+            mediaSourceId?: string;
+            isPaused?: boolean;
+            /** @enum {string} */
+            playbackMethod?: "direct" | "hls";
+        };
         PlaybackSubtitle: {
+            /** @description Jellyfin stream index; stable per item, not across episodes. */
             index: number;
-            language?: string;
+            /** @description Name to show, e.g. "English - Default - PGSSUB". */
+            label: string;
+            /** @description Container track name such as `English [SDH]`, when tagged. */
             title?: string;
-            url: string;
+            language?: string;
+            /** @description Only covers signs and foreign dialogue. */
+            forced: boolean;
+            /** @description An image track browsers cannot draw. Request the item with `subtitle` set to its index to get a stream with the subtitles in the picture. */
+            burnIn: boolean;
+            /** @description Same-origin WebVTT proxy; never contains the Jellyfin token. Absent for `burnIn` tracks. */
+            url?: string;
+        };
+        PlaybackTrickplay: {
+            width: number;
+            height: number;
+            tileWidth: number;
+            tileHeight: number;
+            intervalMs: number;
+            thumbnailCount: number;
+        };
+        ProfileLoginRequest: {
+            profileId: string;
+            /** @description The password, or the one-time PIN on first use. */
+            password: string;
+            /** @description Replaces the PIN. At least 12 characters with lower case, upper case, a number and a symbol. */
+            newPassword?: string;
+        };
+        /** @description The person and their new one-time PIN. */
+        ProfilePinResponse: {
+            profile: components["schemas"]["ManagedProfile"];
+            pin: string;
         };
         ProfileSummary: {
             id: string;
             name: string;
+            /** @description False until the person replaces their one-time PIN. */
             passwordSet: boolean;
         };
+        RecommendationPreferences: {
+            favorites: components["schemas"]["FavoriteMovieSummary"][];
+            hidden: components["schemas"]["HiddenMovie"][];
+            /** @enum {string} */
+            hiddenState: "ok" | "unconfigured" | "unauthorized" | "unreachable";
+            hiddenDetail?: string;
+        };
+        RecommendationsResponse: {
+            /** @enum {string} */
+            state: "ok" | "unconfigured" | "unauthorized" | "unreachable";
+            detail?: string;
+            results: components["schemas"]["SearchResult"][];
+        };
         ReleaseGroup: {
-            label: string;
-            lowSeeders: boolean;
-            maxSeeders?: number;
-            releases: components["schemas"]["ShowRelease"][];
+            /** @description 0 = 480p/SD, 1 = 720p, 2 = 1080p, 3 = 2160p; 99 = unknown. */
             tier: number;
+            label: string;
+            maxSeeders?: number;
+            /** @description True when the best release in this group has fewer than 50 seeders. */
+            lowSeeders: boolean;
+            /** @description Direct play first, then seeders descending, size ascending, newest first. */
+            releases: components["schemas"]["ShowRelease"][];
         };
         ReleaseIndexerProgress: {
-            canGrab: boolean;
-            count: number;
-            detail?: string;
             id: number;
             name: string;
-            state: components["schemas"]["ReleaseIndexerState"];
+            /** @enum {string} */
+            state: "pending" | "searching" | "finished" | "error";
+            count: number;
+            /** @description True when results from this indexer can be sent to qBittorrent. */
+            canGrab: boolean;
+            detail?: string;
         };
-        /** @enum {string} */
-        ReleaseIndexerState: "pending" | "searching" | "finished" | "error";
-        /** @enum {string} */
-        ReleasePickReason: "preferred" | "tier_upgrade" | "below_threshold" | "best_effort";
+        ReleasePlayback: {
+            /**
+             * @description 0 plays directly, 1 needs its audio converted, 2 is unknown, 3 needs its video converted.
+             * @enum {integer}
+             */
+            rank: 0 | 1 | 2 | 3;
+            /** @description Video format the name states, e.g. `AV1` (usually needs converting) or `HEVC` (plays directly). Absent when the name does not say. */
+            codec?: string;
+            /** @description Audio that usually needs converting, e.g. `DTS`. Set even when the codec is unknown. */
+            audio?: string;
+        };
         ReleaseRepickEvent: {
-            at: string;
-            connectedSeeds?: number;
-            downloadSpeed?: number;
-            fromReportedSeeders?: number;
-            fromTitle: string;
             id: number;
-            mediaTitle: string;
-            seasonNumber?: number;
+            /** Format: date-time */
+            at: string;
             /** @enum {string} */
             service: "sonarr" | "radarr";
-            toReportedSeeders?: number;
+            /** @description Title of the movie or series, for the notice banner. */
+            mediaTitle: string;
+            seasonNumber?: number;
+            fromTitle: string;
             toTitle: string;
+            /** @description Seeders the indexer claimed for the release that stalled. */
+            fromReportedSeeders?: number;
+            /** @description Actual seeds qBittorrent had connected when churn gave up on it. */
+            connectedSeeds?: number;
+            /** @description Bytes/second measured when churn gave up on it. */
+            downloadSpeed?: number;
+            toReportedSeeders?: number;
         };
         ReleaseSearchProgress: {
             finished: number;
-            indexers: components["schemas"]["ReleaseIndexerProgress"][];
             total: number;
+            indexers: components["schemas"]["ReleaseIndexerProgress"][];
         };
-        /** @enum {string} */
-        RequestKind: "movie" | "series";
+        RequestOptionsInput: {
+            qualityProfileId?: number;
+            rootFolderPath?: string;
+        };
+        /** @description Quality profiles and folders available for requests. */
         RequestOptionsResponse: {
+            /** Format: date-time */
             checkedAt: string;
             services: {
-                radarr: components["schemas"]["ArrRequestOptions"];
                 sonarr: components["schemas"]["ArrRequestOptions"];
+                radarr: components["schemas"]["ArrRequestOptions"];
             };
         };
+        /** @description A title tracked by Sonarr/Radarr, whether or not it has downloaded yet. */
         RequestedLibraryItem: {
-            addedBy?: components["schemas"]["MediaAddedBy"];
-            arrId: number;
-            available: boolean;
-            imageUrl?: string;
-            imdbId?: string;
             key: string;
             /** @enum {string} */
+            service: "sonarr" | "radarr";
+            /** @enum {string} */
             kind: "movie" | "series";
-            network?: string;
+            arrId: number;
+            title: string;
+            year?: number;
             overview?: string;
+            network?: string;
             rating?: number;
             runtimeMinutes?: number;
-            /** @enum {string} */
-            service: "sonarr" | "radarr";
-            title: string;
+            imageUrl?: string;
             tmdbId?: number;
             tvdbId?: number;
-            year?: number;
+            imdbId?: string;
+            /**
+             * Format: date-time
+             * @description When the title was added to Sonarr/Radarr.
+             */
+            addedAt?: string;
+            addedBy?: components["schemas"]["MediaAddedBy"];
+            /** @description Arr import hint: the arr has a file, but only Jellyfin can say whether the title is playable. Used for scan-state and release-prefetch decisions, never for the Available badge or play links. */
+            available: boolean;
         };
+        /** @description Titles tracked by Sonarr and Radarr. */
         RequestedLibraryResponse: {
+            /** Format: date-time */
             checkedAt: string;
-            items: components["schemas"]["RequestedLibraryItem"][];
             services: components["schemas"]["RequestedLibraryServiceState"][];
+            items: components["schemas"]["RequestedLibraryItem"][];
             total: number;
         };
         RequestedLibraryServiceState: {
-            count: number;
-            detail?: string;
             /** @enum {string} */
             id: "sonarr" | "radarr";
-            state: components["schemas"]["ArrServiceState"];
+            /** @enum {string} */
+            state: "ok" | "unconfigured" | "unauthorized" | "unreachable";
+            detail?: string;
+            count: number;
         };
-        SavedPasskey: {
-            createdAt: string;
-            id: string;
-            label: string;
-            lastUsedAt?: string;
-        };
+        /** @description Matching movies and series, best match first. */
         SearchResponse: {
             query: string;
-            results: components["schemas"]["SearchResult"][];
+            /** Format: date-time */
             searchedAt: string;
+            results: components["schemas"]["SearchResult"][];
             services: components["schemas"]["SearchServiceState"][];
         };
         SearchResult: {
-            available?: boolean;
-            certification?: string;
-            genres?: string[];
-            imageUrl?: string;
-            imdbId?: string;
-            inLibrary: boolean | null;
             key: string;
-            kind: components["schemas"]["RequestKind"];
-            network?: string;
-            overview?: string;
-            radarrId?: number;
-            rating?: number;
-            runtimeMinutes?: number;
-            seasons?: {
-                monitored: boolean;
-                seasonNumber: number;
-            }[];
+            /** @enum {string} */
+            kind: "movie" | "series";
             /** @enum {string} */
             service: "sonarr" | "radarr";
             title: string;
-            tmdbId?: number;
-            tvdbId?: number;
-            votes?: number;
             year?: number;
+            overview?: string;
+            rating?: number;
+            /** @description IMDb/TVDB vote count, used to rank results. */
+            votes?: number;
+            certification?: string;
+            runtimeMinutes?: number;
+            genres?: string[];
+            network?: string;
+            tvdbId?: number;
+            tmdbId?: number;
+            imdbId?: string;
+            imageUrl?: string;
+            inLibrary: boolean | null;
+            /** @description Owned movie id for Radarr links. */
+            radarrId?: number;
+            /** @description True when the arr has the movie file or every series episode. */
+            available?: boolean;
+            seasons?: {
+                seasonNumber: number;
+                monitored: boolean;
+            }[];
         };
         SearchServiceState: {
-            count: number;
-            detail?: string;
             /** @enum {string} */
             id: "sonarr" | "radarr";
-            state: components["schemas"]["ArrServiceState"];
+            /** @enum {string} */
+            state: "ok" | "unconfigured" | "unauthorized" | "unreachable";
+            detail?: string;
+            count: number;
         };
-        /** @enum {string} */
-        ServiceId: "jellyfin" | "sonarr" | "radarr";
-        /** @enum {string} */
-        ServiceState: "ok" | "unconfigured" | "unauthorized" | "unreachable";
         ServiceStatus: {
-            detail?: string;
-            id: components["schemas"]["ServiceId"];
-            latencyMs?: number;
+            /** @enum {string} */
+            id: "jellyfin" | "sonarr" | "radarr";
             name: string;
-            state: components["schemas"]["ServiceState"];
+            /** @description Address the requesting client can reach. */
             url: string;
+            /** @enum {string} */
+            state: "ok" | "unconfigured" | "unauthorized" | "unreachable";
             version?: string;
-        };
-        /** @enum {string} */
-        ShowAvailability: "jellyfin" | "missing" | "upcoming";
-        ShowDetailResponse: {
-            defaultSeason?: number;
             detail?: string;
-            episodes: components["schemas"]["ShowEpisode"][];
-            scanning?: boolean;
-            seasons: components["schemas"]["ShowSeason"][];
-            series: components["schemas"]["ShowSeriesSummary"];
-            sonarrId?: number;
-            source: components["schemas"]["ShowSource"];
-            state: components["schemas"]["ArrServiceState"];
+            latencyMs?: number;
+        };
+        /** @description Signed in. The session is kept in a cookie. */
+        Session: {
+            /** @enum {boolean} */
+            authenticated: true;
+            user: components["schemas"]["AuthUser"];
+            /** @enum {string} */
+            kind: "admin" | "profile" | "direct" | "device";
+            profileId?: string;
+            /** Format: date-time */
+            expiresAt: string;
+        };
+        SetDiskShareLimitRequest: {
+            /** @description Null returns the person to an equal share. */
+            limitBytes: number | null;
+        };
+        /** @description Seasons and episodes, with any active downloads. */
+        ShowDetailResponse: {
+            /** @enum {string} */
+            source: "jellyfin" | "sonarr";
+            /** @enum {string} */
+            state: "ok" | "unconfigured" | "unauthorized" | "unreachable";
+            detail?: string;
             warnings?: string[];
+            series: components["schemas"]["ShowSeriesSummary"];
+            /** @description Sonarr series id when this show is tracked there, regardless of source. */
+            sonarrId?: number;
+            /** @description Jellyfin returned no episodes and a library scan is in flight. */
+            scanning?: boolean;
+            defaultSeason?: number;
+            seasons: components["schemas"]["ShowSeason"][];
+            episodes: components["schemas"]["ShowEpisode"][];
         };
         ShowDownload: {
-            connectedSeeders?: number;
-            downloadClient?: string;
-            downloadSpeedBytes?: number;
-            estimatedCompletionTime?: string;
+            /** @enum {string} */
+            status: "queued" | "downloading" | "importing" | "warning";
             progress: number;
+            timeLeft?: string;
+            estimatedCompletionTime?: string;
+            sizeBytes?: number;
+            sizeLeftBytes?: number;
+            /** @description Current qBittorrent download speed in bytes/second. */
+            downloadSpeedBytes?: number;
+            /** @description Seeds currently connected to the torrent. */
+            connectedSeeders?: number;
+            /** @description Seeds the tracker reports for the swarm. */
+            swarmSeeders?: number;
+            downloadClient?: string;
             /** @enum {string} */
             protocol?: "torrent" | "usenet";
             quality?: string;
             seasonPack?: boolean;
-            sizeBytes?: number;
-            sizeLeftBytes?: number;
-            status: components["schemas"]["ActivityStatus"];
-            statusMessages?: string[];
-            swarmSeeders?: number;
-            timeLeft?: string;
+            /** @description Found directly in qBittorrent because Sonarr has no queue record for it. */
             untracked?: boolean;
+            statusMessages?: string[];
         };
+        /** @description Live download progress per episode. */
         ShowDownloadsResponse: {
+            /** Format: date-time */
             checkedAt: string;
+            /** @description False until the full show detail route has populated the identity cache. */
+            ready: boolean;
+            /** @description Keyed by ShowEpisode.key. */
             downloads: {
                 [key: string]: components["schemas"]["ShowDownload"];
             };
-            ready: boolean;
         };
         ShowEpisode: {
-            airDate?: string;
-            availability: components["schemas"]["ShowAvailability"];
-            download?: components["schemas"]["ShowDownload"];
-            episodeNumber: number;
-            imageUrl?: string;
-            imported?: boolean;
-            jellyfinId?: string;
             key: string;
-            lastPlayedDate?: string;
-            monitored?: boolean;
-            overview?: string;
-            played?: boolean;
-            progressPercent?: number;
-            runtimeMinutes?: number;
             seasonNumber: number;
+            episodeNumber: number;
             title: string;
+            overview?: string;
+            airDate?: string;
+            runtimeMinutes?: number;
+            imageUrl?: string;
+            monitored?: boolean;
+            /** @description Jellyfin episode id, used to open the in-app player. */
+            jellyfinId?: string;
+            /** @enum {string} */
+            availability: "jellyfin" | "missing" | "upcoming";
+            /** @description Sonarr has a file, but Jellyfin has not indexed it yet (not playable). */
+            imported?: boolean;
+            download?: components["schemas"]["ShowDownload"];
+            /** @description Jellyfin's own per-user watched flag; absent without user data. */
+            played?: boolean;
+            /** @description How far the signed-in user got, 1–99. Only set for a started episode that Jellyfin does not consider played. */
+            progressPercent?: number;
+            /** @description Last play time for this user; ranks resume targets. */
+            lastPlayedDate?: string;
         };
         ShowRelease: {
-            ageHours?: number;
-            approved: boolean;
-            canGrab: boolean;
-            downloadDetail?: string;
-            episodeLabel?: string;
+            /** @description Opaque id for grabbing this release without exposing its GUID/magnet URL. */
             id: string;
+            title: string;
             indexer?: string;
-            leechers?: number;
-            mappedEpisodeCount: number;
-            multiSeason: boolean;
-            /** @enum {string} */
-            protocol?: "torrent" | "usenet";
-            publishDate?: string;
-            quality?: string;
-            recommendation?: components["schemas"]["ReleasePickReason"];
-            recommended: boolean;
-            rejections: string[];
-            searchSeasonNumber?: number;
-            seasonLabel: string;
-            seeders?: number;
             sizeBytes: number;
+            quality?: string;
+            /** @description 0 = 480p/SD, 1 = 720p, 2 = 1080p, 3 = 2160p; 99 = unknown. */
             tier?: number;
             tierLabel?: string;
-            title: string;
+            seasonLabel: string;
+            episodeLabel?: string;
+            multiSeason: boolean;
+            approved: boolean;
+            canGrab: boolean;
+            recommended: boolean;
+            /**
+             * @description `preferred`: right quality with enough seeders. `tier_upgrade`: a higher quality, because the preferred one had too few. `below_threshold`: the best of the preferred quality, though nothing had enough. `best_effort`: nothing matched the quality profile.
+             * @enum {string}
+             */
+            recommendation?: "preferred" | "tier_upgrade" | "below_threshold" | "best_effort";
+            rejections: string[];
+            mappedEpisodeCount: number;
+            /** @enum {string} */
+            protocol?: "torrent" | "usenet";
+            seeders?: number;
+            leechers?: number;
+            ageHours?: number;
+            publishDate?: string;
+            /** @description Season search that produced this release, used to look it up again on grab. */
+            searchSeasonNumber?: number;
+            /** @description Why a result is visible but cannot be sent to qBittorrent. */
+            downloadDetail?: string;
+            playback?: components["schemas"]["ReleasePlayback"];
+            /**
+             * @description Where the video came from: `bluray`/`remux` (disc), `webdl`/`webrip` (streaming service), `tv`, `dvd`, or a pre-release copy (`cam`, `telesync`, `telecine`, `workprint`, `screener`). `unknown` when neither the arr nor the name says.
+             * @enum {string}
+             */
+            source: "cam" | "telesync" | "telecine" | "workprint" | "screener" | "dvd" | "tv" | "webdl" | "webrip" | "bluray" | "remux" | "unknown";
+            /** @description Recorded in a cinema (cam, telesync or telecine): poor picture and sound. Sorted last within its quality. */
+            cam: boolean;
         };
         ShowSeason: {
+            seasonNumber: number;
+            name: string;
+            episodeCount: number;
             availableCount: number;
             downloadingCount: number;
-            episodeCount: number;
-            name: string;
-            seasonNumber: number;
         };
         ShowSeriesSummary: {
-            imageUrl?: string;
-            imdbId?: string;
-            network?: string;
-            overview?: string;
-            rating?: number;
             title: string;
-            tmdbId?: number;
-            tvdbId?: number;
             year?: number;
+            overview?: string;
+            network?: string;
+            rating?: number;
+            imageUrl?: string;
+            tvdbId?: number;
+            tmdbId?: number;
+            imdbId?: string;
         };
-        /** @enum {string} */
-        ShowSource: "jellyfin" | "sonarr";
+        SignedOut: {
+            /** @enum {boolean} */
+            authenticated: false;
+        };
         StatsDiskUsage: {
-            freeBytes: number;
             totalBytes: number;
+            freeBytes: number;
             usedBytes: number;
+            /** @description One decimal, 0–100. */
             usedPercent: number;
         };
         StatsQbittorrent: {
+            /** @description All-time downloaded bytes. */
             totalDownloadedBytes: number;
+            /** @description All-time uploaded bytes. */
             totalUploadedBytes: number;
         };
+        /** @description Transfer totals, disk usage and the largest titles. */
         StatsResponse: {
+            /** Format: date-time */
             checkedAt: string;
-            disk?: components["schemas"]["StatsDiskUsage"];
-            errors: components["schemas"]["StatsSourceError"][];
             qbittorrent?: components["schemas"]["StatsQbittorrent"];
+            disk?: components["schemas"]["StatsDiskUsage"];
+            /** @description Top torrents by downloaded bytes. */
             topDownloads?: components["schemas"]["StatsTopItem"][];
-            topStorage?: components["schemas"]["StatsTopItem"][];
+            /** @description Top torrents by uploaded bytes. */
             topUploads?: components["schemas"]["StatsTopItem"][];
+            /** @description Largest Sonarr series and Radarr movies by size on disk. */
+            topStorage?: components["schemas"]["StatsTopItem"][];
+            /** @description Sources that could not be read; the rest of the response is still valid. */
+            errors: components["schemas"]["StatsSourceError"][];
         };
-        /** @enum {string} */
-        StatsSource: "qbittorrent" | "disk" | "library";
         StatsSourceError: {
+            /** @enum {string} */
+            source: "qbittorrent" | "disk" | "library";
             message: string;
-            source: components["schemas"]["StatsSource"];
         };
         StatsTopItem: {
-            bytes: number;
-            detail?: string;
-            /** @enum {string} */
-            kind?: "movie" | "series";
             name: string;
+            bytes: number;
+            /**
+             * @description Set when the torrent or library entry maps to a Sonarr/Radarr title.
+             * @enum {string}
+             */
+            kind?: "movie" | "series";
+            /** @description Torrent release name when `name` is the mapped library title. */
+            detail?: string;
         };
+        /** @description Health of each media service. */
         StatusResponse: {
+            /** Format: date-time */
             checkedAt: string;
             services: components["schemas"]["ServiceStatus"][];
         };
+        TmdbSettingsResponse: {
+            configured: boolean;
+            addedAt?: string;
+            addedBy?: string;
+            suggest: boolean;
+        };
+        UpdateIndexerRequest: {
+            enabled: boolean;
+        };
         VpnCheck: {
-            detail: string;
-            id: components["schemas"]["VpnCheckId"];
+            /** @enum {string} */
+            id: "tunnel_exit" | "kill_switch" | "dns" | "ipv6" | "firewall_exception";
             label: string;
             passed: boolean;
+            detail: string;
         };
-        /** @enum {string} */
-        VpnCheckId: "tunnel_exit" | "kill_switch" | "dns" | "ipv6" | "firewall_exception";
         VpnCoverageEntry: {
-            id: components["schemas"]["VpnCoverageId"];
+            /** @enum {string} */
+            id: "qbittorrent" | "prowlarr" | "flaresolverr";
             name: string;
             reachable: boolean;
         };
-        /** @enum {string} */
-        VpnCoverageId: "qbittorrent" | "prowlarr" | "flaresolverr";
         VpnExit: {
-            country?: string;
             ip?: string;
-            matchesGluetun: boolean;
+            country?: string;
             organization?: string;
         };
+        /** @description Result of a live VPN leak test. */
         VpnStatusResponse: {
             checkedAt: string;
+            durationMs: number;
+            secure: boolean;
+            /** @description Gluetun's provider id, e.g. "mullvad" or "private internet access". */
+            provider: string;
+            /** @description Gluetun's transport, e.g. "wireguard" or "openvpn". */
+            protocol: string;
+            exit: components["schemas"]["VpnExit"];
             checks: components["schemas"]["VpnCheck"][];
             coverage: components["schemas"]["VpnCoverageEntry"][];
             dnsNameservers: string[];
-            durationMs: number;
-            exit: components["schemas"]["VpnExit"];
             firewallException?: string;
-            protocol: string;
-            provider: string;
-            secure: boolean;
         };
         WaitingPairing: {
             code: string;
@@ -1441,209 +2982,6 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    getActivity: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ActivityResponse"];
-                };
-            };
-            /** @description An error, as `{ error: { code, message } }`. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    getAuthPasskeys: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SavedPasskey"][];
-                };
-            };
-            /** @description An error, as `{ error: { code, message } }`. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    getAuthPasskeysAvailable: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PasskeyAvailabilityResponse"];
-                };
-            };
-            /** @description An error, as `{ error: { code, message } }`. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    getAuthProfiles: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProfileSummary"][];
-                };
-            };
-            /** @description An error, as `{ error: { code, message } }`. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    getAuthSession: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AuthSessionResponse"];
-                };
-            };
-            /** @description An error, as `{ error: { code, message } }`. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    getDiskShare: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DiskShareSummary"];
-                };
-            };
-            /** @description An error, as `{ error: { code, message } }`. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    getDiskShareAdmin: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DiskShareAdminResponse"];
-                };
-            };
-            /** @description An error, as `{ error: { code, message } }`. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
     getHealth: {
         parameters: {
             query?: never;
@@ -1653,7 +2991,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description OK */
+            /** @description The backend is running. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -1662,342 +3000,7 @@ export interface operations {
                     "application/json": components["schemas"]["HealthResponse"];
                 };
             };
-            /** @description An error, as `{ error: { code, message } }`. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    getLibrary: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["LibraryResponse"];
-                };
-            };
-            /** @description An error, as `{ error: { code, message } }`. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    getLibraryImagesByItemId: {
-        parameters: {
-            query?: {
-                /** @description Which image. */
-                type?: "Primary" | "Backdrop";
-                /** @description Jellyfin's image tag, for caching. */
-                tag?: string;
-                /** @description Largest width wanted, in pixels. */
-                maxWidth?: string;
-                /** @description Largest height wanted, in pixels. */
-                maxHeight?: string;
-            };
-            header?: never;
-            path: {
-                /** @description Jellyfin item id. */
-                itemId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "image/*": unknown;
-                };
-            };
-            /** @description An error, as `{ error: { code, message } }`. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    getLibraryMoviesByIdReleases: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Radarr movie id. */
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CachedReleasesResponse"];
-                };
-            };
-            /** @description An error, as `{ error: { code, message } }`. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    getLibraryMoviesBySourceById: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Where the id comes from: jellyfin or radarr. */
-                source: "jellyfin" | "radarr";
-                /** @description The movie's id in that source. */
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MovieDetailResponse"];
-                };
-            };
-            /** @description An error, as `{ error: { code, message } }`. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    getLibraryMoviesBySourceByIdDownload: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Where the id comes from: jellyfin or radarr. */
-                source: "jellyfin" | "radarr";
-                /** @description The movie's id in that source. */
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MovieDownloadResponse"];
-                };
-            };
-            /** @description An error, as `{ error: { code, message } }`. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    getLibraryRequested: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RequestedLibraryResponse"];
-                };
-            };
-            /** @description An error, as `{ error: { code, message } }`. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    getLibraryResume: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ContinueWatchingResponse"];
-                };
-            };
-            /** @description An error, as `{ error: { code, message } }`. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    getLibraryShowsBySourceById: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Where the id comes from: jellyfin or sonarr. */
-                source: "jellyfin" | "sonarr";
-                /** @description The show's id in that source. */
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ShowDetailResponse"];
-                };
-            };
-            /** @description An error, as `{ error: { code, message } }`. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    getLibraryShowsBySourceByIdDownloads: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Where the id comes from: jellyfin or sonarr. */
-                source: "jellyfin" | "sonarr";
-                /** @description The show's id in that source. */
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ShowDownloadsResponse"];
-                };
-            };
-            /** @description An error, as `{ error: { code, message } }`. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    getLibraryShowsBySourceByIdReleases: {
-        parameters: {
-            query: {
-                /** @description Season number. */
-                season: string;
-                /** @description Episode number, for one episode. */
-                episode?: string;
-            };
-            header?: never;
-            path: {
-                /** @description Where the id comes from: sonarr. */
-                source: "sonarr";
-                /** @description Sonarr series id. */
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CachedReleasesResponse"];
-                };
-            };
-            /** @description An error, as `{ error: { code, message } }`. */
+            /** @description The request failed. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -2017,7 +3020,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description OK */
+            /** @description Default Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2026,7 +3029,7 @@ export interface operations {
                     "application/json": components["schemas"]["MetaResponse"];
                 };
             };
-            /** @description An error, as `{ error: { code, message } }`. */
+            /** @description The request failed. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -2037,65 +3040,29 @@ export interface operations {
             };
         };
     };
-    getPlaybackItemsByItemId: {
-        parameters: {
-            query?: {
-                /** @description Quality preset; `max` may play the file directly. */
-                quality?: "max" | "high" | "medium" | "low";
-                /** @description What will play the stream, so the server chooses formats it can decode: `web` (the default) or `tvos` (Apple TV). */
-                client?: "web" | "tvos";
-            };
-            header?: never;
-            path: {
-                /** @description Jellyfin item id. */
-                itemId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PlaybackItemResponse"];
-                };
-            };
-            /** @description An error, as `{ error: { code, message } }`. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    getPlaybackItemsByItemIdDownload: {
+    login: {
         parameters: {
             query?: never;
             header?: never;
-            path: {
-                /** @description Jellyfin item id. */
-                itemId: string;
-            };
+            path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoginRequest"];
+            };
+        };
         responses: {
-            /** @description OK */
+            /** @description Signed in. The session is kept in a cookie. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "video/*": unknown;
+                    "application/json": components["schemas"]["Session"];
                 };
             };
-            /** @description An error, as `{ error: { code, message } }`. */
+            /** @description The request failed. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -2106,142 +3073,7 @@ export interface operations {
             };
         };
     };
-    getPlaybackItemsByItemIdHlsM3u8: {
-        parameters: {
-            query?: {
-                /** @description What will play the stream, so the server chooses formats it can decode: `web` (the default) or `tvos` (Apple TV). */
-                client?: "web" | "tvos";
-            };
-            header?: never;
-            path: {
-                /** @description Jellyfin item id. */
-                itemId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/vnd.apple.mpegurl": unknown;
-                };
-            };
-            /** @description An error, as `{ error: { code, message } }`. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    "getPlaybackItemsByItemIdJellyfin*": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Jellyfin item id. */
-                itemId: string;
-                /** @description The path inside Jellyfin's HLS output. */
-                path: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/octet-stream": unknown;
-                };
-            };
-            /** @description An error, as `{ error: { code, message } }`. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    getPlaybackItemsByItemIdStream: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Jellyfin item id. */
-                itemId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "video/*": unknown;
-                };
-            };
-            /** @description An error, as `{ error: { code, message } }`. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    getPlaybackItemsByItemIdSubtitlesByIndex: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Jellyfin item id. */
-                itemId: string;
-                /** @description Jellyfin stream index. */
-                index: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/vtt": unknown;
-                };
-            };
-            /** @description An error, as `{ error: { code, message } }`. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    getProfiles: {
+    listSignInProfiles: {
         parameters: {
             query?: never;
             header?: never;
@@ -2250,7 +3082,433 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description OK */
+            /** @description Everyone on the sign-in screen. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileSummary"][];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    profileLogin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileLoginRequest"];
+            };
+        };
+        responses: {
+            /** @description Signed in, or a PIN was used and a new password is needed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"] | components["schemas"]["PasswordSetupRequired"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    changeProfilePassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangePasswordRequest"];
+            };
+        };
+        responses: {
+            /** @description The password changed and every session of this person was signed out. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangePasswordResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    logout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed out. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The session, or that nobody is signed in. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"] | components["schemas"]["SignedOut"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getPasskeyAvailability: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Whether passkeys can be used. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyAvailability"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    updatePasskeyOrigin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasskeyOriginRequest"];
+            };
+        };
+        responses: {
+            /** @description The address passkeys now use. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyOrigin"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listPasskeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Their passkeys. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Passkey"][];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    startPasskeyRegistration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasskeyRegistrationRequest"];
+            };
+        };
+        responses: {
+            /** @description WebAuthn creation options; pass them to the platform's passkey API. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyRegistrationOptions"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    cancelPasskeyRegistration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cancelled. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    finishPasskeyRegistration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasskeyRegistrationResult"];
+            };
+        };
+        responses: {
+            /** @description Signed in. The session is kept in a cookie. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    startPasskeySignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description WebAuthn request options; pass them to the platform's passkey API. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyAuthenticationOptions"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    finishPasskeySignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasskeyAuthenticationResult"];
+            };
+        };
+        responses: {
+            /** @description Signed in. The session is kept in a cookie. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    deletePasskey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed, along with its sessions. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listProfiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Everyone churn manages. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2259,7 +3517,7 @@ export interface operations {
                     "application/json": components["schemas"]["ManagedProfile"][];
                 };
             };
-            /** @description An error, as `{ error: { code, message } }`. */
+            /** @description The request failed. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -2270,25 +3528,29 @@ export interface operations {
             };
         };
     };
-    getRequestsOptions: {
+    createProfile: {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateProfileRequest"];
+            };
+        };
         responses: {
-            /** @description OK */
-            200: {
+            /** @description The person and their new one-time PIN. */
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RequestOptionsResponse"];
+                    "application/json": components["schemas"]["ProfilePinResponse"];
                 };
             };
-            /** @description An error, as `{ error: { code, message } }`. */
+            /** @description The request failed. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -2299,94 +3561,56 @@ export interface operations {
             };
         };
     };
-    getSearch: {
-        parameters: {
-            query: {
-                /** @description What to look for, 2 to 120 characters. */
-                q: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SearchResponse"];
-                };
-            };
-            /** @description An error, as `{ error: { code, message } }`. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    getSearchImagesByService: {
-        parameters: {
-            query: {
-                /** @description The artwork URL. */
-                url: string;
-            };
-            header?: never;
-            path: {
-                /** @description Which service the image came from. */
-                service: "sonarr" | "radarr";
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "image/*": unknown;
-                };
-            };
-            /** @description An error, as `{ error: { code, message } }`. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    getServicesByIdOpen: {
+    resetProfilePin: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                /** @description Which service. */
-                id: "jellyfin" | "sonarr" | "radarr";
+                id: string;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Redirect */
-            302: {
+            /** @description The person and their new one-time PIN. */
+            200: {
                 headers: {
-                    location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfilePinResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    deleteProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The person was deleted. */
+            204: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description An error, as `{ error: { code, message } }`. */
+            /** @description The request failed. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -2397,7 +3621,7 @@ export interface operations {
             };
         };
     };
-    getStats: {
+    getDiskShare: {
         parameters: {
             query?: never;
             header?: never;
@@ -2406,16 +3630,335 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description OK */
+            /** @description The signed-in person's share of the disk. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StatsResponse"];
+                    "application/json": components["schemas"]["DiskShareSummary"];
                 };
             };
-            /** @description An error, as `{ error: { code, message } }`. */
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getDeleteSuggestions: {
+        parameters: {
+            query?: {
+                service?: "sonarr" | "radarr";
+                /** @description Positive integer. */
+                id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Titles that could be deleted to make room. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteSuggestionsResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getDiskShareAdmin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Everyone's share of the disk. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiskShareAdminResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    updateDiskShareSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiskShareSettings"];
+            };
+        };
+        responses: {
+            /** @description Whether disk shares are enforced. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiskShareSettings"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    setDiskShareLimit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profileId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetDiskShareLimitRequest"];
+            };
+        };
+        responses: {
+            /** @description The person's new limit. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiskShareLimitResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listIndexers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Enabled and disabled indexers. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedIndexer"][];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    addIndexer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddIndexerRequest"];
+            };
+        };
+        responses: {
+            /** @description An indexer set up in Prowlarr. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedIndexer"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listIndexerCatalog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndexerCatalog"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    removeIndexer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Positive integer. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The indexer was removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    updateIndexer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Positive integer. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateIndexerRequest"];
+            };
+        };
+        responses: {
+            /** @description An indexer set up in Prowlarr. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedIndexer"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    testIndexer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Positive integer. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndexerTestResult"];
+                };
+            };
+            /** @description The request failed. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -2435,7 +3978,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description OK */
+            /** @description Health of each media service. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2444,7 +3987,7 @@ export interface operations {
                     "application/json": components["schemas"]["StatusResponse"];
                 };
             };
-            /** @description An error, as `{ error: { code, message } }`. */
+            /** @description The request failed. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -2455,7 +3998,7 @@ export interface operations {
             };
         };
     };
-    getTvDevices: {
+    getStats: {
         parameters: {
             query?: never;
             header?: never;
@@ -2464,16 +4007,16 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description OK */
+            /** @description Transfer totals, disk usage and the largest titles. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PairedDevicesResponse"];
+                    "application/json": components["schemas"]["StatsResponse"];
                 };
             };
-            /** @description An error, as `{ error: { code, message } }`. */
+            /** @description The request failed. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -2484,26 +4027,497 @@ export interface operations {
             };
         };
     };
-    deleteTvDevicesById: {
+    getVpnStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Result of a live VPN leak test. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VpnStatusResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getLibrary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The signed-in person's library. Upstream problems are reported in `state`, not as an error. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getContinueWatching: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Partly watched titles and next episodes. Upstream problems are reported in `state`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContinueWatchingResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    deleteLibraryItem: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                /** @description The device id from the device list. */
-                id: string;
+                /** @description Jellyfin item id. */
+                itemId: string;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description No content */
+            /** @description Removed from Sonarr or Radarr when one of them tracks it, else from Jellyfin. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CancelLibraryItemResponse"] | components["schemas"]["CancelJellyfinItemResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getLibraryImage: {
+        parameters: {
+            query?: {
+                type?: "Primary" | "Backdrop";
+                /** @description Jellyfin image tag. */
+                tag?: string;
+                /** @description Pixels, 1–2000. */
+                maxWidth?: string;
+                /** @description Pixels, 1–2000. */
+                maxHeight?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Jellyfin item id. */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The image. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/*": string;
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getPlaybackItem: {
+        parameters: {
+            query?: {
+                /** @description Playback profile, web (default) or tvos. */
+                client?: string;
+                quality?: "max" | "high" | "medium" | "low";
+                /** @description `index` of the audio track to play; the file's default when omitted. */
+                audio?: string;
+                /** @description `index` of a `burnIn` subtitle track to draw into the picture. */
+                subtitle?: string;
+                /** @description Comma-separated formats this player can decode beyond the common ones: `mp4-hvc1-main`, `mp4-hvc1-main10`, `mp4-hev1-main`, `mp4-hev1-main10`, `mkv-h264`, `mkv-hevc-main`, `mkv-hevc-main10`, `hls-vp9-8`, `hls-vp9-10`, `hls-av1-8`, `hls-av1-10`. Matching files are streamed as they are, or have their video copied into HLS while audio is converted. Unknown names are ignored. */
+                direct?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Jellyfin item id. */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description How to play the item. Upstream problems are reported in `state`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlaybackItemResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getHlsPlaylist: {
+        parameters: {
+            query?: {
+                mediaSourceId?: string;
+                playSessionId?: string;
+                /** @description Playback profile, web (default) or tvos. */
+                client?: string;
+                quality?: "max" | "high" | "medium" | "low";
+                /** @description `index` of the audio track to play; the file's default when omitted. */
+                audio?: string;
+                /** @description `index` of a `burnIn` subtitle track to draw into the picture. */
+                subtitle?: string;
+                /** @description Comma-separated formats this player can decode beyond the common ones: `mp4-hvc1-main`, `mp4-hvc1-main10`, `mp4-hev1-main`, `mp4-hev1-main10`, `mkv-h264`, `mkv-hevc-main`, `mkv-hevc-main10`, `hls-vp9-8`, `hls-vp9-10`, `hls-av1-8`, `hls-av1-10`. Matching files are streamed as they are, or have their video copied into HLS while audio is converted. Unknown names are ignored. */
+                direct?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Jellyfin item id. */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The HLS playlist. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.apple.mpegurl": string;
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    streamOriginal: {
+        parameters: {
+            query?: {
+                mediaSourceId?: string;
+                playSessionId?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Jellyfin item id. */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The whole file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "video/*": string;
+                };
+            };
+            /** @description The requested range. */
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "video/*": string;
+                };
+            };
+            /** @description The requested range is outside the file. */
+            416: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    downloadOriginal: {
+        parameters: {
+            query?: {
+                mediaSourceId?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Jellyfin item id. */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The whole file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "video/*": string;
+                };
+            };
+            /** @description The requested range. */
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "video/*": string;
+                };
+            };
+            /** @description The requested range is outside the file. */
+            416: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getHlsAsset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Jellyfin item id. */
+                itemId: string;
+                /** @description Path taken from the playlist. */
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The whole file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "video/*": string;
+                };
+            };
+            /** @description The requested range. */
+            206: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "video/*": string;
+                };
+            };
+            /** @description The requested range is outside the file. */
+            416: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getTrickplayTile: {
+        parameters: {
+            query?: {
+                mediaSourceId?: string;
+            };
+            header?: never;
+            path: {
+                itemId: string;
+                width: string;
+                tileIndex: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A trickplay thumbnail sprite sheet. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getSubtitles: {
+        parameters: {
+            query: {
+                mediaSourceId: string;
+            };
+            header?: never;
+            path: {
+                /** @description Jellyfin item id. */
+                itemId: string;
+                /** @description The track's `index`. */
+                index: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The subtitle track. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/vtt": string;
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    reportPlaybackStart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Jellyfin item id. */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PlaybackReport"] | null;
+            };
+        };
+        responses: {
+            /** @description Recorded in Jellyfin. */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            /** @description An error, as `{ error: { code, message } }`. */
+            /** @description The request failed. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -2514,7 +4528,1377 @@ export interface operations {
             };
         };
     };
-    postTvPairStart: {
+    reportPlaybackProgress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Jellyfin item id. */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PlaybackReport"] | null;
+            };
+        };
+        responses: {
+            /** @description Recorded in Jellyfin. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    reportPlaybackStop: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Jellyfin item id. */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PlaybackReport"] | null;
+            };
+        };
+        responses: {
+            /** @description Recorded in Jellyfin. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getRequestedLibrary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Titles tracked by Sonarr and Radarr. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestedLibraryResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    deleteRequestedTitle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                service: "sonarr" | "radarr";
+                /** @description Positive integer. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The title was removed from Sonarr or Radarr. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CancelLibraryItemResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getMovie: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source: "jellyfin" | "radarr";
+                /** @description Jellyfin item id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Movie details, with any active download. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MovieDetailResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getMovieDownload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source: "jellyfin" | "radarr";
+                /** @description Jellyfin item id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Live download progress for the movie. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MovieDownloadResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    cancelMovieDownload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source: "jellyfin" | "radarr";
+                /** @description Jellyfin item id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The movie's download was cancelled. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CancelMovieDownloadResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getMovieReleases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Positive integer. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Releases found so far. Poll while `state` is `searching`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CachedReleasesResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    refreshMovieReleases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Positive integer. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Releases found so far. Poll while `state` is `searching`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CachedReleasesResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    grabMovieRelease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Positive integer. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GrabMovieReleaseRequest"];
+            };
+        };
+        responses: {
+            /** @description The release was sent to qBittorrent. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GrabShowReleaseResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    search: {
+        parameters: {
+            query: {
+                /** @description 1–120 characters after trimming. */
+                q: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Matching movies and series, best match first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getSearchImage: {
+        parameters: {
+            query: {
+                /** @description Artwork address on a host churn allows. */
+                url: string;
+            };
+            header?: never;
+            path: {
+                /** @description `sonarr` or `radarr`. */
+                service: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The image. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/*": string;
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    recommendedMovies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecommendationsResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    discoverMovies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MovieRowsResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    similarMovies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tmdbId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecommendationsResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    movieCollection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tmdbId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getRecommendationPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecommendationPreferences"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    saveFavorite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tmdbId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    title: string;
+                    year?: number;
+                    genres?: string[];
+                    imageUrl?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        favorites: components["schemas"]["FavoriteMovieSummary"][];
+                    };
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    removeFavorite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tmdbId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        favorites: components["schemas"]["FavoriteMovieSummary"][];
+                    };
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    hideMovie: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    tmdbId: number;
+                    title: string;
+                    year?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HiddenMovie"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    unhideMovie: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getCast: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreditsResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getPerson: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                personId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PersonResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getTmdbSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TmdbSettingsResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    saveTmdbKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    apiKey: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TmdbSettingsResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    removeTmdbKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TmdbSettingsResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getInterests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LearnInterestsResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    saveInterests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    text: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LearnInterestsResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getLearn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LearnResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getSubject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                subjectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LearnSubjectResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    discover: {
+        parameters: {
+            query?: {
+                kind?: "movie" | "series";
+                genre?: string;
+                minVotes?: string;
+                minRating?: string;
+                page?: string;
+                pageSize?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscoverResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getRequestOptions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Quality profiles and folders available for requests. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestOptionsResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    createRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateMovieRequest"] | components["schemas"]["CreateSeriesRequest"];
+            };
+        };
+        responses: {
+            /** @description The title was added, or was already there. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateRequestResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getActivity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Active downloads grouped by title. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getShow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source: "jellyfin" | "sonarr";
+                /** @description Jellyfin item id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Seasons and episodes, with any active downloads. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShowDetailResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getShowDownloads: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source: "jellyfin" | "sonarr";
+                /** @description Jellyfin item id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Live download progress per episode. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShowDownloadsResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getShowReleases: {
+        parameters: {
+            query: {
+                /** @description Non-negative integer. */
+                season: string;
+                /** @description Non-negative integer. */
+                episode?: string;
+            };
+            header?: never;
+            path: {
+                source: "sonarr";
+                /** @description Positive integer. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Releases found so far. Poll while `state` is `searching`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CachedReleasesResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    refreshShowReleases: {
+        parameters: {
+            query: {
+                /** @description Non-negative integer. */
+                season: string;
+                /** @description Non-negative integer. */
+                episode?: string;
+            };
+            header?: never;
+            path: {
+                source: "sonarr";
+                /** @description Positive integer. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Releases found so far. Poll while `state` is `searching`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CachedReleasesResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    grabShowRelease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source: "sonarr";
+                /** @description Positive integer. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GrabShowReleaseRequest"];
+            };
+        };
+        responses: {
+            /** @description The release was sent to qBittorrent. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GrabShowReleaseResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    cancelEpisodeDownload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source: "sonarr";
+                /** @description Positive integer. */
+                id: string;
+                /** @description Non-negative integer. */
+                season: string;
+                /** @description Non-negative integer. */
+                episode: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The episode's download was cancelled. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CancelEpisodeDownloadResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    openService: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description `jellyfin`, `sonarr` or `radarr`. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect to an address the client can reach. */
+            302: {
+                headers: {
+                    location?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getServiceIcon: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Service logo */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/*": string;
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    startPairing: {
         parameters: {
             query?: never;
             header?: never;
@@ -2527,7 +5911,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description OK */
+            /** @description Default Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2536,7 +5920,7 @@ export interface operations {
                     "application/json": components["schemas"]["PairingStartResponse"];
                 };
             };
-            /** @description An error, as `{ error: { code, message } }`. */
+            /** @description The request failed. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -2547,22 +5931,20 @@ export interface operations {
             };
         };
     };
-    getTvPairByCode: {
+    pollPairing: {
         parameters: {
             query?: never;
             header: {
-                /** @description The pollToken from starting the pairing. */
                 "x-churn-pair-token": string;
             };
             path: {
-                /** @description The pairing code. */
                 code: string;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description OK */
+            /** @description Default Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2571,7 +5953,7 @@ export interface operations {
                     "application/json": components["schemas"]["PairingStatusResponse"];
                 };
             };
-            /** @description An error, as `{ error: { code, message } }`. */
+            /** @description The request failed. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -2582,116 +5964,20 @@ export interface operations {
             };
         };
     };
-    postTvPairByCodeApprove: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The pairing code. */
-                code: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PairingApproveResponse"];
-                };
-            };
-            /** @description An error, as `{ error: { code, message } }`. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    postTvPairByCodeDeny: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The pairing code. */
-                code: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description No content */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description An error, as `{ error: { code, message } }`. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    getTvPairByCodeDetails: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The pairing code. */
-                code: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PairingDetailsResponse"];
-                };
-            };
-            /** @description An error, as `{ error: { code, message } }`. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    getTvPairByCodePreview: {
+    previewPairing: {
         parameters: {
             query?: never;
             header: {
-                /** @description The pollToken from starting the pairing. */
                 "x-churn-pair-token": string;
             };
             path: {
-                /** @description The pairing code. */
                 code: string;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description OK */
+            /** @description Default Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2700,7 +5986,7 @@ export interface operations {
                     "application/json": components["schemas"]["PairingPreviewResponse"];
                 };
             };
-            /** @description An error, as `{ error: { code, message } }`. */
+            /** @description The request failed. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -2711,7 +5997,38 @@ export interface operations {
             };
         };
     };
-    getTvPairingsWaiting: {
+    getPairingDetails: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PairingDetailsResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listWaitingPairings: {
         parameters: {
             query?: never;
             header?: never;
@@ -2720,7 +6037,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description OK */
+            /** @description Default Response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2729,7 +6046,7 @@ export interface operations {
                     "application/json": components["schemas"]["WaitingPairingsResponse"];
                 };
             };
-            /** @description An error, as `{ error: { code, message } }`. */
+            /** @description The request failed. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -2740,7 +6057,67 @@ export interface operations {
             };
         };
     };
-    getVpn: {
+    approvePairing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PairingApproveResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    denyPairing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listPairedDevices: {
         parameters: {
             query?: never;
             header?: never;
@@ -2749,16 +6126,171 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description OK */
+            /** @description Default Response */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["VpnStatusResponse"];
+                    "application/json": components["schemas"]["PairedDevicesResponse"];
                 };
             };
-            /** @description An error, as `{ error: { code, message } }`. */
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    revokePairedDevice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    registerSignInAlerts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    token: string;
+                    /** @enum {string} */
+                    environment: "development" | "production";
+                    bundleId: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    removeSignInAlerts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    registerLiveActivity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    token: string;
+                    /** @enum {string} */
+                    environment: "development" | "production";
+                    bundleId: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    removeLiveActivity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request failed. */
             default: {
                 headers: {
                     [name: string]: unknown;

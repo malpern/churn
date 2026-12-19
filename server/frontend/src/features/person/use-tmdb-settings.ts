@@ -6,7 +6,7 @@ import { useAuth } from "@/features/auth/AuthProvider";
 /** The TMDB key's state. Administrators only; everyone else gets nothing. */
 export function useTmdbSettings() {
   const { session } = useAuth();
-  const isAdmin = session?.user?.isAdmin === true;
+  const isAdmin = session?.authenticated === true && session.user.isAdmin;
   const query = useQuery({
     queryKey: ["tmdb-settings"],
     queryFn: fetchTmdbSettings,

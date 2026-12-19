@@ -4,31 +4,13 @@ import { fileURLToPath } from "node:url";
 
 import { Ajv, type ValidateFunction } from "ajv";
 
-import { findRoute } from "../../src/api-contract.js";
+import addFormats from "ajv-formats";
 import type { ServedResponse } from "../../src/server.js";
 
 const openApiPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../openapi.json");
 
 interface OpenApiDocument {
   components: { schemas: Record<string, unknown> };
-}
-
-let ajv: Ajv | null = null;
-const validators = new Map<string, ValidateFunction>();
-
-function validatorFor(typeName: string, array: boolean): ValidateFunction {
-  const key = `${typeName}${array ? "[]" : ""}`;
-  const existing = validators.get(key);
-  if (existing) return existing;
-  if (!ajv) {
-    const document = JSON.parse(readFileSync(openApiPath, "utf8")) as OpenApiDocument;
-    ajv = new Ajv({ allErrors: true, strict: false });
-    ajv.addSchema({ $id: "openapi.json", components: document.components });
-  }
-  const ref = { $ref: `openapi.json#/components/schemas/${typeName}` };
-  const validate = ajv.compile(array ? { type: "array", items: ref } : ref);
-  validators.set(key, validate);
-  return validate;
 }
 
 /**
@@ -38,6 +20,11 @@ function validatorFor(typeName: string, array: boolean): ValidateFunction {
  */
 export function createContractChecker() {
   const violations: string[] = [];
+  const document = JSON.parse(readFileSync(openApiPath, "utf8")) as OpenApiDocument;
+  const ajv = new Ajv({ allErrors: true, strict: false });
+  addFormats.default(ajv);
+  ajv.addSchema({ $id: "openapi.json", ...document });
+  const validators = new Map<string, ValidateFunction>();
   let checked = 0;
 
   function check(response: ServedResponse): void {
@@ -50,13 +37,14 @@ export function createContractChecker() {
       violations.push(`${response.method} ${response.route}: response is not JSON`);
       return;
     }
-    let validate: ValidateFunction;
-    if (response.statusCode >= 400) {
-      validate = validatorFor("ErrorResponse", false);
-    } else {
-      const contract = findRoute(response.method, response.route);
-      if (!contract || !("json" in contract.response)) return;
-      validate = validatorFor(contract.response.json, contract.response.array ?? false);
+    const route = response.route.slice(4).replace(/:(\w+)/g, "{$1}").replace("/*", "/{path}");
+    const pointer = response.statusCode >= 400
+      ? "/components/schemas/ErrorResponse"
+      : `/paths/${route.replaceAll("/", "~1")}/${response.method.toLowerCase()}/responses/${response.statusCode}/content/application~1json/schema`;
+    let validate = validators.get(pointer);
+    if (!validate) {
+      validate = ajv.compile({ $ref: `openapi.json#${pointer}` });
+      validators.set(pointer, validate);
     }
     checked += 1;
     if (!validate(body)) {

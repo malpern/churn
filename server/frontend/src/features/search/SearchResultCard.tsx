@@ -68,12 +68,12 @@ export function SearchResultCard({
 
   return (
     <Card
-      className={`group/result motion-lift-card gap-0 py-0 ${current ? "ring-2 ring-primary" : ""}`}
+      className={`group/result relative motion-lift-card gap-0 py-0 ${current ? "ring-2 ring-primary" : ""}`}
       aria-current={current ? "page" : undefined}
     >
-      <div className="relative aspect-[2/3] bg-muted">
+      <div className="aspect-[2/3] bg-muted">
         {(onToggleFavorite || onDismiss) && result.kind === "movie" ? (
-          <div className="absolute top-2 right-2 z-10 flex gap-1.5">
+          <div className="absolute top-2 right-2 z-20 flex gap-1.5">
             {onToggleFavorite ? (
               <PosterAction
                 label={favorite ? `Remove ${result.title} from favourites` : `Add ${result.title} to favourites`}
@@ -142,7 +142,7 @@ export function SearchResultCard({
           {available ? (
             <StatusState icon={<CheckIcon />} label="Available" />
           ) : requestHref && requested ? (
-            <Button asChild size="sm" className="motion-action-swap w-full">
+            <Button asChild size="sm" className="motion-action-swap w-full after:absolute after:inset-0 after:z-10">
               <a href={requestHref} ref={trackAction}>
                 Pick a version
               </a>
@@ -153,7 +153,8 @@ export function SearchResultCard({
             <Button
               size="sm"
               ref={trackAction}
-              className="w-full aria-disabled:opacity-50"
+              className="w-full after:absolute after:inset-0 after:z-10 aria-disabled:opacity-50"
+              aria-busy={requesting}
               aria-disabled={requestDisabled || requesting}
               aria-describedby={requestError ? errorId : undefined}
               onClick={() => {

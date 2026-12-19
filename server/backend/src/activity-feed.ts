@@ -13,7 +13,7 @@ import {
   type ServarrMovieResource,
   type ServarrSeriesResource,
 } from "./upstream/servarr.js";
-import { createQbittorrentClient } from "./upstream/qbittorrent.js";
+import { createQbittorrentClient, type QbittorrentTorrent } from "./upstream/qbittorrent.js";
 
 interface CacheEntry<T> {
   value: T;
@@ -62,7 +62,6 @@ export function createActivityFeed(
   let inFlight: Promise<ActivityResponse> | undefined;
   let seriesCache: CacheEntry<ServarrSeriesResource[]> | undefined;
   let movieCache: CacheEntry<ServarrMovieResource[]> | undefined;
-
   async function loadCatalog(): Promise<ActivityCatalog> {
     const [series, movies] = await Promise.all([
       loadCachedSeries(config, now, catalogTtlMs, () => seriesCache, (entry) => {
@@ -149,11 +148,9 @@ function missingTaggedKinds(
 ): Set<"movie" | "series"> {
   const missing = new Set<"movie" | "series">();
   for (const torrent of torrents) {
-    if (!isActiveTorrent(torrent)) {
-      continue;
-    }
+    // Finished movie torrents also need a title until Radarr imports them.
     const link = parseMediaDownloadTag(torrent.tags);
-    if (!link) {
+    if (!link || (link.kind !== "movie" && !isActiveTorrent(torrent))) {
       continue;
     }
     const known =

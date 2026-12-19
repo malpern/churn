@@ -4,65 +4,28 @@ import type {
   PublicKeyCredentialRequestOptionsJSON,
   RegistrationResponseJSON,
 } from "@simplewebauthn/browser";
+import createClient from "openapi-fetch";
 
+import { directFormatsParam } from "@/lib/playback-support";
+
+import type { components, paths } from "./generated/openapi";
 import type {
-  CreditsResponse,
-  LearnInterestsResponse,
-  LearnResponse,
-  LearnSubjectResponse,
-  PersonResponse,
-  TmdbSettingsResponse,
-  ActivityResponse,
-  PairedDevicesResponse,
-  PairingApproveResponse,
-  PairingDetailsResponse,
-  PairingPreviewResponse,
-  AuthSessionResponse,
-  CancelJellyfinItemResponse,
-  CancelLibraryItemResponse,
-  CancelEpisodeDownloadResponse,
-  CancelMovieDownloadResponse,
-  CreateProfileResponse,
-  DiskShareAdminResponse,
-  DiskShareSummary,
-  LoginInput,
-  LoginResponse,
-  ManagedProfile,
-  PasswordChangeInput,
-  ProfileLoginInput,
-  ProfileLoginResponse,
-  ProfileSummary,
+  AddIndexerInput,
   CreateRequestInput,
-  CreateRequestResponse,
-  CachedReleasesResponse,
-  ContinueWatchingResponse,
   GrabMovieReleaseInput,
   GrabShowReleaseInput,
-  GrabShowReleaseResponse,
-  LibraryResponse,
-  MovieDetailResponse,
-  MovieDownloadResponse,
-  PlaybackItemResponse,
+  LoginInput,
+  PasskeyEnrollInput,
+  PasswordChangeInput,
   PlaybackQuality,
   PlaybackReport,
-  RequestedLibraryResponse,
-  RequestOptionsResponse,
-  CollectionResponse,
-  DiscoverResponse,
-  FavoriteMovieSummary,
-  HiddenMovie,
-  RecommendationPreferences,
-  RecommendationsResponse,
-  SearchResponse,
-  ShowDetailResponse,
-  ShowDownloadsResponse,
-  ShowReleasesResponse,
+  ProfileLoginInput,
   ShowSource,
-  StatsResponse,
-  StatusResponse,
-  VpnStatusResponse,
 } from "./types";
-import type { components } from "./generated/openapi";
+
+type Schemas = components["schemas"];
+type ArrService = "sonarr" | "radarr";
+type MovieSource = "jellyfin" | "radarr";
 
 export class ApiClientError extends Error {
   readonly status: number;
@@ -76,476 +39,41 @@ export class ApiClientError extends Error {
   }
 }
 
-async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, {
-    ...init,
-    headers: { accept: "application/json", ...init?.headers },
-  });
-  const body: unknown = await response.json().catch(() => null);
-  if (!response.ok) {
-    if (response.status === 401 && !path.startsWith("/api/auth/login")) {
+const api = createClient<paths>({ baseUrl: "/api", headers: { accept: "application/json" } });
+
+api.use({
+  onResponse({ response, schemaPath }) {
+    // A failed sign-in is not an expired session.
+    if (response.status === 401 && schemaPath !== "/auth/login") {
       window.dispatchEvent(new Event("churn:unauthorized"));
     }
-    const error = isErrorEnvelope(body) ? body.error : undefined;
+  },
+});
+
+interface ApiResult<T> {
+  data?: T;
+  error?: unknown;
+  response: Response;
+}
+
+/** The response body, or an `ApiClientError` carrying the server's message. */
+async function unwrap<T>(request: Promise<ApiResult<T>>): Promise<T> {
+  const { data, error, response } = await request;
+  if (!response.ok) {
+    const details = isErrorEnvelope(error) ? error.error : undefined;
     throw new ApiClientError(
-      error?.message ?? `Request failed with HTTP ${response.status}`,
+      details?.message ?? `Request failed with HTTP ${response.status}`,
       response.status,
-      error?.code,
+      details?.code,
     );
   }
-  return body as T;
+  return data as T;
 }
 
-function getJson<T>(path: string): Promise<T> {
-  return requestJson<T>(path);
-}
-
-function postJson<T>(path: string, body: unknown): Promise<T> {
-  return requestJson<T>(path, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
-}
-
-function putJson<T>(path: string, body: unknown): Promise<T> {
-  return requestJson<T>(path, {
-    method: "PUT",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
-}
-
-function deleteJson<T>(path: string): Promise<T> {
-  return requestJson<T>(path, { method: "DELETE" });
-}
-
-export function fetchSession(): Promise<AuthSessionResponse> {
-  return getJson<AuthSessionResponse>("/api/auth/session");
-}
-
-export function login(input: LoginInput): Promise<LoginResponse> {
-  return postJson<LoginResponse>("/api/auth/login", input);
-}
-
-export function logout(): Promise<null> {
-  return postJson<null>("/api/auth/logout", {});
-}
-
-export function fetchProfiles(): Promise<ProfileSummary[]> {
-  return getJson<ProfileSummary[]>("/api/auth/profiles");
-}
-
-export function profileLogin(input: ProfileLoginInput): Promise<ProfileLoginResponse> {
-  return postJson<ProfileLoginResponse>("/api/auth/profile-login", input);
-}
-
-export function changePassword(input: PasswordChangeInput): Promise<{ updated: true }> {
-  return postJson<{ updated: true }>("/api/auth/profile-password", input);
-}
-
-const PASSKEYS_PATH = "/api/auth/passkeys";
-
-export type SavedPasskey = components["schemas"]["SavedPasskey"];
-
-export const fetchPasskeyAvailability = () =>
-  getJson<components["schemas"]["PasskeyAvailabilityResponse"]>(`${PASSKEYS_PATH}/available`);
-
-export const fetchPasskeys = () => getJson<SavedPasskey[]>(PASSKEYS_PATH);
-
-export const beginPasskeyLogin = () =>
-  postJson<PublicKeyCredentialRequestOptionsJSON>(`${PASSKEYS_PATH}/authenticate/options`, {});
-
-export const finishPasskeyLogin = (credential: AuthenticationResponseJSON) =>
-  postJson<LoginResponse>(`${PASSKEYS_PATH}/authenticate/verify`, credential);
-
-export interface PasskeyEnrollInput {
-  profileId?: string;
-  username?: string;
-  password: string;
-  label: string;
-}
-
-export const beginPasskeyRegistration = (input: PasskeyEnrollInput) =>
-  postJson<PublicKeyCredentialCreationOptionsJSON>(`${PASSKEYS_PATH}/register/options`, input);
-
-export const finishPasskeyRegistration = (credential: RegistrationResponseJSON) =>
-  postJson<LoginResponse>(`${PASSKEYS_PATH}/register/verify`, credential);
-
-export const cancelPasskeyRegistration = () =>
-  postJson<null>(`${PASSKEYS_PATH}/register/cancel`, {});
-
-export const removePasskey = (id: string) =>
-  deleteJson<null>(`${PASSKEYS_PATH}/${encodeURIComponent(id)}`);
-
-export function fetchManagedProfiles(): Promise<ManagedProfile[]> {
-  return getJson<ManagedProfile[]>("/api/profiles");
-}
-
-export function createProfile(name: string): Promise<CreateProfileResponse> {
-  return postJson<CreateProfileResponse>("/api/profiles", { name });
-}
-
-export function resetProfilePin(id: string): Promise<CreateProfileResponse> {
-  return postJson<CreateProfileResponse>(
-    `/api/profiles/${encodeURIComponent(id)}/pin`,
-    {},
-  );
-}
-
-export function deleteProfile(id: string): Promise<void> {
-  return deleteJson<void>(`/api/profiles/${encodeURIComponent(id)}`);
-}
-
-export function fetchStatus(): Promise<StatusResponse> {
-  return getJson<StatusResponse>("/api/status");
-}
-
-export function fetchStats(): Promise<StatsResponse> {
-  return getJson<StatsResponse>("/api/stats");
-}
-
-export function fetchVpnStatus(): Promise<VpnStatusResponse> {
-  return getJson<VpnStatusResponse>("/api/vpn");
-}
-
-export function fetchLibrary(): Promise<LibraryResponse> {
-  return getJson<LibraryResponse>("/api/library");
-}
-
-export function fetchResume(): Promise<ContinueWatchingResponse> {
-  return getJson<ContinueWatchingResponse>("/api/library/resume");
-}
-
-export function fetchRequestedLibrary(): Promise<RequestedLibraryResponse> {
-  return getJson<RequestedLibraryResponse>("/api/library/requested");
-}
-
-export function fetchRequestOptions(): Promise<RequestOptionsResponse> {
-  return getJson<RequestOptionsResponse>("/api/requests/options");
-}
-
-export function cancelLibraryItem(
-  service: "sonarr" | "radarr",
-  id: number,
-): Promise<CancelLibraryItemResponse> {
-  return deleteJson<CancelLibraryItemResponse>(
-    `/api/library/requested/${service}/${encodeURIComponent(String(id))}`,
-  );
-}
-
-export function cancelJellyfinLibraryItem(
-  id: string,
-): Promise<CancelJellyfinItemResponse> {
-  return deleteJson<CancelJellyfinItemResponse>(
-    `/api/library/jellyfin/${encodeURIComponent(id)}`,
-  );
-}
-
-export function cancelEpisodeDownload(
-  seriesId: number,
-  seasonNumber: number,
-  episodeNumber: number,
-): Promise<CancelEpisodeDownloadResponse> {
-  return deleteJson<CancelEpisodeDownloadResponse>(
-    `/api/library/shows/sonarr/${encodeURIComponent(String(seriesId))}/episodes/${encodeURIComponent(String(seasonNumber))}/${encodeURIComponent(String(episodeNumber))}/download`,
-  );
-}
-
-export function fetchMovieRecommendations(): Promise<RecommendationsResponse> {
-  return getJson<RecommendationsResponse>("/api/recommendations/movies");
-}
-
-export function fetchMovieCollection(tmdbId: number): Promise<CollectionResponse> {
-  return getJson<CollectionResponse>(`/api/recommendations/collection/${tmdbId}`);
-}
-
-export function fetchSimilarMovies(tmdbId: number): Promise<RecommendationsResponse> {
-  return getJson<RecommendationsResponse>(`/api/recommendations/similar/${tmdbId}`);
-}
-
-export function fetchDiscoverMovies(): Promise<DiscoverResponse> {
-  return getJson<DiscoverResponse>("/api/discover/movies");
-}
-
-export function fetchRecommendationPreferences(): Promise<RecommendationPreferences> {
-  return getJson<RecommendationPreferences>("/api/recommendations/preferences");
-}
-
-export function addFavoriteMovie(
-  movie: FavoriteMovieSummary,
-): Promise<{ favorites: FavoriteMovieSummary[] }> {
-  const { tmdbId, ...body } = movie;
-  return requestJson(`/api/recommendations/favorites/${tmdbId}`, {
-    method: "PUT",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
-}
-
-export function removeFavoriteMovie(tmdbId: number): Promise<{ favorites: FavoriteMovieSummary[] }> {
-  return deleteJson(`/api/recommendations/favorites/${tmdbId}`);
-}
-
-export function hideRecommendation(movie: {
-  tmdbId: number;
-  title: string;
-  year?: number;
-}): Promise<HiddenMovie> {
-  return postJson<HiddenMovie>("/api/recommendations/hidden", movie);
-}
-
-export function unhideRecommendation(id: number): Promise<null> {
-  return deleteJson<null>(`/api/recommendations/hidden/${id}`);
-}
-
-export function fetchCast(itemId: string): Promise<CreditsResponse> {
-  return getJson<CreditsResponse>(`/api/cast/${encodeURIComponent(itemId)}`);
-}
-
-export function fetchPerson(personId: string): Promise<PersonResponse> {
-  return getJson<PersonResponse>(`/api/person/${encodeURIComponent(personId)}`);
-}
-
-export function fetchTmdbSettings(): Promise<TmdbSettingsResponse> {
-  return getJson<TmdbSettingsResponse>("/api/settings/tmdb");
-}
-
-export function saveTmdbKey(apiKey: string): Promise<TmdbSettingsResponse> {
-  return requestJson<TmdbSettingsResponse>("/api/settings/tmdb", {
-    method: "PUT",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ apiKey }),
-  });
-}
-
-export function removeTmdbKey(): Promise<TmdbSettingsResponse> {
-  return deleteJson<TmdbSettingsResponse>("/api/settings/tmdb");
-}
-
-export function fetchLearn(): Promise<LearnResponse> {
-  return getJson<LearnResponse>("/api/learn");
-}
-
-export function fetchLearnSubject(subjectId: string): Promise<LearnSubjectResponse> {
-  return getJson<LearnSubjectResponse>(`/api/learn/subjects/${encodeURIComponent(subjectId)}`);
-}
-
-export function fetchLearnInterests(): Promise<LearnInterestsResponse> {
-  return getJson<LearnInterestsResponse>("/api/learn/interests");
-}
-
-export function saveLearnInterests(text: string): Promise<LearnInterestsResponse> {
-  return requestJson<LearnInterestsResponse>("/api/learn/interests", {
-    method: "PUT",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ text }),
-  });
-}
-
-export function fetchSearch(query: string): Promise<SearchResponse> {
-  const params = new URLSearchParams({ q: query });
-  return getJson<SearchResponse>(`/api/search?${params.toString()}`);
-}
-
-export function fetchActivity(): Promise<ActivityResponse> {
-  return getJson<ActivityResponse>("/api/activity");
-}
-
-export function fetchShow(
-  source: ShowSource,
-  id: string,
-): Promise<ShowDetailResponse> {
-  return getJson<ShowDetailResponse>(`/api/library/shows/${source}/${encodeURIComponent(id)}`);
-}
-
-export function fetchMovieDownload(
-  source: "jellyfin" | "radarr",
-  id: string,
-): Promise<MovieDownloadResponse> {
-  return getJson<MovieDownloadResponse>(
-    `/api/library/movies/${source}/${encodeURIComponent(id)}/download`,
-  );
-}
-
-export function fetchShowDownloads(
-  source: ShowSource,
-  id: string,
-): Promise<ShowDownloadsResponse> {
-  return getJson<ShowDownloadsResponse>(
-    `/api/library/shows/${source}/${encodeURIComponent(id)}/downloads`,
-  );
-}
-
-export function fetchPlayback(
-  itemId: string,
-  quality?: PlaybackQuality,
-): Promise<PlaybackItemResponse> {
-  const suffix =
-    quality && quality !== "max" ? `?quality=${encodeURIComponent(quality)}` : "";
-  return getJson<PlaybackItemResponse>(
-    `/api/playback/items/${encodeURIComponent(itemId)}${suffix}`,
-  );
-}
-
-export function reportPlaybackStart(
-  itemId: string,
-  body: PlaybackReport,
-): Promise<null> {
-  return postJson<null>(
-    `/api/playback/items/${encodeURIComponent(itemId)}/start`,
-    body,
-  );
-}
-
-export function reportPlaybackProgress(
-  itemId: string,
-  body: PlaybackReport,
-): Promise<null> {
-  return postJson<null>(
-    `/api/playback/items/${encodeURIComponent(itemId)}/progress`,
-    body,
-  );
-}
-
-export function reportPlaybackStop(
-  itemId: string,
-  body: PlaybackReport,
-): Promise<null> {
-  return postJson<null>(
-    `/api/playback/items/${encodeURIComponent(itemId)}/stop`,
-    body,
-  );
-}
-
-export function fetchSeasonReleases(
-  seriesId: number,
-  seasonNumber: number,
-): Promise<CachedReleasesResponse> {
-  const params = new URLSearchParams({ season: String(seasonNumber) });
-  return getJson<CachedReleasesResponse>(
-    `/api/library/shows/sonarr/${encodeURIComponent(String(seriesId))}/releases?${params.toString()}`,
-  );
-}
-
-export function refreshSeasonReleases(
-  seriesId: number,
-  seasonNumber: number,
-): Promise<CachedReleasesResponse> {
-  const params = new URLSearchParams({ season: String(seasonNumber) });
-  return postJson<CachedReleasesResponse>(
-    `/api/library/shows/sonarr/${encodeURIComponent(String(seriesId))}/releases/refresh?${params.toString()}`,
-    {},
-  );
-}
-
-export function fetchEpisodeReleases(
-  seriesId: number,
-  seasonNumber: number,
-  episodeNumber: number,
-): Promise<CachedReleasesResponse> {
-  const params = new URLSearchParams({
-    season: String(seasonNumber),
-    episode: String(episodeNumber),
-  });
-  return getJson<CachedReleasesResponse>(
-    `/api/library/shows/sonarr/${encodeURIComponent(String(seriesId))}/releases?${params.toString()}`,
-  );
-}
-
-export function refreshEpisodeReleases(
-  seriesId: number,
-  seasonNumber: number,
-  episodeNumber: number,
-): Promise<CachedReleasesResponse> {
-  const params = new URLSearchParams({
-    season: String(seasonNumber),
-    episode: String(episodeNumber),
-  });
-  return postJson<CachedReleasesResponse>(
-    `/api/library/shows/sonarr/${encodeURIComponent(String(seriesId))}/releases/refresh?${params.toString()}`,
-    {},
-  );
-}
-
-export function fetchMovie(
-  source: "jellyfin" | "radarr",
-  id: string,
-): Promise<MovieDetailResponse> {
-  return getJson<MovieDetailResponse>(
-    `/api/library/movies/${source}/${encodeURIComponent(id)}`,
-  );
-}
-
-export function cancelMovieDownload(
-  source: "jellyfin" | "radarr",
-  id: string,
-): Promise<CancelMovieDownloadResponse> {
-  return deleteJson<CancelMovieDownloadResponse>(
-    `/api/library/movies/${source}/${encodeURIComponent(id)}/download`,
-  );
-}
-
-export function fetchMovieReleases(movieId: number): Promise<CachedReleasesResponse> {
-  return getJson<CachedReleasesResponse>(
-    `/api/library/movies/${encodeURIComponent(String(movieId))}/releases`,
-  );
-}
-
-export function refreshMovieReleases(movieId: number): Promise<CachedReleasesResponse> {
-  return postJson<CachedReleasesResponse>(
-    `/api/library/movies/${encodeURIComponent(String(movieId))}/releases/refresh`,
-    {},
-  );
-}
-
-export function grabMovieRelease(
-  movieId: number,
-  input: GrabMovieReleaseInput,
-): Promise<GrabShowReleaseResponse> {
-  return postJson<GrabShowReleaseResponse>(
-    `/api/library/movies/${encodeURIComponent(String(movieId))}/releases/grab`,
-    input,
-  );
-}
-
-export function grabShowRelease(
-  source: ShowSource,
-  id: string,
-  input: GrabShowReleaseInput,
-): Promise<GrabShowReleaseResponse> {
-  return postJson<GrabShowReleaseResponse>(
-    `/api/library/shows/${source}/${encodeURIComponent(id)}/releases/grab`,
-    input,
-  );
-}
-
-export function createRequest(input: CreateRequestInput): Promise<CreateRequestResponse> {
-  return postJson<CreateRequestResponse>("/api/requests", input);
-}
-
-export function fetchDiskShare(): Promise<DiskShareSummary> {
-  return getJson<DiskShareSummary>("/api/disk-share");
-}
-
-export function fetchDiskShareAdmin(): Promise<DiskShareAdminResponse> {
-  return getJson<DiskShareAdminResponse>("/api/disk-share/admin");
-}
-
-export function updateDiskShareSettings(input: {
-  enabled: boolean;
-}): Promise<{ enabled: boolean }> {
-  return putJson<{ enabled: boolean }>("/api/disk-share/settings", input);
-}
-
-export function setDiskShareLimit(
-  profileId: string,
-  limitBytes: number | null,
-): Promise<{ profileId: string; limitBytes: number | null }> {
-  return putJson<{ profileId: string; limitBytes: number | null }>(
-    `/api/disk-share/users/${encodeURIComponent(profileId)}`,
-    { limitBytes },
-  );
+/** For routes that answer 204. */
+async function unwrapEmpty(request: Promise<ApiResult<unknown>>): Promise<null> {
+  await unwrap(request);
+  return null;
 }
 
 function isErrorEnvelope(value: unknown): value is { error: { code?: string; message?: string } } {
@@ -558,31 +86,359 @@ function isErrorEnvelope(value: unknown): value is { error: { code?: string; mes
   );
 }
 
-/** What a TV that shows this code is asking for. */
-export function fetchPairingDetails(code: string): Promise<PairingDetailsResponse> {
-  return getJson<PairingDetailsResponse>(`/api/tv/pair/${encodeURIComponent(code)}/details`);
+// Sign-in
+
+export const fetchSession = () => unwrap(api.GET("/auth/session"));
+
+export const login = (input: LoginInput) => unwrap(api.POST("/auth/login", { body: input }));
+
+export const logout = () => unwrapEmpty(api.POST("/auth/logout"));
+
+export const fetchProfiles = () => unwrap(api.GET("/auth/profiles"));
+
+export const profileLogin = (input: ProfileLoginInput) =>
+  unwrap(api.POST("/auth/profile-login", { body: input }));
+
+export const changePassword = (input: PasswordChangeInput) =>
+  unwrap(api.POST("/auth/profile-password", { body: input }));
+
+// Passkeys. The contract describes WebAuthn messages more loosely than
+// SimpleWebAuthn, which produces and checks them, so its types are used here.
+
+export const fetchPasskeyAvailability = () => unwrap(api.GET("/auth/passkeys/available"));
+
+export const fetchPasskeys = () => unwrap(api.GET("/auth/passkeys"));
+
+export const beginPasskeyLogin = async () =>
+  (await unwrap(
+    api.POST("/auth/passkeys/authenticate/options"),
+  )) as PublicKeyCredentialRequestOptionsJSON;
+
+export const finishPasskeyLogin = (credential: AuthenticationResponseJSON) =>
+  unwrap(
+    api.POST("/auth/passkeys/authenticate/verify", {
+      body: credential as Schemas["PasskeyAuthenticationResult"],
+    }),
+  );
+
+export const beginPasskeyRegistration = async (input: PasskeyEnrollInput) =>
+  (await unwrap(
+    api.POST("/auth/passkeys/register/options", { body: input }),
+  )) as PublicKeyCredentialCreationOptionsJSON;
+
+export const finishPasskeyRegistration = (credential: RegistrationResponseJSON) =>
+  unwrap(
+    api.POST("/auth/passkeys/register/verify", {
+      body: credential as Schemas["PasskeyRegistrationResult"],
+    }),
+  );
+
+export const cancelPasskeyRegistration = () =>
+  unwrapEmpty(api.POST("/auth/passkeys/register/cancel"));
+
+export const removePasskey = (id: string) =>
+  unwrapEmpty(api.DELETE("/auth/passkeys/{id}", { params: { path: { id } } }));
+
+export const updatePasskeyOrigin = (origin: string) =>
+  unwrap(api.PUT("/auth/passkeys/origin", { body: { origin } }));
+
+// People
+
+export const fetchManagedProfiles = () => unwrap(api.GET("/profiles"));
+
+export const createProfile = (name: string) => unwrap(api.POST("/profiles", { body: { name } }));
+
+export const resetProfilePin = (id: string) =>
+  unwrap(api.POST("/profiles/{id}/pin", { params: { path: { id } } }));
+
+export const deleteProfile = (id: string) =>
+  unwrapEmpty(api.DELETE("/profiles/{id}", { params: { path: { id } } }));
+
+// Status
+
+export const fetchStatus = () => unwrap(api.GET("/status"));
+
+export const fetchStats = () => unwrap(api.GET("/stats"));
+
+export const fetchVpnStatus = () => unwrap(api.GET("/vpn"));
+
+export const fetchActivity = () => unwrap(api.GET("/activity"));
+
+// Library
+
+export const fetchLibrary = () => unwrap(api.GET("/library"));
+
+export const fetchResume = () => unwrap(api.GET("/library/resume"));
+
+export const fetchRequestedLibrary = () => unwrap(api.GET("/library/requested"));
+
+export const cancelLibraryItem = (service: ArrService, id: number) =>
+  unwrap(
+    api.DELETE("/library/requested/{service}/{id}", {
+      params: { path: { service, id: String(id) } },
+    }),
+  );
+
+export const cancelJellyfinLibraryItem = (itemId: string) =>
+  unwrap(api.DELETE("/library/jellyfin/{itemId}", { params: { path: { itemId } } }));
+
+// Search and requests
+
+export const fetchSearch = (query: string) =>
+  unwrap(api.GET("/search", { params: { query: { q: query } } }));
+
+export const fetchDiscover = (
+  filters: {
+    kind?: "movie" | "series";
+    genre?: string;
+    minVotes?: number;
+    minRating?: number;
+    page?: number;
+    pageSize?: number;
+  } = {},
+) =>
+  unwrap(
+    api.GET("/discover", {
+      params: {
+        query: {
+          ...(filters.kind ? { kind: filters.kind } : {}),
+          ...(filters.genre ? { genre: filters.genre } : {}),
+          ...(filters.minVotes === undefined ? {} : { minVotes: String(filters.minVotes) }),
+          ...(filters.minRating === undefined ? {} : { minRating: String(filters.minRating) }),
+          ...(filters.page === undefined ? {} : { page: String(filters.page) }),
+          ...(filters.pageSize === undefined ? {} : { pageSize: String(filters.pageSize) }),
+        },
+      },
+    }),
+  );
+
+export const fetchRequestOptions = () => unwrap(api.GET("/requests/options"));
+
+export const createRequest = (input: CreateRequestInput) =>
+  unwrap(api.POST("/requests", { body: input }));
+
+// Movies
+
+export const fetchMovie = (source: MovieSource, id: string) =>
+  unwrap(api.GET("/library/movies/{source}/{id}", { params: { path: { source, id } } }));
+
+export const fetchMovieDownload = (source: MovieSource, id: string) =>
+  unwrap(api.GET("/library/movies/{source}/{id}/download", { params: { path: { source, id } } }));
+
+export const cancelMovieDownload = (source: MovieSource, id: string) =>
+  unwrap(
+    api.DELETE("/library/movies/{source}/{id}/download", { params: { path: { source, id } } }),
+  );
+
+export const fetchMovieReleases = (movieId: number) =>
+  unwrap(
+    api.GET("/library/movies/{id}/releases", { params: { path: { id: String(movieId) } } }),
+  );
+
+export const refreshMovieReleases = (movieId: number) =>
+  unwrap(
+    api.POST("/library/movies/{id}/releases/refresh", {
+      params: { path: { id: String(movieId) } },
+    }),
+  );
+
+export const grabMovieRelease = (movieId: number, input: GrabMovieReleaseInput) =>
+  unwrap(
+    api.POST("/library/movies/{id}/releases/grab", {
+      params: { path: { id: String(movieId) } },
+      body: input,
+    }),
+  );
+
+// Shows
+
+export const fetchShow = (source: ShowSource, id: string) =>
+  unwrap(api.GET("/library/shows/{source}/{id}", { params: { path: { source, id } } }));
+
+export const fetchShowDownloads = (source: ShowSource, id: string) =>
+  unwrap(api.GET("/library/shows/{source}/{id}/downloads", { params: { path: { source, id } } }));
+
+export const cancelEpisodeDownload = (
+  seriesId: number,
+  seasonNumber: number,
+  episodeNumber: number,
+) =>
+  unwrap(
+    api.DELETE("/library/shows/{source}/{id}/episodes/{season}/{episode}/download", {
+      params: {
+        path: {
+          source: "sonarr",
+          id: String(seriesId),
+          season: String(seasonNumber),
+          episode: String(episodeNumber),
+        },
+      },
+    }),
+  );
+
+/** Parameters for one season's releases, or one episode's. */
+function showReleaseParams(seriesId: number, seasonNumber: number, episodeNumber?: number) {
+  return {
+    path: { source: "sonarr" as const, id: String(seriesId) },
+    query: {
+      season: String(seasonNumber),
+      episode: episodeNumber === undefined ? undefined : String(episodeNumber),
+    },
+  };
 }
 
-/** What the device's own sign-in page shows; looks without collecting the device's token. */
-export function previewPairing(code: string, token: string): Promise<PairingPreviewResponse> {
-  return requestJson<PairingPreviewResponse>(`/api/tv/pair/${encodeURIComponent(code)}/preview`, {
-    headers: { "x-churn-pair-token": token },
-  });
-}
+export const fetchSeasonReleases = (seriesId: number, seasonNumber: number) =>
+  unwrap(
+    api.GET("/library/shows/{source}/{id}/releases", {
+      params: showReleaseParams(seriesId, seasonNumber),
+    }),
+  );
 
-export function approvePairing(code: string): Promise<PairingApproveResponse> {
-  return postJson<PairingApproveResponse>(`/api/tv/pair/${encodeURIComponent(code)}/approve`, {});
-}
+export const refreshSeasonReleases = (seriesId: number, seasonNumber: number) =>
+  unwrap(
+    api.POST("/library/shows/{source}/{id}/releases/refresh", {
+      params: showReleaseParams(seriesId, seasonNumber),
+    }),
+  );
 
-export function denyPairing(code: string): Promise<null> {
-  return postJson<null>(`/api/tv/pair/${encodeURIComponent(code)}/deny`, {});
-}
+export const fetchEpisodeReleases = (
+  seriesId: number,
+  seasonNumber: number,
+  episodeNumber: number,
+) =>
+  unwrap(
+    api.GET("/library/shows/{source}/{id}/releases", {
+      params: showReleaseParams(seriesId, seasonNumber, episodeNumber),
+    }),
+  );
 
-export function fetchPairedDevices(): Promise<PairedDevicesResponse> {
-  return getJson<PairedDevicesResponse>("/api/tv/devices");
-}
+export const refreshEpisodeReleases = (
+  seriesId: number,
+  seasonNumber: number,
+  episodeNumber: number,
+) =>
+  unwrap(
+    api.POST("/library/shows/{source}/{id}/releases/refresh", {
+      params: showReleaseParams(seriesId, seasonNumber, episodeNumber),
+    }),
+  );
 
-export function revokePairedDevice(id: string): Promise<null> {
-  return deleteJson<null>(`/api/tv/devices/${encodeURIComponent(id)}`);
-}
+export const grabShowRelease = (source: "sonarr", id: string, input: GrabShowReleaseInput) =>
+  unwrap(
+    api.POST("/library/shows/{source}/{id}/releases/grab", {
+      params: { path: { source, id } },
+      body: input,
+    }),
+  );
 
+// Playback
+
+export const fetchPlayback = (
+  itemId: string,
+  { quality, audio, subtitle }: { quality?: PlaybackQuality; audio?: number; subtitle?: number } = {},
+) =>
+  unwrap(
+    api.GET("/playback/items/{itemId}", {
+      params: {
+        path: { itemId },
+        query: {
+          ...(quality === undefined || quality === "max"
+            ? { direct: directFormatsParam(itemId) }
+            : { quality }),
+          audio: audio?.toString(),
+          subtitle: subtitle?.toString(),
+        },
+      },
+    }),
+  );
+
+export const reportPlaybackStart = (itemId: string, body: PlaybackReport) =>
+  unwrapEmpty(api.POST("/playback/items/{itemId}/start", { params: { path: { itemId } }, body }));
+
+export const reportPlaybackProgress = (itemId: string, body: PlaybackReport) =>
+  unwrapEmpty(
+    api.POST("/playback/items/{itemId}/progress", { params: { path: { itemId } }, body }),
+  );
+
+export const reportPlaybackStop = (itemId: string, body: PlaybackReport) =>
+  unwrapEmpty(api.POST("/playback/items/{itemId}/stop", { params: { path: { itemId } }, body }));
+
+// Indexers
+
+export const fetchIndexers = () => unwrap(api.GET("/indexers"));
+
+export const fetchIndexerCatalog = () => unwrap(api.GET("/indexers/catalog"));
+
+export const addIndexer = (input: AddIndexerInput) =>
+  unwrap(api.POST("/indexers", { body: input }));
+
+export const setIndexerEnabled = (id: number, enabled: boolean) =>
+  unwrap(api.PATCH("/indexers/{id}", { params: { path: { id: String(id) } }, body: { enabled } }));
+
+export const testIndexer = (id: number) =>
+  unwrap(api.POST("/indexers/{id}/test", { params: { path: { id: String(id) } } }));
+
+export const removeIndexer = (id: number) =>
+  unwrapEmpty(api.DELETE("/indexers/{id}", { params: { path: { id: String(id) } } }));
+
+// Disk share
+
+export const fetchDiskShare = () => unwrap(api.GET("/disk-share"));
+
+export const fetchDeleteSuggestions = (service: ArrService, arrId: number) =>
+  unwrap(
+    api.GET("/disk-share/suggestions", { params: { query: { service, id: String(arrId) } } }),
+  );
+
+export const fetchDiskShareAdmin = () => unwrap(api.GET("/disk-share/admin"));
+
+export const updateDiskShareSettings = (input: { enabled: boolean }) =>
+  unwrap(api.PUT("/disk-share/settings", { body: input }));
+
+export const setDiskShareLimit = (profileId: string, limitBytes: number | null) =>
+  unwrap(
+    api.PUT("/disk-share/users/{profileId}", {
+      params: { path: { profileId } },
+      body: { limitBytes },
+    }),
+  );
+
+// Churn Home recommendations, discovery and profiles.
+export const fetchMovieRecommendations = () => unwrap(api.GET("/recommendations/movies"));
+export const fetchMovieCollection = (tmdbId: number) =>
+  unwrap(api.GET("/recommendations/collection/{tmdbId}", { params: { path: { tmdbId: String(tmdbId) } } }));
+export const fetchSimilarMovies = (tmdbId: number) =>
+  unwrap(api.GET("/recommendations/similar/{tmdbId}", { params: { path: { tmdbId: String(tmdbId) } } }));
+export const fetchDiscoverMovies = () => unwrap(api.GET("/discover/movies"));
+export const fetchRecommendationPreferences = () => unwrap(api.GET("/recommendations/preferences"));
+export const addFavoriteMovie = ({ tmdbId, ...body }: Schemas["FavoriteMovieSummary"]) =>
+  unwrap(api.PUT("/recommendations/favorites/{tmdbId}", { params: { path: { tmdbId: String(tmdbId) } }, body }));
+export const removeFavoriteMovie = (tmdbId: number) =>
+  unwrap(api.DELETE("/recommendations/favorites/{tmdbId}", { params: { path: { tmdbId: String(tmdbId) } } }));
+export const hideRecommendation = (body: Omit<Schemas["HiddenMovie"], "id">) =>
+  unwrap(api.POST("/recommendations/hidden", { body }));
+export const unhideRecommendation = (id: number) =>
+  unwrapEmpty(api.DELETE("/recommendations/hidden/{id}", { params: { path: { id: String(id) } } }));
+export const fetchCast = (itemId: string) => unwrap(api.GET("/cast/{itemId}", { params: { path: { itemId } } }));
+export const fetchPerson = (personId: string) => unwrap(api.GET("/person/{personId}", { params: { path: { personId } } }));
+export const fetchTmdbSettings = () => unwrap(api.GET("/settings/tmdb"));
+export const saveTmdbKey = (apiKey: string) => unwrap(api.PUT("/settings/tmdb", { body: { apiKey } }));
+export const removeTmdbKey = () => unwrap(api.DELETE("/settings/tmdb"));
+export const fetchLearn = () => unwrap(api.GET("/learn"));
+export const fetchLearnSubject = (subjectId: string) =>
+  unwrap(api.GET("/learn/subjects/{subjectId}", { params: { path: { subjectId } } }));
+export const fetchLearnInterests = () => unwrap(api.GET("/learn/interests"));
+export const saveLearnInterests = (text: string) => unwrap(api.PUT("/learn/interests", { body: { text } }));
+
+// Device pairing. The preview must never consume the single-use device token.
+export const fetchPairingDetails = (code: string) =>
+  unwrap(api.GET("/tv/pair/{code}/details", { params: { path: { code } } }));
+export const previewPairing = (code: string, token: string) =>
+  unwrap(api.GET("/tv/pair/{code}/preview", { params: { path: { code }, header: { "x-churn-pair-token": token } } }));
+export const approvePairing = (code: string) =>
+  unwrap(api.POST("/tv/pair/{code}/approve", { params: { path: { code } } }));
+export const denyPairing = (code: string) =>
+  unwrapEmpty(api.POST("/tv/pair/{code}/deny", { params: { path: { code } } }));
+export const fetchPairedDevices = () => unwrap(api.GET("/tv/devices"));
+export const revokePairedDevice = (id: string) =>
+  unwrapEmpty(api.DELETE("/tv/devices/{id}", { params: { path: { id } } }));

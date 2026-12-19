@@ -15,7 +15,7 @@ import {
 } from "../recommendations.js";
 import type {
   CollectionResponse,
-  DiscoverResponse,
+  MovieRowsResponse,
   SearchResult,
   FavoriteMovieSummary,
   RecommendationPreferences,
@@ -114,7 +114,7 @@ export function registerRecommendationRoutes(
     reply.header("cache-control", "no-store");
     requireAuth(request);
     if (!config.services.radarr.apiKey) {
-      const response: DiscoverResponse = {
+      const response: MovieRowsResponse = {
         state: "unconfigured",
         detail: "Radarr is not configured, so there is nothing to discover.",
         rows: [],
@@ -123,10 +123,10 @@ export function registerRecommendationRoutes(
     }
     try {
       const { movies, lists } = await loadDiscover(config);
-      const response: DiscoverResponse = { state: "ok", rows: buildDiscoverRows(movies, lists) };
+      const response: MovieRowsResponse = { state: "ok", rows: buildDiscoverRows(movies, lists) };
       return response;
     } catch (error) {
-      const response: DiscoverResponse = {
+      const response: MovieRowsResponse = {
         state: stateForError(error),
         detail: errorMessage(error),
         rows: [],

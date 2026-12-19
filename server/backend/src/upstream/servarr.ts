@@ -76,6 +76,8 @@ export interface ServarrMovieStatistics {
 
 export interface ServarrLookupBase {
   id?: number;
+  /** When the title was added to the arr; year 0001 on lookup results. */
+  added?: string;
   title?: string;
   year?: number;
   overview?: string;
@@ -185,6 +187,8 @@ export interface ServarrReleaseQuality {
   id?: number;
   name?: string;
   source?: string;
+  /** Radarr only: remux, brdisk, rawhd, screener, regional or none. */
+  modifier?: string;
   resolution?: number;
 }
 
@@ -286,6 +290,7 @@ export interface ServarrEpisode {
   seriesId?: number;
   seasonNumber?: number;
   episodeNumber?: number;
+  absoluteEpisodeNumber?: number;
   title?: string;
   overview?: string;
   airDateUtc?: string;

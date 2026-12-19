@@ -1,7 +1,11 @@
+import type { TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
 import type { FastifyInstance } from "fastify";
 
+import { ErrorResponse, ref } from "../schemas/common.js";
+import { HealthResponse } from "../schemas/system.js";
+
 import { API_FEATURES, API_VERSIONS, CURRENT_API_VERSION } from "../api-version.js";
-import type { HealthResponse, MetaResponse } from "../types.js";
+import type { MetaResponse } from "../types.js";
 
 /** Optional features that depend on how this server is set up. */
 export const LIVE_ACTIVITY_PUSH_FEATURE = "live-activity-push";
@@ -17,9 +21,17 @@ export function registerHealthRoutes(
     ...(options.liveActivityPush ? [LIVE_ACTIVITY_PUSH_FEATURE] : []),
     ...(options.signInAlerts ? [SIGN_IN_ALERTS_FEATURE] : []),
   ];
-  app.get("/api/health", async (_request, reply): Promise<HealthResponse> => {
+  app.withTypeProvider<TypeBoxTypeProvider>().get("/api/health", {
+    schema: {
+      operationId: "getHealth",
+      tags: ["system"],
+      summary: "Check that the backend is running",
+      security: [],
+      response: { 200: ref(HealthResponse), default: ref(ErrorResponse) },
+    },
+  }, async (_request, reply) => {
     reply.header("cache-control", "no-store");
-    return { status: "ok" };
+    return { status: "ok" as const };
   });
 
   // Public, like /api/health: a client checks it before signing in.

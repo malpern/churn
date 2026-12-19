@@ -41,7 +41,7 @@ export function SearchSection() {
   const [showNiche, setShowNiche] = useState(false);
   const debounced = useDebouncedValue(query, 350);
   const term = debounced.trim();
-  const searchEnabled = term.length >= 2;
+  const searchEnabled = term.length > 0;
   const requests = useTitleRequests();
   const { onRequest: handleRequest, requestingKey, requestLinks, requestErrors } = requests;
 
@@ -130,7 +130,14 @@ export function SearchSection() {
         />
       ) : null}
 
-      {!searchEnabled ? <LearnTile /> : null}
+      {!searchEnabled ? (
+        <div className="flex flex-col gap-4">
+          <Button asChild variant="outline" className="self-start">
+            <a href="#/discover">Discover movies and shows on IMDb</a>
+          </Button>
+          <LearnTile />
+        </div>
+      ) : null}
 
       {!searchEnabled ? (
         <DiscoverRows
@@ -209,5 +216,3 @@ function SearchServiceNotice({ service }: { service: SearchServiceState }) {
     </Alert>
   );
 }
-
-

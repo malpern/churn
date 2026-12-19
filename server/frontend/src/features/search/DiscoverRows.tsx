@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import type { DiscoverResponse, SearchResult } from "@/api/types";
+import type { MovieRowsResponse, SearchResult } from "@/api/types";
 import { Button } from "@/components/ui/button";
 
 import { SearchResultCard } from "./SearchResultCard";
@@ -11,7 +11,7 @@ const COLLAPSED_COUNT = 6;
 export type CardRowProps = Omit<DiscoverRowsProps, "data">;
 
 interface DiscoverRowsProps {
-  data?: DiscoverResponse;
+  data?: MovieRowsResponse;
   onRequest: (result: SearchResult) => void;
   requestingKey: string | null;
   requestLinks: Record<string, string>;
@@ -55,7 +55,7 @@ export function DiscoverRowSection({
   onToggleFavorite,
   onDismiss,
   currentKey,
-}: CardRowProps & { row: DiscoverResponse["rows"][number] }) {
+}: CardRowProps & { row: MovieRowsResponse["rows"][number] }) {
   const [expanded, setExpanded] = useState(false);
   const headingId = `discover-${row.id.replace(/[^a-z0-9-]/gi, "-")}`;
   const visible = expanded ? row.results : row.results.slice(0, COLLAPSED_COUNT);

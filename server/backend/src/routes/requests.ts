@@ -1,4 +1,6 @@
+import type { TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
 import type { FastifyInstance } from "fastify";
+import { Type } from "typebox";
 
 import { requireAuth } from "../auth.js";
 import type { AppConfig, ServiceConfig } from "../config.js";
@@ -15,13 +17,15 @@ import {
   toQualityProfiles,
   toRootFolders,
 } from "../search.js";
-import type {
-  ArrRequestOptions,
-  CreateRequestInput,
+import { ErrorResponse, ref } from "../schemas/common.js";
+import {
+  CreateMovieRequest,
   CreateRequestResponse,
-  RequestOptionsInput,
+  CreateSeriesRequest,
   RequestOptionsResponse,
-} from "../types.js";
+  type ArrRequestOptions,
+  type RequestOptionsInput,
+} from "../schemas/requests.js";
 import { errorMessage, stateForError } from "../upstream/states.js";
 import {
   createArrClient,
@@ -39,7 +43,19 @@ export function registerRequestRoutes(
   releaseSearch: ReleaseSearchService,
   mediaAttribution: MediaAttributionStore,
 ): void {
-  app.get("/api/requests/options", async (_request, reply) => {
+  const api = app.withTypeProvider<TypeBoxTypeProvider>();
+
+  api.get("/api/requests/options", {
+    schema: {
+      operationId: "getRequestOptions",
+      tags: ["requests"],
+      summary: "List quality profiles and folders",
+      response: {
+        200: ref(RequestOptionsResponse),
+        default: ref(ErrorResponse),
+      },
+    },
+  }, async (_request, reply) => {
     reply.header("cache-control", "no-store");
     const checkedAt = new Date().toISOString();
     const timeoutMs = Math.max(config.requestTimeoutMs, config.searchTimeoutMs);
@@ -54,10 +70,43 @@ export function registerRequestRoutes(
     return response;
   });
 
-  app.post<{ Body: unknown }>("/api/requests", async (request, reply) => {
+  api.post("/api/requests", {
+    schema: {
+      operationId: "createRequest",
+      tags: ["requests"],
+      summary: "Request a movie or series",
+      description: "Adds the title and starts a release search. It does not start a download.",
+      body: Type.Union([ref(CreateMovieRequest), ref(CreateSeriesRequest)]),
+      response: {
+        200: ref(CreateRequestResponse),
+        default: ref(ErrorResponse),
+      },
+    },
+  }, async (request, reply) => {
     reply.header("cache-control", "no-store");
     const auth = requireAuth(request);
-    const input = parseCreateRequest(request.body);
+    const input = request.body;
+    const lookupTerm =
+      input.kind === "movie"
+        ? input.tmdbId !== undefined
+          ? `tmdb:${input.tmdbId}`
+          : input.imdbId !== undefined
+            ? `imdb:${input.imdbId}`
+            : undefined
+        : input.tvdbId !== undefined
+          ? `tvdb:${input.tvdbId}`
+          : input.imdbId !== undefined
+            ? `imdb:${input.imdbId}`
+            : undefined;
+    if (!lookupTerm) {
+      throw new ApiError(
+        400,
+        "invalid_request",
+        input.kind === "movie"
+          ? "tmdbId or imdbId is required for a movie request"
+          : "tvdbId or imdbId is required for a series request",
+      );
+    }
     const service: ArrServiceId = input.kind === "movie" ? "radarr" : "sonarr";
     const serviceConfig = config.services[service];
     if (!serviceConfig.apiKey) {
@@ -70,7 +119,7 @@ export function registerRequestRoutes(
 
     const timeoutMs = Math.max(config.requestTimeoutMs, config.searchTimeoutMs);
     const client = createArrClient(service, serviceConfig, timeoutMs);
-    const term = input.kind === "movie" ? `tmdb:${input.tmdbId}` : `tvdb:${input.tvdbId}`;
+    const term = lookupTerm;
     const [lookupResult, libraryResult, profileResult, folderResult] = await Promise.allSettled([
       input.kind === "movie" ? client.lookupMovie(term) : client.lookupSeries(term),
       input.kind === "movie" ? client.listMovies() : client.listSeries(),
@@ -188,22 +237,29 @@ async function addMovieRequest(
   releaseSearch: ReleaseSearchService,
   mediaAttribution: MediaAttributionStore,
   addedBy: MediaAddedBy,
-  input: CreateRequestInput,
+  input: CreateMovieRequest,
   lookup: ServarrMovieResource[],
   library: ServarrMovieResource[],
   profiles: ServarrQualityProfile[],
   folders: ServarrRootFolder[],
 ): Promise<CreateRequestResponse> {
   const tmdbId = input.tmdbId;
-  if (tmdbId === undefined) {
-    throw new ApiError(400, "invalid_request", "tmdbId is required for a movie request");
-  }
-  const resource = lookup.find((movie) => movie.tmdbId === tmdbId);
+  const imdbId = input.imdbId;
+  const resource = lookup.find((movie) =>
+    tmdbId !== undefined
+      ? movie.tmdbId === tmdbId
+      : imdbId !== undefined && matchesImdbId(movie.imdbId, imdbId),
+  );
   if (!resource) {
     throw new ApiError(404, "not_found", "Movie not found upstream");
   }
 
-  const existing = library.find((movie) => movie.tmdbId === tmdbId);
+  const resolvedTmdbId = tmdbId ?? resource.tmdbId;
+  const existing = library.find(
+    (movie) =>
+      (resolvedTmdbId !== undefined && movie.tmdbId === resolvedTmdbId) ||
+      (imdbId !== undefined && matchesImdbId(movie.imdbId, imdbId)),
+  );
   if (existing) {
     const entry = movieMetadataEntry(existing);
     if (entry) {
@@ -258,22 +314,29 @@ async function addSeriesRequest(
   releaseSearch: ReleaseSearchService,
   mediaAttribution: MediaAttributionStore,
   addedBy: MediaAddedBy,
-  input: CreateRequestInput,
+  input: CreateSeriesRequest,
   lookup: ServarrSeriesResource[],
   library: ServarrSeriesResource[],
   profiles: ServarrQualityProfile[],
   folders: ServarrRootFolder[],
 ): Promise<CreateRequestResponse> {
   const tvdbId = input.tvdbId;
-  if (tvdbId === undefined) {
-    throw new ApiError(400, "invalid_request", "tvdbId is required for a series request");
-  }
-  const resource = lookup.find((series) => series.tvdbId === tvdbId);
+  const imdbId = input.imdbId;
+  const resource = lookup.find((series) =>
+    tvdbId !== undefined
+      ? series.tvdbId === tvdbId
+      : imdbId !== undefined && matchesImdbId(series.imdbId, imdbId),
+  );
   if (!resource) {
     throw new ApiError(404, "not_found", "Series not found upstream");
   }
 
-  const existing = library.find((series) => series.tvdbId === tvdbId);
+  const resolvedTvdbId = tvdbId ?? resource.tvdbId;
+  const existing = library.find(
+    (series) =>
+      (resolvedTvdbId !== undefined && series.tvdbId === resolvedTvdbId) ||
+      (imdbId !== undefined && matchesImdbId(series.imdbId, imdbId)),
+  );
   if (existing) {
     const entry = seriesMetadataEntry(existing);
     if (entry) {
@@ -399,56 +462,6 @@ function resolveOptions(
   };
 }
 
-function parseCreateRequest(value: unknown): CreateRequestInput {
-  if (!isRecord(value)) {
-    throw new ApiError(400, "invalid_request", "Request body must be an object");
-  }
-  const kind = value.kind;
-  if (kind !== "movie" && kind !== "series") {
-    throw new ApiError(400, "invalid_kind", "kind must be movie or series");
-  }
-
-  const input: CreateRequestInput = { kind };
-  if (kind === "movie") {
-    input.tmdbId = positiveInteger(value.tmdbId, "tmdbId");
-  } else {
-    input.tvdbId = positiveInteger(value.tvdbId, "tvdbId");
-  }
-
-  if (value.options !== undefined) {
-    if (!isRecord(value.options)) {
-      throw new ApiError(400, "invalid_options", "options must be an object");
-    }
-    input.options = parseRequestOptions(value.options);
-  }
-  return input;
-}
-
-function parseRequestOptions(value: Record<string, unknown>): RequestOptionsInput {
-  const options: RequestOptionsInput = {};
-  if (value.qualityProfileId !== undefined) {
-    options.qualityProfileId = positiveInteger(value.qualityProfileId, "qualityProfileId");
-  }
-  if (value.rootFolderPath !== undefined) {
-    if (typeof value.rootFolderPath !== "string" || !value.rootFolderPath.trim()) {
-      throw new ApiError(400, "invalid_root_folder", "rootFolderPath must be a non-empty string");
-    }
-    options.rootFolderPath = value.rootFolderPath;
-  }
-  return options;
-}
-
-function positiveInteger(value: unknown, field: string): number {
-  if (
-    typeof value !== "number" ||
-    !Number.isSafeInteger(value) ||
-    value < 1
-  ) {
-    throw new ApiError(400, `invalid_${field}`, `${field} must be a positive integer`);
-  }
-  return value;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+function matchesImdbId(left: string | undefined, right: string): boolean {
+  return left?.toLowerCase() === right.toLowerCase();
 }

@@ -154,6 +154,12 @@ uses the signed-in user's Jellyfin session token rather than a static token in
 | `POST /api/profiles` | Admin: create a person and Jellyfin user |
 | `POST /api/profiles/:id/pin` | Admin: reset a PIN and sign out that profile |
 | `DELETE /api/profiles/:id` | Admin: delete a person and Jellyfin user |
+| `GET /api/indexers` | Admin: list the indexers set up in Prowlarr |
+| `GET /api/indexers/catalog` | Admin: list public indexers that can be added |
+| `POST /api/indexers` | Admin: test and add a public indexer |
+| `PATCH /api/indexers/:id` | Admin: turn an indexer on or off |
+| `POST /api/indexers/:id/test` | Admin: test the connection to an indexer |
+| `DELETE /api/indexers/:id` | Admin: remove an indexer from Prowlarr |
 | `POST /api/auth/logout` | Destroy the session and clear the cookie |
 | `GET /api/auth/session` | Current session state (200 when signed out) |
 | `GET /api/status` | Service health, version and latency |
@@ -163,6 +169,7 @@ uses the signed-in user's Jellyfin session token rather than a static token in
 | `GET /api/library/images/:itemId` | Image proxy for posters, episode stills and 16:9 backdrops; `?tag=`, `?type=Primary\|Backdrop`, `?maxWidth=`, `?maxHeight=` |
 | `GET /api/library/resume` | Continue watching: the signed-in user's own Jellyfin resume list merged with the next episode after the last completed one, one card per series |
 | `GET /api/library/requested` | Sonarr/Radarr library titles with `addedBy`, including requested items not yet downloaded |
+| `GET /api/disk-share/suggestions` | Titles the signed-in person could delete to make room, stalest first; `?service=sonarr\|radarr&id=N` leaves out the title being downloaded |
 | `DELETE /api/library/requested/:service/:id` | Cancel queue items, delete the title (and files) from the arr, remove matching qBittorrent torrents, refresh Jellyfin |
 | `DELETE /api/library/jellyfin/:itemId` | Delete a Jellyfin-only movie/show and its files, or use the matching arr title when one is found |
 | `GET /api/library/shows/:source/:id` | Show seasons, episodes and download overlays |
@@ -172,9 +179,9 @@ uses the signed-in user's Jellyfin session token rather than a static token in
 | `POST /api/library/shows/:source/:id/releases/refresh?season=N` | Start a fresh Prowlarr search |
 | `POST /api/library/shows/:source/:id/releases/grab` | Send the chosen torrent or magnet directly to qBittorrent |
 | `DELETE /api/library/shows/sonarr/:id/episodes/:season/:episode/download` | Cancel one episode's active download and blocklist the release |
-| `GET /api/playback/items/:itemId` | Playable item metadata, resume position, quality presets, cached segments, next episode and same-origin stream URL; `?quality=max\|high\|medium\|low` |
+| `GET /api/playback/items/:itemId` | Playable item metadata, resume position, quality presets, cached segments, audio and subtitle tracks, next episode and same-origin stream URL; `?quality=max\|high\|medium\|low`, `?audio=` and `?subtitle=` |
 | `GET /api/playback/items/:itemId/stream` | Proxy Jellyfin's direct stream for this session, forwarding `Range` and the media headers |
-| `GET /api/playback/items/:itemId/hls.m3u8` | Proxy a Jellyfin HLS transcode (H.264/AAC) when the source is not browser-compatible, rewriting the playlist at same-origin URLs; honours `?quality=` |
+| `GET /api/playback/items/:itemId/hls.m3u8` | Proxy a Jellyfin HLS transcode (H.264/AAC) when the source is not browser-compatible, rewriting the playlist at same-origin URLs; honours `?quality=`, `?audio=` and `?subtitle=` |
 | `GET /api/playback/items/:itemId/jellyfin/*` | Proxy the HLS child playlists and segments referenced by that manifest |
 | `POST /api/playback/items/:itemId/start` | Report playback start to Jellyfin |
 | `POST /api/playback/items/:itemId/progress` | Report position and paused state to Jellyfin |
@@ -200,13 +207,13 @@ files from an in-progress download that was previously indexed, no longer appear
 ## VPN status
 
 The Services → VPN tab calls `GET /api/vpn`. The backend asks the torrent
-stack's `vpn-status` agent to run the same checks as `vpn-check`: the public
-exit must be the address Gluetun reports for the tunnel, direct `eth0` egress
-must be blocked, DNS must use Gluetun's resolver, IPv6 must be disabled, and the
-firewall exception must be a local address. The response also includes the
-provider and protocol, the exit IP, country and organization, and whether
-qBittorrent, Prowlarr and FlareSolverr answer on their loopback ports inside the
-shared namespace.
+stack's `vpn-status` agent to run the same checks as `vpn-check`: Gluetun must
+report the tunnel running and the public exit must be a public IPv4 address,
+direct `eth0` egress must be blocked, DNS must use Gluetun's resolver, IPv6 must
+be disabled, and the firewall exception must be a local address. The response
+also includes the provider and protocol, the exit IP, country and organization,
+and whether qBittorrent, Prowlarr and FlareSolverr answer on their loopback
+ports inside the shared namespace.
 
 The agent listens on `127.0.0.1:8098` only and is never exposed on the LAN. If
 the torrent stack is not running, the tab shows an error with the command to
@@ -219,6 +226,24 @@ cd torrent && docker compose up -d --no-deps --force-recreate vpn-status
 If Gluetun itself was recreated, recreate the whole torrent stack:
 `docker compose down && docker compose up -d`.
 
+## Indexers
+
+An admin opens **Indexers** from the account menu. **Your indexers** lists what is
+set up in Prowlarr, with a switch, a connection test and a remove button, and says
+when Prowlarr is skipping a site that keeps failing. **Add an indexer** searches
+Prowlarr's catalog of public torrent sites that have movies or TV; trackers that
+need an account are set up in Prowlarr. Prowlarr stays the only store of indexers,
+and its tracker credentials never reach the browser.
+
+Adding a site tests it first. A failed test adds nothing and offers **Add anyway**,
+for sites that are temporarily down. Sites are tagged for FlareSolverr, and anime
+sites that offer options to add seasons and years to release names get them
+turned on.
+
+Any change makes titles that were already searched search again the next time they
+are opened. Their earlier releases stay visible meanwhile, except those from
+indexers that are now off or removed.
+
 ## Search and requests
 
 Searching runs a debounced query against Sonarr and Radarr at the same time. Each
@@ -227,6 +252,11 @@ backend-proxied poster. **Available** comes only from a matching Jellyfin item
 (`tvdbId` / `tmdbId`). A title that is only in the Sonarr/Radarr catalog is
 marked **Requested** so it remains selectable before anything downloads. Arr file
 state and queue state are not used for availability.
+
+Hovering (or keyboard-focusing) a requestable card shows **Request Film** or
+**Request Series** over the whole card; clicking it requests the title and opens
+its release chooser. A requested card's overlay reads **Pick a version** and
+opens that chooser again.
 
 **Request options** persists the quality profile and root folder in
 `localStorage`. Requesting a title only adds it unmonitored; it never starts a
@@ -247,7 +277,11 @@ or below 1080p exists. 4K is never the default while a lower tier is available.
 Sonarr/Radarr's own `/api/v3/parse` endpoint supplies title/year,
 season, episode and quality metadata used to filter unrelated releases. Options are grouped into the quality
 tiers that actually have releases (`480p`, `720p`, `1080p`, `2160p`, `Other`)
-and ordered by seeders, then size. The best-seeded release is shown first, with
+and ordered with releases that play without conversion first, then by seeders,
+then size. A **Sort** menu next to **Quality** switches to plain seeder order;
+the best match says what its name implies — plays directly, audio conversion
+(DTS), video conversion (AV1), or a codec the name does not state — and a video
+conversion offers to sort for direct play; expanded rows only flag conversions. The best release is shown first, with
 **Show more options** to expand the tier.
 
 Every enabled Prowlarr indexer is shown, including indexers that are not synced
@@ -259,7 +293,8 @@ tagged `churn-direct` and saved into the existing show/movie folder under
 Snapshots persist in `server/cache/releases/prowlarr` (or
 `server/.churn-cache/releases/prowlarr` when the container-owned `cache/`
 directory is not writable) across backend restarts. Later opens show the
-snapshot until **Search again** starts a fresh search. A tier whose best release
+snapshot until **Search again** starts a fresh search or the set of
+[indexers](#indexers) changes. A tier whose best release
 has fewer than 50 seeders displays a stale-results warning and a **Search again**
 button.
 
@@ -285,6 +320,30 @@ then adds the title unmonitored with no search command. Movie adds use
 `released` minimum availability. When one app is unavailable, search and request
 options still work for the other.
 
+### Anime
+
+Anime release names often carry the Japanese title first, count episodes from the
+start of the show, or give no season at all, so the usual matching drops them.
+Looser rules apply by themselves when **both** Sonarr gives the show the `Anime`
+genre and the indexer files the release under TV/Anime (`5070`). Every other show
+and release is matched as before.
+
+The rules accept any of several names in one release, ignore `OVA` and `and`/`&`,
+read ranges such as `1-4`, turn running numbers into seasons using Sonarr's episode
+list, and accept a release without a number when the show has one season. Sequels,
+spin-offs, films, remakes from another year and a TV show's bonus OVAs stay out.
+Indexers with an anime category are also searched for the bare title. Anime seasons
+searched before these rules existed search again when they are opened.
+
+A release that only uses a title Sonarr does not know, such as `Tsuiokuhen` for
+"Rurouni Kenshin: Trust & Betrayal", is still not found. Films are matched through
+Radarr and are not affected.
+
+Downloads churn starts are tagged in qBittorrent with the title's Sonarr or Radarr
+id (`churn-series-10`), so show progress, cancelling and deleting do not depend on
+the release name. The season comes from the `Season N` folder; a single episode or
+a multi-season pack also gets a tag such as `churn-covers-s2-e5`.
+
 ## Library and activity
 
 `GET /api/activity` reads qBittorrent's active downloads and groups them by the
@@ -304,7 +363,8 @@ arr catalog) and `/api/activity` (qBittorrent):
   qBittorrent yet;
 - **Scanning** is only a transitional, non-playable state while the arr has
   imported files and Jellyfin has not indexed them yet;
-- active downloads sort before available titles;
+- active downloads sort first, then the most recently added titles; a new episode
+  moves its show up, and a title not in Jellyfin yet uses its Sonarr/Radarr date;
 - qBittorrent failures show a download notice without hiding Jellyfin, and arr
   failures only affect release search/request actions.
 
@@ -339,6 +399,13 @@ overview, so `2021`, `hbo` or `spiders` work. Title hits are listed before
 metadata-only hits, the type tabs and their counts follow the search, and
 Escape or the clear button resets it.
 
+A row of **genre chips** under the Library heading lists every genre Jellyfin
+reports for the titles in the library. Each chip toggles on and off; with several
+on, the grid shows titles in any of them. The chips compose with the search, the
+type tabs and **Added by me**. Shows that Jellyfin has not indexed yet have no
+genre, so they are hidden while a chip is on. Each chip's color is derived from
+the genre's name, so it stays the same across restarts and devices.
+
 **Added by me** is a separate toolbar toggle that composes with the search and
 the type tabs. Requesting a title records the signed-in Jellyfin user as its
 adder, and each card shows a small `Added by <name>` line. The toggle shows only
@@ -360,6 +427,21 @@ the normal arr delete instead. Otherwise it deletes the Jellyfin item and its
 files, and removes matching qBittorrent torrents. If the arr catalog cannot be
 checked, churn refuses the Jellyfin delete rather than risking an orphaned arr
 entry.
+
+### Suggested deletes
+
+When a person has a storage limit and the version they want does not fit, the
+version picker shows titles to delete in place of the download options. Deleting
+one updates the storage reading, and the options come back once the version
+fits. **See all versions anyway** shows them sooner, since a smaller one may fit.
+
+Only titles that count toward the person's limit are suggested. The one they
+last touched longest ago comes first, where "touched" is the later of the last
+watch and the newest file. A title downloaded three months ago and never watched
+therefore ranks with one last watched three months ago. Watches by every Jellyfin
+user count, because a delete removes the title for everyone. A title churn cannot
+match in Jellyfin is never suggested, and nothing is suggested when any user's
+history cannot be read.
 
 The backend watches Sonarr/Radarr import history and qBittorrent for finished
 `churn-direct` downloads. Either event asks Jellyfin to refresh, even when no
@@ -482,13 +564,20 @@ Playback is codec-aware and fully proxied, so the browser only talks to the
 dashboard origin. Browser-compatible sources use a same-origin
 `/api/playback/items/:itemId/stream` URL; the backend validates the session,
 fetches Jellyfin's `static=true` stream with the user's token in a header and
-streams the bytes back, preserving status and `Range` handling. Sources the
-browser cannot decode (for example HEVC/AC3 in an MKV) use
+streams the bytes back, preserving status and `Range` handling. MP4 and WebM
+with common codecs always qualify. HEVC in MP4, and H.264 or HEVC in MKV, qualify
+when the browser lists the format in the `direct` query parameter of
+`GET /api/playback/items/:itemId`; the audio must be one browsers decode. If such
+a file then fails or shows no picture, the player asks again without `direct` and
+continues from the same position. Sources the browser cannot decode (for example
+HEVC/AC3 in an MKV) use
 `/api/playback/items/:itemId/hls.m3u8`, which requests a Jellyfin HLS transcode
-with H.264 video and AAC stereo audio at the source resolution and rewrites
+with 8-bit H.264 video (10-bit H.264, common in anime, is converted) and AAC
+stereo audio at the source resolution and rewrites
 every playlist URI to `/api/playback/items/:itemId/jellyfin/...`; child
 playlists and segments are proxied by that route. The frontend plays HLS with
-`hls.js` and falls back to native HLS when available.
+`hls.js`, which buffers minutes ahead, and uses native HLS only where
+`MediaSource` is missing (iPhone).
 
 The player has a **Quality** picker for slow connections.
 `GET /api/playback/items/:itemId?quality=` accepts `max` (default), `high`
@@ -512,6 +601,23 @@ Jellyfin session and reports the new one; playback continues without a page
 reload and a paused player stays paused. A switched tier also reports
 `PlayMethod: Transcode` so Jellyfin's dashboard shows the real method instead of
 claiming DirectPlay.
+
+The settings menu also lists the file's **Audio** tracks (when there is more than
+one) and **Subtitles**. Browsers can neither switch audio tracks inside a file nor
+draw image subtitles (PGS, DVD, DVB), so both need a new stream, requested with
+the track's `index` in `audio=` and `subtitle=` on the item and HLS routes. Any
+audio track other than the file's first one uses HLS; compatible video is copied,
+so that is cheap. Image subtitles (`burnIn: true` in the response) are burned into
+the picture, which always re-encodes the video. An index the file does not have
+returns `invalid_track`. Text subtitles are WebVTT overlays and never change the
+stream; styled ASS subtitles lose their fonts and positions that way.
+
+Switching tracks keeps the position and paused state like a quality switch, and a
+failed switch returns to the stream that was playing. The choice is remembered per
+show or movie in `localStorage["churn:play:tracks"]` by language, track name and
+forced flag, because indexes differ between episodes. Full subtitles are never
+replaced with a signs-only track. Without a saved choice the file's default audio
+plays with subtitles off.
 
 If Jellyfin's transcode job stops because the source file has a damaged
 section, the player retries transient network and media errors in place. If the

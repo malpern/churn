@@ -1,3 +1,4 @@
+import { latestAddedAt } from "../added-at.js";
 import type { ServiceConfig } from "../config.js";
 import { UpstreamError } from "../errors.js";
 import { fetchJson, fetchWithTimeout, upstreamResponseError } from "../http.js";
@@ -42,6 +43,15 @@ export interface JellyfinQuickConnectResult {
   DeviceId?: string;
 }
 
+export interface JellyfinTrickplayInfo {
+  Width: number;
+  Height: number;
+  TileWidth: number;
+  TileHeight: number;
+  ThumbnailCount: number;
+  Interval: number;
+}
+
 export interface JellyfinItem {
   Id?: string;
   Name?: string;
@@ -54,6 +64,10 @@ export interface JellyfinItem {
   Genres?: string[];
   Overview?: string;
   PremiereDate?: string;
+  /** When Jellyfin added the file; only returned when the query asks for it. */
+  DateCreated?: string;
+  /** When a series last gained an episode; only returned when asked for. */
+  DateLastMediaAdded?: string;
   ParentIndexNumber?: number;
   IndexNumber?: number;
   SeriesName?: string;
@@ -81,6 +95,8 @@ export interface JellyfinItem {
   BackdropImageTags?: string[];
   /** Poster tag of the series an episode belongs to. */
   SeriesPrimaryImageTag?: string;
+  /** Keyed by media source id, then thumbnail width as a decimal string. */
+  Trickplay?: Record<string, Record<string, JellyfinTrickplayInfo>>;
   /** Chapter marks read from the file; only returned when the query asks for Chapters. */
   Chapters?: JellyfinChapter[];
 }
@@ -105,16 +121,25 @@ export interface JellyfinMediaStream {
   /** Jellyfin/ffmpeg stream index; subtitle delivery addresses tracks by it. */
   Index?: number;
   Codec?: string;
+  /** Container sample entry, e.g. `hvc1` or `hev1`; absent in Matroska. */
+  CodecTag?: string;
+  /** Codec profile as ffprobe names it, e.g. `High` or `Main 10`. */
+  Profile?: string;
+  BitDepth?: number;
   Language?: string;
   /** Track name from the container tag, e.g. `English [SDH]`. */
   Title?: string;
   DisplayTitle?: string;
   IsExternal?: boolean;
+  IsDefault?: boolean;
+  IsForced?: boolean;
   BitRate?: number;
   Width?: number;
   Height?: number;
   Channels?: number;
   VideoRange?: string;
+  /** `DOVI` means Dolby Vision without a base layer other players can show. */
+  VideoRangeType?: string;
 }
 
 export interface JellyfinMediaSource {
@@ -195,12 +220,13 @@ const LIBRARY_QUERY = new URLSearchParams({
   IncludeItemTypes: "Movie,Series",
   SortBy: "SortName",
   SortOrder: "Ascending",
-  Fields: "ProductionYear,RunTimeTicks,CommunityRating,OfficialRating,Genres,Overview,ProviderIds",
+  Fields:
+    "ProductionYear,RunTimeTicks,CommunityRating,OfficialRating,Genres,Overview,ProviderIds,DateCreated,DateLastMediaAdded",
   ImageTypeLimit: "1",
   EnableImageTypes: "Primary",
 });
 const DETAIL_FIELDS =
-  "ProductionYear,RunTimeTicks,CommunityRating,OfficialRating,Genres,Overview,ProviderIds,PremiereDate,ProductionLocations";
+  "ProductionYear,RunTimeTicks,CommunityRating,OfficialRating,Genres,Overview,ProviderIds,PremiereDate,ProductionLocations,Trickplay";
 const RESUME_FIELDS =
   "RunTimeTicks,SeriesId,ParentIndexNumber,IndexNumber,ImageTags,BackdropImageTags,SeriesPrimaryImageTag";
 
@@ -223,6 +249,24 @@ export function createJellyfinClient(
 
   const authHeaders = (): Record<string, string> =>
     token ? { "X-Emby-Token": token, ...deviceHeaders() } : deviceHeaders();
+
+  const listAllItems = async (params: Record<string, string>): Promise<JellyfinItem[]> => {
+    if (!token) {
+      throw new UpstreamError("jellyfin", "unauthorized", "Jellyfin API key is not configured");
+    }
+    const query = new URLSearchParams({
+      Recursive: "true",
+      EnableImages: "false",
+      EnableTotalRecordCount: "false",
+      ...params,
+    });
+    const response = await fetchJson<JellyfinItemsResponse>(
+      "jellyfin",
+      `${config.url}/Items?${query.toString()}`,
+      { timeoutMs, headers: authHeaders() },
+    );
+    return response.Items ?? [];
+  };
 
   const postNoContent = async (url: string, body: unknown): Promise<void> => {
     if (!token) {
@@ -706,6 +750,38 @@ export function createJellyfinClient(
         .filter((value): value is string => typeof value === "string" && value.length > 0);
     },
 
+    /**
+     * Every movie, series and episode with its provider ids and added date, so
+     * a title's newest file can be dated without one request per series.
+     */
+    async listMediaDates(): Promise<JellyfinItem[]> {
+      return listAllItems({
+        IncludeItemTypes: "Movie,Series,Episode",
+        Fields: "ProviderIds,DateCreated",
+        EnableUserData: "false",
+      });
+    },
+
+    /**
+     * Movies and episodes the user has finished or started. Jellyfin combines
+     * filters with AND, so the two states need a request each. Neither has a
+     * limit: callers look for the oldest watch, which a newest-first window
+     * would cut off.
+     */
+    async listWatchedItems(userId: string): Promise<JellyfinItem[]> {
+      const lists = await Promise.all(
+        ["IsPlayed", "IsResumable"].map((filter) =>
+          listAllItems({
+            userId,
+            IncludeItemTypes: "Movie,Episode",
+            Filters: filter,
+            EnableUserData: "true",
+          }),
+        ),
+      );
+      return lists.flat();
+    },
+
     async refreshLibrary(): Promise<void> {
       await postNoContent(`${config.url}/Library/Refresh`, {});
     },
@@ -852,6 +928,7 @@ export function mapJellyfinItem(item: JellyfinItem): LibraryItem | null {
     overview: item.Overview,
     rating: item.CommunityRating,
     officialRating: item.OfficialRating,
+    genres: item.Genres,
     runtimeMinutes:
       item.RunTimeTicks === undefined ? undefined : Math.round(item.RunTimeTicks / 600_000_000),
     imageUrl: tag
@@ -860,6 +937,7 @@ export function mapJellyfinItem(item: JellyfinItem): LibraryItem | null {
     tmdbId: providerNumber(item, "tmdb"),
     tvdbId: providerNumber(item, "tvdb"),
     imdbId: providerString(item, "imdb"),
+    addedAt: latestAddedAt(item.DateCreated, item.DateLastMediaAdded),
   };
 }
 

@@ -19,7 +19,8 @@ Two roles, one machine each (or both on the same box):
 - **One-command installer** — one command sets up every part of the stack,
   connects the services to each other, and leaves you with a working install.
 - **Integrated indexers** — Prowlarr is wired to public indexers out of the box,
-  with FlareSolverr behind Cloudflare-protected sites.
+  with FlareSolverr behind Cloudflare-protected sites. An admin can find and add
+  more, or turn any of them off, from the dashboard.
 - **Four layers of VPN leak protection** — checks at release time, on download,
   before startup and during runtime, plus a kill switch. Everything torrent-side
   is jailed behind the VPN.
@@ -56,6 +57,34 @@ churn llm-install          # markdown prompt to paste into your agent
 ```
 
 See [`churn llm-install`](#churn-llm-install) for the details.
+
+## Managing your media agentically
+
+Once churn is running, install `churn-cli` on any Linux or macOS machine (no
+root needed) to use it from a terminal:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Git-Monke/churn/main/install-cli.sh | sh
+churn-cli set-server http://media.local:8080
+churn-cli login <username>
+```
+
+From there you can do everything the dashboard does for getting media: browse
+your library, check how much space you have left, search for a movie or show,
+request it, compare the download options and start a download.
+
+The CLI is built for agents too. Have yours run:
+
+```bash
+churn-cli agent-brief
+```
+
+It prints everything the agent needs to manage your media for you: how to sign
+in, the full search → request → download workflow, and how to pick a good
+release (1080p, direct play, well seeded, never a cam copy, no huge files
+without asking). After that, "get me The Odyssey" is a complete instruction.
+See [Use churn from the terminal](#use-churn-from-the-terminal-or-let-an-agent)
+for the details.
 
 ## Update
 
@@ -252,6 +281,62 @@ churn, and to verify the VPN afterwards with `churn verify-vpn`.
 churn show --json
 ```
 
+## Use churn from the terminal (or let an agent)
+
+`churn-cli` is a separate, unprivileged client for a running churn server. Install
+it on any Linux or macOS machine — your laptop, not just the server — and you
+(or an AI agent acting for you) can do everything the dashboard does for
+getting media: browse the library, check your disk space, search, request,
+compare download options and start a download.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Git-Monke/churn/main/install-cli.sh | sh
+churn-cli set-server http://media.local:8080   # once; checks /api/health
+churn-cli login jacob                          # prompts for the password; caches a session
+churn-cli search "the matrix" --limit 3        # tmdb:603 ... (--year 1999 to narrow)
+churn-cli request movie 603                    # prints the Radarr id
+churn-cli releases movie 42 --wait             # download options, grouped by quality
+churn-cli releases movie 42 --quality 1080p --no-cam --max-size 15GB --limit 5
+churn-cli grab movie 42 <releaseId>
+churn-cli progress movie 42
+churn-cli space                                # your share of the disk
+```
+
+Every command takes `--json`. Errors are actionable and have stable exit codes:
+no server configured exits 3 and says to run `churn-cli set-server`, an
+unreachable server exits 4, and a missing or expired session exits 5 with
+`The server responded, but you are logged out … Run: churn-cli login <user>`.
+Destructive commands (`cancel`, `delete`, admin changes) do nothing without
+`--yes`. Sessions are the same ones the dashboard uses, so they expire after
+the same period of inactivity (`CHURN_SESSION_TTL_MS`, 12 hours by default).
+The config lives in `~/.config/churn-cli/config.json`
+(`~/Library/Application Support/churn-cli/` on macOS, or `CHURN_CLI_CONFIG`),
+mode 600; it holds the session cookie, never the password.
+
+For an agent, point it at the brief:
+
+```bash
+churn-cli agent-brief                # markdown; --format json for structured
+```
+
+Every release carries its `source` (`bluray`, `remux`, `webdl`, `webrip`,
+`tv`, `dvd`, or a pre-release `cam`/`telesync`/`telecine`/`screener`/`workprint`)
+and `cam: true` for recordings made in a cinema; cams sort last in their
+quality tier, in the dashboard too, and are never chosen automatically while a
+proper rip exists. `releases` can narrow the list with `--quality`, `--source`,
+`--no-cam`, `--max-size`, `--min-seeders` and `--limit` (per quality), and
+reports how many it hid in `filters.hidden`.
+
+It explains how to sign in (password on stdin, never echoed), the
+search → request → releases → grab workflow (narrow first with `--limit`,
+widen only when needed), and how to pick a release: the first of the chosen
+quality, never a cam or screener unless asked, 1080p before 720p and 4K, direct
+play over transcoding, healthy seeders, no oversized files (over 15 GB per movie, 4 GB
+per episode or 40 GB per season pack) without the user's OK, and never more
+than the space left. The command list in the brief is generated from the
+binary, so it cannot describe a command that doesn't exist. `churn-cli help`
+lists every command.
+
 ## Service URLs
 
 `churn show` prints the exact URL for every installed service, using the host
@@ -400,14 +485,15 @@ After the server stack starts, churn completes Jellyfin's first-run setup,
 creates an API key named `churn`, and writes it to `server/.env` as
 `JELLYFIN_API_KEY`. It makes sure `Movies` and `Shows` libraries cover
 `/data/media/movies` and `/data/media/tv`, with real-time monitoring on,
-internet metadata on and `.nfo` writing off; a library that already points at
-either folder is reused as it is. It also removes any `/data` library path so
-Jellyfin does not index qBittorrent's in-progress downloads, and adds the
-private LAN ranges and Tailscale's `100.64.0.0/10` range to Jellyfin's LAN
-networks, so LAN and tailnet clients (including Churn's playback proxy) reach
-Jellyfin while remote access stays disabled. The installer asks for a Jellyfin admin
-username and password when needed; the password is not saved. Reruns reuse a
-valid key. Sonarr and Radarr keys are read automatically from
+trickplay extraction on, internet metadata on and `.nfo` writing off; a library
+that already points at either folder is reused as it is. It also removes any
+`/data` library path so Jellyfin does not index qBittorrent's in-progress
+downloads, and adds the private LAN ranges and Tailscale's `100.64.0.0/10`
+range to Jellyfin's LAN networks, so LAN and tailnet clients (including
+Churn's playback proxy) reach Jellyfin while remote access stays disabled. The
+installer asks for a Jellyfin admin username and password when needed; the
+password is not saved. Reruns reuse a valid key. Sonarr and Radarr keys are
+read automatically from
 `server/config/*/config.xml`.
 
 Production build:
@@ -432,9 +518,14 @@ searched in ascending order, one season at a time; seasons Sonarr already has
 complete are skipped, and opening another season manually starts it immediately.
 Churn's own release-name parser filters the results by title, year, season and episode and
 extracts quality, season ranges and episode ranges. Results are grouped by
-quality tier (`480p`, `720p`, `1080p`, `2160p`, and `Other`) and sorted by
-seeders, then size. Only the best-seeded release is shown initially; **Show more
-options** expands the tier.
+quality tier (`480p`, `720p`, `1080p`, `2160p`, and `Other`), ordered with
+releases that play without conversion first, then by seeders and size. A
+**Sort** menu switches to plain seeder order when download speed matters more
+than transcoding. The best match says what its name implies — plays directly,
+audio conversion (DTS), video conversion (AV1), or a codec the name does not
+state — and a video conversion offers to switch back to direct-play order; rows
+in the expanded list only flag conversions. Only the best release is
+shown initially; **Show more options** expands the tier.
 
 Every enabled Prowlarr indexer is represented and every result with a torrent
 or magnet URL can be downloaded, whether or not Sonarr/Radarr has that indexer.
@@ -449,7 +540,8 @@ Release-search snapshots persist in `server/cache/releases/prowlarr` (or
 directory is not writable); in the container that is the `churn-cache` volume,
 which a one-shot `cache-init` service hands to the dashboard's `PUID:PGID` so it
 survives restarts. Later opens show the snapshot until **Search again**
-starts a fresh search. When the best option in a tier has fewer than 50 seeders,
+starts a fresh search, or until an indexer is added, removed or switched on the
+Indexers page, which makes each title search again the next time it is opened. When the best option in a tier has fewer than 50 seeders,
 the chooser shows a “may be stale” warning and a refresh button instead of
 hiding the options.
 
@@ -512,7 +604,7 @@ The wiring is automatic on first `docker compose up`:
    - creates the qBittorrent categories `prowlarr`, `tv` and `movies`;
    - registers qBittorrent in Prowlarr as a download client (category `prowlarr`);
    - adds and enables the public indexers `EZTV`, `YTS`, `The Pirate Bay`,
-     `1337x`, `LimeTorrents`, `Torrent Downloads` and `Uindex`;
+     `1337x`, `LimeTorrents`, `Torrent Downloads` and `Uindex`, once each;
    - registers FlareSolverr as a Prowlarr indexer proxy and tags the managed
      indexers so Cloudflare-protected sites such as EZTV work;
    - registers Sonarr and Radarr as Prowlarr applications, so Prowlarr pushes
@@ -541,15 +633,34 @@ cd torrent
 docker compose down && docker compose up -d
 ```
 
-To re-apply the wiring after deleting something in the UIs (or after adding the
-server stack later), run just the one-shot — it is idempotent:
+To re-apply the wiring after deleting a download client, proxy or application in
+the UIs (or after adding the server stack later), run just the one-shot — it is
+idempotent, and it leaves your choice of indexers alone:
 
 ```bash
 docker compose run --rm prowlarr-init
 ```
 
 The default public indexers need no accounts and are enough to get started.
-Override them with a comma-separated list in `torrent/.env`:
+
+### Managing indexers
+
+An admin opens **Indexers** from the account menu to turn an indexer on or off,
+test it, remove it, or search Prowlarr's catalog of public sites and add one —
+an anime site, for example. churn tests the connection before adding a site and
+offers to add it anyway if the test fails. Trackers that need an account are
+still set up in Prowlarr; once there, they appear on the page too.
+
+On anime indexers that offer them, such as Nyaa, churn turns on the options that
+add season numbers and years to release names. Release search also reads anime
+names by looser rules, automatically, when Sonarr gives the show the `Anime` genre
+and the release is filed under TV/Anime. Releases that only use a Japanese title
+are not found yet.
+
+### Default indexers
+
+Choose what a new install starts with using a comma-separated list in
+`torrent/.env`:
 
 ```bash
 PROWLARR_INDEXERS=eztv,yts,thepiratebay,1337x,limetorrents,torrentdownloads,uindex
@@ -560,8 +671,17 @@ Supported keys are `1337x`, `eztv`, `yts`, `thepiratebay`, `limetorrents`,
 Indexers named in `PROWLARR_INDEXERS` are added to Prowlarr and tagged for
 FlareSolverr automatically. They are enabled even when Prowlarr's immediate
 connectivity test fails; Prowlarr can then back off that indexer until it
-responds. Re-run the one-shot to re-apply the enabled state and proxy tag after
-changing an indexer in the UI.
+responds.
+
+Each key is seeded once. `prowlarr-init` records it in
+`torrent/config/prowlarr/.churn-seeded-indexers`, and later runs only keep the
+FlareSolverr tag, so an indexer you turned off or removed stays that way. A key
+added to the list later is still seeded. To get a default back, add it from the
+Indexers page, or delete that file and re-run the one-shot to restore all of them.
+
+Installs from before this file existed have no record, so the first run after
+updating adds and enables the defaults one last time. Turn off or remove the ones
+you do not want again after that update.
 
 Indexer availability depends on the VPN exit country. Courts in some countries
 order blocks for specific sites, and Cloudflare answers those with **HTTP 451
@@ -610,11 +730,12 @@ The torrent stack is designed to fail closed, not merely to prefer the VPN:
   allow the `dns:` option together with `network_mode: service:gluetun`, so the
   mount is what prevents a host or Docker nameserver fallback.
 - Before qBittorrent, Prowlarr or FlareSolverr starts, `vpn-check` verifies that
-  the public exit is the tunnel exit — the address the internet sees from
-  inside the namespace equals the one Gluetun reports on its control API — that
-  `eth0` cannot reach the internet directly, and that DNS is using Gluetun's
-  resolver. The check is provider-neutral, so it holds for all six providers.
-  A failure stops the dependent containers from starting.
+  Gluetun reports its tunnel running, the address the internet sees from inside
+  the namespace is a public IPv4 address, `eth0` cannot reach the internet
+  directly, and DNS is using Gluetun's resolver. It does not compare against
+  Gluetun's cached `/v1/publicip/ip`, because providers can rotate exits without
+  reconnecting. The check is provider-neutral, so it holds for all six
+  providers. A failure stops the dependent containers from starting.
 - `vpn-status` stays running beside the apps and exposes the same live checks as
   JSON on `127.0.0.1:8098`. It shares Gluetun's namespace, so the dashboard's
   Services → VPN tab tests the same path qBittorrent uses. The port is bound to
@@ -676,10 +797,12 @@ checking the release notes.
 They are wired up automatically by `prowlarr-init`. The `server` stack also
 runs `server-init`, which creates `/data/media/tv` and `/data/media/movies`
 inside the media directory, sets their ownership to `PUID`/`PGID`, and
-registers them as the Sonarr/Radarr root folders. It waits for both APIs and is
-idempotent. Add media under those directories: Jellyfin indexes `movies/` and
-`tv/` as two typed libraries, and anything else under the media directory is not
-indexed.
+registers them as the Sonarr/Radarr root folders. It also adds the TMDB/TVDB id
+to the default Sonarr/Radarr folder format (`9 (2009) [tmdbid-12244]`), so
+Jellyfin looks new titles up by id instead of guessing from the name; a custom
+format is left alone. It waits for both APIs and is idempotent. Add media under
+those directories: Jellyfin indexes `movies/` and `tv/` as two typed libraries,
+and anything else under the media directory is not indexed.
 
 `prowlarr-init` reads the Sonarr/Radarr API keys from `../server/config`, so it
 expects both stacks on **one machine**. The installer starts `server` before
@@ -706,7 +829,7 @@ same host.
 ## Development
 
 ```bash
-cargo test
+cargo test --workspace     # installer (churn) and client (cli/, churn-cli)
 ```
 
 ### Releasing
@@ -723,7 +846,8 @@ scripts/release.sh 0.2.0           # exact version
 scripts/release.sh --dry-run       # show the plan without changing anything
 ```
 
-That updates `Cargo.toml` and `Cargo.lock`, commits `Release vX.Y.Z`, creates
+That updates `Cargo.toml`, `cli/Cargo.toml` and `Cargo.lock` (churn-cli ships
+from the same tag, for Linux and macOS), commits `Release vX.Y.Z`, creates
 the annotated tag and pushes the branch and tag. Before it touches the
 version it runs the VPN release gate (see below); if that fails, nothing is
 tagged or pushed. If the newest tag is
@@ -735,7 +859,7 @@ script itself before using it. The published assets are what `install.sh` and
 check the files without releasing:
 
 ```bash
-scripts/check-version.sh          # Cargo.toml <-> Cargo.lock
+scripts/check-version.sh          # Cargo.toml <-> cli/Cargo.toml <-> Cargo.lock
 scripts/check-version.sh v0.1.4   # ...and the tag
 ```
 

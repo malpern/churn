@@ -252,6 +252,14 @@ Use the same address on all devices where you want to use the passkey. The
 short plain HTTP hostname and LAN IP do not support passkeys. Plain HTTP
 `localhost` works for local development.
 
+An administrator can also change the address without restarting or rebuilding:
+sign in with a password, open **People**, and use **Update passkey domain** in
+the **Passkeys** section. Churn saves the address in
+`passkey-origin.json` in its state directory; that saved value takes precedence
+over `CHURN_PASSKEY_ORIGIN` on restart. Existing passkeys are kept for their old
+address, so they become available again if you switch back. At the new address,
+sign in with a password and create new passkeys.
+
 Any person can create a passkey. On the sign-in screen, choose **Set up a
 passkey**, pick the person, and name the passkey — the field starts as
 *Name's Passkey* — then enter their password and confirm the browser prompt.
@@ -284,8 +292,9 @@ Churn stores each passkey’s public key and a separate, user-scoped Jellyfin
 device token in `passkeys.json` in its state directory. Treat this file like
 `auth-state.json` when backing up Churn. Removing a passkey ends the Churn
 sessions created with it and attempts to revoke its Jellyfin device token.
-If you change the configured address or revoke the corresponding device in
-Jellyfin, sign in with your password and enroll again.
+After changing the passkey address, sign in with your password at the new
+address and enroll a new passkey. If Jellyfin revokes the corresponding device,
+sign in with your password and enroll again.
 
 ## API
 
@@ -299,6 +308,13 @@ Jellyfin, sign in with your password and enroll again.
 | `POST /api/profiles` | Admin: create a person and their Jellyfin user |
 | `POST /api/profiles/:id/pin` | Admin: reset a person's PIN and sign out their sessions |
 | `DELETE /api/profiles/:id` | Admin: delete a person and their Jellyfin user |
+| `GET /api/indexers` | Admin: list the indexers set up in Prowlarr |
+| `GET /api/indexers/catalog` | Admin: list public indexers that can be added |
+| `POST /api/indexers` | Admin: test and add a public indexer |
+| `PATCH /api/indexers/:id` | Admin: turn an indexer on or off |
+| `POST /api/indexers/:id/test` | Admin: test the connection to an indexer |
+| `DELETE /api/indexers/:id` | Admin: remove an indexer from Prowlarr |
+| `PUT /api/auth/passkeys/origin` | Admin: change the address passkeys use, keeping old passkeys |
 | `POST /api/auth/logout` | Destroy the session and clear the cookie |
 | `GET /api/auth/session` | Current session state (200 even when signed out) |
 | `GET /api/status` | Jellyfin/Sonarr/Radarr health, version and latency |
@@ -340,7 +356,36 @@ Jellyfin, sign in with your password and enroll again.
 
 Errors use `{ "error": { "code": "...", "message": "..." } }`. Protected API
 routes return `401 unauthenticated` without a session and `401 session_expired`
-when Jellyfin rejects the stored user token.
+when Jellyfin rejects the stored user token. A request that does not match its
+route's schema returns `400 invalid_request`, with a message naming the field.
+
+### OpenAPI description
+
+`openapi.json` describes every route: parameters, bodies, responses and which
+routes work signed out. It is generated from the TypeBox schemas in
+`backend/src/schemas/` and the `schema` on each route, which also validate
+requests and type the handlers. Churn Home's additional routes validate
+requests in their handlers and use `backend/src/api-contract.ts` and
+`backend/src/schemas/deployment.ts` for the OpenAPI description.
+
+The dashboard's types in
+`frontend/src/api/generated/openapi.ts` are generated from it in turn. After
+changing a schema, regenerate both files and commit them:
+
+```bash
+cd server
+npm run openapi
+```
+
+Response schemas do not filter what is sent, so an undeclared field still
+reaches the client. Tests catch that instead: route tests build the server with
+`backend/test/support/build-server.ts`, which fails on any JSON response that
+does not match its schema. Other tests fail when either generated file is out of
+date or a route is missing from `openapi.json`.
+
+In the dashboard, `frontend/src/api/types.ts` gives the generated types their
+local names, and `frontend/src/api/client.ts` checks every path, parameter and
+body against the contract. Do not write API types by hand.
 
 ### API versions
 
@@ -365,23 +410,23 @@ The compatibility policy for a version:
 URLs the server returns inside responses (posters, streams, subtitles) are
 ready to use as they are.
 
-### The API contract
+## Indexers
 
-`backend/src/api-contract.ts` lists every route with what it takes and returns;
-response shapes are the TypeScript types in `backend/src/types.ts` and
-`backend/src/playback.ts`. From those, `npm run api:generate` writes
-`openapi.json` (OpenAPI 3.1) and the frontend's generated types in
-`frontend/src/api/generated/`. Commit all three together.
+An admin opens **Indexers** from the account menu. **Your indexers** lists what is
+set up in Prowlarr, with a switch, a connection test and a remove button, and says
+when Prowlarr is skipping a site that keeps failing. **Add an indexer** searches
+Prowlarr's catalog of public torrent sites that have movies or TV; trackers that
+need an account are set up in Prowlarr. Prowlarr stays the only store of indexers,
+and its tracker credentials never reach the browser.
 
-Tests keep them honest:
+Adding a site tests it first. A failed test adds nothing and offers **Add anyway**,
+for sites that are temporarily down. Sites are tagged for FlareSolverr, and anime
+sites that offer options to add seasons and years to release names get them
+turned on.
 
-- Every JSON response in the route tests is checked against its route's
-  schema, and every error against the error envelope.
-- A test fails when the server registers a route the contract doesn't list.
-- Tests fail when `openapi.json` or the generated frontend types are stale.
-
-Routes that change things are listed in `UNDESCRIBED_ROUTES` until their
-request bodies are described.
+Any change makes titles that were already searched search again the next time they
+are opened. Their earlier releases stay visible meanwhile, except those from
+indexers that are now off or removed.
 
 ## Search and requests
 
@@ -414,7 +459,8 @@ endpoint, with a small in-process cache. The parsed title/year, season and
 episode numbers, quality and season-pack flags are used to match the requested
 media and reject unrelated names. Multi-season packs expand their title range
 (`S01-07` covers every season) before matching. Results are grouped by quality
-tier and sorted by seeders, then size.
+tier, ordered with releases that play without conversion first, then by seeders,
+then size; the chooser can re-sort by seeders.
 
 Every enabled Prowlarr indexer is shown and results are grabbable directly even
 when the indexer is not synced to Radarr/Sonarr. Choosing a release sends its
@@ -430,11 +476,36 @@ already in the library.
 Release search snapshots persist under `server/cache/releases/prowlarr` (or
 `server/.churn-cache/releases/prowlarr` when the container-owned `cache/`
 directory is not writable). The first open of a title starts a search; later
-opens show the snapshot until **Search again** starts a fresh one. Automatic
+opens show the snapshot until **Search again** starts a fresh one or the set of
+indexers changes. Automatic
 seeders-aware picking and swarm re-picks are retired from the request path.
 
 Search stays usable when one app is down: the other app's results are still
 returned and an alert explains the unavailable service.
+
+### Anime
+
+Anime release names often carry the Japanese title first, count episodes from the
+start of the show, or give no season at all, so the usual matching drops them.
+Looser rules apply by themselves when **both** Sonarr gives the show the `Anime`
+genre and the indexer files the release under TV/Anime (`5070`). Every other show
+and release is matched as before.
+
+The rules accept any of several names in one release, ignore `OVA` and `and`/`&`,
+read ranges such as `1-4`, turn running numbers into seasons using Sonarr's episode
+list, and accept a release without a number when the show has one season. Sequels,
+spin-offs, films, remakes from another year and a TV show's bonus OVAs stay out.
+Indexers with an anime category are also searched for the bare title. Anime seasons
+searched before these rules existed search again when they are opened.
+
+A release that only uses a title Sonarr does not know, such as `Tsuiokuhen` for
+"Rurouni Kenshin: Trust & Betrayal", is still not found. Films are matched through
+Radarr and are not affected.
+
+Downloads churn starts are tagged in qBittorrent with the title's Sonarr or Radarr
+id (`churn-series-10`), so show progress, cancelling and deleting do not depend on
+the release name. The season comes from the `Season N` folder; a single episode or
+a multi-season pack also gets a tag such as `churn-covers-s2-e5`.
 
 ## Library and activity
 
@@ -457,7 +528,8 @@ local arr catalog) and `/api/activity` (qBittorrent):
 - **Requested** means the title is in the arr catalog but not Jellyfin/qBittorrent;
 - **Scanning** is a non-playable transition while the arr has imported files and
   Jellyfin has not indexed them;
-- active downloads sort before available titles;
+- active downloads sort first, then the most recently added titles; a new episode
+  moves its show up, and a title not in Jellyfin yet uses its Sonarr/Radarr date;
 - qBittorrent failures only show a download notice; arr failures only affect
   release search/request actions.
 
@@ -535,13 +607,21 @@ dashboard origin. Playback is codec-aware:
   fetches Jellyfin's `static=true` stream with the user's access token in an
   `X-Emby-Token` header, and forwards the bytes, status and `Range` handling.
   No Jellyfin address or token reaches the browser.
+- HEVC in MP4, and H.264 or HEVC in MKV, stream the same way when the browser
+  reports support in the `direct` query parameter and the audio is one browsers
+  decode. If such a file fails or shows no picture, the player switches to the
+  converted stream at the same position.
 - Other sources (for example HEVC video with AC3 audio in an MKV) use a
   same-origin `/api/playback/items/:itemId/hls.m3u8` URL. The backend requests
-  Jellyfin's HLS manifest with explicit H.264/AAC transcode parameters based on
+  Jellyfin's HLS manifest with explicit 8-bit H.264/AAC transcode parameters based on
   the source resolution and bitrate and rewrites every playlist URI to
   `/api/playback/items/:itemId/jellyfin/...`. The frontend plays it with
-  `hls.js`, with native HLS as a fallback; child playlists and segments are
+  `hls.js`, with native HLS only where `MediaSource` is missing (iPhone); child playlists and segments are
   proxied byte-for-byte by that same asset route.
+- Choosing another audio track (`?audio=<index>`) or an image subtitle track
+  (`?subtitle=<index>`, burned into the picture by Jellyfin) also uses the HLS
+  stream. Text subtitles are overlaid by the browser. The player remembers both
+  choices per show.
 - The upstream transfer is aborted when the browser seeks away or closes the
   tab, so a paused or abandoned stream does not keep pulling from Jellyfin.
 

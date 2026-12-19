@@ -7,6 +7,7 @@ import {
   LogOutIcon,
   MonitorSmartphoneIcon,
   PackageIcon,
+  RadarIcon,
   SearchIcon,
   SettingsIcon,
   SparklesIcon,
@@ -61,6 +62,7 @@ export function navPage(route: AppRoute): NavPage | undefined {
     case "play":
     case "person":
       return "home";
+    case "discover":
     case "search":
     case "learn":
       return "search";
@@ -97,7 +99,7 @@ export function AppHeader({ route, onManagePasskeys, onChangePassword }: AppHead
   const activePage = navPage(route);
   const onItsWay = useOnItsWayCount();
   const { track, indicator, onClick } = useSelectionUnderline<HTMLElement>(activePage ?? "none");
-  const user = session?.user;
+  const user = session?.authenticated ? session.user : undefined;
   const isAdmin = user?.isAdmin === true;
 
   return (
@@ -169,7 +171,7 @@ export function AppHeader({ route, onManagePasskeys, onChangePassword }: AppHead
                       Passkeys
                     </DropdownMenuItem>
                   ) : null}
-                  {session?.kind === "profile" ? (
+                  {session?.authenticated && session.kind === "profile" ? (
                     <DropdownMenuItem onSelect={onChangePassword}>
                       <KeyRoundIcon />
                       Change password
@@ -209,6 +211,12 @@ export function AppHeader({ route, onManagePasskeys, onChangePassword }: AppHead
                         <a href="#/settings">
                           <SettingsIcon />
                           Settings
+                        </a>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem asChild>
+                        <a href="#/indexers">
+                          <RadarIcon />
+                          Indexers
                         </a>
                       </DropdownMenuItem>
                     </DropdownMenuGroup>

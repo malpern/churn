@@ -10,7 +10,7 @@ import {
   unhideRecommendation,
 } from "@/api/client";
 import type {
-  DiscoverResponse,
+  MovieRowsResponse,
   FavoriteMovieSummary,
   RecommendationPreferences,
   RecommendationsResponse,
@@ -81,13 +81,13 @@ export function useRecommendationPreferences() {
       hideRecommendation({ tmdbId: result.tmdbId!, title: result.title, year: result.year }),
     onMutate: (result) => {
       const previous = queryClient.getQueryData<RecommendationsResponse>(RECOMMENDATIONS_KEY);
-      const previousDiscover = queryClient.getQueryData<DiscoverResponse>(DISCOVER_KEY);
+      const previousDiscover = queryClient.getQueryData<MovieRowsResponse>(DISCOVER_KEY);
       queryClient.setQueryData<RecommendationsResponse>(RECOMMENDATIONS_KEY, (current) =>
         current
           ? { ...current, results: current.results.filter((entry) => entry.key !== result.key) }
           : current,
       );
-      queryClient.setQueryData<DiscoverResponse>(DISCOVER_KEY, (current) =>
+      queryClient.setQueryData<MovieRowsResponse>(DISCOVER_KEY, (current) =>
         current
           ? {
               ...current,

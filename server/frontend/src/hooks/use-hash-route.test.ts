@@ -8,6 +8,7 @@ describe("hash routing", () => {
     expect(parseHash("#/library")).toEqual({ page: "library" });
     expect(parseHash("#/services")).toEqual({ page: "services" });
     expect(parseHash("#/search")).toEqual({ page: "search" });
+    expect(parseHash("#/discover")).toEqual({ page: "discover" });
     expect(parseHash("#/people")).toEqual({ page: "people" });
     expect(parseHash("#/recommendations")).toEqual({ page: "recommendations" });
   });
@@ -19,6 +20,7 @@ describe("hash routing", () => {
     expect(libraryHash()).toBe("#/library");
     expect(parseHash(libraryHash("home"))).toEqual({ page: "library" });
     expect(parseHash("#/library/unknown")).toEqual({ page: "library" });
+    expect(parseHash("#/indexers")).toEqual({ page: "indexers" });
   });
 
   it("keeps the season on show routes", () => {

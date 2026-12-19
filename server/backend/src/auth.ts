@@ -8,6 +8,9 @@ import type { FastifyRequest } from "fastify";
 import type { CookieSecureSetting } from "./config.js";
 import { ApiError } from "./errors.js";
 import type { DeviceKind } from "./types.js";
+import type { AuthSessionKind, AuthUser } from "./schemas/auth.js";
+
+export type { AuthSessionKind, AuthUser };
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -21,20 +24,6 @@ declare module "fastify" {
 
 export const SESSION_COOKIE_NAME = "churn_session";
 export const SESSION_COOKIE_MAX_AGE_SECONDS = 7 * 24 * 60 * 60;
-
-export interface AuthUser {
-  /** Jellyfin user id. */
-  id: string;
-  name: string;
-  /** Jellyfin administrator flag; gates profile management in Churn. */
-  isAdmin: boolean;
-}
-
-/**
- * How a session signed in: an administrator or a person with their Jellyfin
- * password, a household profile, or a paired device (a TV) holding a token.
- */
-export type AuthSessionKind = "admin" | "profile" | "direct" | "device";
 
 export function isDeviceKind(value: unknown): value is DeviceKind {
   return value === "tv" || value === "phone" || value === "computer";
@@ -137,7 +126,8 @@ export interface SessionStore {
   deleteProfile(id: string): ProfileRecord | undefined;
   /** Persist the current state; a no-op when persistence is disabled. */
   flush(): Promise<void>;
-  close(): void;
+  /** Persist the current state and stop; resolves once it is on disk. */
+  close(): Promise<void>;
 }
 
 interface MemorySessionStoreOptions {
@@ -657,9 +647,11 @@ export function createMemorySessionStore(options: MemorySessionStoreOptions): Se
         clearTimeout(flushTimer);
         flushTimer = undefined;
       }
-      void flush();
+      // `flush` takes its snapshot before it returns, so clearing is safe.
+      const flushed = flush();
       sessions.clear();
       profiles.clear();
+      return flushed;
     },
   };
 }

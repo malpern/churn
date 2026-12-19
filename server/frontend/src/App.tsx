@@ -9,6 +9,8 @@ import { AuthProvider, useAuth } from "@/features/auth/AuthProvider";
 import { PasskeySettings } from "@/features/auth/PasskeySettings";
 import { PasswordSettings } from "@/features/auth/PasswordSettings";
 import { useLibraryPosterNavigation } from "@/features/library/use-library-poster-navigation";
+import { DiscoverPage } from "@/pages/DiscoverPage";
+import { IndexersPage } from "@/pages/IndexersPage";
 import { LibraryPage } from "@/pages/LibraryPage";
 import { LoginPage } from "@/pages/LoginPage";
 import { MoviePage } from "@/pages/MoviePage";
@@ -84,7 +86,7 @@ function Dashboard({ onManagePasskeys, onChangePassword }: {
 }) {
   const { route, poster, keepLibrary, main, onLibraryClick } = useLibraryPosterNavigation();
   const { session, signedIn } = useAuth();
-  const isAdmin = session?.user?.isAdmin === true;
+  const isAdmin = session?.authenticated === true && session.user.isAdmin;
   useAppShortcuts(route);
   // The library stays mounted behind a title page; keep the view it was on so
   // going back returns to it.
@@ -95,7 +97,7 @@ function Dashboard({ onManagePasskeys, onChangePassword }: {
   }
 
   useEffect(() => {
-    if ((route.page === "people" || route.page === "settings") && !isAdmin) {
+    if ((route.page === "people" || route.page === "settings" || route.page === "indexers") && !isAdmin) {
       window.location.hash = "#/services";
     }
   }, [route.page, isAdmin]);
@@ -145,12 +147,14 @@ function Dashboard({ onManagePasskeys, onChangePassword }: {
           <MoviePage key={`${route.source}:${route.id}`} source={route.source} id={route.id} pendingPosterUrl={poster?.imageUrl} />
         ) : null}
         {route.page === "search" ? <SearchPage /> : null}
+        {route.page === "discover" ? <DiscoverPage /> : null}
         {route.page === "people" && isAdmin ? <PeoplePage /> : null}
         {route.page === "recommendations" ? <RecommendationsPage /> : null}
         {route.page === "settings" && isAdmin ? <SettingsPage /> : null}
         {route.page === "person" ? <PersonPage key={route.id} id={route.id} /> : null}
         {route.page === "learn" ? <LearnPage subject={route.subject} /> : null}
         {route.page === "pair" ? <PairPage key={route.code ?? ""} code={route.code} /> : null}
+        {route.page === "indexers" && isAdmin ? <IndexersPage /> : null}
         {route.page === "play" ? (
           <PlayPage
             key={route.id}

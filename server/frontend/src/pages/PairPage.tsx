@@ -196,7 +196,7 @@ function ApproveCard({ code }: { code: string }) {
 function DevicesCard() {
   const queryClient = useQueryClient();
   const { session } = useAuth();
-  const isAdmin = session?.user?.isAdmin === true;
+  const isAdmin = session?.authenticated === true && session.user.isAdmin;
   const [revokeTarget, setRevokeTarget] = useState<PairedDevice | null>(null);
   const devicesQuery = useQuery({ queryKey: DEVICES_QUERY_KEY, queryFn: fetchPairedDevices, retry: false });
   const revokeMutation = useMutation({

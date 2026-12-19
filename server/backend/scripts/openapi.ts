@@ -1,223 +1,114 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { createGenerator, type Schema } from "ts-json-schema-generator";
+import swagger from "@fastify/swagger";
+import type { OpenAPIV3_1 } from "openapi-types";
 
-import { API_ROUTES, type ParameterContract, type RouteContract } from "../src/api-contract.js";
+import { registerDeploymentSchemas } from "../src/api-contract.js";
 import { CURRENT_API_VERSION } from "../src/api-version.js";
+import { SESSION_COOKIE_NAME } from "../src/auth.js";
+import { loadConfig } from "../src/config.js";
+import { buildServer } from "../src/server.js";
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const backendDir = path.resolve(here, "..");
-export const OPENAPI_PATH = path.resolve(backendDir, "..", "openapi.json");
-
-/** Files whose exported types make up the API's response shapes. */
-const TYPE_FILES = ["src/types.ts", "src/playback.ts"];
-
-type JsonObject = Record<string, unknown>;
+export const OPENAPI_PATH = fileURLToPath(new URL("../../openapi.json", import.meta.url));
 
 /**
- * Build the OpenAPI 3.1 document from the route table and the TypeScript
- * types it names. Deterministic: the same sources always give the same JSON.
+ * Version of the API, not of churn. Releases only bump the Cargo files, so a
+ * release number here would leave the committed document stale every time.
  */
-export function buildOpenApi(): JsonObject {
-  const typeNames = new Set<string>(["ErrorResponse"]);
-  for (const route of API_ROUTES) {
-    if ("json" in route.response) typeNames.add(route.response.json);
-    if (route.body) typeNames.add(route.body);
-  }
+const API_VERSION = String(CURRENT_API_VERSION);
 
-  const schemas: Record<string, Schema> = {};
-  for (const file of TYPE_FILES) {
-    const generator = createGenerator({
-      path: path.join(backendDir, file),
-      tsconfig: path.join(backendDir, "tsconfig.json"),
-      skipTypeCheck: true,
-      expose: "export",
-      topRef: false,
-      jsDoc: "basic",
-      additionalProperties: false,
-    });
-    for (const name of typeNames) {
-      let schema: Schema;
-      try {
-        schema = generator.createSchema(name);
-      } catch {
-        continue; // Defined in the other file.
+/** Normalize the generated document for clients and reproducible builds. */
+function tidy(document: Partial<OpenAPIV3_1.Document>): Partial<OpenAPIV3_1.Document> {
+  const paths: OpenAPIV3_1.PathsObject = {};
+  for (const [url, item] of Object.entries(document.paths ?? {})) {
+    for (const operation of Object.values(item ?? {}) as OpenAPIV3_1.OperationObject[]) {
+      // Fastify's wildcard needs a real parameter name.
+      for (const parameter of operation.parameters ?? []) {
+        if ("name" in parameter && parameter.name === "*") {
+          parameter.name = "path";
+        }
       }
-      const { definitions, $schema: _ignored, ...root } = schema as Schema & { definitions?: Record<string, Schema> };
-      schemas[name] = root;
-      for (const [key, value] of Object.entries(definitions ?? {})) {
-        schemas[key] = value;
+      // A body that may be null may also be left out.
+      const body = operation.requestBody;
+      if (body && "content" in body) {
+        const schema = body.content["application/json"]?.schema;
+        if (schema && "anyOf" in schema) {
+          body.required = !schema.anyOf?.some(
+            (option) => "type" in option && option.type === "null",
+          );
+        }
       }
     }
+    paths[url.replace("{*}", "{path}")] = item;
   }
-  for (const name of typeNames) {
-    if (!schemas[name]) throw new Error(`No exported type named ${name} in ${TYPE_FILES.join(" or ")}`);
+  // Imports can register named models in a different order in tests and the CLI.
+  const schemas = document.components?.schemas;
+  if (schemas && document.components) {
+    document.components.schemas = Object.fromEntries(
+      Object.entries(schemas).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+    );
   }
-
-  const paths: Record<string, JsonObject> = {};
-  for (const route of API_ROUTES) {
-    // Documented under the current version: clients that ship separately call /api/v{n}.
-    // Fastify's trailing wildcard becomes a named `{path}` parameter.
-    const openApiPath = route.path
-      .replace(/^\/api\//, `/api/v${CURRENT_API_VERSION}/`)
-      .replace(/:([A-Za-z]+)/g, "{$1}")
-      .replace(/\/\*$/, "/{path}");
-    paths[openApiPath] ??= {};
-    paths[openApiPath][route.method.toLowerCase()] = operation(route);
-  }
-
-  return rewriteRefs(
-    sortKeys({
-      openapi: "3.1.0",
-      info: {
-        title: "churn",
-        // The API version, not the server's release.
-        version: String(CURRENT_API_VERSION),
-        description:
-          "The API behind churn's dashboard. Generated from server/backend/src/api-contract.ts and the types it names; do not edit by hand. Run `npm run api:generate` in server/.",
-      },
-      paths,
-      components: {
-        schemas,
-        securitySchemes: {
-          session: { type: "apiKey", in: "cookie", name: "churn_session" },
-          device: {
-            type: "http",
-            scheme: "bearer",
-            description: "A paired device's token, from pairing (POST /api/tv/pair/start).",
-          },
-        },
-      },
-    }),
-  ) as JsonObject;
+  return { ...document, paths };
 }
 
-function operation(route: RouteContract): JsonObject {
-  const parameters = [
-    ...[...route.path.matchAll(/:([A-Za-z]+)/g)].map((match) => {
-      const name = match[1]!;
-      const described = route.params?.[name];
-      return parameter("path", { name, required: true, description: described?.description ?? "", schema: described?.schema ?? { type: "string" } });
-    }),
-    ...(route.path.endsWith("/*")
-      ? [
-          parameter("path", {
-            name: "path",
-            required: true,
-            description: route.params?.["*"]?.description ?? "",
-            schema: { type: "string" },
+/** Build the OpenAPI document from the routes the server registers. */
+export async function buildOpenApi(): Promise<string> {
+  // An empty directory and environment keep local keys and services out of it.
+  const serverDir = mkdtempSync(path.join(tmpdir(), "churn-openapi-"));
+  try {
+    const config = loadConfig({
+      serverDir,
+      env: {},
+      readDotEnv: false,
+      detectLan: () => undefined,
+    });
+    const app = await buildServer(config, {
+      beforeRoutes: async (instance) => {
+        registerDeploymentSchemas(instance);
+        await instance.register(swagger, {
+          openapi: {
+            openapi: "3.1.0",
+            info: {
+              title: "churn",
+              version: API_VERSION,
+              description:
+                "Generated from the route schemas in server/backend/src. Run `npm run openapi` in server/ to update it.",
+            },
+            servers: [{ url: "/api" }, { url: `/api/v${API_VERSION}` }],
+            security: [{ session: [] }, { device: [] }],
+            components: {
+              securitySchemes: {
+                device: { type: "http", scheme: "bearer", description: "Paired device token." },
+                session: { type: "apiKey", in: "cookie", name: SESSION_COOKIE_NAME },
+              },
+            },
+          },
+          // Use the schema's own name; the default is def-0, def-1, ...
+          refResolver: {
+            buildLocalReference: (json, _baseUri, _fragment, index) =>
+              typeof json.$id === "string" ? json.$id : `def-${index}`,
+          },
+          transformObject: (document) =>
+            "openapiObject" in document
+              ? tidy(document.openapiObject as Partial<OpenAPIV3_1.Document>)
+              : document.swaggerObject,
+          transform: ({ schema, url }) => ({
+            schema: schema?.operationId ? schema : { ...schema, hide: true },
+            url,
           }),
-        ]
-      : []),
-    ...(route.query ?? []).map((query) => parameter("query", query)),
-    ...(route.headers ?? []).map((header) => parameter("header", header)),
-  ];
-  return {
-    operationId: operationId(route),
-    summary: route.summary,
-    security: SECURITY[route.auth],
-    ...(route.auth === "admin" ? { description: "Administrators only." } : {}),
-    ...(route.auth === "person" ? { description: "From the dashboard; a paired device can't call it." } : {}),
-    ...(parameters.length > 0 ? { parameters } : {}),
-    ...(route.body
-      ? {
-          requestBody: {
-            required: true,
-            content: { "application/json": { schema: { $ref: `#/definitions/${route.body}` } } },
-          },
-        }
-      : {}),
-    responses: {
-      [String(("status" in route.response && route.response.status) || successStatus(route))]: success(route),
-      default: {
-        description: "An error, as `{ error: { code, message } }`.",
-        content: { "application/json": { schema: { $ref: "#/definitions/ErrorResponse" } } },
+        });
       },
-    },
-  };
-}
-
-const SECURITY: Record<RouteContract["auth"], JsonObject[]> = {
-  none: [],
-  user: [{ session: [] }, { device: [] }],
-  person: [{ session: [] }],
-  admin: [{ session: [] }],
-};
-
-function successStatus(route: RouteContract): number {
-  return "redirect" in route.response ? 302 : 200;
-}
-
-function success(route: RouteContract): JsonObject {
-  const response = route.response;
-  if ("json" in response) {
-    const ref = { $ref: `#/definitions/${response.json}` };
-    return {
-      description: "OK",
-      content: { "application/json": { schema: response.array ? { type: "array", items: ref } : ref } },
-    };
+    });
+    try {
+      await app.ready();
+      return `${JSON.stringify(app.swagger(), null, 2)}\n`;
+    } finally {
+      await app.close();
+    }
+  } finally {
+    rmSync(serverDir, { recursive: true, force: true });
   }
-  if ("contentType" in response) {
-    return { description: "OK", content: { [response.contentType]: {} } };
-  }
-  if ("redirect" in response) {
-    return { description: "Redirect", headers: { location: { schema: { type: "string" } } } };
-  }
-  return { description: "No content" };
-}
-
-function parameter(where: "path" | "query" | "header", contract: ParameterContract): JsonObject {
-  return {
-    name: contract.name,
-    in: where,
-    required: where === "path" ? true : Boolean(contract.required),
-    ...(contract.description ? { description: contract.description } : {}),
-    schema: contract.schema,
-  };
-}
-
-function operationId(route: RouteContract): string {
-  const words = route.path
-    .replace(/^\/api\//, "")
-    .split(/[/.-]/)
-    .filter(Boolean)
-    .map((part) => (part.startsWith(":") ? `by ${part.slice(1)}` : part))
-    .join(" ")
-    .split(" ");
-  return [route.method.toLowerCase(), ...words]
-    .map((word, index) => (index === 0 ? word : word.charAt(0).toUpperCase() + word.slice(1)))
-    .join("");
-}
-
-/** ts-json-schema-generator writes `#/definitions/X`; OpenAPI wants `#/components/schemas/X`. */
-function rewriteRefs(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(rewriteRefs);
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value).map(([key, entry]) => [
-        key,
-        key === "$ref" && typeof entry === "string"
-          ? entry.replace("#/definitions/", "#/components/schemas/")
-          : rewriteRefs(entry),
-      ]),
-    );
-  }
-  return value;
-}
-
-function sortKeys(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(sortKeys);
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.keys(value)
-        .sort()
-        .map((key) => [key, sortKeys((value as JsonObject)[key])]),
-    );
-  }
-  return value;
-}
-
-export function serialize(document: JsonObject): string {
-  return `${JSON.stringify(document, null, 2)}\n`;
 }
