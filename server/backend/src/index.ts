@@ -3,7 +3,7 @@ import { syncProfilesAtStartup } from "./profiles.js";
 import { buildServer } from "./server.js";
 
 const config = loadConfig();
-const app = await buildServer(config, { logger: true });
+const app = await buildServer(config, { logger: true, monitorVpn: true });
 
 try {
   await app.listen({ host: config.host, port: config.port });

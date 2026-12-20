@@ -1,3 +1,5 @@
+import { createVpnAlerts } from "./vpn-alerts.js";
+import { createVpnClient } from "./upstream/vpn.js";
 import { accessSync, constants, existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -77,6 +79,8 @@ export interface ServedResponse {
 
 export interface BuildServerOptions {
   logger?: boolean;
+  /** Only the deployment entry point starts background VPN checks. */
+  monitorVpn?: boolean;
   /**
    * Sees every response before it is sent. Tests use it to check JSON
    * responses against the API contract; production never sets it.
@@ -242,6 +246,23 @@ export async function buildServer(
     : undefined;
   // Registrations saved before a restart pick up where they left off.
   liveActivityPusher?.wake();
+  if (options.monitorVpn && apns) {
+    const monitor = createVpnAlerts({
+      stateDir: config.stateDir,
+      store: signInAlertStore,
+      sender: apns.sender,
+      probe: createVpnClient(config.vpn).getStatus,
+      deviceKind: (id) => sessionStore.listDevices().find((device) => device.deviceId === id)?.deviceKind,
+      now: Date.now,
+      resetSigner: () => apns.signer.reset(),
+      log: (message) => app.log.info(message),
+    });
+    const check = () => void monitor.check().catch(() => app.log.error("VPN alerts: monitor failed"));
+    const interval = setInterval(check, 120_000);
+    interval.unref();
+    app.addHook("onReady", async () => { check(); });
+    app.addHook("onClose", async () => { clearInterval(interval); });
+  }
 
   app.addHook("onClose", async () => {
     liveActivityPusher?.stop();

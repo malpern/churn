@@ -57,3 +57,38 @@ if vpn_tunnel_running; then echo "stale running state kept"; exit 1; fi
 "#,
     ));
 }
+
+#[test]
+fn observed_exit_retries_unavailable_default_only_and_clears_stale_answers() {
+    assert_success(run_script(
+        r#"
+set -eu
+unset VPN_CHECK_URL
+VPN_CHECK_MAX_TIME=6
+curl() {
+    case "$*" in
+        *" --max-time 3 https://ipinfo.io/json") return 22 ;;
+        *" --max-time 3 https://api.ipify.org?format=json") printf '{"ip":"1.1.1.1"}' ;;
+        *) return 7 ;;
+    esac
+}
+vpn_fetch_observed_exit
+[ "$VPN_OBSERVED_IP" = 1.1.1.1 ]
+VPN_CHECK_URL=https://custom.invalid/test
+if vpn_fetch_observed_exit; then exit 1; fi
+[ -z "$VPN_OBSERVED_BODY$VPN_OBSERVED_IP" ]
+unset VPN_CHECK_URL
+curl() { return 7; }
+if vpn_fetch_observed_exit; then exit 1; fi
+[ -z "$VPN_OBSERVED_BODY$VPN_OBSERVED_IP" ]
+curl() {
+    case "$*" in
+        *ipinfo.io/json) printf '{"ip":"192.168.1.1"}' ;;
+        *) printf '{"ip":"1.1.1.1"}' ;;
+    esac
+}
+vpn_fetch_observed_exit
+if vpn_is_public_ipv4 "$VPN_OBSERVED_IP"; then exit 1; fi
+"#,
+    ));
+}

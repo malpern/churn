@@ -21,6 +21,8 @@ export interface SignInAlertRegistration {
   environment: ApnsEnvironment;
   bundleId: string;
   registeredAt: number;
+  /** Churn Home on Mac handles nearby TV pairing without remote prompts. */
+  vpnOnly?: boolean;
 }
 
 const STORE_FILE = "sign-in-alerts.json";
@@ -72,7 +74,8 @@ export function createSignInAlertStore(options: { stateDir: string; onWarning?: 
       if (
         existing?.token === record.token &&
         existing.environment === record.environment &&
-        existing.bundleId === record.bundleId
+        existing.bundleId === record.bundleId &&
+        existing.vpnOnly === record.vpnOnly
       ) {
         return;
       }
@@ -130,7 +133,7 @@ export function createSignInAlertSender(options: SignInAlertSenderOptions) {
 
   return {
     async deviceWaiting(pairing: { code: string; deviceName: string; expiresAt: number; deviceKind: DeviceKind }): Promise<void> {
-      const records = store.list();
+      const records = store.list().filter((record) => !record.vpnOnly);
       if (records.length === 0) return;
       const at = now();
       sentAt = sentAt.filter((time) => at - time < limit.perMs);

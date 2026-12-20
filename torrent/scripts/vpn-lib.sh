@@ -105,11 +105,25 @@ vpn_tunnel_running() {
 # vpn_direct_egress_blocked instead of comparing against a cached exit address,
 # because providers can rotate exits within one session. Sets VPN_OBSERVED_BODY
 # and VPN_OBSERVED_IP.
+# Bound total lookup time per attempt, including the independent fallback.
+# A configured endpoint is authoritative. Never hide a returned private IP.
 vpn_fetch_observed_exit() {
+    if [ -n "${VPN_CHECK_URL:-}" ]; then
+        vpn_lookup_exit "$VPN_CHECK_URL" "${VPN_CHECK_MAX_TIME:-15}"
+        return $?
+    fi
+    budget=${VPN_CHECK_MAX_TIME:-15}
+    case "$budget" in
+        ''|*[!0-9]*|0|1|0*) vpn_lookup_exit "https://ipinfo.io/json" "$budget"; return $? ;;
+    esac
+    vpn_lookup_exit "https://ipinfo.io/json" "$((budget / 2))" ||
+        vpn_lookup_exit "https://api.ipify.org?format=json" "$((budget - budget / 2))"
+}
+
+vpn_lookup_exit() {
     VPN_OBSERVED_BODY=$(curl -4 -fsS \
         --connect-timeout "${VPN_CHECK_CONNECT_TIMEOUT:-5}" \
-        --max-time "${VPN_CHECK_MAX_TIME:-15}" \
-        "${VPN_CHECK_URL:-https://ipinfo.io/json}" 2>/dev/null) || {
+        --max-time "$2" "$1" 2>/dev/null) || {
         VPN_OBSERVED_BODY=
         VPN_OBSERVED_IP=
         return 1

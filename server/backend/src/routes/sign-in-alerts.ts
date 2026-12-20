@@ -38,7 +38,10 @@ export function registerSignInAlertRoutes(
     if (typeof bundleId !== "string" || bundleId.length > 155 || !BUNDLE_ID_PATTERN.test(bundleId)) {
       throw new ApiError(400, "invalid_bundle_id", "bundleId must be the app's bundle identifier");
     }
-    deps.store.put({ deviceId: auth.deviceId, token, environment, bundleId, registeredAt: now() });
+    deps.store.put({
+      deviceId: auth.deviceId, token, environment, bundleId, registeredAt: now(),
+      ...(auth.deviceKind === "computer" && bundleId === "com.malpern.churn" ? { vpnOnly: true } : {}),
+    });
     return reply.code(204).send();
   });
 
