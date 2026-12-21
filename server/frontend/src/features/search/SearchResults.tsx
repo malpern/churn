@@ -77,8 +77,11 @@ export function SearchResults({
       value={filter}
       onValueChange={(value) => setFilter(value as Filter)}
     >
-      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-        <TabsList>
+      <div
+        className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3"
+        data-dpad-row=""
+      >
+        <TabsList data-dpad-search-tabs="">
           <TabsTrigger value="all">All ({visible.length})</TabsTrigger>
           <TabsTrigger value="movie">{`Movies (${countKind(visible, "movie")})`}</TabsTrigger>
           <TabsTrigger value="series">{`Series (${countKind(visible, "series")})`}</TabsTrigger>
@@ -114,7 +117,7 @@ export function SearchResults({
         {filtered.length > 0 ? (
           <div
             ref={grid}
-            className="grid grid-cols-2 gap-6 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6"
+            className="poster-grid grid grid-cols-2 gap-6 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6"
           >
             {filtered.map((result) => (
               <SearchResultCard
@@ -164,7 +167,7 @@ export function SearchResults({
 
 export function SearchResultsSkeleton() {
   return (
-    <div className="grid grid-cols-2 gap-6 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6">
+    <div className="poster-grid grid grid-cols-2 gap-6 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6">
       {Array.from({ length: 12 }).map((_, index) => (
         <div key={index} className="flex flex-col gap-2">
           <Skeleton className="aspect-[2/3] w-full rounded-xl" />

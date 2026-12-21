@@ -6,7 +6,10 @@ import {
   isDirectDownloadIndexed,
   type ImportEvent,
 } from "../src/library-scan.js";
-import type { QbittorrentTorrent } from "../src/upstream/qbittorrent.js";
+import type {
+  QbittorrentTorrent,
+  QbittorrentTorrentFile,
+} from "../src/upstream/qbittorrent.js";
 
 function makeConfig(
   overrides: {
@@ -80,6 +83,9 @@ function watcherFor(
     refresh?: () => Promise<void>;
     resolve?: (pending: ImportEvent[]) => Promise<ImportEvent[]>;
     getTorrents?: () => Promise<QbittorrentTorrent[]>;
+    getTorrentFiles?: (hash: string) => Promise<QbittorrentTorrentFile[]>;
+    removeTorrent?: (hash: string, deleteFiles: boolean) => Promise<void>;
+    onWarning?: (message: string) => void;
     resolveDirect?: (torrent: QbittorrentTorrent) => Promise<boolean>;
     recategorize?: (torrents: QbittorrentTorrent[]) => Promise<string[]>;
     recategorizeRetryMs?: number;
@@ -97,9 +103,14 @@ function watcherFor(
   const resolve = vi.fn(overrides.resolve ?? (async () => []));
   const resolveDirect = vi.fn(overrides.resolveDirect ?? (async () => false));
   const recategorize = vi.fn(overrides.recategorize ?? (async () => []));
+  const getTorrentFiles = vi.fn(overrides.getTorrentFiles ?? (async () => [{ name: "movie.mp4" }]));
+  const removeTorrent = vi.fn(overrides.removeTorrent ?? (async () => undefined));
   const watcher = createLibraryScanWatcher(overrides.config ?? makeConfig(), {
     getImports: async () => imports,
     getTorrents: overrides.getTorrents ?? (async () => []),
+    getTorrentFiles,
+    removeTorrent,
+    onWarning: overrides.onWarning,
     refresh,
     resolve,
     resolveDirect,
@@ -112,7 +123,7 @@ function watcherFor(
     directRetryWindowMs: overrides.directRetryWindowMs,
     importer,
   });
-  return { watcher, refresh, resolve, resolveDirect, recategorize, importer };
+  return { watcher, refresh, resolve, resolveDirect, recategorize, importer, getTorrentFiles, removeTorrent };
 }
 
 function jsonResponse(body: unknown): Response {
@@ -347,6 +358,104 @@ describe("library scan watcher", () => {
     expect(recategorize).toHaveBeenCalledTimes(2);
   });
 
+  it("rejects a direct torrent containing an executable and deletes its files", async () => {
+    const nowMs = 1_000_000_000_000;
+    let hasMetadata = false;
+    const torrent = {
+      hash: "malware-hash",
+      name: "Avengers Doomsday 2026 1080p WEB h264-GRACE",
+      progress: 0.5,
+      has_metadata: false,
+      tags: "churn-direct,churn-movie-34",
+    };
+    const getTorrentFiles = vi.fn(async () => [
+      { name: "Avengers.Doomsday.2026.1080p.WEB.h264-GRACE.exe", size: 100 },
+      { name: "readme/readme.mkv", size: 200 },
+    ]);
+    const removeTorrent = vi.fn(async () => undefined);
+    const warnings: string[] = [];
+    const { watcher, refresh, resolveDirect } = watcherFor([], {
+      now: () => nowMs,
+      getTorrents: async () => [{ ...torrent, has_metadata: hasMetadata }],
+      getTorrentFiles,
+      removeTorrent,
+      onWarning: (message) => warnings.push(message),
+    });
+
+    // No metadata yet: do not guess the file list.
+    await watcher.pollOnce();
+    expect(getTorrentFiles).not.toHaveBeenCalled();
+    expect(removeTorrent).not.toHaveBeenCalled();
+
+    hasMetadata = true;
+    await watcher.pollOnce();
+    await watcher.pollOnce();
+
+    // Inspected once; the torrent is removed with its files and not scanned.
+    expect(getTorrentFiles).toHaveBeenCalledTimes(1);
+    expect(removeTorrent).toHaveBeenCalledTimes(1);
+    expect(removeTorrent).toHaveBeenCalledWith("malware-hash", true);
+    expect(refresh).not.toHaveBeenCalled();
+    expect(resolveDirect).not.toHaveBeenCalled();
+    expect(warnings[0]).toContain(
+      "Avengers.Doomsday.2026.1080p.WEB.h264-GRACE.exe",
+    );
+  });
+
+  it("defers a completed import until the file list is available and safe", async () => {
+    const torrent = { hash: "pending", tags: "churn-direct,churn-import", progress: 1 };
+    const { watcher, importer, getTorrentFiles } = watcherFor([], {
+      getTorrents: async () => [torrent],
+    });
+    getTorrentFiles.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce([]);
+    await watcher.pollOnce();
+    await watcher.pollOnce();
+    expect(importer.poll.mock.calls).toEqual([[[]], [[]]]);
+    await watcher.pollOnce();
+    expect(importer.poll).toHaveBeenLastCalledWith([torrent]);
+  });
+
+  it("never imports a blocked file during deletion retries or a stale listing", async () => {
+    const blocked = { hash: "blocked", tags: "churn-direct,churn-import", progress: 1 };
+    const clean = { ...blocked, hash: "clean" };
+    const { watcher, importer, removeTorrent } = watcherFor([], {
+      getTorrents: async () => [blocked, clean],
+      getTorrentFiles: async (hash) => [{ name: hash === "blocked" ? "setup.exe" : "movie.mp4" }],
+    });
+    removeTorrent.mockRejectedValueOnce(new Error("offline"));
+    for (let i = 0; i < 3; i++) {
+      await watcher.pollOnce();
+      expect(importer.poll).toHaveBeenLastCalledWith([clean]);
+    }
+    expect(removeTorrent).toHaveBeenCalledTimes(2);
+    expect(removeTorrent).toHaveBeenCalledWith("blocked", true);
+  });
+
+  it("keeps a direct torrent that contains only media files", async () => {
+    const nowMs = 1_000_000_000_000;
+    const torrent = {
+      hash: "clean-hash",
+      name: "Parks.and.Recreation.S01.1080p",
+      progress: 1,
+      completion_on: nowMs / 1_000 - 5,
+      has_metadata: true,
+      tags: "churn-direct",
+    };
+    const { watcher, refresh, removeTorrent, getTorrentFiles } = watcherFor([], {
+      now: () => nowMs,
+      getTorrents: async () => [torrent],
+      getTorrentFiles: async () => [
+        { name: "Parks.and.Recreation.S01E01.mkv" },
+        { name: "Subs/English.srt" },
+      ],
+    });
+
+    await watcher.pollOnce();
+    expect(getTorrentFiles).toHaveBeenCalledTimes(1);
+    expect(removeTorrent).not.toHaveBeenCalled();
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
   it("retries a direct download until Jellyfin exposes it", async () => {
     let clock = 1_000_000_000_000;
     let visible = false;
@@ -483,6 +592,52 @@ describe("library scan watcher", () => {
       isDirectDownloadIndexed(config, {
         name: "Parks.and.Recreation.S02.1080p",
         content_path: "/data/media/tv/Parks and Recreation/Season 2",
+        progress: 1,
+        tags: "churn-direct",
+      }),
+    ).resolves.toBe(true);
+  });
+
+  it("recognises unindexed Jellyfin episodes from their season folder and EP names", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const url = String(input);
+        if (url.includes("IncludeItemTypes=Series")) {
+          return jsonResponse({
+            Items: [
+              {
+                Id: "series-1",
+                Name: "Planet Earth",
+                Type: "Series",
+                Path: "/data/media/tv/Planet Earth [tvdbid-79257]",
+              },
+            ],
+          });
+        }
+        if (url.includes("IncludeItemTypes=Movie")) {
+          return jsonResponse({ Items: [] });
+        }
+        if (url.includes("/Shows/series-1/Episodes")) {
+          return jsonResponse({
+            Items: [
+              {
+                Id: "episode-1",
+                ParentIndexNumber: null,
+                IndexNumber: null,
+                Path: "/data/media/tv/Planet Earth [tvdbid-79257]/Season 1/EP01.mkv",
+              },
+            ],
+          });
+        }
+        throw new Error(`unexpected URL ${url}`);
+      }),
+    );
+
+    await expect(
+      isDirectDownloadIndexed(makeConfig(), {
+        name: "Planet Earth S01 1080p",
+        content_path: "/data/media/tv/Planet Earth [tvdbid-79257]/Season 1",
         progress: 1,
         tags: "churn-direct",
       }),

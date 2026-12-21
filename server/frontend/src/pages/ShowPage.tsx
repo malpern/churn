@@ -235,6 +235,7 @@ export function ShowPage({
           {/* In two columns the back link leads the column, above the poster. */}
           <a
             href={libraryBack().href}
+            data-dpad-title-back=""
             className="-mb-4 hidden w-fit items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground lg:inline-flex"
           >
             <ChevronLeftIcon className="size-4" aria-hidden="true" />

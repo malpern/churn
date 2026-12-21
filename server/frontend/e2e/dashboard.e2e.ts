@@ -25,6 +25,23 @@ test.describe("navigation", () => {
     }
   });
 
+  test("Fire TV can move from a title back to the custom Home tab", async ({ page }) => {
+    await page.setViewportSize({ width: desktop(page) ? 1280 : 960, height: 720 });
+    await page.goto("/?display=fire#/library/show/jellyfin/s0");
+    await expect(page.locator("html")).toHaveAttribute("data-fire-tv", "");
+    const back = page.locator("[data-dpad-title-back]").filter({ visible: true });
+    const home = page.getByRole("navigation", { name: "Primary" }).getByRole("link", { name: "Home" });
+    await expect(back).toBeVisible();
+    await back.focus();
+    await page.keyboard.press("ArrowUp");
+    await expect(home).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(back).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { name: "Movies" })).toBeVisible();
+  });
+
   test("On Its Way shows how many are downloading", async ({ page }) => {
     await page.goto("/#/library");
     await expect(page.getByLabel("2 downloading").filter({ visible: true })).toHaveCount(1);

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { fetchStatus } from "@/api/client";
+import { installFireTvDpadFocus } from "@/lib/fire-tv-dpad";
 import { Toaster } from "@/components/ui/sonner";
 import { Wordmark } from "@/components/Wordmark";
 import { AppHeader, BottomTabBar } from "@/components/AppHeader";
@@ -30,6 +31,7 @@ import { useAppShortcuts } from "@/hooks/use-app-shortcuts";
 import { rememberLibraryView, type LibraryView } from "@/hooks/use-hash-route";
 
 export default function App() {
+  useEffect(() => installFireTvDpadFocus(), []);
   return (
     <>
       <AuthProvider>
@@ -115,13 +117,13 @@ function Dashboard({ onManagePasskeys, onChangePassword }: {
   );
 
   return (
-    <div className={`flex min-h-dvh w-full flex-col${signedIn ? " motion-signin-arrive" : ""}`}>
+    <div className={`app-frame flex min-h-dvh w-full flex-col${signedIn ? " motion-signin-arrive" : ""}`}>
       <AppHeader
         route={route}
         onManagePasskeys={onManagePasskeys}
         onChangePassword={onChangePassword}
       />
-      <main ref={main} tabIndex={-1} data-title-from-library={poster ? "" : undefined} className={`mx-auto flex w-full max-w-content flex-1 flex-col gap-8 px-4 py-6 sm:px-6 sm:pb-6 lg:px-10${route.page === "play" ? "" : " pb-[calc(5rem+env(safe-area-inset-bottom))]"}`}>
+      <main ref={main} tabIndex={-1} data-title-from-library={poster ? "" : undefined} className={`app-main mx-auto flex w-full max-w-content flex-1 flex-col gap-8 px-4 py-6 sm:px-6 sm:pb-6 lg:px-10${route.page === "play" ? "" : " pb-[calc(5rem+env(safe-area-inset-bottom))]"}`}>
         {route.page === "services" ? (
           <ServicesPage
             status={statusQuery.data}
@@ -176,7 +178,7 @@ function Dashboard({ onManagePasskeys, onChangePassword }: {
  */
 function AppLoading() {
   return (
-    <div role="status" className="relative grid min-h-dvh w-full place-items-center overflow-hidden">
+    <div role="status" className="app-frame relative grid min-h-dvh w-full place-items-center overflow-hidden">
       <span className="sr-only">Loading Churn</span>
       <div
         aria-hidden="true"
