@@ -87,8 +87,14 @@ export function createVpnAlerts(options: Options) {
               "apns-topic": record.bundleId, "apns-push-type": "alert", "apns-priority": "10",
               "apns-collapse-id": "churn-vpn", "apns-expiration": String(Math.floor(now / 1000) + 3600),
             },
-            payload: { aps: { alert, "thread-id": "churn-vpn", ...(level === "clear" ? {} : { sound: "default" }) },
-              churnVpn: level },
+            payload: {
+              aps: {
+                alert,
+                "thread-id": "churn-vpn",
+                ...(level === "clear" ? {} : { sound: "default", "interruption-level": "time-sensitive" }),
+              },
+              churnVpn: level,
+            },
           });
           if (result.status === 200) {
             if (level === "clear") notified.delete(key);

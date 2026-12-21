@@ -71,6 +71,30 @@ it.concurrent("alerts on an unavailable agent and escalates an isolation failure
   expect(requests).toHaveLength(4);
 });
 
+it.concurrent("marks VPN warnings time sensitive on both platforms and keeps recovery quiet", async (ctx) => {
+  const { state, requests, check } = fixture(ctx);
+  state.fail = "tunnel_exit";
+  await check();
+  expect(requests).toHaveLength(0);
+  await check();
+  state.fail = "kill_switch";
+  await check();
+  state.fail = "";
+  await check();
+
+  expect(requests).toHaveLength(6);
+  for (const token of ["00".repeat(32), "01".repeat(32)]) {
+    const pushes = requests.filter((request) => request.token === token);
+    expect(pushes.map((request) => request.payload)).toMatchObject([
+      { churnVpn: "unknown", aps: { "interruption-level": "time-sensitive", sound: "default" } },
+      { churnVpn: "unsafe", aps: { "interruption-level": "time-sensitive", sound: "default" } },
+      { churnVpn: "clear" },
+    ]);
+    expect(pushes[2]?.payload).not.toHaveProperty("aps.interruption-level");
+    expect(pushes[2]?.payload).not.toHaveProperty("aps.sound");
+  }
+});
+
 it.concurrent("retries only the rejected target", async (ctx) => {
   const {state,requests,check} = fixture(ctx);
   state.fail = "dns"; state.reject = "00".repeat(32);
