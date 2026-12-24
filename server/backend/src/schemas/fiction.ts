@@ -11,6 +11,8 @@ export const FictionEvent = model("FictionEvent", Type.Object({
   sourceURL: Type.String({ format: "uri" }),
   tvdbId: Type.Optional(Type.Integer({ minimum: 1 })),
   note: Type.Optional(Type.String()),
+  posterUrl: Type.Optional(Type.String({ description: "Poster through Churn’s artwork proxy." })),
+  blurb: Type.Optional(Type.String({ maxLength: 221, description: "Plain-text excerpt from the linked calendar entry." })),
 }));
 export type FictionEvent = Static<typeof FictionEvent>;
 

@@ -5,6 +5,7 @@ import { parse, type DefaultTreeAdapterTypes as HTML } from "parse5";
 
 import { Type, type Static } from "typebox";
 import { Check } from "typebox/value";
+import { mediaCoverUrl } from "./search.js";
 import { FictionEvent, FictionSnapshot, type FictionCalendarResponse } from "./schemas/fiction.js";
 
 const SITE = "https://thisdayinfiction.com";
@@ -14,6 +15,9 @@ const MINUTE_MS = 60_000;
 
 // A source event's year may describe the episode instead of the series.
 const editorial: Record<string, Pick<FictionEvent, "tvdbId" | "note">> = {
+  "5235410a-60b4-4c85-a8d9-745778c562f7": {
+    tvdbId: 79169, note: "The Strike · Season 9, Episode 10",
+  },
   "13c96734-c6bd-4131-bd35-662cdc2f3bb7": {
     tvdbId: 84912, note: "Galentine’s Day · Season 2, Episode 16",
   },
@@ -39,6 +43,22 @@ function label(node: HTML.Node): string {
   return text(node).replace(/\s+/g, " ").trim();
 }
 
+function attribute(node: HTML.Element | undefined, name: string): string | undefined {
+  return node?.attrs.find((entry) => entry.name === name)?.value;
+}
+
+function blurbExcerpt(card: HTML.Element): string | undefined {
+  const description = elements(card, "p").find((paragraph) =>
+    attribute(paragraph, "class")?.split(/\s+/).includes("leading-snug"));
+  if (!description) return undefined;
+
+  const full = label(description);
+  const prefix = /^.{1,220}(?=\s|$)/u.exec(full)?.[0];
+  const excerpt = prefix?.split(" ").slice(0, 24).join(" ");
+  if (!excerpt) return undefined;
+  return excerpt === full ? excerpt : excerpt + "…";
+}
+
 export function parseFictionDate(html: string, date: string): FictionEvent[] {
   const calendarDate = new Date(`${date}T12:00:00Z`);
   const heading = `${calendarDate.toLocaleDateString("en-US", {
@@ -57,15 +77,21 @@ export function parseFictionDate(html: string, date: string): FictionEvent[] {
     const kind = { Movie: "movie", "TV Show": "series" }[label(badge) as "Movie" | "TV Show"];
     if (kind !== "movie" && kind !== "series") continue;
     const link = elements(card, "a").find((anchor) =>
-      label(anchor) && EVENT_PATH.test(anchor.attrs.find(({ name }) => name === "href")?.value ?? ""));
-    const href = link?.attrs.find(({ name }) => name === "href")?.value;
+      label(anchor) && EVENT_PATH.test(attribute(anchor, "href") ?? ""));
+    const href = attribute(link, "href");
     const id = href && EVENT_PATH.exec(href)?.[1];
     if (!link || !href || !id) throw new Error("Missing fiction calendar event link");
+    const poster = mediaCoverUrl(kind === "movie" ? "radarr" : "sonarr", [
+      { coverType: "poster", remoteUrl: attribute(elements(card, "img")[0], "src") },
+    ]);
+    const blurb = blurbExcerpt(card);
     const rawTitle = label(link);
     const year = /^(.*) \((\d{4})\)$/.exec(rawTitle);
     result.set(id, {
       id, month, day, kind, title: year?.[1] ?? rawTitle,
       sourceYear: year ? Number(year[2]) : null, sourceURL: SITE + href,
+      ...(poster ? { posterUrl: poster } : {}),
+      ...(blurb ? { blurb } : {}),
       ...editorial[id],
     });
   }
@@ -184,7 +210,15 @@ export function createFictionCalendar(options: FictionCalendarOptions) {
     if (!snapshot) {
       return { status: !pending && cache?.attemptedDate === date ? "unavailable" : "pending", date };
     }
-    return { status: snapshot.date === date ? "ready" : "stale", date, snapshot };
+    return {
+      status: snapshot.date === date ? "ready" : "stale",
+      date,
+      snapshot: {
+        ...snapshot,
+        // Apply reviewed mappings to existing snapshots without fetching again.
+        events: snapshot.events.map((event) => ({ ...event, ...editorial[event.id] })),
+      },
+    };
   }
 
   return {
