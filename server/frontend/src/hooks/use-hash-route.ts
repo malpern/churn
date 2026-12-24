@@ -59,6 +59,7 @@ export type AppRoute =
   | { page: "person"; id: string }
   | { page: "settings" }
   | { page: "learn"; subject?: string }
+  | { page: "story"; id: string }
   | { page: "pair"; code?: string };
 
 export function useHashRoute(
@@ -98,6 +99,16 @@ export function replaceHash(hash: string): void {
 /** Hash for the page of someone in the cast or crew (a Jellyfin person id). */
 export function personHash(id: string): string {
   return `#/person/${encodeURIComponent(id)}`;
+}
+
+/** Hash for one of the household's stories. */
+export function storyHash(id: string): string {
+  return `#/story/${encodeURIComponent(id)}`;
+}
+
+/** Hash for a movie's page. */
+export function movieHash(source: MovieSource, id: string): string {
+  return `#/library/movie/${source}/${encodeURIComponent(id)}`;
 }
 
 /** Hash for a show page, optionally pinned to one season. */
@@ -192,6 +203,9 @@ export function parseHash(hash: string): AppRoute {
   }
   if (parts[0] === "learn" && parts.length <= 2) {
     return parts[1] ? { page: "learn", subject: decodeURIComponent(parts[1]) } : { page: "learn" };
+  }
+  if (parts.length === 2 && parts[0] === "story" && parts[1]) {
+    return { page: "story", id: decodeURIComponent(parts[1]) };
   }
   if (parts.length === 1 && parts[0] === "settings") {
     return { page: "settings" };

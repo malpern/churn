@@ -1,0 +1,42 @@
+import { useQuery } from "@tanstack/react-query";
+import { BookOpenIcon } from "lucide-react";
+
+import { fetchStories } from "@/api/client";
+import { MotionImage } from "@/components/MotionImage";
+import { openAtTop } from "@/features/person/CastStrip";
+import { storyHash } from "@/hooks/use-hash-route";
+
+/** The household's stories on Find Something New. Nothing shows until there is one. */
+export function StoryTiles() {
+  const { data } = useQuery({ queryKey: ["stories"], queryFn: fetchStories, staleTime: 10 * 60_000 });
+  if (!data || data.stories.length === 0) return null;
+  return (
+    <section aria-labelledby="stories-heading" className="flex flex-col gap-4">
+      <h2 id="stories-heading" className="font-heading text-xl font-semibold tracking-tight">Stories</h2>
+      <ul className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+        {data.stories.map((story) => (
+          <li key={story.id}>
+            <a
+              href={storyHash(story.id)}
+              onClick={openAtTop}
+              className="motion-poster-card flex h-full flex-col overflow-hidden rounded-xl border bg-card outline-none transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <span className="flex aspect-video items-center justify-center bg-muted">
+                {story.imageUrl ? (
+                  <MotionImage src={story.imageUrl} alt="" loading="lazy" className="size-full object-cover" />
+                ) : (
+                  <BookOpenIcon className="size-8 text-muted-foreground" aria-hidden="true" />
+                )}
+              </span>
+              <span className="flex flex-col gap-1 p-4">
+                {story.kicker ? <span className="text-xs font-medium tracking-wide text-primary uppercase">{story.kicker}</span> : null}
+                <span className="font-heading text-lg leading-snug font-semibold tracking-tight">{story.title}</span>
+                {story.subtitle ? <span className="line-clamp-2 text-sm text-muted-foreground">{story.subtitle}</span> : null}
+              </span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}

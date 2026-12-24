@@ -362,6 +362,10 @@ sign in with your password and enroll again.
 | `GET /api/settings/home-assistant/callback` | Where Home Assistant sends the browser back |
 | `PUT /api/settings/home-assistant/tvs` | Admin: choose the Apple TVs churn may use |
 | `DELETE /api/settings/home-assistant` | Admin: forget it |
+| `GET /api/stories` | The household's stories |
+| `GET /api/stories/:id` | One story, with its movies marked owned or not |
+| `PUT /api/stories/:id` | Admin: add or replace a story |
+| `DELETE /api/stories/:id` | Admin: remove a story |
 
 Errors use `{ "error": { "code": "...", "message": "..." } }`. Protected API
 routes return `401 unauthenticated` without a session and `401 session_expired`
@@ -789,6 +793,40 @@ in the existing state volume. The authenticated `/api/v1/discover/this-day`
 endpoint serves that snapshot and its original date without refreshing it on
 client requests. Remove the setting and recreate the dashboard to disable
 fetching.
+
+### Stories
+
+A story is a long read with pictures, links and movies: a tribute, a list, a
+season's viewing. It appears on Find Something New and in the apps' Discover,
+and each movie in it opens or can be requested. An administrator adds one
+under **Settings → Stories** as a JSON file, whose name becomes its address.
+churn ships with none. They stay in `stories/` in the state volume, so take
+care not to commit writing or pictures that belong to someone else.
+
+```json
+{
+  "title": "Films for a Snow Day",
+  "kicker": "Winter",
+  "subtitle": "Two to start with",
+  "byline": "By Sam",
+  "source": { "name": "The Gazette", "url": "https://example.com/snow", "date": "2026-12-05" },
+  "hero": { "movie": 122, "caption": "Snow, mostly." },
+  "blocks": [
+    { "type": "text", "text": "Start with [Arrival](movie:329865).\n\nA **second** paragraph." },
+    { "type": "heading", "text": "Arrival (2016)" },
+    { "type": "image", "movie": 329865, "caption": "The valley." },
+    { "type": "titles", "movies": [329865] }
+  ]
+}
+```
+
+- Only `title` and `blocks` are required. Movies are TMDB ids, the number in a
+  movie's address on themoviedb.org.
+- Text takes `**bold**`, `*italic*`, links to `https://` pages, and
+  `[any words](movie:<TMDB id>)`. A blank line starts a new paragraph.
+- A picture is a `movie`, for its wide artwork, or a `url` on TMDB, TheTVDB or
+  fanart.tv.
+- Movies the text links to that no `titles` block shows are listed at the end.
 
 ### Apple TV through Home Assistant
 

@@ -1,0 +1,82 @@
+import { Type, type Static } from "typebox";
+
+import { model, ref, stringEnum } from "./common.js";
+import { SearchResult } from "./search.js";
+
+const TmdbId = Type.Integer({ minimum: 1 });
+const Line = Type.String({ minLength: 1, maxLength: 300 });
+
+const Source = Type.Object({
+  name: Line,
+  url: Type.Optional(Type.String({ pattern: "^https://", maxLength: 2000 })),
+  date: Type.Optional(Type.String({ format: "date" })),
+});
+
+/** An artwork address, or a movie whose own artwork to use. */
+const Picture = {
+  movie: Type.Optional(TmdbId),
+  url: Type.Optional(Type.String({ maxLength: 2000 })),
+  caption: Type.Optional(Type.String({ maxLength: 600 })),
+  credit: Type.Optional(Type.String({ maxLength: 300 })),
+};
+
+/** A story as someone writes it: a JSON file added in Settings. */
+export const StoryFile = model("StoryFile", Type.Object({
+  title: Line,
+  kicker: Type.Optional(Line),
+  subtitle: Type.Optional(Type.String({ maxLength: 600 })),
+  byline: Type.Optional(Line),
+  source: Type.Optional(Source),
+  hero: Type.Optional(Type.Object(Picture)),
+  blocks: Type.Array(Type.Union([
+    Type.Object({ type: Type.Literal("heading"), text: Line }),
+    Type.Object({ type: Type.Literal("text"), text: Type.String({ minLength: 1, maxLength: 20_000 }) }),
+    Type.Object({ type: Type.Literal("image"), ...Picture }),
+    Type.Object({ type: Type.Literal("titles"), movies: Type.Array(TmdbId, { minItems: 1, maxItems: 40 }) }),
+  ]), { minItems: 1, maxItems: 400 }),
+}, {
+  description:
+    "Text may use **bold**, *italic*, [links](https://example.com) and links to movies by TMDB id, [like this](movie:33).",
+}));
+export type StoryFile = Static<typeof StoryFile>;
+
+export const StorySummary = model("StorySummary", Type.Object({
+  id: Type.String(),
+  title: Type.String(),
+  kicker: Type.Optional(Type.String()),
+  subtitle: Type.Optional(Type.String()),
+  imageUrl: Type.Optional(Type.String()),
+}));
+export type StorySummary = Static<typeof StorySummary>;
+
+export const StoriesResponse = model("StoriesResponse", Type.Object({
+  stories: Type.Array(ref(StorySummary)),
+}));
+export type StoriesResponse = Static<typeof StoriesResponse>;
+
+/** One part of a story. Which fields it has follows from `type`; skip a type you don't know. */
+export const StoryBlock = model("StoryBlock", Type.Object({
+  type: Type.String({ description: "`heading`, `text`, `image` or `titles`. More may be added." }),
+  text: Type.Optional(Type.String({ description: "Markdown: bold, italic and links. `movie:<TMDB id>` links are result keys." })),
+  imageUrl: Type.Optional(Type.String()),
+  caption: Type.Optional(Type.String()),
+  credit: Type.Optional(Type.String()),
+  titles: Type.Optional(Type.Array(Type.String(), { description: "Keys into the story's `titles`." })),
+}));
+export type StoryBlock = Static<typeof StoryBlock>;
+
+export const StoryResponse = model("StoryResponse", Type.Object({
+  id: Type.String(),
+  title: Type.String(),
+  kicker: Type.Optional(Type.String()),
+  subtitle: Type.Optional(Type.String()),
+  byline: Type.Optional(Type.String()),
+  source: Type.Optional(Source),
+  imageUrl: Type.Optional(Type.String()),
+  imageCaption: Type.Optional(Type.String()),
+  blocks: Type.Array(ref(StoryBlock)),
+  titles: Type.Array(ref(SearchResult), { description: "Every movie the story shows or links to." }),
+  mentioned: Type.Array(Type.String(), { description: "Keys of movies linked in the text but shown nowhere in it." }),
+  libraryState: stringEnum(["ok", "unavailable"]),
+}));
+export type StoryResponse = Static<typeof StoryResponse>;

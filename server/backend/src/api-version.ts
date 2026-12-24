@@ -54,5 +54,7 @@ export const API_FEATURES: readonly string[] = [
   "release-search",
   "requests",
   "stats",
+  // `GET /api/stories`: long reads with movies in them.
+  "stories",
   "vpn-check",
 ];

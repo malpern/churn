@@ -1393,6 +1393,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/stories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the household's stories */
+        get: operations["listStories"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/stories/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a story with its movies */
+        get: operations["getStory"];
+        /** Add or replace a story */
+        put: operations["saveStory"];
+        post?: never;
+        /** Remove a story */
+        delete: operations["deleteStory"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/requests/options": {
         parameters: {
             query?: never;
@@ -3109,6 +3145,88 @@ export interface components {
             /** Format: date-time */
             checkedAt: string;
             services: components["schemas"]["ServiceStatus"][];
+        };
+        StoriesResponse: {
+            stories: components["schemas"]["StorySummary"][];
+        };
+        StoryBlock: {
+            /** @description `heading`, `text`, `image` or `titles`. More may be added. */
+            type: string;
+            /** @description Markdown: bold, italic and links. `movie:<TMDB id>` links are result keys. */
+            text?: string;
+            imageUrl?: string;
+            caption?: string;
+            credit?: string;
+            /** @description Keys into the story's `titles`. */
+            titles?: string[];
+        };
+        /** @description Text may use **bold**, *italic*, [links](https://example.com) and links to movies by TMDB id, [like this](movie:33). */
+        StoryFile: {
+            title: string;
+            kicker?: string;
+            subtitle?: string;
+            byline?: string;
+            source?: {
+                name: string;
+                url?: string;
+                /** Format: date */
+                date?: string;
+            };
+            hero?: {
+                movie?: number;
+                url?: string;
+                caption?: string;
+                credit?: string;
+            };
+            blocks: ({
+                /** @enum {string} */
+                type: "heading";
+                text: string;
+            } | {
+                /** @enum {string} */
+                type: "text";
+                text: string;
+            } | {
+                /** @enum {string} */
+                type: "image";
+                movie?: number;
+                url?: string;
+                caption?: string;
+                credit?: string;
+            } | {
+                /** @enum {string} */
+                type: "titles";
+                movies: number[];
+            })[];
+        };
+        StoryResponse: {
+            id: string;
+            title: string;
+            kicker?: string;
+            subtitle?: string;
+            byline?: string;
+            source?: {
+                name: string;
+                url?: string;
+                /** Format: date */
+                date?: string;
+            };
+            imageUrl?: string;
+            imageCaption?: string;
+            blocks: components["schemas"]["StoryBlock"][];
+            /** @description Every movie the story shows or links to. */
+            titles: components["schemas"]["SearchResult"][];
+            /** @description Keys of movies linked in the text but shown nowhere in it. */
+            mentioned: string[];
+            /** @enum {string} */
+            libraryState: "ok" | "unavailable";
+        };
+        StorySummary: {
+            id: string;
+            title: string;
+            kicker?: string;
+            subtitle?: string;
+            imageUrl?: string;
         };
         TmdbSettingsResponse: {
             configured: boolean;
@@ -6021,6 +6139,128 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["FictionCalendarResponse"];
                 };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listStories: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoriesResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getStory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoryResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    saveStory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StoryFile"];
+            };
+        };
+        responses: {
+            /** @description Saved */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    deleteStory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description The request failed. */
             default: {

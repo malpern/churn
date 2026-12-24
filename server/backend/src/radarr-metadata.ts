@@ -9,6 +9,7 @@ import type { ServarrMovieResource } from "./upstream/servarr.js";
 export const RADARR_METADATA_URL = "https://api.radarr.video/v1";
 
 const TTL_MS = 24 * 60 * 60 * 1000;
+const RETRY_MS = 60 * 1000;
 
 interface MetadataMovie {
   TmdbId?: number;
@@ -64,7 +65,8 @@ async function metadataMovie(
     return cached.movie;
   }
   const movie = await fetchJson<MetadataMovie>(`/movie/${tmdbId}`, timeoutMs);
-  movieCache.set(tmdbId, { expires: now() + TTL_MS, movie });
+  // A failed lookup is tried again soon, so an outage doesn't hide a movie all day.
+  movieCache.set(tmdbId, { expires: now() + (movie ? TTL_MS : RETRY_MS), movie });
   return movie;
 }
 
@@ -111,6 +113,30 @@ export async function metadataCollection(
     overview: collection.Overview?.trim() || undefined,
     parts,
   };
+}
+
+/** At most this many lookups at once. */
+const MOVIES_AT_ONCE = 6;
+
+/** Movies by TMDB id, and each one's wide artwork. What can't be found is left out. */
+export async function metadataMovies(
+  tmdbIds: number[],
+  timeoutMs: number,
+  now: () => number = Date.now,
+): Promise<{ movies: Map<number, ServarrMovieResource>; art: Map<number, string> }> {
+  const movies = new Map<number, ServarrMovieResource>();
+  const art = new Map<number, string>();
+  const waiting = [...new Set(tmdbIds)];
+  await Promise.all(Array.from({ length: MOVIES_AT_ONCE }, async () => {
+    for (let id = waiting.shift(); id !== undefined; id = waiting.shift()) {
+      const movie = await metadataMovie(id, timeoutMs, now);
+      const resource = movie && toMovieResource(movie);
+      if (resource) movies.set(id, resource);
+      const wide = movie?.Images?.find((image) => image.CoverType === "Fanart")?.Url;
+      if (wide) art.set(id, wide);
+    }
+  }));
+  return { movies, art };
 }
 
 /** Radarr's metadata shape to the movie resource the search mapping reads. */
