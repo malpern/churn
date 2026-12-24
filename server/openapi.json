@@ -1470,6 +1470,15 @@
           },
           "note": {
             "type": "string"
+          },
+          "posterUrl": {
+            "type": "string",
+            "description": "Poster through Churn’s artwork proxy."
+          },
+          "blurb": {
+            "type": "string",
+            "maxLength": 221,
+            "description": "Plain-text excerpt from the linked calendar entry."
           }
         }
       },

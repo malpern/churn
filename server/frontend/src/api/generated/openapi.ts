@@ -2052,6 +2052,10 @@ export interface components {
             sourceURL: string;
             tvdbId?: number;
             note?: string;
+            /** @description Poster through Churn’s artwork proxy. */
+            posterUrl?: string;
+            /** @description Plain-text excerpt from the linked calendar entry. */
+            blurb?: string;
         };
         FictionSnapshot: {
             /** Format: date */

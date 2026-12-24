@@ -37,6 +37,47 @@ test("date parser extracts only linked movie and TV facts and deduplicates event
     .toThrow(/missing/i);
 });
 
+test("publish an allowlisted poster and a short excerpt from the date card", () => {
+  const words = Array.from({ length: 30 }, (_, index) => `word${index + 1}`);
+  const film = card(filmId, "Movie", "Film (1988)")
+    .replace("unused.jpg", "https://image.tmdb.org/t/p/w500/example.jpg")
+    .replace("</article>", `<p class="text-sm leading-snug"><em>${words[0]}</em> ${words.slice(1).join(" ")}</p></article>`);
+  const series = card(seriesId, "TV Show", "Show")
+    .replace("unused.jpg", "https://other.example/poster.jpg");
+  const [movie, show] = parseFictionDate(page("December 24", film + series), "2026-12-24");
+  expect(movie?.posterUrl).toBe("/api/search/images/radarr?url=https%3A%2F%2Fimage.tmdb.org%2Ft%2Fp%2Fw500%2Fexample.jpg");
+  expect(movie?.blurb).toBe(words.slice(0, 24).join(" ") + "…");
+  expect(show?.posterUrl).toBeUndefined();
+  expect(show?.blurb).toBeUndefined();
+});
+
+test("the Festivus series mapping is applied to a prior cached snapshot without fetching again", async () => {
+  const stateDir = await mkdtemp(path.join(tmpdir(), "churn-fiction-"));
+  try {
+    const id = "5235410a-60b4-4c85-a8d9-745778c562f7";
+    const date = "2026-12-23";
+    await writeFile(path.join(stateDir, "fiction-calendar.json"), JSON.stringify({
+      attemptedDate: date,
+      snapshot: {
+        date, fetchedAt: "2026-12-23T08:00:00Z", events: [{
+          id, month: 12, day: 23, kind: "series", title: "Seinfeld",
+          sourceYear: 1997, sourceURL: `https://thisdayinfiction.com/event/${id}/`,
+        }],
+      },
+    }));
+    const fetchPage = vi.fn<typeof fetch>();
+    const calendar = createFictionCalendar({
+      stateDir, timeZone: "America/Los_Angeles", now: () => new Date("2026-12-23T18:00:00Z"),
+      fetchPage, onWarning: vi.fn(),
+    });
+    await calendar.refresh();
+    expect(fetchPage).not.toHaveBeenCalled();
+    expect(calendar.read().snapshot?.events[0]).toMatchObject({ title: "Seinfeld", sourceYear: 1997, tvdbId: 79169 });
+  } finally {
+    await rm(stateDir, { recursive: true, force: true });
+  }
+});
+
 test("one request per household date across concurrent calls, failures and restarts", async () => {
   const stateDir = await mkdtemp(path.join(tmpdir(), "churn-fiction-"));
   try {
