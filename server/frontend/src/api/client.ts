@@ -424,6 +424,11 @@ export const fetchPerson = (personId: string) => unwrap(api.GET("/person/{person
 export const fetchTmdbSettings = () => unwrap(api.GET("/settings/tmdb"));
 export const saveTmdbKey = (apiKey: string) => unwrap(api.PUT("/settings/tmdb", { body: { apiKey } }));
 export const removeTmdbKey = () => unwrap(api.DELETE("/settings/tmdb"));
+export const fetchHomeAssistantSettings = () => unwrap(api.GET("/settings/home-assistant"));
+export const connectHomeAssistant = (body: { address: string; token: string }) =>
+  unwrap(api.PUT("/settings/home-assistant", { body }));
+export const chooseAppleTvs = (ids: string[]) => unwrap(api.PUT("/settings/home-assistant/tvs", { body: { ids } }));
+export const disconnectHomeAssistant = () => unwrap(api.DELETE("/settings/home-assistant"));
 export const fetchLearn = () => unwrap(api.GET("/learn"));
 export const fetchLearnSubject = (subjectId: string) =>
   unwrap(api.GET("/learn/subjects/{subjectId}", { params: { path: { subjectId } } }));

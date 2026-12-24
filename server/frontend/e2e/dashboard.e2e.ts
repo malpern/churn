@@ -167,3 +167,51 @@ test.describe("Find Something New", () => {
     await expect(page.getByText("Available", { exact: true })).toBeVisible();
   });
 });
+
+test.describe("settings", () => {
+  test("Home Assistant is off until connected, and each TV until turned on", async ({ page }) => {
+    // This test's own answers; nothing here is a real Home Assistant.
+    const url = "**/api/settings/home-assistant";
+    const tv = { id: "media_player.living_room", name: "Living Room", chosen: false };
+    let settings: object = { configured: false, tvs: [] };
+    const sent: unknown[] = [];
+    await page.route(url, async (route) => {
+      if (route.request().method() === "PUT") {
+        const body = route.request().postDataJSON() as { token: string };
+        sent.push(body);
+        if (body.token === "wrong") {
+          await route.fulfill({ status: 400, json: { error: { code: "invalid_token", message: "Home Assistant did not accept that token" } } });
+          return;
+        }
+        settings = { configured: true, address: "http://ha.test:8123", tvs: [tv] };
+      }
+      await route.fulfill({ json: settings });
+    });
+    await page.route(`${url}/tvs`, async (route) => {
+      const { ids } = route.request().postDataJSON() as { ids: string[] };
+      sent.push(ids);
+      settings = { configured: true, address: "http://ha.test:8123", tvs: [{ ...tv, chosen: ids.includes(tv.id) }] };
+      await route.fulfill({ json: settings });
+    });
+
+    await page.goto("/#/settings");
+    await expect(page.getByText("Home Assistant", { exact: true })).toBeVisible();
+    await page.getByLabel("Address").fill("ha.test:8123");
+    await page.getByLabel("Long-lived access token").fill("wrong");
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+    await expect(page.getByText("Home Assistant did not accept that token")).toBeVisible();
+    await page.getByLabel("Long-lived access token").fill("right");
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+
+    const living = page.getByRole("switch", { name: "Play on Living Room" });
+    await expect(living).not.toBeChecked();
+    await living.click();
+    await expect(living).toBeChecked();
+    expect(sent.at(-1)).toEqual([tv.id]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await test.info().attach("home-assistant", { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
+    await living.click();
+    await expect(living).not.toBeChecked();
+    expect(sent.at(-1)).toEqual([]);
+  });
+});

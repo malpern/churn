@@ -140,6 +140,24 @@ export const TmdbSettingsResponse = model("TmdbSettingsResponse", Type.Object({
 }));
 export type TmdbSettingsResponse = Static<typeof TmdbSettingsResponse>;
 
+export const AppleTvsResponse = model("AppleTvsResponse", Type.Object({
+  /** The Apple TVs churn can open its app on. Empty unless an administrator set some up. */
+  tvs: Type.Array(Type.Object({ id: Type.String(), name: Type.String() })),
+}));
+export type AppleTvsResponse = Static<typeof AppleTvsResponse>;
+
+export const HomeAssistantSettingsResponse = model("HomeAssistantSettingsResponse", Type.Object({
+  configured: Type.Boolean(),
+  address: Type.Optional(Type.String()),
+  addedAt: Type.Optional(Type.String()),
+  addedBy: Type.Optional(Type.String()),
+  /** Why Home Assistant couldn't be asked just now. */
+  problem: Type.Optional(Type.String()),
+  /** What Home Assistant has, and which of them churn may use. */
+  tvs: Type.Array(Type.Object({ id: Type.String(), name: Type.String(), chosen: Type.Boolean() })),
+}));
+export type HomeAssistantSettingsResponse = Static<typeof HomeAssistantSettingsResponse>;
+
 export const LearnInterestsResponse = model("LearnInterestsResponse", Type.Object({
   text: Type.String(),
   updatedAt: Type.Optional(Type.String()),

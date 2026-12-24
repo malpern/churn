@@ -48,6 +48,8 @@ import { registerPersonRoutes } from "./routes/person.js";
 import { registerRecommendationRoutes } from "./routes/recommendations.js";
 import { createFavoriteStore } from "./recommendation-favorites.js";
 import { createTmdbKeyStore } from "./tmdb-key.js";
+import { createHomeAssistantStore } from "./home-assistant.js";
+import { registerAppleTvRoutes, type AppleTvOptions } from "./routes/apple-tvs.js";
 import { createLearningInterestStore } from "./learning-interests.js";
 import { registerServiceRoutes } from "./routes/services.js";
 import { registerShowRoutes } from "./routes/shows.js";
@@ -94,6 +96,8 @@ export interface BuildServerOptions {
     /** Replaces the HTTP/2 APNs sender. */
     sender?: ApnsSender;
   } & Partial<Pick<LiveActivityPusherOptions, "activity" | "now" | "setTimer" | "clearTimer" | "intervalMs">>;
+  /** Replaces the pauses while a TV wakes; tests use it, production never sets it. */
+  appleTvs?: Pick<AppleTvOptions, "wait">;
   /**
    * Runs before any route is registered, so the OpenAPI generator and the tests
    * can observe routes. Production never sets it.
@@ -180,6 +184,10 @@ export async function buildServer(
     onWarning: (message) => app.log.warn(message),
   });
   const tmdbKey = createTmdbKeyStore({
+    stateDir: config.stateDir,
+    onWarning: (message) => app.log.warn(message),
+  });
+  const homeAssistant = createHomeAssistantStore({
     stateDir: config.stateDir,
     onWarning: (message) => app.log.warn(message),
   });
@@ -424,6 +432,7 @@ export async function buildServer(
   registerRecommendationRoutes(app, config, favorites);
   registerPersonRoutes(app, config, tmdbKey);
   registerLearnRoutes(app, config, tmdbKey, learningInterests);
+  registerAppleTvRoutes(app, config, { store: homeAssistant, ...options.appleTvs });
   registerDiscoverRoutes(app, config);
   registerFictionCalendarRoute(app, config);
   registerRequestRoutes(app, config, mediaCache, releaseSearch, mediaAttribution);
