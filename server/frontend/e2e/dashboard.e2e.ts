@@ -196,6 +196,8 @@ test.describe("settings", () => {
 
     await page.goto("/#/settings");
     await expect(page.getByText("Home Assistant", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Enter an address instead" }).click();
+    await page.getByRole("button", { name: "Use a token instead" }).click();
     await page.getByLabel("Address").fill("ha.test:8123");
     await page.getByLabel("Long-lived access token").fill("wrong");
     await page.getByRole("button", { name: "Connect", exact: true }).click();
@@ -213,5 +215,48 @@ test.describe("settings", () => {
     await living.click();
     await expect(living).not.toBeChecked();
     expect(sent.at(-1)).toEqual([]);
+  });
+
+  test("finds Home Assistant and signs in on its page", async ({ page }) => {
+    let settings: object = { configured: false, tvs: [] };
+    const asked: unknown[] = [];
+    await page.route("**/api/settings/home-assistant", (route) => route.fulfill({ json: settings }));
+    await page.route("**/api/settings/home-assistant/sign-in", async (route) => {
+      asked.push(route.request().postDataJSON());
+      await route.fulfill({ json: { url: "http://ha.test:8123/auth/authorize?state=s" } });
+    });
+    await page.route("http://ha.test:8123/**", (route) =>
+      route.fulfill({ contentType: "text/html", body: "<h1>Home Assistant sign-in</h1>" }));
+
+    await page.goto("/#/settings");
+    const connect = page.getByRole("button", { name: "Connect to Home" });
+    await expect(connect).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await test.info().attach("found", { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
+    await connect.click();
+    await expect(page.getByRole("heading", { name: "Home Assistant sign-in" })).toBeVisible();
+    expect(asked).toEqual([{ address: "http://homeassistant.local:8123" }]);
+
+    await page.goto("/#/settings?home-assistant=refused");
+    await expect(page.getByRole("alert")).toContainText("didn’t accept the sign-in");
+    await expect(page).toHaveURL(/#\/settings$/);
+
+    settings = { configured: true, address: "http://homeassistant.local:8123", tvs: [] };
+    await page.goto("about:blank");
+    await page.goto("/#/settings?home-assistant=connected");
+    await expect(page.getByText("Home Assistant connected")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Disconnect" })).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  });
+
+  test("asks for the address when none is found", async ({ page }) => {
+    await page.route("**/api/settings/home-assistant/found", (route) => route.fulfill({ json: { found: [] } }));
+    await page.route("**/api/settings/home-assistant/sign-in", (route) =>
+      route.fulfill({ status: 502, json: { error: { code: "home_assistant_unreachable", message: "Could not reach Home Assistant at that address" } } }));
+    await page.goto("/#/settings");
+    await expect(page.getByText("Churn didn’t find Home Assistant")).toBeVisible();
+    await page.getByLabel("Address").fill("ha.test");
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+    await expect(page.getByText("Could not reach Home Assistant at that address")).toBeVisible();
   });
 });

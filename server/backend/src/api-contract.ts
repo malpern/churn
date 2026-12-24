@@ -62,6 +62,8 @@ const routes: Record<string, Route> = {
   "POST /api/apple-tvs/:id/play": { id: "playOnAppleTv", body: Type.Object({ itemId: Type.String() }) },
   "GET /api/settings/home-assistant": { id: "getHomeAssistantSettings", result: ref(models.HomeAssistantSettingsResponse) },
   "PUT /api/settings/home-assistant": { id: "connectHomeAssistant", body: Type.Object({ address: Type.String(), token: Type.String() }), result: ref(models.HomeAssistantSettingsResponse) },
+  "GET /api/settings/home-assistant/found": { id: "findHomeAssistants", result: ref(models.FoundHomeAssistantsResponse) },
+  "POST /api/settings/home-assistant/sign-in": { id: "startHomeAssistantSignIn", body: Type.Object({ address: Type.String() }), result: ref(models.HomeAssistantSignInResponse), cookieOnly: true },
   "PUT /api/settings/home-assistant/tvs": { id: "chooseAppleTvs", body: Type.Object({ ids: Type.Array(Type.String()) }), result: ref(models.HomeAssistantSettingsResponse) },
   "DELETE /api/settings/home-assistant": { id: "disconnectHomeAssistant", result: ref(models.HomeAssistantSettingsResponse) },
   "GET /api/learn": { id: "getLearn", result: ref(models.LearnResponse) },

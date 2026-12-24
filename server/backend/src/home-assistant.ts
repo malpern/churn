@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import type { HomeAssistantSignIn } from "./upstream/home-assistant-sign-in.js";
+
 const FILENAME = "home-assistant.json";
 const VERSION = 1;
 
@@ -12,14 +14,17 @@ export interface HomeAssistantTv {
   name: string;
 }
 
+/** How churn gets in: a sign-in it renews, or a long-lived token someone pasted. */
+export type HomeAssistantCredential = HomeAssistantSignIn | { token: string };
+
 /**
  * The optional Home Assistant an administrator connects in Settings, so churn
  * can open its Apple TV app. Off until one is connected and a TV is chosen.
- * Stored 0600 in the state directory; the token is never sent to any client.
+ * Stored 0600 in the state directory; the credential is never sent to any client.
  */
 export interface HomeAssistantRecord {
   address: string;
-  token: string;
+  credential: HomeAssistantCredential;
   addedAt: string;
   addedBy: string;
   /** The TVs churn may use. None means off. */
@@ -28,7 +33,7 @@ export interface HomeAssistantRecord {
 
 export interface HomeAssistantStore {
   get(): HomeAssistantRecord | null;
-  connect(address: string, token: string, addedBy: string): Promise<void>;
+  connect(address: string, credential: HomeAssistantCredential, addedBy: string): Promise<void>;
   chooseTvs(tvs: HomeAssistantTv[]): Promise<void>;
   clear(): Promise<void>;
 }
@@ -54,7 +59,8 @@ export function createHomeAssistantStore(options: {
   async function save(next: HomeAssistantRecord): Promise<void> {
     await mkdir(path.dirname(filePath), { recursive: true });
     const temporary = `${filePath}.${process.pid}.tmp`;
-    await writeFile(temporary, JSON.stringify({ version: VERSION, ...next }), {
+    const { credential, ...rest } = next;
+    await writeFile(temporary, JSON.stringify({ version: VERSION, ...rest, ...credential }), {
       encoding: "utf8",
       mode: 0o600,
     });
@@ -66,14 +72,14 @@ export function createHomeAssistantStore(options: {
     get() {
       return record ? { ...record, tvs: record.tvs.map((tv) => ({ ...tv })) } : null;
     },
-    connect: (address, token, addedBy) =>
+    connect: (address, credential, addedBy) =>
       inTurn(() =>
         save({
           address,
-          token,
+          credential,
           addedAt: now().toISOString(),
           addedBy,
-          // A new token for the same Home Assistant keeps the TVs chosen.
+          // Connecting the same Home Assistant again keeps the TVs chosen.
           tvs: record?.address === address ? record.tvs : [],
         }),
       ),
@@ -91,21 +97,20 @@ export function createHomeAssistantStore(options: {
 
 function load(filePath: string, onWarning: (message: string) => void): HomeAssistantRecord | null {
   try {
-    const parsed = JSON.parse(readFileSync(filePath, "utf8")) as Partial<HomeAssistantRecord> & {
-      version?: number;
-    };
+    const parsed = JSON.parse(readFileSync(filePath, "utf8")) as Partial<HomeAssistantRecord> &
+      Partial<Record<"token" | "refreshToken" | "clientId", unknown>> & { version?: number };
+    const credential = credentialOf(parsed);
     if (
       parsed.version !== VERSION ||
       typeof parsed.address !== "string" ||
-      typeof parsed.token !== "string" ||
-      !parsed.token ||
+      !credential ||
       parseHomeAssistantAddress(parsed.address) !== parsed.address
     ) {
       return null;
     }
     return {
       address: parsed.address,
-      token: parsed.token,
+      credential,
       addedAt: typeof parsed.addedAt === "string" ? parsed.addedAt : "",
       addedBy: typeof parsed.addedBy === "string" ? parsed.addedBy : "",
       tvs: (Array.isArray(parsed.tvs) ? parsed.tvs : [])
@@ -119,6 +124,14 @@ function load(filePath: string, onWarning: (message: string) => void): HomeAssis
     }
     return null;
   }
+}
+
+function credentialOf(parsed: { token?: unknown; refreshToken?: unknown; clientId?: unknown }): HomeAssistantCredential | null {
+  const { token, refreshToken, clientId } = parsed;
+  if (typeof refreshToken === "string" && refreshToken && typeof clientId === "string" && clientId) {
+    return { refreshToken, clientId };
+  }
+  return typeof token === "string" && token ? { token } : null;
 }
 
 /**

@@ -7,7 +7,7 @@ import { TV_ID_PATTERN, type HomeAssistantTv } from "../home-assistant.js";
 
 export class HomeAssistantError extends Error {
   constructor(
-    readonly kind: "invalid_token" | "unreachable" | "http" | "tv_missing" | "tv_unavailable" | "tv_asleep",
+    readonly kind: "invalid_token" | "signed_out" | "unreachable" | "http" | "tv_missing" | "tv_unavailable" | "tv_asleep",
     message: string,
   ) {
     super(message);
