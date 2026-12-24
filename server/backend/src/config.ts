@@ -75,6 +75,7 @@ export interface AppConfig {
   passkeyOrigin?: string;
   /** Writable directory for persisted profiles and sessions. */
   stateDir: string;
+  fictionTimeZone?: string;
   /** Address used when a service URL must be rewritten but the request has no usable Host. */
   lanAddress?: string;
   services: Record<ServiceId, ServiceConfig>;
@@ -266,6 +267,7 @@ export function loadConfig(options: LoadConfigOptions = {}): AppConfig {
     cookieSecure: parseCookieSecure(values.CHURN_COOKIE_SECURE),
     passkeyOrigin: parsePasskeyOrigin(values.CHURN_PASSKEY_ORIGIN),
     stateDir: resolveStateDir(values.CHURN_STATE_DIR, serverDir),
+    fictionTimeZone: parseFictionTimeZone(values.CHURN_FICTION_TIME_ZONE),
     lanAddress,
     services,
     qbittorrent,
@@ -591,4 +593,11 @@ export function parsePasskeyOrigin(value: string | undefined): string | undefine
     throw new Error("CHURN_PASSKEY_ORIGIN must be an HTTPS origin or http://localhost for development");
   }
   return origin.origin;
+}
+
+function parseFictionTimeZone(value: string | undefined): string | undefined {
+  const zone = nonEmpty(value);
+  if (!zone) return undefined;
+  // Validate the setting before the background service creates its formatter.
+  return new Intl.DateTimeFormat("en-US", { timeZone: zone }).resolvedOptions().timeZone;
 }

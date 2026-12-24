@@ -769,3 +769,14 @@ The app is environment-driven so it can be containerised later:
 - pass API keys via environment;
 - if relying on `config.xml` discovery, mount
   `server/config/{sonarr,radarr}` read-only.
+
+### Today in Fiction
+
+Set `CHURN_FICTION_TIME_ZONE=America/Los_Angeles` in the dashboard's
+`.env` to enable the temporary calendar integration using that household
+time zone. The dashboard fetches only that date's public ThisDayInFiction
+page, once per day, and stores the attempt and the last successful snapshot
+in the existing state volume. The authenticated `/api/v1/discover/this-day`
+endpoint serves that snapshot and its original date without refreshing it on
+client requests. Remove the setting and recreate the dashboard to disable
+fetching.
