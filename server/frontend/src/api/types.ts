@@ -94,6 +94,7 @@ export type CreditsResponse = Schemas["CreditsResponse"];
 export type PersonMoreState = Schemas["PersonMoreState"];
 export type PersonResponse = Schemas["PersonResponse"];
 export type TmdbSettingsResponse = Schemas["TmdbSettingsResponse"];
+export type HomeAssistantSettingsResponse = Schemas["HomeAssistantSettingsResponse"];
 export type LearnInterestsResponse = Schemas["LearnInterestsResponse"];
 export type LearnState = Schemas["LearnState"];
 export type LearnResponse = Schemas["LearnResponse"];

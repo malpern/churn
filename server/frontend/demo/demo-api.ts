@@ -96,6 +96,8 @@ const ROUTES: Record<string, unknown> = {
       { key: "k3", kind: "movie", service: "radarr", title: "Dune", year: 1984, inLibrary: true, available: false, rating: 6.3, votes: 3000, overview: "Lynch's adaptation.", imageUrl: poster("Dune 1984", 7) },
     ],
   },
+  "/api/settings/tmdb": { configured: false, suggest: false },
+  "/api/settings/home-assistant": { configured: false, tvs: [] },
   "/api/disk-share": { state: "ok", enabled: false, customLimit: false, downloadBytes: 0, libraryBytes: 0, limitBytes: null, nearLimit: false, remainingBytes: null, usedBytes: 0, usedPercent: null, userCount: 1 },
 };
 

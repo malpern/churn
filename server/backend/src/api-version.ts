@@ -42,6 +42,8 @@ export function unsupportedVersion(url: string): number | undefined {
  * does so in a new API version.
  */
 export const API_FEATURES: readonly string[] = [
+  // Apple TVs an administrator set up in Settings, to play titles on.
+  "apple-tvs",
   "device-pairing",
   // A paired app may list waiting devices and approve them.
   "device-approval",

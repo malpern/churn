@@ -353,6 +353,12 @@ sign in with your password and enroll again.
 | `POST /api/tv/pair/:code/deny` | Refuse to pair the device |
 | `GET /api/tv/devices` | Paired devices: your own, or everyone's for an administrator |
 | `DELETE /api/tv/devices/:id` | Revoke a paired device |
+| `GET /api/apple-tvs` | Apple TVs churn can open its app on; empty unless set up |
+| `POST /api/apple-tvs/:id/play` | Open the Apple TV app at a movie or episode |
+| `GET /api/settings/home-assistant` | Admin: the connected Home Assistant and its media players |
+| `PUT /api/settings/home-assistant` | Admin: check and save its address and token |
+| `PUT /api/settings/home-assistant/tvs` | Admin: choose the Apple TVs churn may use |
+| `DELETE /api/settings/home-assistant` | Admin: forget it |
 
 Errors use `{ "error": { "code": "...", "message": "..." } }`. Protected API
 routes return `401 unauthenticated` without a session and `401 session_expired`
@@ -780,3 +786,22 @@ in the existing state volume. The authenticated `/api/v1/discover/this-day`
 endpoint serves that snapshot and its original date without refreshing it on
 client requests. Remove the setting and recreate the dashboard to disable
 fetching.
+
+### Apple TV through Home Assistant
+
+Off by default. An iPhone app can't open an app on an Apple TV, but Home
+Assistant's Apple TV integration can. An administrator connects one under
+**Settings → Home Assistant** (its address and a long-lived access token), then
+turns on the Apple TVs churn may use. The iPhone app then offers those TVs even
+when churn is closed there, and churn asks Home Assistant to open
+`churn://play/<item id>` on the one chosen, waking it first.
+
+- A token from an ordinary Home Assistant user is enough; it doesn't need an
+  administrator's. Churn checks it, stores it in `home-assistant.json` (mode
+  0600) in the state volume, and never sends it to a browser or an app.
+- Churn's container must be able to reach the address.
+- Anyone signed in to churn can start a title on those TVs, from anywhere they
+  can reach churn, and the TV doesn't ask first.
+- Home Assistant doesn't say whether the app opened, only that it was asked.
+- It relies on Home Assistant's reverse-engineered Apple TV support, which Apple
+  can break. Playing on a TV that has churn open doesn't use any of this.
