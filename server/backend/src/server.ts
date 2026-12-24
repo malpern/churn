@@ -32,6 +32,7 @@ import { registerSecurityHeaders } from "./security-headers.js";
 import { registerAuthRoutes } from "./routes/auth.js";
 import { registerActivityRoutes } from "./routes/activity.js";
 import { registerDiscoverRoutes } from "./routes/discover.js";
+import { registerFictionCalendarRoute } from "./routes/fiction.js";
 import { registerDiskShareRoutes } from "./routes/disk-share.js";
 import { registerHealthRoutes } from "./routes/health.js";
 import { registerIndexerRoutes } from "./routes/indexers.js";
@@ -424,6 +425,7 @@ export async function buildServer(
   registerPersonRoutes(app, config, tmdbKey);
   registerLearnRoutes(app, config, tmdbKey, learningInterests);
   registerDiscoverRoutes(app, config);
+  registerFictionCalendarRoute(app, config);
   registerRequestRoutes(app, config, mediaCache, releaseSearch, mediaAttribution);
   registerActivityRoutes(app, config, releaseEvents, activityFeed);
   registerShowRoutes(app, config, releaseSearch, introDb, diskShares, mediaAttribution);

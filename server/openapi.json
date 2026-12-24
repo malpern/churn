@@ -1390,6 +1390,113 @@
           }
         }
       },
+      "FictionCalendarResponse": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "disabled",
+              "pending",
+              "ready",
+              "stale",
+              "unavailable"
+            ]
+          },
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/FictionSnapshot"
+          }
+        }
+      },
+      "FictionEvent": {
+        "type": "object",
+        "required": [
+          "id",
+          "month",
+          "day",
+          "kind",
+          "title",
+          "sourceYear",
+          "sourceURL"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "month": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 12
+          },
+          "day": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 31
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "movie",
+              "series"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "sourceYear": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sourceURL": {
+            "type": "string",
+            "format": "uri"
+          },
+          "tvdbId": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "note": {
+            "type": "string"
+          }
+        }
+      },
+      "FictionSnapshot": {
+        "type": "object",
+        "required": [
+          "date",
+          "fetchedAt",
+          "events"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "fetchedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FictionEvent"
+            }
+          }
+        }
+      },
       "GrabMovieReleaseRequest": {
         "type": "object",
         "required": [
@@ -8206,6 +8313,36 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/DiscoverResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The request failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/discover/this-day": {
+      "get": {
+        "operationId": "getFictionCalendar",
+        "tags": [
+          "Discovery"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FictionCalendarResponse"
                 }
               }
             }
