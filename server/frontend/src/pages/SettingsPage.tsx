@@ -17,11 +17,12 @@ import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { HomeAssistantCard } from "@/features/apple-tv/HomeAssistantCard";
+import { StoriesCard } from "@/features/stories/StoriesCard";
 import { useTmdbSettings } from "@/features/person/use-tmdb-settings";
 
 /**
  * Household settings, for administrators: the optional extras churn can use, a
- * TMDB key and a Home Assistant. Everything else is set up by the installer
+ * TMDB key and a Home Assistant, and the stories to read. Everything else is set up by the installer
  * or lives in the services churn wires together.
  */
 export function SettingsPage() {
@@ -53,6 +54,7 @@ export function SettingsPage() {
         </CardContent>
       </Card>
       <HomeAssistantCard />
+      <StoriesCard />
     </div>
   );
 }

@@ -51,7 +51,34 @@ function episodes(season: number, count: number) {
 
 const device = (id: string, name: string) => ({ id, name, pairedAt: NOW, lastSeenAt: NOW, user: { id: ME.id, name: ME.name } });
 
+/** A made-up story: each kind of block, and movies the library has, lacks and is getting. */
+const STORY = {
+  id: "lighthouse-films", title: "Four Films That Keep the Light On", kicker: "Demo story",
+  subtitle: "A made-up article showing what a story can hold", byline: "By Alex Example",
+  source: { name: "The Demo Gazette", url: "https://example.com/lighthouse", date: "2026-12-05" },
+  imageUrl: poster("", 1), imageCaption: "A lighthouse, drawn by the demo.",
+  blocks: [
+    { type: "text", text: "Some films wait up for you. This story is **made up**, and it links to [a film you have](movie:1), [one you don’t](movie:2), [one only mentioned](movie:4) and [the web](https://example.com/more).\n\nA second paragraph follows a blank line." },
+    { type: "heading", text: "The Keeper (1998)" },
+    { type: "image", imageUrl: poster("", 4), caption: "The lamp room.", credit: "Demo Pictures" },
+    { type: "text", text: "**Role:** The keeper\n\n**Why it matters:** It is *very* quiet." },
+    { type: "titles", titles: ["movie:1"] },
+    { type: "heading", text: "Two About the Sea" },
+    { type: "a-later-kind", text: "Never shown" },
+    { type: "titles", titles: ["movie:2", "movie:3"] },
+  ],
+  titles: [
+    { key: "movie:1", tmdbId: 1, title: "The Keeper", year: 1998, runtimeMinutes: 104, rating: 7.9, inLibrary: true, available: true, radarrId: 11, imageUrl: poster("The Keeper", 1) },
+    { key: "movie:2", tmdbId: 2, title: "High Water", year: 2006, runtimeMinutes: 121, rating: 7.1, inLibrary: false, imageUrl: poster("High Water", 2) },
+    { key: "movie:3", tmdbId: 3, title: "Low Water", year: 2007, runtimeMinutes: 118, inLibrary: true, available: false, radarrId: 13, imageUrl: poster("Low Water", 3) },
+    { key: "movie:4", tmdbId: 4, title: "Fog Signal", year: 1971, runtimeMinutes: 96, rating: 6.8, inLibrary: false, imageUrl: poster("Fog Signal", 6) },
+  ].map((title) => ({ kind: "movie", service: "radarr", ...title })),
+  mentioned: ["movie:4"], libraryState: "ok",
+};
+
 const ROUTES: Record<string, unknown> = {
+  "/api/stories": { stories: [{ id: STORY.id, title: STORY.title, kicker: STORY.kicker, subtitle: STORY.subtitle, imageUrl: STORY.imageUrl }] },
+  [`/api/stories/${STORY.id}`]: STORY,
   "/api/auth/session": { authenticated: true, kind: "admin", user: ME },
   "/api/status": {
     checkedAt: NOW,

@@ -32,6 +32,7 @@ import { registerSecurityHeaders } from "./security-headers.js";
 import { registerAuthRoutes } from "./routes/auth.js";
 import { registerActivityRoutes } from "./routes/activity.js";
 import { registerDiscoverRoutes } from "./routes/discover.js";
+import { registerStoryRoutes } from "./routes/stories.js";
 import { registerFictionCalendarRoute } from "./routes/fiction.js";
 import { registerDiskShareRoutes } from "./routes/disk-share.js";
 import { registerHealthRoutes } from "./routes/health.js";
@@ -435,6 +436,7 @@ export async function buildServer(
   registerAppleTvRoutes(app, config, { store: homeAssistant, ...options.appleTvs });
   registerDiscoverRoutes(app, config);
   registerFictionCalendarRoute(app, config);
+  registerStoryRoutes(app, config);
   registerRequestRoutes(app, config, mediaCache, releaseSearch, mediaAttribution);
   registerActivityRoutes(app, config, releaseEvents, activityFeed);
   registerShowRoutes(app, config, releaseSearch, introDb, diskShares, mediaAttribution);

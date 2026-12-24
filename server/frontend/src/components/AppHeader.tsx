@@ -65,6 +65,7 @@ export function navPage(route: AppRoute): NavPage | undefined {
     case "discover":
     case "search":
     case "learn":
+    case "story":
       return "search";
     default:
       return undefined;

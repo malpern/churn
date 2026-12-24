@@ -168,6 +168,49 @@ test.describe("Find Something New", () => {
   });
 });
 
+test.describe("stories", () => {
+  test("opens from Find Something New, with its text, links and movies", async ({ page }) => {
+    await page.goto("/#/search");
+    await page.getByRole("link", { name: /Four Films That Keep the Light On/ }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Four Films That Keep the Light On" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "The Demo Gazette" })).toHaveAttribute("href", "https://example.com/lighthouse");
+    await expect(page.getByRole("link", { name: "the web" })).toHaveAttribute("href", "https://example.com/more");
+    await expect(page.getByRole("link", { name: "a film you have" })).toHaveAttribute("href", "#/library/movie/radarr/11");
+    await expect(page.getByRole("heading", { name: "The Keeper (1998)" })).toBeVisible();
+    await expect(page.getByText("Never shown")).toHaveCount(0);
+    await expect(page.getByRole("article", { name: "High Water" }).getByRole("button", { name: "Get High Water" })).toBeVisible();
+    await expect(page.getByRole("article", { name: "Low Water" }).getByRole("button")).toHaveCount(0);
+  });
+
+  test("a link to a movie you don't have goes to its card", async ({ page }) => {
+    await page.goto("/#/story/lighthouse-films");
+    await page.getByRole("link", { name: "one only mentioned" }).click();
+    const card = page.getByRole("article", { name: "Fog Signal" });
+    await expect(card).toBeFocused();
+    await expect(card).toBeInViewport();
+  });
+
+  test("a story that is gone says so", async ({ page }) => {
+    await page.goto("/#/story/nothing-here");
+    await expect(page.getByText("This story isn’t here any more")).toBeVisible();
+  });
+
+  test("Settings adds a story from a file", async ({ page }) => {
+    let saved: unknown;
+    await page.route("**/api/stories/my-first-story", async (route) => {
+      saved = route.request().postDataJSON();
+      await route.fulfill({ status: 204 });
+    });
+    await page.goto("/#/settings");
+    const file = (name: string, text: string) => ({ name, mimeType: "application/json", buffer: Buffer.from(text) });
+    await page.getByLabel("Story file").setInputFiles(file("notes.json", "not json"));
+    await expect(page.getByText("notes.json isn’t a story file.")).toBeVisible();
+    await page.getByLabel("Story file").setInputFiles(file("My first story.json", '{"title":"Hi"}'));
+    await expect(page.getByText("Story added")).toBeVisible();
+    expect(saved).toEqual({ title: "Hi" });
+  });
+});
+
 test.describe("settings", () => {
   test("Home Assistant is off until connected, and each TV until turned on", async ({ page }) => {
     // This test's own answers; nothing here is a real Home Assistant.

@@ -18,6 +18,7 @@ const CARD_CACHES: QueryKey[] = [
   ["discover"],
   ["similar"],
   ["collection"],
+  ["story"],
 ];
 
 /**
@@ -153,6 +154,7 @@ function markRequested(current: unknown, key: string): unknown {
     results?: SearchResult[];
     rows?: Array<{ results: SearchResult[] }>;
     collection?: { results: SearchResult[] };
+    titles?: SearchResult[];
   };
   const mark = (results: SearchResult[]) =>
     results.map((result) => (result.key === key ? { ...result, inLibrary: true } : result));
@@ -161,6 +163,9 @@ function markRequested(current: unknown, key: string): unknown {
   }
   if (value.collection && Array.isArray(value.collection.results)) {
     return { ...value, collection: { ...value.collection, results: mark(value.collection.results) } };
+  }
+  if (Array.isArray(value.titles)) {
+    return { ...value, titles: mark(value.titles) };
   }
   if (Array.isArray(value.rows)) {
     return { ...value, rows: value.rows.map((row) => ({ ...row, results: mark(row.results) })) };
