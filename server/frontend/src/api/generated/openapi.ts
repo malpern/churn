@@ -2035,7 +2035,7 @@ export interface components {
         };
         FictionCalendarResponse: {
             /** @enum {string} */
-            status: "disabled" | "pending" | "ready" | "stale";
+            status: "disabled" | "pending" | "ready" | "stale" | "unavailable";
             /** Format: date */
             date?: string;
             snapshot?: components["schemas"]["FictionSnapshot"];
@@ -2050,6 +2050,8 @@ export interface components {
             sourceYear: number | null;
             /** Format: uri */
             sourceURL: string;
+            tvdbId?: number;
+            note?: string;
         };
         FictionSnapshot: {
             /** Format: date */

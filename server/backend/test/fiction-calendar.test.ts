@@ -1,8 +1,9 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test, vi } from "vitest";
 
+import { loadConfig } from "../src/config.js";
 import { createFictionCalendar, parseFictionDate } from "../src/fiction-calendar.js";
 
 const filmId = "61c3294b-8e5e-4fa0-b948-a65bcd07e648";
@@ -24,9 +25,11 @@ test("date parser extracts only linked movie and TV facts and deduplicates event
   const book = card("01234567-abcd-ef01-2345-6789abcdef01", "Literature", "Book");
   expect(parseFictionDate(page("December 24", film + book + series + film), "2026-12-24")).toEqual([
     { id: filmId, title: "Film & Title", kind: "movie", sourceYear: 1988, month: 12, day: 24,
-      sourceURL: `https://thisdayinfiction.com/event/${filmId}/` },
+      sourceURL: `https://thisdayinfiction.com/event/${filmId}/`,
+      note: "A Christmas Eve party at Nakatomi Plaza." },
     { id: seriesId, title: "Show Title", kind: "series", sourceYear: null, month: 12, day: 24,
-      sourceURL: `https://thisdayinfiction.com/event/${seriesId}/` },
+      sourceURL: `https://thisdayinfiction.com/event/${seriesId}/`,
+      tvdbId: 84912, note: "Galentine’s Day · Season 2, Episode 16" },
   ]);
   expect(parseFictionDate(page("December 24", book), "2026-12-24")).toEqual([]);
   expect(() => parseFictionDate(page("December 25", film), "2026-12-24")).toThrow(/unexpected/i);
@@ -67,5 +70,47 @@ test("one request per household date across concurrent calls, failures and resta
     expect(options.onWarning).toHaveBeenCalledTimes(1);
   } finally {
     await rm(stateDir, { recursive: true, force: true });
+  }
+});
+
+test("a corrupt cache preserves the daily limit and recovers automatically on the following date", async () => {
+  const stateDir = await mkdtemp(path.join(tmpdir(), "churn-fiction-"));
+  try {
+    const file = path.join(stateDir, "fiction-calendar.json");
+    let now = new Date("2026-12-24T18:00:00Z");
+    await writeFile(file, "{");
+    await utimes(file, now, now);
+    const fetchPage = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(page("December 25", card(filmId, "Movie", "Film (1988)")), {
+        headers: { "content-type": "text/html" },
+      }),
+    );
+    const onWarning = vi.fn();
+    const calendar = createFictionCalendar({ stateDir, timeZone: "UTC", now: () => now, fetchPage, onWarning });
+    await calendar.refresh();
+    expect(fetchPage).not.toHaveBeenCalled();
+    expect(calendar.read()).toMatchObject({ status: "unavailable", date: "2026-12-24" });
+
+    now = new Date("2026-12-25T18:00:00Z");
+    await calendar.refresh();
+    expect(fetchPage).toHaveBeenCalledTimes(1);
+    expect(onWarning).toHaveBeenCalledTimes(1);
+    expect(calendar.read()).toMatchObject({ status: "ready", date: "2026-12-25" });
+  } finally {
+    await rm(stateDir, { recursive: true, force: true });
+  }
+});
+
+test("the calendar is opt-in and validates its household time zone", async () => {
+  const serverDir = await mkdtemp(path.join(tmpdir(), "churn-fiction-config-"));
+  try {
+    const options = { serverDir, readDotEnv: false, detectLan: () => undefined };
+    expect(loadConfig({ ...options, env: {} }).fictionTimeZone).toBeUndefined();
+    expect(loadConfig({ ...options, env: { CHURN_FICTION_TIME_ZONE: "America/Los_Angeles" } }).fictionTimeZone)
+      .toBe("America/Los_Angeles");
+    expect(() => loadConfig({ ...options, env: { CHURN_FICTION_TIME_ZONE: "Pacific/Oops" } }))
+      .toThrow(/CHURN_FICTION_TIME_ZONE/);
+  } finally {
+    await rm(serverDir, { recursive: true, force: true });
   }
 });

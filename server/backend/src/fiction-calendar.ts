@@ -1,14 +1,25 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { parse, type DefaultTreeAdapterTypes as HTML } from "parse5";
 
-import type { FictionCalendarResponse, FictionEvent, FictionSnapshot } from "./schemas/fiction.js";
+import { Type, type Static } from "typebox";
+import { Check } from "typebox/value";
+import { FictionEvent, FictionSnapshot, type FictionCalendarResponse } from "./schemas/fiction.js";
 
 const SITE = "https://thisdayinfiction.com";
 const EVENT_PATH = /^\/event\/([\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12})\/$/i;
 const MAX_PAGE_BYTES = 256 * 1024;
 const MINUTE_MS = 60_000;
+
+// A source event's year may describe the episode instead of the series.
+const editorial: Record<string, Pick<FictionEvent, "tvdbId" | "note">> = {
+  "13c96734-c6bd-4131-bd35-662cdc2f3bb7": {
+    tvdbId: 84912, note: "Galentine’s Day · Season 2, Episode 16",
+  },
+  "e60a1781-8985-49de-b2a1-79d74d29ec46": { note: "Marty arrives in 2015." },
+  "61c3294b-8e5e-4fa0-b948-a65bcd07e648": { note: "A Christmas Eve party at Nakatomi Plaza." },
+};
 
 function elements(node: HTML.Node, tag: string): HTML.Element[] {
   const matches: HTML.Element[] = [];
@@ -55,15 +66,17 @@ export function parseFictionDate(html: string, date: string): FictionEvent[] {
     result.set(id, {
       id, month, day, kind, title: year?.[1] ?? rawTitle,
       sourceYear: year ? Number(year[2]) : null, sourceURL: SITE + href,
+      ...editorial[id],
     });
   }
   return [...result.values()];
 }
 
-interface Cache {
-  attemptedDate: string;
-  snapshot?: FictionSnapshot;
-}
+const cacheSchema = Type.Object({
+  attemptedDate: Type.String({ pattern: "^\\d{4}-\\d{2}-\\d{2}$" }),
+  snapshot: Type.Optional(Type.Object({ ...FictionSnapshot.properties, events: Type.Array(FictionEvent) })),
+});
+type Cache = Static<typeof cacheSchema>;
 
 export interface FictionCalendarOptions {
   stateDir: string;
@@ -90,12 +103,25 @@ export function createFictionCalendar(options: FictionCalendarOptions) {
   let ticker: ReturnType<typeof setInterval> | undefined;
 
   async function restore() {
+    let contents: string;
     try {
-      return JSON.parse(await readFile(file, "utf8")) as Cache;
+      contents = await readFile(file, "utf8");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       return undefined;
     }
+    let stored: unknown;
+    try {
+      stored = JSON.parse(contents);
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+    if (Check(cacheSchema, stored)) return stored;
+
+    // Recover on the next date without repeating a same-day attempt whose
+    // cache was damaged. The owner can still see the initial warning in logs.
+    options.onWarning("Fiction calendar cache is invalid; recovering from its modification date");
+    return { attemptedDate: dayAt((await stat(file)).mtime) };
   }
 
   async function save(next: Cache) {
@@ -155,7 +181,9 @@ export function createFictionCalendar(options: FictionCalendarOptions) {
   function read(): FictionCalendarResponse {
     const date = dayAt(now());
     const snapshot = cache?.snapshot;
-    if (!snapshot) return { status: "pending", date };
+    if (!snapshot) {
+      return { status: !pending && cache?.attemptedDate === date ? "unavailable" : "pending", date };
+    }
     return { status: snapshot.date === date ? "ready" : "stale", date, snapshot };
   }
 

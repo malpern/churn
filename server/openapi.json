@@ -1402,7 +1402,8 @@
               "disabled",
               "pending",
               "ready",
-              "stale"
+              "stale",
+              "unavailable"
             ]
           },
           "date": {
@@ -1462,6 +1463,13 @@
           "sourceURL": {
             "type": "string",
             "format": "uri"
+          },
+          "tvdbId": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "note": {
+            "type": "string"
           }
         }
       },

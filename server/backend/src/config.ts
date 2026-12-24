@@ -598,6 +598,10 @@ export function parsePasskeyOrigin(value: string | undefined): string | undefine
 function parseFictionTimeZone(value: string | undefined): string | undefined {
   const zone = nonEmpty(value);
   if (!zone) return undefined;
-  // Validate the setting before the background service creates its formatter.
-  return new Intl.DateTimeFormat("en-US", { timeZone: zone }).resolvedOptions().timeZone;
+  try {
+    return new Intl.DateTimeFormat("en-US", { timeZone: zone }).resolvedOptions().timeZone;
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    throw new Error("CHURN_FICTION_TIME_ZONE must be a valid IANA time zone", { cause: error });
+  }
 }

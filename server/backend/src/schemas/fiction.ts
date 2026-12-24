@@ -9,6 +9,8 @@ export const FictionEvent = model("FictionEvent", Type.Object({
   title: Type.String(),
   sourceYear: Type.Union([Type.Integer(), Type.Null()]),
   sourceURL: Type.String({ format: "uri" }),
+  tvdbId: Type.Optional(Type.Integer({ minimum: 1 })),
+  note: Type.Optional(Type.String()),
 }));
 export type FictionEvent = Static<typeof FictionEvent>;
 
@@ -20,7 +22,7 @@ export const FictionSnapshot = model("FictionSnapshot", Type.Object({
 export type FictionSnapshot = Static<typeof FictionSnapshot>;
 
 export const FictionCalendarResponse = model("FictionCalendarResponse", Type.Object({
-  status: stringEnum(["disabled", "pending", "ready", "stale"]),
+  status: stringEnum(["disabled", "pending", "ready", "stale", "unavailable"]),
   date: Type.Optional(Type.String({ format: "date" })),
   snapshot: Type.Optional(ref(FictionSnapshot)),
 }));
