@@ -97,7 +97,7 @@ export interface BuildServerOptions {
     sender?: ApnsSender;
   } & Partial<Pick<LiveActivityPusherOptions, "activity" | "now" | "setTimer" | "clearTimer" | "intervalMs">>;
   /** Replaces the pauses while a TV wakes; tests use it, production never sets it. */
-  appleTvs?: Pick<AppleTvOptions, "wait">;
+  appleTvs?: Omit<AppleTvOptions, "store">;
   /**
    * Runs before any route is registered, so the OpenAPI generator and the tests
    * can observe routes. Production never sets it.

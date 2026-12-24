@@ -158,6 +158,18 @@ export const HomeAssistantSettingsResponse = model("HomeAssistantSettingsRespons
 }));
 export type HomeAssistantSettingsResponse = Static<typeof HomeAssistantSettingsResponse>;
 
+export const FoundHomeAssistantsResponse = model("FoundHomeAssistantsResponse", Type.Object({
+  /** The Home Assistants announcing themselves on churn's network. */
+  found: Type.Array(Type.Object({ name: Type.String(), address: Type.String() })),
+}));
+export type FoundHomeAssistantsResponse = Static<typeof FoundHomeAssistantsResponse>;
+
+export const HomeAssistantSignInResponse = model("HomeAssistantSignInResponse", Type.Object({
+  /** Home Assistant's sign-in page. It sends the browser back to churn. */
+  url: Type.String(),
+}));
+export type HomeAssistantSignInResponse = Static<typeof HomeAssistantSignInResponse>;
+
 export const LearnInterestsResponse = model("LearnInterestsResponse", Type.Object({
   text: Type.String(),
   updatedAt: Type.Optional(Type.String()),

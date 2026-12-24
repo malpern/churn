@@ -357,6 +357,9 @@ sign in with your password and enroll again.
 | `POST /api/apple-tvs/:id/play` | Open the Apple TV app at a movie or episode |
 | `GET /api/settings/home-assistant` | Admin: the connected Home Assistant and its media players |
 | `PUT /api/settings/home-assistant` | Admin: check and save its address and token |
+| `GET /api/settings/home-assistant/found` | Admin: Home Assistants announcing themselves on the network |
+| `POST /api/settings/home-assistant/sign-in` | Admin: start signing in; answers with Home Assistant's page |
+| `GET /api/settings/home-assistant/callback` | Where Home Assistant sends the browser back |
 | `PUT /api/settings/home-assistant/tvs` | Admin: choose the Apple TVs churn may use |
 | `DELETE /api/settings/home-assistant` | Admin: forget it |
 
@@ -791,15 +794,25 @@ fetching.
 
 Off by default. An iPhone app can't open an app on an Apple TV, but Home
 Assistant's Apple TV integration can. An administrator connects one under
-**Settings → Home Assistant** (its address and a long-lived access token), then
-turns on the Apple TVs churn may use. The iPhone app then offers those TVs even
-when churn is closed there, and churn asks Home Assistant to open
-`churn://play/<item id>` on the one chosen, waking it first.
+**Settings → Home Assistant**, then turns on the Apple TVs churn may use. The
+iPhone app then offers those TVs even when churn is closed there, and churn asks
+Home Assistant to open `churn://play/<item id>` on the one chosen, waking it
+first.
 
-- A token from an ordinary Home Assistant user is enough; it doesn't need an
-  administrator's. Churn checks it, stores it in `home-assistant.json` (mode
-  0600) in the state volume, and never sends it to a browser or an app.
-- Churn's container must be able to reach the address.
+Churn looks for Home Assistant on its network over Bonjour and offers what it
+finds; otherwise enter the address. **Connect** opens Home Assistant's own
+sign-in page, which returns to churn.
+
+- Churn gets the same access as the user who signs in, so one who isn't an
+  administrator there is best. It stores the sign-in in `home-assistant.json`
+  (mode 0600) in the state volume and never sends it to a browser or an app.
+- Home Assistant lists the sign-in under churn's address in that user's
+  profile, where it can be ended. Disconnecting in churn ends it too.
+- Churn renews the sign-in daily, because Home Assistant drops one that goes
+  unused for 90 days.
+- A long-lived access token still works, under **Use a token instead**.
+- Both churn's container and the browser signing in must be able to reach the
+  address. Finding it needs UDP port 5353 on the host; the address works without.
 - Anyone signed in to churn can start a title on those TVs, from anywhere they
   can reach churn, and the TV doesn't ask first.
 - Home Assistant doesn't say whether the app opened, only that it was asked.

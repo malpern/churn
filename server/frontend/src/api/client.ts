@@ -427,6 +427,9 @@ export const removeTmdbKey = () => unwrap(api.DELETE("/settings/tmdb"));
 export const fetchHomeAssistantSettings = () => unwrap(api.GET("/settings/home-assistant"));
 export const connectHomeAssistant = (body: { address: string; token: string }) =>
   unwrap(api.PUT("/settings/home-assistant", { body }));
+export const findHomeAssistants = () => unwrap(api.GET("/settings/home-assistant/found"));
+export const startHomeAssistantSignIn = (address: string) =>
+  unwrap(api.POST("/settings/home-assistant/sign-in", { body: { address } }));
 export const chooseAppleTvs = (ids: string[]) => unwrap(api.PUT("/settings/home-assistant/tvs", { body: { ids } }));
 export const disconnectHomeAssistant = () => unwrap(api.DELETE("/settings/home-assistant"));
 export const fetchLearn = () => unwrap(api.GET("/learn"));

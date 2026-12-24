@@ -1,11 +1,15 @@
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import type { Answer } from "dns-packet";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import type { AppConfig } from "../src/config.js";
+import { readHomeAssistants } from "../src/home-assistant-discovery.js";
 import { createHomeAssistantStore, parseHomeAssistantAddress } from "../src/home-assistant.js";
+import type { AppleTvOptions } from "../src/routes/apple-tvs.js";
 import { buildServer as buildUncheckedServer } from "../src/server.js";
 import { createContractChecker } from "./support/api-contract-check.js";
 
@@ -42,6 +46,59 @@ class FakeHome {
     { entity_id: "light.hall", state: "on", attributes: { friendly_name: "Hall", supported_features: 512 } },
   ];
 
+  /** Its sign-in: what it offers, what it has handed out, and refusals, which it counts as failed logins. */
+  pkce = true;
+  passSeconds = 1800;
+  failedLogins = 0;
+  private codes = new Map<string, { clientId: string; challenge: string | null }>();
+  signIns = new Map<string, string>();
+  passes = 0;
+
+  /** Someone signs in on its page; the answer is where it sends the browser. */
+  approve(page: string): URL {
+    const asked = new URL(page);
+    expect(asked.origin + asked.pathname).toBe(`${HA}/auth/authorize`);
+    const { client_id, redirect_uri, state, response_type, code_challenge = null, code_challenge_method } =
+      Object.fromEntries(asked.searchParams) as Record<string, string>;
+    expect(response_type).toBe("code");
+    expect(new URL(redirect_uri!).origin).toBe(new URL(client_id!).origin);
+    expect(code_challenge_method).toBe(this.pkce ? "S256" : undefined);
+    const code = `code-${this.codes.size + 1}`;
+    this.codes.set(code, { clientId: client_id!, challenge: code_challenge });
+    const back = new URL(redirect_uri!);
+    back.searchParams.set("code", code);
+    back.searchParams.set("state", state!);
+    return back;
+  }
+
+  private signIn(pathname: string, form: URLSearchParams): Response {
+    if (pathname === "/auth/revoke") {
+      this.signIns.delete(form.get("token") ?? "");
+      return new Response("");
+    }
+    const refuse = () => {
+      this.failedLogins += 1;
+      return Response.json({ error: "invalid_grant" }, { status: 400 });
+    };
+    const pass = () => {
+      this.passes += 1;
+      this.token = `pass-${this.passes}`;
+      return { access_token: this.token, token_type: "Bearer", expires_in: this.passSeconds };
+    };
+    if (form.get("grant_type") === "refresh_token") {
+      const clientId = this.signIns.get(form.get("refresh_token") ?? "");
+      return clientId && clientId === form.get("client_id") ? Response.json(pass()) : refuse();
+    }
+    const code = this.codes.get(form.get("code") ?? "");
+    this.codes.delete(form.get("code") ?? "");
+    const verifier = form.get("code_verifier");
+    const proof = verifier === null ? null : createHash("sha256").update(verifier).digest("base64url");
+    if (!code || code.clientId !== form.get("client_id") || code.challenge !== proof) return refuse();
+    const refreshToken = `refresh-${this.passes + 1}`;
+    this.signIns.set(refreshToken, code.clientId);
+    return Response.json({ ...pass(), refresh_token: refreshToken });
+  }
+
   install(): this {
     vi.stubGlobal("fetch", vi.fn((input: string | URL | Request, init?: RequestInit) => this.answer(String(input), init)));
     return this;
@@ -53,7 +110,15 @@ class FakeHome {
     if (url.origin !== HA || !this.up) throw new TypeError("fetch failed");
     expect(init?.redirect).toBe("error");
     this.paths.push(url.pathname);
-    if (new Headers(init?.headers).get("authorization") !== `Bearer ${this.token}`) return new Response("", { status: 401 });
+    if (url.pathname === "/.well-known/oauth-authorization-server") {
+      return this.pkce ? Response.json({ code_challenge_methods_supported: ["S256"] }) : new Response("", { status: 404 });
+    }
+    if (url.pathname === "/auth/providers") return Response.json({ providers: [] });
+    if (url.pathname.startsWith("/auth/")) return this.signIn(url.pathname, init?.body as URLSearchParams);
+    if (new Headers(init?.headers).get("authorization") !== `Bearer ${this.token}`) {
+      this.failedLogins += 1;
+      return new Response("", { status: 401 });
+    }
     if (url.pathname === "/api/states") return Response.json(this.players);
     if (url.pathname.startsWith("/api/states/")) {
       const id = url.pathname.slice("/api/states/".length);
@@ -69,7 +134,7 @@ class FakeHome {
   }
 }
 
-async function start(home: FakeHome, serverDir = tempDir()) {
+async function start(home: FakeHome, serverDir = tempDir(), appleTvs: Omit<AppleTvOptions, "store" | "wait"> = {}) {
   home.install();
   const waits: number[] = [];
   const config = {
@@ -87,7 +152,7 @@ async function start(home: FakeHome, serverDir = tempDir()) {
   } as unknown as AppConfig;
   const app = await buildUncheckedServer(config, {
     onResponse: contract.check,
-    appleTvs: { wait: async (ms) => void waits.push(ms) },
+    appleTvs: { wait: async (ms) => void waits.push(ms), ...appleTvs },
   });
   onTestFinished(() => app.close());
   // Churn takes settings only from an administrator's browser, never a paired phone.
@@ -180,7 +245,7 @@ describe("setting up Home Assistant", () => {
     expect((await call("GET", "/apple-tvs", member)).json().tvs).toHaveLength(1);
 
     const store = createHomeAssistantStore({ stateDir: path.dirname(stateFile) });
-    await store.connect("http://other.test", "t", "Ada");
+    await store.connect("http://other.test", { token: "t" }, "Ada");
     expect(store.get()?.tvs).toEqual([]);
   });
 
@@ -218,6 +283,188 @@ describe("setting up Home Assistant", () => {
     expect(createHomeAssistantStore({ stateDir, onWarning: (message) => warnings.push(message) }).get()).toBeNull();
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).not.toContain(TOKEN);
+  });
+});
+
+describe("signing in to Home Assistant", () => {
+  const CHURN = "https://churn.test";
+  type Server = Awaited<ReturnType<typeof start>>;
+  const browser = (server: Server) => ({ ...server.admin, origin: CHURN, host: "churn.test" });
+  const begin = (server: Server, address = HA) =>
+    server.call("POST", "/settings/home-assistant/sign-in", browser(server), { address });
+  const comeBack = async (server: Server, back: URL, headers = server.admin) => {
+    expect(back.href.startsWith(`${CHURN}/api/settings/home-assistant/callback?`)).toBe(true);
+    return server.app.inject({ method: "GET", url: back.pathname + back.search, headers });
+  };
+  const outcome = async (response: ReturnType<typeof comeBack>) => {
+    const { statusCode, headers } = await response;
+    expect(statusCode).toBe(302);
+    return String(headers.location).replace("/#/settings?home-assistant=", "");
+  };
+  const signIn = async (server: Server, home: FakeHome) =>
+    outcome(comeBack(server, home.approve((await begin(server)).json().url)));
+
+  it.each([true, false])("connects without a token to copy (PKCE: %s)", async (pkce) => {
+    const home = new FakeHome();
+    home.pkce = pkce;
+    const server = await start(home);
+    expect(await signIn(server, home)).toBe("connected");
+    const settings = await server.call("GET", "/settings/home-assistant", server.admin);
+    expect(settings.json()).toMatchObject({ configured: true, address: HA, addedBy: "Ada" });
+    expect(settings.json().tvs).toHaveLength(2);
+    expect((await server.choose(TV)).statusCode).toBe(200);
+    expect((await server.play()).statusCode).toBe(204);
+
+    const kept = readFileSync(server.stateFile, "utf8");
+    expect(kept).toContain("refresh-1");
+    expect(statSync(server.stateFile).mode & 0o777).toBe(0o600);
+    expect(settings.body).not.toMatch(/refresh-|pass-/);
+    // One pass did for all of it, and nothing looked like a failed login.
+    expect([home.passes, home.failedLogins]).toEqual([1, 0]);
+  });
+
+  it("only finishes once, in the browser that asked, and in time", async () => {
+    const home = new FakeHome();
+    let now = Date.now();
+    const server = await start(home, tempDir(), { now: () => now });
+    const back = home.approve((await begin(server)).json().url);
+    const other = {
+      cookie: `churn_session=${server.app.sessionStore.create({ id: "admin2", name: "Eve", isAdmin: true }, "t").cookieValue}`,
+    };
+    expect(await outcome(comeBack(server, back, other))).toBe("expired");
+    const forged = new URL(back);
+    forged.searchParams.set("state", "made-up");
+    expect(await outcome(comeBack(server, forged))).toBe("expired");
+    expect((await comeBack(server, back, server.member)).statusCode).toBe(403);
+    expect((await comeBack(server, back, {})).statusCode).toBe(401);
+    expect(home.signIns.size).toBe(0);
+
+    expect(await outcome(comeBack(server, back))).toBe("connected");
+    expect(await outcome(comeBack(server, back))).toBe("expired");
+
+    const late = home.approve((await begin(server)).json().url);
+    now += 11 * 60_000;
+    expect(await outcome(comeBack(server, late))).toBe("expired");
+    expect(home.signIns.size).toBe(1);
+  });
+
+  it("starts only for an administrator's browser, at a Home Assistant", async () => {
+    const home = new FakeHome();
+    const server = await start(home);
+    const url = "/settings/home-assistant/sign-in";
+    expect((await server.call("POST", url, server.member, { address: HA })).statusCode).toBe(403);
+    expect((await server.call("GET", "/settings/home-assistant/found", server.member)).statusCode).toBe(403);
+    expect((await server.call("POST", url, server.admin, { address: HA })).json().error.code).toBe("browser_required");
+    const elsewhere = { ...server.admin, origin: "https://evil.test", host: "churn.test" };
+    expect((await server.call("POST", url, elsewhere, { address: HA })).statusCode).toBe(403);
+    expect((await begin(server, "ftp://ha.test")).json().error.code).toBe("invalid_address");
+    expect((await begin(server, "http://other.test")).json().error.code).toBe("home_assistant_unreachable");
+  });
+
+  it("says how it went, and leaves nothing behind when it fails", async () => {
+    const home = new FakeHome();
+    const server = await start(home);
+    const back = home.approve((await begin(server)).json().url);
+    const wrong = new URL(back);
+    wrong.searchParams.set("code", "not-it");
+    expect(await outcome(comeBack(server, wrong))).toBe("refused");
+
+    const down = home.approve((await begin(server)).json().url);
+    home.up = false;
+    expect(await outcome(comeBack(server, down))).toBe("unreachable");
+    home.up = true;
+
+    home.players = "nonsense" as never;
+    expect(await signIn(server, home)).toBe("failed");
+    expect(home.signIns.size).toBe(0);
+    expect((await server.call("GET", "/settings/home-assistant", server.admin)).json().configured).toBe(false);
+  });
+
+  it("renews its pass before it ends, also after a restart", async () => {
+    const home = new FakeHome();
+    let now = Date.now();
+    const server = await start(home, tempDir(), { now: () => now });
+    await signIn(server, home);
+    await server.choose(TV);
+    now += 29.5 * 60_000;
+    expect((await server.play()).statusCode).toBe(204);
+    expect(home.passes).toBe(2);
+
+    const again = await start(home, server.serverDir);
+    expect((await again.play()).statusCode).toBe(204);
+    expect([home.passes, home.failedLogins]).toEqual([3, 0]);
+  });
+
+  it("keeps an unused sign-in from lapsing", async () => {
+    const home = new FakeHome();
+    const server = await start(home, tempDir(), { renewEveryMs: 20 });
+    await signIn(server, home);
+    await vi.waitFor(() => expect(home.passes).toBeGreaterThan(2));
+  });
+
+  it("stops asking once Home Assistant ends the sign-in, until connected again", async () => {
+    const home = new FakeHome();
+    const server = await start(home);
+    await signIn(server, home);
+    await server.choose(TV);
+    home.signIns.clear();
+    home.token = "none";
+    for (let look = 0; look < 4; look += 1) {
+      expect((await server.call("GET", "/settings/home-assistant", server.admin)).json()).toMatchObject({
+        problem: "Home Assistant ended Churn's sign-in. Connect it again",
+        tvs: [{ id: TV, chosen: true }],
+      });
+    }
+    expect((await server.play()).json().error.code).toBe("home_assistant_token");
+    // The pass it had, then one try at a new one.
+    expect(home.failedLogins).toBe(2);
+
+    expect(await signIn(server, home)).toBe("connected");
+    expect((await server.play()).statusCode).toBe(204);
+  });
+
+  it("ends the sign-in there when it's replaced or disconnected", async () => {
+    const home = new FakeHome();
+    const server = await start(home);
+    await signIn(server, home);
+    const first = [...home.signIns.keys()];
+    await signIn(server, home);
+    expect(home.signIns.size).toBe(1);
+    expect([...home.signIns.keys()]).not.toEqual(first);
+    await server.call("DELETE", "/settings/home-assistant", server.admin);
+    expect(home.signIns.size).toBe(0);
+  });
+});
+
+describe("finding Home Assistant", () => {
+  const service = "Home._home-assistant._tcp.local";
+  const srv: Answer = { type: "SRV", name: service, data: { target: "abc.local", port: 8123 } };
+  const a: Answer = { type: "A", name: "abc.local", data: "192.168.1.5" };
+  const txt = (...data: string[]): Answer => ({ type: "TXT", name: service, data });
+
+  it("offers what the network answered", async () => {
+    const found = [{ name: "Home", address: "http://192.168.1.5:8123" }];
+    let searches = 0;
+    const server = await start(new FakeHome(), tempDir(), {
+      find: async () => { searches += 1; await new Promise((resolve) => setTimeout(resolve, 20)); return found; },
+    });
+    const look = () => server.call("GET", "/settings/home-assistant/found", server.admin);
+    const [one, two] = await Promise.all([look(), look()]);
+    expect([one.json(), two.json()]).toEqual([{ found }, { found }]);
+    expect(searches).toBe(1);
+  });
+
+  it.each<[string, Answer[], object[]]>([
+    ["its own address", [srv, a, txt("location_name=Beach House", "internal_url=http://ha.lan:8123", "base_url=http://x")],
+      [{ name: "Beach House", address: "http://ha.lan:8123" }]],
+    ["where it answered from, without one", [srv, a, txt("internal_url=", "base_url=")],
+      [{ name: "Home", address: "http://192.168.1.5:8123" }]],
+    ["nothing it can't reach", [srv], []],
+    ["no address that isn't a web address", [srv, txt("internal_url=javascript:alert(1)")], []],
+    ["one of each", [srv, a, srv, a], [{ name: "Home", address: "http://192.168.1.5:8123" }]],
+    ["no other service", [{ ...srv, name: "TV._airplay._tcp.local" } as Answer, a], []],
+  ])("reads %s", (_, records, found) => {
+    expect(readHomeAssistants(records)).toEqual(found);
   });
 });
 
