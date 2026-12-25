@@ -32,15 +32,3 @@ export function parseInline(text: string): StoryInline[] {
 export function paragraphs(text: string): string[] {
   return text.split(/\n\s*\n/).map((part) => part.trim()).filter(Boolean);
 }
-
-/** A story's id from the name of the file it came in. */
-export function storyIdFor(fileName: string): string {
-  return fileName
-    .replace(/\.json$/i, "")
-    .normalize("NFKD")
-    .replace(/\p{M}/gu, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .slice(0, 80)
-    .replace(/^-+|-+$/g, "");
-}

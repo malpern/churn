@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 
 import { Check } from "typebox/value";
@@ -15,40 +15,36 @@ export interface StoredStory {
 }
 
 /**
- * Stories: long text with pictures, links and movies, kept as one JSON file
- * each in the state directory. They are this household's own, added by an
- * administrator, so none ship with churn.
+ * Stories: long text with pictures, links and movies, one JSON file each. They
+ * are part of churn, in `server/stories`, and change only with a release.
  */
 export interface StoryStore {
   list(): Promise<StoredStory[]>;
   get(id: string): Promise<StoryFile | null>;
-  save(id: string, story: StoryFile): Promise<void>;
-  remove(id: string): Promise<void>;
 }
 
 export function isStoryId(id: string): boolean {
   return id.length <= MAX_ID_LENGTH && STORY_ID_PATTERN.test(id);
 }
 
-export function createStoryStore(options: { stateDir: string; onWarning?: (message: string) => void }): StoryStore {
-  const directory = path.join(options.stateDir, "stories");
-  const fileFor = (id: string) => path.join(directory, `${id}.json`);
+export function createStoryStore(options: { directory?: string; onWarning?: (message: string) => void }): StoryStore {
+  const { directory, onWarning } = options;
 
   async function read(id: string): Promise<StoryFile | null> {
-    if (!isStoryId(id)) return null;
+    if (!directory || !isStoryId(id)) return null;
     try {
-      const story: unknown = JSON.parse(await readFile(fileFor(id), "utf8"));
+      const story: unknown = JSON.parse(await readFile(path.join(directory, `${id}.json`), "utf8"));
       if (Check(StoryFile, story)) return story;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     }
-    options.onWarning?.(`Could not read the story ${id}`);
+    onWarning?.(`Could not read the story ${id}`);
     return null;
   }
 
   return {
     async list() {
-      const names = await readdir(directory).catch(() => [] as string[]);
+      const names = directory ? await readdir(directory).catch(() => [] as string[]) : [];
       const ids = names.filter((name) => name.endsWith(".json")).map((name) => name.slice(0, -".json".length));
       const stories = await Promise.all(ids.map(async (id) => ({ id, story: await read(id) })));
       return stories
@@ -59,15 +55,6 @@ export function createStoryStore(options: { stateDir: string; onWarning?: (messa
           a.story.title.localeCompare(b.story.title));
     },
     get: read,
-    async save(id, story) {
-      await mkdir(directory, { recursive: true });
-      const temporary = `${fileFor(id)}.${process.pid}.tmp`;
-      await writeFile(temporary, JSON.stringify(story), { encoding: "utf8", mode: 0o600 });
-      await rename(temporary, fileFor(id));
-    },
-    async remove(id) {
-      await rm(fileFor(id), { force: true });
-    },
   };
 }
 
@@ -82,19 +69,6 @@ export function storyMovies(story: StoryFile): { shown: number[]; linked: number
     if (block.type === "text") for (const [, id] of block.text.matchAll(MOVIE_LINK)) linked.add(Number(id));
   }
   return { shown: [...shown], linked: [...linked] };
-}
-
-/** What is wrong with a story beyond its shape, in words for whoever wrote it. */
-export function storyProblem(story: StoryFile): string | null {
-  const pictures = [story.hero, ...story.blocks.filter((block) => block.type === "image")];
-  for (const picture of pictures) {
-    if (!picture) continue;
-    if (picture.url === undefined && picture.movie === undefined) return "Every image needs a movie or a url";
-    if (picture.url !== undefined && !isAllowedArtworkUrl(picture.url)) {
-      return "Images can only come from TMDB, TheTVDB or fanart.tv";
-    }
-  }
-  return null;
 }
 
 /** TMDB's originals can be many megabytes; this is plenty for a page. */

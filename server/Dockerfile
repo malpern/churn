@@ -45,6 +45,7 @@ COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=build /app/backend/package.json ./backend/package.json
 COPY --from=build /app/backend/dist ./backend/dist
 COPY --from=build /app/frontend/dist ./frontend/dist
+COPY stories ./stories
 
 # ffmpeg for the optional media worker (backend/dist/media-worker.js), which
 # repackages library files so Apple devices play them directly. This is the

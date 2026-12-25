@@ -17,7 +17,6 @@ import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { HomeAssistantCard } from "@/features/apple-tv/HomeAssistantCard";
-import { StoriesCard } from "@/features/stories/StoriesCard";
 import { useTmdbSettings } from "@/features/person/use-tmdb-settings";
 
 /**
@@ -54,7 +53,6 @@ export function SettingsPage() {
         </CardContent>
       </Card>
       <HomeAssistantCard />
-      <StoriesCard />
     </div>
   );
 }
