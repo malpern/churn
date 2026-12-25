@@ -1400,7 +1400,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List the household's stories */
+        /** List the stories */
         get: operations["listStories"];
         put?: never;
         post?: never;
@@ -1419,11 +1419,9 @@ export interface paths {
         };
         /** Get a story with its movies */
         get: operations["getStory"];
-        /** Add or replace a story */
-        put: operations["saveStory"];
+        put?: never;
         post?: never;
-        /** Remove a story */
-        delete: operations["deleteStory"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3160,45 +3158,6 @@ export interface components {
             /** @description Keys into the story's `titles`. */
             titles?: string[];
         };
-        /** @description Text may use **bold**, *italic*, [links](https://example.com) and links to movies by TMDB id, [like this](movie:33). */
-        StoryFile: {
-            title: string;
-            kicker?: string;
-            subtitle?: string;
-            byline?: string;
-            source?: {
-                name: string;
-                url?: string;
-                /** Format: date */
-                date?: string;
-            };
-            hero?: {
-                movie?: number;
-                url?: string;
-                caption?: string;
-                credit?: string;
-            };
-            blocks: ({
-                /** @enum {string} */
-                type: "heading";
-                text: string;
-            } | {
-                /** @enum {string} */
-                type: "text";
-                text: string;
-            } | {
-                /** @enum {string} */
-                type: "image";
-                movie?: number;
-                url?: string;
-                caption?: string;
-                credit?: string;
-            } | {
-                /** @enum {string} */
-                type: "titles";
-                movies: number[];
-            })[];
-        };
         StoryResponse: {
             id: string;
             title: string;
@@ -3227,8 +3186,6 @@ export interface components {
             kicker?: string;
             subtitle?: string;
             imageUrl?: string;
-            /** @description It ships with churn, so it can be replaced but not removed. */
-            builtIn: boolean;
         };
         TmdbSettingsResponse: {
             configured: boolean;
@@ -6201,68 +6158,6 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["StoryResponse"];
                 };
-            };
-            /** @description The request failed. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    saveStory: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["StoryFile"];
-            };
-        };
-        responses: {
-            /** @description Saved */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description The request failed. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    deleteStory: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Removed */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
             /** @description The request failed. */
             default: {

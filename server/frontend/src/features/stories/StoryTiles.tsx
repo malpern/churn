@@ -6,7 +6,7 @@ import { MotionImage } from "@/components/MotionImage";
 import { openAtTop } from "@/features/person/CastStrip";
 import { storyHash } from "@/hooks/use-hash-route";
 
-/** The household's stories on Find Something New. Nothing shows until there is one. */
+/** Stories on Find Something New. Nothing shows until there is one. */
 export function StoryTiles() {
   const { data } = useQuery({ queryKey: ["stories"], queryFn: fetchStories, staleTime: 10 * 60_000 });
   if (!data || data.stories.length === 0) return null;

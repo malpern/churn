@@ -58,7 +58,7 @@ export interface AppConfig {
   port: number;
   serverDir: string;
   frontendDist: string;
-  /** The stories that ship with churn. */
+  /** Where the stories are, one JSON file each. */
   storiesDir?: string;
   requestTimeoutMs: number;
   /**

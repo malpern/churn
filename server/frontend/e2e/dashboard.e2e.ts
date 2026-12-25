@@ -194,27 +194,6 @@ test.describe("stories", () => {
     await page.goto("/#/story/nothing-here");
     await expect(page.getByText("This story isn’t here any more")).toBeVisible();
   });
-
-  test("Settings offers no Remove for a story that ships with churn", async ({ page }) => {
-    await page.goto("/#/settings");
-    await expect(page.getByText("Comes with Churn")).toBeVisible();
-    await expect(page.getByRole("button", { name: /^Remove/ })).toHaveCount(0);
-  });
-
-  test("Settings adds a story from a file", async ({ page }) => {
-    let saved: unknown;
-    await page.route("**/api/stories/my-first-story", async (route) => {
-      saved = route.request().postDataJSON();
-      await route.fulfill({ status: 204 });
-    });
-    await page.goto("/#/settings");
-    const file = (name: string, text: string) => ({ name, mimeType: "application/json", buffer: Buffer.from(text) });
-    await page.getByLabel("Story file").setInputFiles(file("notes.json", "not json"));
-    await expect(page.getByText("notes.json isn’t a story file.")).toBeVisible();
-    await page.getByLabel("Story file").setInputFiles(file("My first story.json", '{"title":"Hi"}'));
-    await expect(page.getByText("Story added")).toBeVisible();
-    expect(saved).toEqual({ title: "Hi" });
-  });
 });
 
 test.describe("settings", () => {

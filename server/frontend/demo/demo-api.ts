@@ -77,7 +77,7 @@ const STORY = {
 };
 
 const ROUTES: Record<string, unknown> = {
-  "/api/stories": { stories: [{ id: STORY.id, title: STORY.title, kicker: STORY.kicker, subtitle: STORY.subtitle, imageUrl: STORY.imageUrl, builtIn: true }] },
+  "/api/stories": { stories: [{ id: STORY.id, title: STORY.title, kicker: STORY.kicker, subtitle: STORY.subtitle, imageUrl: STORY.imageUrl }] },
   [`/api/stories/${STORY.id}`]: STORY,
   "/api/auth/session": { authenticated: true, kind: "admin", user: ME },
   "/api/status": {

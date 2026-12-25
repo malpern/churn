@@ -2,24 +2,22 @@ import type { TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
 import type { FastifyInstance } from "fastify";
 import { Type } from "typebox";
 
-import { requireAdmin, requireAuth } from "../auth.js";
+import { requireAuth } from "../auth.js";
 import type { AppConfig } from "../config.js";
 import { ApiError } from "../errors.js";
 import { metadataMovies } from "../radarr-metadata.js";
-import { ErrorResponse, noContent, ref } from "../schemas/common.js";
+import { ErrorResponse, ref } from "../schemas/common.js";
 import type { SearchResult } from "../schemas/search.js";
-import { StoriesResponse, StoryFile, StoryResponse } from "../schemas/stories.js";
+import { StoriesResponse, type StoryFile, StoryResponse } from "../schemas/stories.js";
 import { isMovieAvailable, mapMovieResource } from "../search.js";
-import { createStoryStore, isStoryId, storyBlocks, storyImage, storyMovies, storyProblem } from "../stories.js";
+import { createStoryStore, storyBlocks, storyImage, storyMovies } from "../stories.js";
 import { createArrClient, type ServarrMovieResource } from "../upstream/servarr.js";
 
-const MAX_STORY_BYTES = 1024 * 1024;
 const Params = Type.Object({ id: Type.String() });
 
 export function registerStoryRoutes(app: FastifyInstance, config: AppConfig): void {
   const store = createStoryStore({
-    stateDir: config.stateDir,
-    builtInDir: config.storiesDir,
+    directory: config.storiesDir,
     onWarning: (message) => app.log.warn(message),
   });
   const api = app.withTypeProvider<TypeBoxTypeProvider>();
@@ -29,7 +27,7 @@ export function registerStoryRoutes(app: FastifyInstance, config: AppConfig): vo
     schema: {
       operationId: "listStories",
       tags,
-      summary: "List the household's stories",
+      summary: "List the stories",
       response: { 200: ref(StoriesResponse), default: ref(ErrorResponse) },
     },
   }, async (request, reply) => {
@@ -41,7 +39,7 @@ export function registerStoryRoutes(app: FastifyInstance, config: AppConfig): vo
       config.requestTimeoutMs,
     );
     return {
-      stories: stories.map(({ id, story, builtIn }) => {
+      stories: stories.map(({ id, story }) => {
         const imageUrl = heroOf(story, art);
         return {
           id,
@@ -49,7 +47,6 @@ export function registerStoryRoutes(app: FastifyInstance, config: AppConfig): vo
           ...(story.kicker ? { kicker: story.kicker } : {}),
           ...(story.subtitle ? { subtitle: story.subtitle } : {}),
           ...(imageUrl ? { imageUrl } : {}),
-          builtIn,
         };
       }),
     };
@@ -102,44 +99,6 @@ export function registerStoryRoutes(app: FastifyInstance, config: AppConfig): vo
       mentioned: linked.filter((id) => titles.has(id) && !shown.includes(id)).map((id) => `movie:${id}`),
       libraryState: owned ? "ok" as const : "unavailable" as const,
     };
-  });
-
-  api.put("/api/stories/:id", {
-    bodyLimit: MAX_STORY_BYTES,
-    schema: {
-      operationId: "saveStory",
-      tags,
-      summary: "Add or replace a story",
-      security: [{ session: [] }],
-      params: Params,
-      body: ref(StoryFile),
-      response: { 204: noContent("Saved"), default: ref(ErrorResponse) },
-    },
-  }, async (request, reply) => {
-    requireAdmin(request);
-    const { id } = request.params;
-    if (!isStoryId(id)) {
-      throw new ApiError(400, "invalid_id", "A story's id is lowercase words with dashes between them");
-    }
-    const problem = storyProblem(request.body);
-    if (problem) throw new ApiError(400, "invalid_story", problem);
-    await store.save(id, request.body);
-    return reply.code(204).send();
-  });
-
-  api.delete("/api/stories/:id", {
-    schema: {
-      operationId: "deleteStory",
-      tags,
-      summary: "Remove a story",
-      security: [{ session: [] }],
-      params: Params,
-      response: { 204: noContent("Removed"), default: ref(ErrorResponse) },
-    },
-  }, async (request, reply) => {
-    requireAdmin(request);
-    if (isStoryId(request.params.id)) await store.remove(request.params.id);
-    return reply.code(204).send();
   });
 }
 

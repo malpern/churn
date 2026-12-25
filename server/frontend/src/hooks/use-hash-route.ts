@@ -101,7 +101,7 @@ export function personHash(id: string): string {
   return `#/person/${encodeURIComponent(id)}`;
 }
 
-/** Hash for one of the household's stories. */
+/** Hash for a story. */
 export function storyHash(id: string): string {
   return `#/story/${encodeURIComponent(id)}`;
 }

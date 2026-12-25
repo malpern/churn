@@ -20,8 +20,12 @@ const Picture = {
   credit: Type.Optional(Type.String({ maxLength: 300 })),
 };
 
-/** A story as someone writes it: a JSON file that ships with churn or is added in Settings. */
-export const StoryFile = model("StoryFile", Type.Object({
+/**
+ * A story as someone writes it: a JSON file in `server/stories`. Text may use
+ * **bold**, *italic*, [links](https://example.com) and links to movies by TMDB
+ * id, [like this](movie:33).
+ */
+export const StoryFile = Type.Object({
   title: Line,
   kicker: Type.Optional(Line),
   subtitle: Type.Optional(Type.String({ maxLength: 600 })),
@@ -34,10 +38,7 @@ export const StoryFile = model("StoryFile", Type.Object({
     Type.Object({ type: Type.Literal("image"), ...Picture }),
     Type.Object({ type: Type.Literal("titles"), movies: Type.Array(TmdbId, { minItems: 1, maxItems: 40 }) }),
   ]), { minItems: 1, maxItems: 400 }),
-}, {
-  description:
-    "Text may use **bold**, *italic*, [links](https://example.com) and links to movies by TMDB id, [like this](movie:33).",
-}));
+});
 export type StoryFile = Static<typeof StoryFile>;
 
 export const StorySummary = model("StorySummary", Type.Object({
@@ -46,7 +47,6 @@ export const StorySummary = model("StorySummary", Type.Object({
   kicker: Type.Optional(Type.String()),
   subtitle: Type.Optional(Type.String()),
   imageUrl: Type.Optional(Type.String()),
-  builtIn: Type.Boolean({ description: "It ships with churn, so it can be replaced but not removed." }),
 }));
 export type StorySummary = Static<typeof StorySummary>;
 

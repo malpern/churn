@@ -1,5 +1,4 @@
-import { randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 
 import { Check } from "typebox/value";
@@ -13,76 +12,49 @@ const MAX_ID_LENGTH = 80;
 export interface StoredStory {
   id: string;
   story: StoryFile;
-  /** It ships with churn, so Settings can't remove it. */
-  builtIn: boolean;
 }
 
 /**
- * Stories: long text with pictures, links and movies, one JSON file each. Some
- * ship with churn; an administrator's own are kept in the state directory, and
- * one with the same id replaces the one that ships until it is removed.
+ * Stories: long text with pictures, links and movies, one JSON file each. They
+ * are part of churn, in `server/stories`, and change only with a release.
  */
 export interface StoryStore {
   list(): Promise<StoredStory[]>;
   get(id: string): Promise<StoryFile | null>;
-  save(id: string, story: StoryFile): Promise<void>;
-  remove(id: string): Promise<void>;
 }
 
 export function isStoryId(id: string): boolean {
   return id.length <= MAX_ID_LENGTH && STORY_ID_PATTERN.test(id);
 }
 
-export function createStoryStore(options: {
-  stateDir: string;
-  builtInDir?: string;
-  onWarning?: (message: string) => void;
-}): StoryStore {
-  const directory = path.join(options.stateDir, "stories");
-  const fileFor = (id: string) => path.join(directory, `${id}.json`);
+export function createStoryStore(options: { directory?: string; onWarning?: (message: string) => void }): StoryStore {
+  const { directory, onWarning } = options;
 
-  async function readFrom(folder: string, id: string): Promise<StoryFile | null> {
+  async function read(id: string): Promise<StoryFile | null> {
+    if (!directory || !isStoryId(id)) return null;
     try {
-      const story: unknown = JSON.parse(await readFile(path.join(folder, `${id}.json`), "utf8"));
+      const story: unknown = JSON.parse(await readFile(path.join(directory, `${id}.json`), "utf8"));
       if (Check(StoryFile, story)) return story;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     }
-    options.onWarning?.(`Could not read the story ${id}`);
+    onWarning?.(`Could not read the story ${id}`);
     return null;
-  }
-
-  async function read(id: string): Promise<StoredStory | null> {
-    if (!isStoryId(id)) return null;
-    const own = await readFrom(directory, id);
-    if (own) return { id, story: own, builtIn: false };
-    const shipped = options.builtInDir ? await readFrom(options.builtInDir, id) : null;
-    return shipped && { id, story: shipped, builtIn: true };
   }
 
   return {
     async list() {
-      const folders = [directory, ...(options.builtInDir ? [options.builtInDir] : [])];
-      const names = await Promise.all(folders.map((folder) => readdir(folder).catch(() => [] as string[])));
-      const ids = new Set(names.flat().filter((name) => name.endsWith(".json")).map((name) => name.slice(0, -".json".length)));
-      const stories = await Promise.all([...ids].map(read));
+      const names = directory ? await readdir(directory).catch(() => [] as string[]) : [];
+      const ids = names.filter((name) => name.endsWith(".json")).map((name) => name.slice(0, -".json".length));
+      const stories = await Promise.all(ids.map(async (id) => ({ id, story: await read(id) })));
       return stories
-        .filter((entry) => entry !== null)
+        .filter((entry): entry is StoredStory => entry.story !== null)
         // Newest first; the ones without a date last, by title.
         .sort((a, b) =>
           (b.story.source?.date ?? "").localeCompare(a.story.source?.date ?? "") ||
           a.story.title.localeCompare(b.story.title));
     },
-    get: async (id) => (await read(id))?.story ?? null,
-    async save(id, story) {
-      await mkdir(directory, { recursive: true });
-      const temporary = `${fileFor(id)}.${randomUUID()}.tmp`;
-      await writeFile(temporary, JSON.stringify(story), { encoding: "utf8", mode: 0o600 });
-      await rename(temporary, fileFor(id));
-    },
-    async remove(id) {
-      await rm(fileFor(id), { force: true });
-    },
+    get: read,
   };
 }
 
@@ -97,19 +69,6 @@ export function storyMovies(story: StoryFile): { shown: number[]; linked: number
     if (block.type === "text") for (const [, id] of block.text.matchAll(MOVIE_LINK)) linked.add(Number(id));
   }
   return { shown: [...shown], linked: [...linked] };
-}
-
-/** What is wrong with a story beyond its shape, in words for whoever wrote it. */
-export function storyProblem(story: StoryFile): string | null {
-  const pictures = [story.hero, ...story.blocks.filter((block) => block.type === "image")];
-  for (const picture of pictures) {
-    if (!picture) continue;
-    if (picture.url === undefined && picture.movie === undefined) return "Every image needs a movie or a url";
-    if (picture.url !== undefined && !isAllowedArtworkUrl(picture.url)) {
-      return "Images can only come from TMDB, TheTVDB or fanart.tv";
-    }
-  }
-  return null;
 }
 
 /** TMDB's originals can be many megabytes; this is plenty for a page. */

@@ -362,10 +362,8 @@ sign in with your password and enroll again.
 | `GET /api/settings/home-assistant/callback` | Where Home Assistant sends the browser back |
 | `PUT /api/settings/home-assistant/tvs` | Admin: choose the Apple TVs churn may use |
 | `DELETE /api/settings/home-assistant` | Admin: forget it |
-| `GET /api/stories` | The household's stories |
+| `GET /api/stories` | The stories |
 | `GET /api/stories/:id` | One story, with its movies marked owned or not |
-| `PUT /api/stories/:id` | Admin: add or replace a story |
-| `DELETE /api/stories/:id` | Admin: remove a story |
 
 Errors use `{ "error": { "code": "...", "message": "..." } }`. Protected API
 routes return `401 unauthenticated` without a session and `401 session_expired`
@@ -798,15 +796,12 @@ fetching.
 
 A story is a long read with pictures, links and movies: a tribute, a list, a
 season's viewing. It appears on Find Something New and in the apps' Discover,
-and each movie in it opens or can be requested. Each is one JSON file, whose
-name becomes its address.
-
-- **Stories that ship with churn** are in `server/stories/` and go out with the
-  dashboard image. This repository is public, so write them in your own words:
-  never commit an article, or pictures, that belong to someone else.
-- **A household's own** are added by an administrator under **Settings →
-  Stories** and stay in `stories/` in the state volume. One with the same name
-  as a story that ships replaces it, until it is removed.
+and each movie in it opens or can be requested. Each is one JSON file in
+`server/stories/`, whose name becomes its address: lowercase words with dashes
+between them. They go out with the dashboard image, so adding or changing one
+is a pull request and a release like any other. This repository is public:
+write them in your own words, and never commit an article, or pictures, that
+belong to someone else.
 
 ```json
 {

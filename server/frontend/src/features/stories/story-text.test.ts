@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { paragraphs, parseInline, storyIdFor } from "./story-text";
+import { paragraphs, parseInline } from "./story-text";
 
 describe("parseInline", () => {
   it("reads bold, italic and links, inside each other too", () => {
@@ -27,9 +27,4 @@ describe("parseInline", () => {
 
 it("splits paragraphs on blank lines", () => {
   expect(paragraphs("One\nstill one\n\n\nTwo\n")).toEqual(["One\nstill one", "Two"]);
-});
-
-it("makes a story's id from its file name", () => {
-  expect(storyIdFor("Snow Day (2026–27).json")).toBe("snow-day-2026-27");
-  expect(storyIdFor("Amélie.JSON")).toBe("amelie");
 });
