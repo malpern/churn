@@ -5016,7 +5016,8 @@
         "type": "object",
         "required": [
           "id",
-          "title"
+          "title",
+          "builtIn"
         ],
         "properties": {
           "id": {
@@ -5033,6 +5034,10 @@
           },
           "imageUrl": {
             "type": "string"
+          },
+          "builtIn": {
+            "type": "boolean",
+            "description": "It ships with churn, so it can be replaced but not removed."
           }
         }
       },

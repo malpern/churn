@@ -1,12 +1,16 @@
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
+import { Check } from "typebox/value";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import type { AppConfig } from "../src/config.js";
 import { clearMetadataCache } from "../src/radarr-metadata.js";
+import { StoryFile } from "../src/schemas/stories.js";
 import { buildServer } from "../src/server.js";
+import { isStoryId, storyProblem } from "../src/stories.js";
 import { createContractChecker } from "./support/api-contract-check.js";
 
 const contract = createContractChecker();
@@ -35,7 +39,7 @@ const STORY = {
   ],
 };
 
-async function start(options: { radarr?: "ok" | "down" | "off" } = {}) {
+async function start(options: { radarr?: "ok" | "down" | "off"; builtIn?: Record<string, object> } = {}) {
   const world = { metadata: true, radarr: options.radarr ?? "ok", asked: [] as string[] };
   vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
     const url = new URL(String(input));
@@ -55,7 +59,11 @@ async function start(options: { radarr?: "ok" | "down" | "off" } = {}) {
   }));
   const serverDir = mkdtempSync(path.join(tmpdir(), "churn-stories-"));
   onTestFinished(() => rmSync(serverDir, { recursive: true, force: true }));
+  const storiesDir = path.join(serverDir, "stories");
+  mkdirSync(storiesDir);
+  for (const [id, story] of Object.entries(options.builtIn ?? {})) writeFileSync(path.join(storiesDir, `${id}.json`), JSON.stringify(story));
   const app = await buildServer({
+    storiesDir,
     host: "127.0.0.1", port: 4000, serverDir, frontendDist: path.join(serverDir, "no-frontend"),
     requestTimeoutMs: 500, releaseTimeoutMs: 500, searchTimeoutMs: 500, sessionTtlMs: 3_600_000,
     stateDir: path.join(serverDir, "state"), cookieSecure: "auto",
@@ -87,7 +95,7 @@ describe("stories", () => {
     expect(readdirSync(directory)).toEqual(["lamps.json"]);
 
     expect((await call("GET", "/stories", member)).json()).toEqual({
-      stories: [{ id: "lamps", title: "Films About Lamps", kicker: "Made up", imageUrl: proxied("f1") }],
+      stories: [{ id: "lamps", title: "Films About Lamps", kicker: "Made up", imageUrl: proxied("f1"), builtIn: false }],
     });
     const story = (await call("GET", "/stories/lamps", member)).json();
     expect(story).toMatchObject({
@@ -148,6 +156,29 @@ describe("stories", () => {
     expect(story.imageUrl).toBeUndefined();
   });
 
+  it("shows the stories that ship with churn, and lets a household's own replace one", async () => {
+    const { call, admin, member } = await start({ builtIn: { lamps: { ...STORY, title: "Shipped" } } });
+    const titles = async () => (await call("GET", "/stories", member)).json().stories
+      .map((story: { id: string; title: string; builtIn: boolean }) => [story.id, story.title, story.builtIn]);
+    expect(await titles()).toEqual([["lamps", "Shipped", true]]);
+    expect((await call("GET", "/stories/lamps", member)).json().title).toBe("Shipped");
+
+    await call("PUT", "/stories/lamps", admin, { ...STORY, title: "Ours" });
+    expect(await titles()).toEqual([["lamps", "Ours", false]]);
+    expect((await call("GET", "/stories/lamps", member)).json().title).toBe("Ours");
+
+    await call("DELETE", "/stories/lamps", admin);
+    expect(await titles()).toEqual([["lamps", "Shipped", true]]);
+  });
+
+  it("keeps a whole story when it is saved several times at once", async () => {
+    const { call, admin, directory } = await start();
+    const saves = await Promise.all(["A", "B", "C", "D"].map((title) => call("PUT", "/stories/lamps", admin, { ...STORY, title })));
+    expect(saves.map((save) => save.statusCode)).toEqual([204, 204, 204, 204]);
+    expect(readdirSync(directory)).toEqual(["lamps.json"]);
+    expect((await call("GET", "/stories/lamps", admin)).statusCode).toBe(200);
+  });
+
   it("skips a damaged file and lists the newest first", async () => {
     const { call, admin, directory } = await start();
     mkdirSync(directory, { recursive: true });
@@ -157,5 +188,15 @@ describe("stories", () => {
     await call("PUT", "/stories/newer", admin, STORY);
     const { stories } = (await call("GET", "/stories", admin)).json();
     expect(stories.map((story: { id: string }) => story.id)).toEqual(["newer", "older", "undated"]);
+  });
+});
+
+const shipped = fileURLToPath(new URL("../../stories", import.meta.url));
+describe("the stories that ship with churn", () => {
+  it.each(readdirSync(shipped))("%s can be shown", (name) => {
+    expect(name.endsWith(".json") && isStoryId(name.slice(0, -".json".length))).toBe(true);
+    const story: unknown = JSON.parse(readFileSync(path.join(shipped, name), "utf8"));
+    expect(Check(StoryFile, story)).toBe(true);
+    expect(storyProblem(story as StoryFile)).toBeNull();
   });
 });

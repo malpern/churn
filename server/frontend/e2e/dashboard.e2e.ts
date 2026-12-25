@@ -195,6 +195,12 @@ test.describe("stories", () => {
     await expect(page.getByText("This story isn’t here any more")).toBeVisible();
   });
 
+  test("Settings offers no Remove for a story that ships with churn", async ({ page }) => {
+    await page.goto("/#/settings");
+    await expect(page.getByText("Comes with Churn")).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Remove/ })).toHaveCount(0);
+  });
+
   test("Settings adds a story from a file", async ({ page }) => {
     let saved: unknown;
     await page.route("**/api/stories/my-first-story", async (route) => {

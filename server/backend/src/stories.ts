@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -12,12 +13,14 @@ const MAX_ID_LENGTH = 80;
 export interface StoredStory {
   id: string;
   story: StoryFile;
+  /** It ships with churn, so Settings can't remove it. */
+  builtIn: boolean;
 }
 
 /**
- * Stories: long text with pictures, links and movies, kept as one JSON file
- * each in the state directory. They are this household's own, added by an
- * administrator, so none ship with churn.
+ * Stories: long text with pictures, links and movies, one JSON file each. Some
+ * ship with churn; an administrator's own are kept in the state directory, and
+ * one with the same id replaces the one that ships until it is removed.
  */
 export interface StoryStore {
   list(): Promise<StoredStory[]>;
@@ -30,14 +33,17 @@ export function isStoryId(id: string): boolean {
   return id.length <= MAX_ID_LENGTH && STORY_ID_PATTERN.test(id);
 }
 
-export function createStoryStore(options: { stateDir: string; onWarning?: (message: string) => void }): StoryStore {
+export function createStoryStore(options: {
+  stateDir: string;
+  builtInDir?: string;
+  onWarning?: (message: string) => void;
+}): StoryStore {
   const directory = path.join(options.stateDir, "stories");
   const fileFor = (id: string) => path.join(directory, `${id}.json`);
 
-  async function read(id: string): Promise<StoryFile | null> {
-    if (!isStoryId(id)) return null;
+  async function readFrom(folder: string, id: string): Promise<StoryFile | null> {
     try {
-      const story: unknown = JSON.parse(await readFile(fileFor(id), "utf8"));
+      const story: unknown = JSON.parse(await readFile(path.join(folder, `${id}.json`), "utf8"));
       if (Check(StoryFile, story)) return story;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
@@ -46,22 +52,31 @@ export function createStoryStore(options: { stateDir: string; onWarning?: (messa
     return null;
   }
 
+  async function read(id: string): Promise<StoredStory | null> {
+    if (!isStoryId(id)) return null;
+    const own = await readFrom(directory, id);
+    if (own) return { id, story: own, builtIn: false };
+    const shipped = options.builtInDir ? await readFrom(options.builtInDir, id) : null;
+    return shipped && { id, story: shipped, builtIn: true };
+  }
+
   return {
     async list() {
-      const names = await readdir(directory).catch(() => [] as string[]);
-      const ids = names.filter((name) => name.endsWith(".json")).map((name) => name.slice(0, -".json".length));
-      const stories = await Promise.all(ids.map(async (id) => ({ id, story: await read(id) })));
+      const folders = [directory, ...(options.builtInDir ? [options.builtInDir] : [])];
+      const names = await Promise.all(folders.map((folder) => readdir(folder).catch(() => [] as string[])));
+      const ids = new Set(names.flat().filter((name) => name.endsWith(".json")).map((name) => name.slice(0, -".json".length)));
+      const stories = await Promise.all([...ids].map(read));
       return stories
-        .filter((entry): entry is StoredStory => entry.story !== null)
+        .filter((entry) => entry !== null)
         // Newest first; the ones without a date last, by title.
         .sort((a, b) =>
           (b.story.source?.date ?? "").localeCompare(a.story.source?.date ?? "") ||
           a.story.title.localeCompare(b.story.title));
     },
-    get: read,
+    get: async (id) => (await read(id))?.story ?? null,
     async save(id, story) {
       await mkdir(directory, { recursive: true });
-      const temporary = `${fileFor(id)}.${process.pid}.tmp`;
+      const temporary = `${fileFor(id)}.${randomUUID()}.tmp`;
       await writeFile(temporary, JSON.stringify(story), { encoding: "utf8", mode: 0o600 });
       await rename(temporary, fileFor(id));
     },

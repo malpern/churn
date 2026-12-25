@@ -17,7 +17,11 @@ const MAX_STORY_BYTES = 1024 * 1024;
 const Params = Type.Object({ id: Type.String() });
 
 export function registerStoryRoutes(app: FastifyInstance, config: AppConfig): void {
-  const store = createStoryStore({ stateDir: config.stateDir, onWarning: (message) => app.log.warn(message) });
+  const store = createStoryStore({
+    stateDir: config.stateDir,
+    builtInDir: config.storiesDir,
+    onWarning: (message) => app.log.warn(message),
+  });
   const api = app.withTypeProvider<TypeBoxTypeProvider>();
   const tags = ["Discovery"];
 
@@ -37,7 +41,7 @@ export function registerStoryRoutes(app: FastifyInstance, config: AppConfig): vo
       config.requestTimeoutMs,
     );
     return {
-      stories: stories.map(({ id, story }) => {
+      stories: stories.map(({ id, story, builtIn }) => {
         const imageUrl = heroOf(story, art);
         return {
           id,
@@ -45,6 +49,7 @@ export function registerStoryRoutes(app: FastifyInstance, config: AppConfig): vo
           ...(story.kicker ? { kicker: story.kicker } : {}),
           ...(story.subtitle ? { subtitle: story.subtitle } : {}),
           ...(imageUrl ? { imageUrl } : {}),
+          builtIn,
         };
       }),
     };

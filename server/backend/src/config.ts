@@ -58,6 +58,8 @@ export interface AppConfig {
   port: number;
   serverDir: string;
   frontendDist: string;
+  /** The stories that ship with churn. */
+  storiesDir?: string;
   requestTimeoutMs: number;
   /**
    * Timeout for media search and request-option lookups. Sonarr can take
@@ -260,6 +262,7 @@ export function loadConfig(options: LoadConfigOptions = {}): AppConfig {
     port: parsePort(values.PORT),
     serverDir,
     frontendDist: path.join(serverDir, "frontend", "dist"),
+    storiesDir: path.join(serverDir, "stories"),
     requestTimeoutMs: parseTimeout(values.REQUEST_TIMEOUT_MS),
     searchTimeoutMs: parseSearchTimeout(values.SEARCH_TIMEOUT_MS),
     releaseTimeoutMs: parseReleaseTimeout(values.RELEASE_TIMEOUT_MS),

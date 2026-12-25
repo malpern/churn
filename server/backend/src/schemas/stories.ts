@@ -20,7 +20,7 @@ const Picture = {
   credit: Type.Optional(Type.String({ maxLength: 300 })),
 };
 
-/** A story as someone writes it: a JSON file added in Settings. */
+/** A story as someone writes it: a JSON file that ships with churn or is added in Settings. */
 export const StoryFile = model("StoryFile", Type.Object({
   title: Line,
   kicker: Type.Optional(Line),
@@ -46,6 +46,7 @@ export const StorySummary = model("StorySummary", Type.Object({
   kicker: Type.Optional(Type.String()),
   subtitle: Type.Optional(Type.String()),
   imageUrl: Type.Optional(Type.String()),
+  builtIn: Type.Boolean({ description: "It ships with churn, so it can be replaced but not removed." }),
 }));
 export type StorySummary = Static<typeof StorySummary>;
 

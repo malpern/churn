@@ -52,7 +52,7 @@ export function StoriesCard() {
         <CardTitle>Stories</CardTitle>
         <CardDescription className="max-w-prose">
           Long reads with pictures and movies in them, on Find Something New for everyone here.
-          They stay on this server. Adding a file with the same name replaces the story.
+          The ones you add stay on this server. Adding a file with the same name replaces the story.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
@@ -61,7 +61,9 @@ export function StoriesCard() {
             {data.stories.map((story) => (
               <li key={story.id} className="flex items-center justify-between gap-4 py-2">
                 <a href={storyHash(story.id)} className="min-w-0 text-sm underline-offset-4 hover:underline">{story.title}</a>
-                <Button
+                {story.builtIn ? (
+                  <span className="text-sm text-muted-foreground">Comes with Churn</span>
+                ) : <Button
                   variant="outline"
                   size="sm"
                   aria-label={`Remove ${story.title}`}
@@ -71,7 +73,7 @@ export function StoriesCard() {
                   }}
                 >
                   Remove
-                </Button>
+                </Button>}
               </li>
             ))}
           </ul>

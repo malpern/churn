@@ -798,10 +798,15 @@ fetching.
 
 A story is a long read with pictures, links and movies: a tribute, a list, a
 season's viewing. It appears on Find Something New and in the apps' Discover,
-and each movie in it opens or can be requested. An administrator adds one
-under **Settings → Stories** as a JSON file, whose name becomes its address.
-churn ships with none. They stay in `stories/` in the state volume, so take
-care not to commit writing or pictures that belong to someone else.
+and each movie in it opens or can be requested. Each is one JSON file, whose
+name becomes its address.
+
+- **Stories that ship with churn** are in `server/stories/` and go out with the
+  dashboard image. This repository is public, so write them in your own words:
+  never commit an article, or pictures, that belong to someone else.
+- **A household's own** are added by an administrator under **Settings →
+  Stories** and stay in `stories/` in the state volume. One with the same name
+  as a story that ships replaces it, until it is removed.
 
 ```json
 {

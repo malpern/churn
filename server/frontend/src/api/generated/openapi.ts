@@ -3227,6 +3227,8 @@ export interface components {
             kicker?: string;
             subtitle?: string;
             imageUrl?: string;
+            /** @description It ships with churn, so it can be replaced but not removed. */
+            builtIn: boolean;
         };
         TmdbSettingsResponse: {
             configured: boolean;
