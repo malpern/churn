@@ -32,6 +32,7 @@ import { YourRating } from "@/features/your-rating/YourRating";
 import { CastStrip } from "@/features/person/CastStrip";
 import { DeleteTitleDialog } from "@/features/title/DeleteTitleDialog";
 import { TrailerButton } from "@/features/title/TrailerButton";
+import { WatchLaterButton } from "@/features/watch-later/WatchLater";
 import { TitleHeader } from "@/features/title/TitleHeader";
 import { TitleMenu, type TitleMenuItem } from "@/features/title/TitleMenu";
 import {
@@ -566,6 +567,7 @@ function ShowHeader({
             }}
           />
         }
+        later={<WatchLaterButton title={{ kind: "series", id: series.tvdbId, title: series.title, year: series.year, overview: series.overview, imageUrl: series.imageUrl, tmdbId: series.tmdbId }} />}
         menu={<TitleMenu items={menuItems} />}
         rating={jellyfinId === undefined ? undefined : <YourRating itemId={jellyfinId} />}
         attribution={

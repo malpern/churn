@@ -1,0 +1,65 @@
+{
+  "title": "Christopher Nolan",
+  "kicker": "Directors",
+  "subtitle": "Puzzles the size of cathedrals",
+  "source": {
+    "name": "Background from Wikipedia",
+    "url": "https://en.wikipedia.org/wiki/Christopher_Nolan"
+  },
+  "hero": {
+    "movie": 27205
+  },
+  "director": {
+    "order": 16,
+    "portrait": "https://image.tmdb.org/t/p/h632/xuAIuYSmsUzKlUMBFGVZaWsY3DZ.jpg"
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "Nolan makes the kind of film studios say audiences won't sit still for, long and complicated and told out of order, and then fills the biggest cinemas in the world with them. Underneath the machinery there is usually somebody trying to get back to the people they love."
+    },
+    {
+      "type": "heading",
+      "text": "How to spot one"
+    },
+    {
+      "type": "text",
+      "text": "Time is never simple. It runs backwards, or at three speeds, or folds over on itself. He prefers to do things for real, on film, with huge IMAX cameras, and keeps computer effects to a minimum. The music ticks and swells until you're holding the arms of the chair. If you lose a line of dialogue, you're not alone."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*Memento* is small, cheap and still his cleverest. *The Prestige* is the one that people press on their friends. *The Dark Knight* and *Inception* are the big nights in. *Oppenheimer* is three hours of people talking, and it flies."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        77,
+        1124,
+        155,
+        27205,
+        374720,
+        872585
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Who shaped him"
+    },
+    {
+      "type": "text",
+      "text": "He started at seven, with his father's Super 8 camera and his toy figures. He grew up on [2001: A Space Odyssey](movie:62), [Star Wars](movie:11) and the films of Ridley Scott, who made [Blade Runner](movie:78). His first feature, [Following](movie:11660), came from having his flat in London burgled."
+    },
+    {
+      "type": "heading",
+      "text": "Who came after"
+    },
+    {
+      "type": "text",
+      "text": "The Japanese director Makoto Shinkai says that [Interstellar](movie:157336) was a strong influence on *Your Name*. Villeneuve names Nolan too, and the *Dark Knight* films set a tone that superhero films spent years trying to copy."
+    }
+  ]
+}

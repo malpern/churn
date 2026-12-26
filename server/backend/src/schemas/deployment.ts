@@ -38,6 +38,12 @@ export const YourRatingsResponse = model("YourRatingsResponse", Type.Object({
 }));
 export type YourRatingsResponse = Static<typeof YourRatingsResponse>;
 
+export const WatchLaterResponse = model("WatchLaterResponse", Type.Object({
+  /** Newest first. `inLibrary` is null when Jellyfin couldn't be asked. */
+  items: Type.Array(ref(SearchResult)),
+}));
+export type WatchLaterResponse = Static<typeof WatchLaterResponse>;
+
 export const CollectionResponse = model("CollectionResponse", Type.Object({
   state: ArrServiceState,
   detail: Type.Optional(Type.String()),

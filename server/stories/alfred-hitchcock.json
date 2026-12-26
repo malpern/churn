@@ -1,0 +1,65 @@
+{
+  "title": "Alfred Hitchcock",
+  "kicker": "Directors",
+  "subtitle": "He made the audience an accomplice",
+  "source": {
+    "name": "Background from Wikipedia",
+    "url": "https://en.wikipedia.org/wiki/Alfred_Hitchcock"
+  },
+  "hero": {
+    "movie": 426
+  },
+  "director": {
+    "order": 1,
+    "portrait": "https://image.tmdb.org/t/p/h632/osE39XteDT85B6sML8uTXFFv1sb.jpg"
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "Hitchcock's great trick was to tell you more than he told his characters. You know the killer is on his way up the stairs, and the person in the room doesn't, so you sit there wanting to shout. He worked for six decades, in London and then Hollywood, and nobody has done it better."
+    },
+    {
+      "type": "heading",
+      "text": "How to spot one"
+    },
+    {
+      "type": "text",
+      "text": "The camera looks where someone is looking, then shows you their face, until you are staring too. *Rear Window* is a whole film about that, and it never quite lets you off the hook. Look for ordinary people blamed for something they didn't do, a famous landmark in the finale, an object everyone wants that hardly matters (he called it the MacGuffin), and the director himself, strolling past in the first few minutes."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*Rear Window* is the easiest to love and *North by Northwest* the most fun. *Vertigo* is the strangest and saddest: let it be your third, not your first. *Psycho* still works even if you know what happens in the shower."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        567,
+        213,
+        426,
+        539,
+        303,
+        571
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Who shaped him"
+    },
+    {
+      "type": "text",
+      "text": "As a young man he worked in Germany, where he watched F. W. Murnau, the director of [The Last Laugh](movie:5991), at work and borrowed his ideas for sets. He said [The Lodger](movie:2760) was the first of his films shaped by German Expressionism, all shadows and staircases, and joked that it was really his first picture. He also named Georges Méliès and D. W. Griffith."
+    },
+    {
+      "type": "heading",
+      "text": "Who came after"
+    },
+    {
+      "type": "text",
+      "text": "François Truffaut thought so highly of him that he interviewed him for a whole book, still one of the best about making films. David Fincher and Denis Villeneuve both name him as an influence."
+    }
+  ]
+}

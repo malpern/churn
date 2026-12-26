@@ -1,0 +1,57 @@
+{
+  "title": "Quentin Tarantino",
+  "kicker": "Directors",
+  "subtitle": "A video shop clerk who remembered everything",
+  "source": {
+    "name": "Background from Wikipedia",
+    "url": "https://en.wikipedia.org/wiki/Quentin_Tarantino"
+  },
+  "hero": {
+    "movie": 680
+  },
+  "director": {
+    "order": 14,
+    "portrait": "https://image.tmdb.org/t/p/h632/1gjcpAa99FAOWGnrUvHEXXsRs7o.jpg"
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "Tarantino spent five years working in a video shop in California, and his films are what happens when someone has watched the whole shelf. They are stitched together from other films and still sound like nobody else."
+    },
+    {
+      "type": "heading",
+      "text": "How to spot one"
+    },
+    {
+      "type": "text",
+      "text": "People talk, at length, about hamburgers or tipping, while you wait for the violence you know is coming. The story is cut into chapters and dealt out of order. The songs are from the 1960s and 70s and you'll go and look them up. He brings back actors that others have forgotten, and keeps the ones he loves, Samuel L. Jackson above all."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*Pulp Fiction* is still the way in. *Jackie Brown* is the grown-up one, and many people's quiet favourite. *Inglourious Basterds* has the best opening scene he ever wrote. All of them are bloody, some extremely so."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        680,
+        184,
+        16869,
+        500,
+        24,
+        466272
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Who shaped him"
+    },
+    {
+      "type": "text",
+      "text": "He is generous about his sources. Sergio Leone comes first, with [Once Upon a Time in the West](movie:335) and [The Good, the Bad and the Ugly](movie:429). Howard Hawks's [Rio Bravo](movie:301) is another. He admired John Travolta in Brian De Palma's [Blow Out](movie:11644), which is why Travolta is in *Pulp Fiction*."
+    }
+  ]
+}

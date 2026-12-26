@@ -8,7 +8,7 @@ import { ApiError } from "../errors.js";
 import { metadataMovies } from "../radarr-metadata.js";
 import { ErrorResponse, ref } from "../schemas/common.js";
 import type { SearchResult } from "../schemas/search.js";
-import { StoriesResponse, type StoryFile, StoryResponse } from "../schemas/stories.js";
+import { DirectorsResponse, StoriesResponse, type StoryFile, StoryResponse } from "../schemas/stories.js";
 import { isMovieAvailable, mapMovieResource } from "../search.js";
 import { createStoryStore, storyBlocks, storyImage, storyMovies } from "../stories.js";
 import { createArrClient, type ServarrMovieResource } from "../upstream/servarr.js";
@@ -45,6 +45,29 @@ export function registerStoryRoutes(app: FastifyInstance, config: AppConfig): vo
           id,
           title: story.title,
           ...(story.kicker ? { kicker: story.kicker } : {}),
+          ...(story.subtitle ? { subtitle: story.subtitle } : {}),
+          ...(imageUrl ? { imageUrl } : {}),
+        };
+      }),
+    };
+  });
+
+  api.get("/api/directors", {
+    schema: {
+      operationId: "listDirectors",
+      tags,
+      summary: "List the directors with a story",
+      response: { 200: ref(DirectorsResponse), default: ref(ErrorResponse) },
+    },
+  }, async (request, reply) => {
+    requireAuth(request);
+    reply.header("cache-control", "private, no-store");
+    return {
+      directors: (await store.directors()).map(({ id, story }) => {
+        const imageUrl = storyImage(story.director?.portrait);
+        return {
+          id,
+          title: story.title,
           ...(story.subtitle ? { subtitle: story.subtitle } : {}),
           ...(imageUrl ? { imageUrl } : {}),
         };
@@ -94,6 +117,7 @@ export function registerStoryRoutes(app: FastifyInstance, config: AppConfig): vo
       ...(story.source ? { source: story.source } : {}),
       ...(imageUrl ? { imageUrl } : {}),
       ...(imageUrl && story.hero?.caption ? { imageCaption: story.hero.caption } : {}),
+      ...(story.director ? { director: true } : {}),
       blocks: storyBlocks(story, (id) => titles.has(id), (id) => art.get(id)),
       titles: [...titles.values()],
       mentioned: linked.filter((id) => titles.has(id) && !shown.includes(id)).map((id) => `movie:${id}`),

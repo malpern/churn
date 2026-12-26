@@ -19,7 +19,10 @@ export interface StoredStory {
  * are part of churn, in `server/stories`, and change only with a release.
  */
 export interface StoryStore {
+  /** All but the directors', newest first. */
   list(): Promise<StoredStory[]>;
+  /** The directors', in the order of their page. */
+  directors(): Promise<StoredStory[]>;
   get(id: string): Promise<StoryFile | null>;
 }
 
@@ -42,13 +45,21 @@ export function createStoryStore(options: { directory?: string; onWarning?: (mes
     return null;
   }
 
+  async function all(): Promise<StoredStory[]> {
+    const names = directory ? await readdir(directory).catch(() => [] as string[]) : [];
+    const ids = names.filter((name) => name.endsWith(".json")).map((name) => name.slice(0, -".json".length));
+    const stories = await Promise.all(ids.map(async (id) => ({ id, story: await read(id) })));
+    return stories.filter((entry): entry is StoredStory => entry.story !== null);
+  }
+
   return {
+    async directors() {
+      const order = ({ story }: StoredStory) => story.director?.order ?? 0;
+      return (await all()).filter(({ story }) => story.director).sort((a, b) => order(a) - order(b));
+    },
     async list() {
-      const names = directory ? await readdir(directory).catch(() => [] as string[]) : [];
-      const ids = names.filter((name) => name.endsWith(".json")).map((name) => name.slice(0, -".json".length));
-      const stories = await Promise.all(ids.map(async (id) => ({ id, story: await read(id) })));
-      return stories
-        .filter((entry): entry is StoredStory => entry.story !== null)
+      return (await all())
+        .filter(({ story }) => !story.director)
         // Newest first; the ones without a date last, by title.
         .sort((a, b) =>
           (b.story.source?.date ?? "").localeCompare(a.story.source?.date ?? "") ||

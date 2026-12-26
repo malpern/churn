@@ -1,0 +1,65 @@
+{
+  "title": "Agnès Varda",
+  "kicker": "Directors",
+  "subtitle": "Curious about everyone, especially the people nobody looks at",
+  "source": {
+    "name": "Background from Wikipedia",
+    "url": "https://en.wikipedia.org/wiki/Agn%C3%A8s_Varda"
+  },
+  "hero": {
+    "movie": 499
+  },
+  "director": {
+    "order": 7,
+    "portrait": "https://image.tmdb.org/t/p/h632/aXnFLmz9EaRCt93uEXns8WVPmSG.jpg"
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "Varda was a photographer who had seen only about twenty films when she decided to make one. She was ahead of the French New Wave, and still making surprising, playful work in her late eighties. Few directors have seemed to enjoy other people so much."
+    },
+    {
+      "type": "heading",
+      "text": "How to spot one"
+    },
+    {
+      "type": "text",
+      "text": "Her fiction feels like documentary and her documentaries wander like good conversation. She is drawn to people on the edge of things: drifters, widows, those who pick up what others leave behind. The pictures are composed like photographs. In the later films she is often there herself, asking the questions."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*Cléo from 5 to 7* follows a singer around Paris while she waits for a medical result, nearly minute by minute. *Vagabond* is tougher, and brilliant. *The Gleaners and I*, made with a small digital camera, is one of the most likeable documentaries there is."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        499,
+        44018,
+        44379,
+        451995,
+        53023,
+        38879
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Who shaped her"
+    },
+    {
+      "type": "text",
+      "text": "Photography, painting and books shaped her more than cinema did. She studied art history, and her sources included Surrealism, William Faulkner, Franz Kafka and Nathalie Sarraute. She coined a word, *cinécriture*, for writing with every part of a film and not only the script."
+    },
+    {
+      "type": "heading",
+      "text": "Who came after"
+    },
+    {
+      "type": "text",
+      "text": "[La Pointe Courte](movie:54436), her first film, came out before the New Wave had a name. Greta Gerwig lists her among her influences."
+    }
+  ]
+}

@@ -1,0 +1,57 @@
+{
+  "title": "David Fincher",
+  "kicker": "Directors",
+  "subtitle": "Cold rooms, clever people, and nothing out of place",
+  "source": {
+    "name": "Background from Wikipedia",
+    "url": "https://en.wikipedia.org/wiki/David_Fincher"
+  },
+  "hero": {
+    "movie": 807
+  },
+  "director": {
+    "order": 15,
+    "portrait": "https://image.tmdb.org/t/p/h632/tpEczFclQZeKAiCeKZZ0adRvtfz.jpg"
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "Fincher never went to film school. He learned on commercials and music videos, including Madonna's *Vogue*, and arrived in features with a reputation for wanting it done again. The results are so controlled that you feel watched."
+    },
+    {
+      "type": "heading",
+      "text": "How to spot one"
+    },
+    {
+      "type": "text",
+      "text": "The camera moves exactly when a person moves, at the same speed, and stops when they stop. It's hard to spot and impossible not to feel. The rooms are dim and greenish or gold. The title sequences are small films in themselves. His people are obsessives, and the films understand them a little too well. Some scenes took seventy takes or more."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*Zodiac* is the one that grows: a murder case that slowly eats the people working on it. *The Social Network* makes typing exciting. *Se7en* is the darkest, and *Gone Girl* the most wickedly entertaining."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        1949,
+        37799,
+        807,
+        550,
+        210577,
+        2649
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Who shaped him"
+    },
+    {
+      "type": "text",
+      "text": "He lists Hitchcock, Kubrick, Scorsese, Ridley Scott, Alan J. Pakula and George Roy Hill. Pakula's [All the President's Men](movie:891) is a favourite, and you can see it all through *Zodiac*. For *Se7en* he looked at [Klute](movie:466) and [The French Connection](movie:1051). His love of title sequences comes from the designer Saul Bass."
+    }
+  ]
+}

@@ -20,12 +20,12 @@ export function StoryPage({ id }: { id: string }) {
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
       <a
-        href="#/search"
+        href={query.data?.director ? "#/directors" : "#/search"}
         onClick={openAtTop}
         className="inline-flex w-fit items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
       >
         <ChevronLeftIcon className="size-4" aria-hidden="true" />
-        Find Something New
+        {query.data?.director ? "Directors" : "Find Something New"}
       </a>
       {query.isLoading ? <StorySkeleton /> : null}
       {query.error && !query.data ? (

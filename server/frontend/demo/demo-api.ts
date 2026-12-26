@@ -94,7 +94,20 @@ const STORY = {
   mentioned: ["movie:4"], libraryState: "ok",
 };
 
+/** Made-up directors, enough to fill the row and wrap the page. */
+const DIRECTORS = ["Ada Example", "Bo Sample", "Cleo Placeholder", "Dev Specimen", "Esme Instance", "Finn Prototype", "Gus Template", "Hana Mockup"]
+  .map((title, index) => ({
+    id: title.toLowerCase().replace(" ", "-"), title,
+    subtitle: ["Lighthouses, and the people who mind them", "Long takes and short tempers", "Every colour but green"][index % 3]!,
+    imageUrl: poster("", index),
+  }));
+
 const ROUTES: Record<string, unknown> = {
+  "/api/directors": { directors: DIRECTORS },
+  "/api/stories/ada-example": {
+    ...STORY, id: "ada-example", title: "Ada Example", kicker: "Directors", subtitle: DIRECTORS[0]!.subtitle,
+    byline: undefined, source: undefined, imageCaption: undefined, director: true,
+  },
   "/api/stories": { stories: [{ id: STORY.id, title: STORY.title, kicker: STORY.kicker, subtitle: STORY.subtitle, imageUrl: STORY.imageUrl }] },
   [`/api/stories/${STORY.id}`]: STORY,
   "/api/auth/session": { authenticated: true, kind: "admin", user: ME },
@@ -166,6 +179,10 @@ const ROUTES: Record<string, unknown> = {
   "/api/film-ideas/1": { state: "ready", ideas: [] },
   "/api/title-notes/1": { state: "ready", notice: [], cameFrom: [], ledTo: [] },
   "/api/trailers/movie/1": { state: "ok", youtubeId: "7W1m5ER3I1Y", file: "off" },
+  "/api/watch-later": { items: [
+    { key: "movie:9004", kind: "movie", service: "radarr", title: "Fog Signal", year: 1971, overview: "A ship answers a lighthouse that was put out years ago.", tmdbId: 9004, inLibrary: false, available: false, imageUrl: poster("Fog Signal", 6) },
+    { key: "movie:1", kind: "movie", service: "radarr", title: "The Keeper", year: 1998, tmdbId: 1, inLibrary: true, available: true, imageUrl: poster("The Keeper", 1) },
+  ] },
   "/api/your-ratings": { ratings: [{ kind: "show", tmdbId: 95396, verdict: "loved" }] },
   "/api/settings/connections": { connections: DEMO_CONNECTIONS },
   "/api/settings/tmdb": { configured: false, suggest: false },

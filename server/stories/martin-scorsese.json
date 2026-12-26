@@ -1,0 +1,65 @@
+{
+  "title": "Martin Scorsese",
+  "kicker": "Directors",
+  "subtitle": "Guilt, loyalty, and the best use of a pop song",
+  "source": {
+    "name": "Background from Wikipedia",
+    "url": "https://en.wikipedia.org/wiki/Martin_Scorsese"
+  },
+  "hero": {
+    "movie": 769
+  },
+  "director": {
+    "order": 9,
+    "portrait": "https://image.tmdb.org/t/p/h632/g3DjfKsgZQWZiw30I20hZVk1oMX.jpg"
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "Scorsese grew up in an Italian-American neighbourhood in New York, with the church on one side and tough guys on the other, and he has been making films about the two ever since. He is also cinema's great fan: he talks about other people's films as warmly as anyone alive."
+    },
+    {
+      "type": "heading",
+      "text": "How to spot one"
+    },
+    {
+      "type": "text",
+      "text": "The camera rushes, then freezes on a face while a voice tells you what it was like. Slow motion shows how someone sees a person they want, or fear. Rock songs do the work of a score. The editor Thelma Schoonmaker, who first cut a film for him in the 1960s, gives it all its snap."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*Goodfellas* is the one that never stops moving. *Taxi Driver* is the one that gets under your skin. *The King of Comedy* flopped, and now looks like a prophecy about fame. *Killers of the Flower Moon* shows him, at eighty, still changing his mind about how to tell a story."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        769,
+        103,
+        1578,
+        262,
+        1422,
+        466420
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Who shaped him"
+    },
+    {
+      "type": "text",
+      "text": "He has made whole documentaries about this. Powell and Pressburger's [The Red Shoes](movie:19542) and [Black Narcissus](movie:16391) are at the top, with John Ford's [The Searchers](movie:3114). [Rome, Open City](movie:307) and [Bicycle Thieves](movie:5156) changed how he saw his own Sicilian family. He says every filmmaker since the French New Wave owes it something."
+    },
+    {
+      "type": "heading",
+      "text": "Who came after"
+    },
+    {
+      "type": "text",
+      "text": "Bong Joon Ho thanked him from the stage when he won the Oscar for *Parasite*. Fincher and Wes Anderson name him as well, and *Taxi Driver* is on Tarantino's list of favourite films."
+    }
+  ]
+}

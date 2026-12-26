@@ -1,0 +1,65 @@
+{
+  "title": "Steven Spielberg",
+  "kicker": "Directors",
+  "subtitle": "Wonder, fear, and a family with somebody missing",
+  "source": {
+    "name": "Background from Wikipedia",
+    "url": "https://en.wikipedia.org/wiki/Steven_Spielberg"
+  },
+  "hero": {
+    "movie": 601
+  },
+  "director": {
+    "order": 10,
+    "portrait": "https://image.tmdb.org/t/p/h632/tZxcg19YQ3e8fJ0pOs7hjlnmmr6.jpg"
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "It is easy to take Spielberg for granted because he makes it look easy. Three of his films were the biggest the world had seen when they came out. Look past the sharks and dinosaurs, though, and there is nearly always a child, a parent who left, and somebody trying to get home."
+    },
+    {
+      "type": "heading",
+      "text": "How to spot one"
+    },
+    {
+      "type": "text",
+      "text": "Before you see the amazing thing, you see a face looking at it. He is wonderful at moving people around inside one long shot, so you follow a scene without noticing how. Light pours through doors and windows. John Williams has written the music for most of his films since the first."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*Jaws* is still a perfect machine. *E.T.* is the heart of it all. *Raiders of the Lost Ark* is the most fun, and *Schindler's List* the most serious. *The Fabelmans* is his own childhood, and explains a good deal about the rest."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        578,
+        601,
+        85,
+        424,
+        329,
+        804095
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Who shaped him"
+    },
+    {
+      "type": "text",
+      "text": "He has said that he watches a John Ford film before he starts each of his own, because Ford is like a painter. [Lawrence of Arabia](movie:947) was the film that set him on his way. [It's a Wonderful Life](movie:1585) is behind all those small towns and families. He admired François Truffaut so much that he cast him in [Close Encounters](movie:840)."
+    },
+    {
+      "type": "heading",
+      "text": "Who came after"
+    },
+    {
+      "type": "text",
+      "text": "Denis Villeneuve puts him first on his list of influences. *Jaws* is a favourite of both Fincher and Tarantino."
+    }
+  ]
+}

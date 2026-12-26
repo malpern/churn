@@ -1,0 +1,65 @@
+{
+  "title": "Stanley Kubrick",
+  "kicker": "Directors",
+  "subtitle": "Perfect pictures of people losing control",
+  "source": {
+    "name": "Background from Wikipedia",
+    "url": "https://en.wikipedia.org/wiki/Stanley_Kubrick"
+  },
+  "hero": {
+    "movie": 62
+  },
+  "director": {
+    "order": 6,
+    "portrait": "https://image.tmdb.org/t/p/h632/yFT0VyIelI9aegZrsAwOG5iVP4v.jpg"
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "Kubrick made only thirteen features, and hardly two are the same kind of film. What joins them is a cool, exact eye, and a suspicion that people are less in charge of themselves than they think."
+    },
+    {
+      "type": "heading",
+      "text": "How to spot one"
+    },
+    {
+      "type": "text",
+      "text": "Look down the middle of the frame. Corridors, trenches and ballrooms run away from you in perfect symmetry, and the camera glides along them. He was among the first directors to rely on the Steadicam, for the long rides through the hotel in *The Shining*. Classical music plays against the picture instead of explaining it. He was also known for asking for dozens of takes."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*Paths of Glory* is under ninety minutes and quietly furious. *Dr. Strangelove* is a comedy about the end of the world. Save *2001* for the biggest screen in the house, with the lights off and no phone. *Barry Lyndon* looks like walking through a gallery, and has a wicked sense of humour."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        975,
+        935,
+        62,
+        694,
+        3175,
+        185
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Who shaped him"
+    },
+    {
+      "type": "text",
+      "text": "He began as a photographer for *Look* magazine, and learned from the press photographer Weegee. Playing chess taught him patience, he said. The gliding camera came from Max Ophüls, whose [Le Plaisir](movie:43360) he once called his favourite film. He also studied the Soviet directors Eisenstein and Pudovkin for how films are cut together."
+    },
+    {
+      "type": "heading",
+      "text": "Who came after"
+    },
+    {
+      "type": "text",
+      "text": "Spielberg called *2001* the big bang of his filmmaking generation. Christopher Nolan grew up on it, and David Fincher and Denis Villeneuve both list Kubrick among their influences."
+    }
+  ]
+}

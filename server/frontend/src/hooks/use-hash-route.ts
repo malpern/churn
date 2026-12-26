@@ -60,6 +60,7 @@ export type AppRoute =
   | { page: "settings" }
   | { page: "learn"; subject?: string }
   | { page: "story"; id: string }
+  | { page: "directors" }
   | { page: "pair"; code?: string };
 
 export function useHashRoute(
@@ -203,6 +204,9 @@ export function parseHash(hash: string): AppRoute {
   }
   if (parts[0] === "learn" && parts.length <= 2) {
     return parts[1] ? { page: "learn", subject: decodeURIComponent(parts[1]) } : { page: "learn" };
+  }
+  if (parts.length === 1 && parts[0] === "directors") {
+    return { page: "directors" };
   }
   if (parts.length === 2 && parts[0] === "story" && parts[1]) {
     return { page: "story", id: decodeURIComponent(parts[1]) };

@@ -35,6 +35,7 @@ import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useTitleRequests } from "@/features/search/use-title-requests";
 import { TmdbSuggestion } from "@/features/person/TmdbSuggestion";
 import { LearnTile } from "@/features/learn/LearnTile";
+import { DirectorsShelf } from "@/features/stories/Directors";
 import { StoryTiles } from "@/features/stories/StoryTiles";
 
 
@@ -145,6 +146,8 @@ export function SearchSection() {
           <LearnTile />
         </div>
       ) : null}
+
+      {!searchEnabled ? <DirectorsShelf /> : null}
 
       {!searchEnabled ? <StoryTiles /> : null}
 

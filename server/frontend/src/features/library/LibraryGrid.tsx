@@ -73,7 +73,7 @@ export function LibraryShelf({
  * A row that scrolls sideways. A trackpad or a finger scrolls it directly; a
  * mouse gets a button at each end, shown on hover, as in Apple's TV app.
  */
-function ShelfScroller({ label, children }: { label: string; children: ReactNode }) {
+export function ShelfScroller({ label, children }: { label: string; children: ReactNode }) {
   const list = useRef<HTMLUListElement>(null);
   const [edges, setEdges] = useState({ start: true, end: true });
 

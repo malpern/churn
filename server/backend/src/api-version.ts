@@ -52,6 +52,8 @@ export const API_FEATURES: readonly string[] = [
   "device-pairing",
   // A paired app may list waiting devices and approve them.
   "device-approval",
+  // `GET /api/directors`: directors, each with a story at `/api/stories/:id`.
+  "directors",
   "playback",
   // `?client=android` on the playback routes.
   "playback-client-android",
@@ -68,6 +70,8 @@ export const API_FEATURES: readonly string[] = [
   // `/api/trailers/:kind/:tmdbId`.
   "trailers",
   "vpn-check",
+  // `/api/watch-later`: what the signed-in person means to watch.
+  "watch-later",
   // `/api/your-ratings`: what the signed-in person thought of what they watched.
   "your-ratings",
 ];

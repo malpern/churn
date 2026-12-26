@@ -32,6 +32,8 @@ export const StoryFile = Type.Object({
   byline: Type.Optional(Line),
   source: Type.Optional(Source),
   hero: Type.Optional(Type.Object(Picture)),
+  /** A story about a director: their place on the Directors page, and their portrait. */
+  director: Type.Optional(Type.Object({ order: Type.Integer({ minimum: 1 }), portrait: Type.String({ maxLength: 2000 }) })),
   blocks: Type.Array(Type.Union([
     Type.Object({ type: Type.Literal("heading"), text: Line }),
     Type.Object({ type: Type.Literal("text"), text: Type.String({ minLength: 1, maxLength: 20_000 }) }),
@@ -55,6 +57,12 @@ export const StoriesResponse = model("StoriesResponse", Type.Object({
 }));
 export type StoriesResponse = Static<typeof StoriesResponse>;
 
+/** Stories about directors; `title` is the name and `imageUrl` a portrait. */
+export const DirectorsResponse = model("DirectorsResponse", Type.Object({
+  directors: Type.Array(ref(StorySummary)),
+}));
+export type DirectorsResponse = Static<typeof DirectorsResponse>;
+
 /** One part of a story. Which fields it has follows from `type`; skip a type you don't know. */
 export const StoryBlock = model("StoryBlock", Type.Object({
   type: Type.String({ description: "`heading`, `text`, `image` or `titles`. More may be added." }),
@@ -77,6 +85,7 @@ export const StoryResponse = model("StoryResponse", Type.Object({
   imageCaption: Type.Optional(Type.String()),
   blocks: Type.Array(ref(StoryBlock)),
   titles: Type.Array(ref(SearchResult), { description: "Every movie the story shows or links to." }),
+  director: Type.Optional(Type.Boolean({ description: "It is on the Directors page." })),
   mentioned: Type.Array(Type.String(), { description: "Keys of movies linked in the text but shown nowhere in it." }),
   libraryState: stringEnum(["ok", "unavailable"]),
 }));
