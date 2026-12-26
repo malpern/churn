@@ -273,7 +273,7 @@ async function searchPeople(
   tmdbApiKey: string | undefined,
   query: string,
 ): Promise<SearchPerson[]> {
-  if (titleWords(query).join("").length < 3) return [];
+  if (titleWords(query).text.join("").length < 3) return [];
   const jellyfin = createJellyfinClient(config.services.jellyfin, PEOPLE_TIMEOUT_MS, auth.accessToken, {
     deviceId: auth.deviceId,
   });

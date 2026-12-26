@@ -1,4 +1,4 @@
-import { titleRank, titleSlips, titleWords } from "./title-match.js";
+import { titleKey, titleRank, titleSlips, titleWords, type TitleWords } from "./title-match.js";
 import { WELL_KNOWN_PEOPLE, WELL_KNOWN_TITLES } from "./well-known-names.js";
 
 /**
@@ -9,7 +9,7 @@ import { WELL_KNOWN_PEOPLE, WELL_KNOWN_TITLES } from "./well-known-names.js";
 
 interface Known {
   name: string;
-  words: string[];
+  words: TitleWords;
 }
 
 const MAX_COMPLETIONS = 5;
@@ -47,7 +47,7 @@ export interface SearchHelp {
 
 export function searchHelp(query: string, library: string[]): SearchHelp {
   const typed = titleWords(query);
-  const letters = typed.join("");
+  const letters = typed.text.join("");
   if (letters.length < 2) return { completions: [] };
   const { titles, people } = wellKnown();
 
@@ -69,15 +69,15 @@ export function searchHelp(query: string, library: string[]): SearchHelp {
     for (const person of people) {
       if (!isNamed(typed, person.words)) continue;
       fits = true;
-      if (typed.length < person.words.length || letters !== person.words.join("")) names.push(person.name);
+      if (titleKey(typed) !== titleKey(person.words)) names.push(person.name);
       if (names.length >= MAX_PEOPLE_COMPLETIONS) break;
     }
   }
   // The same title twice (a remake, a show and its film) is one to choose.
-  const seen = new Set([letters]);
+  const seen = new Set([titleKey(typed)]);
   const completions = [...starting.slice(0, MAX_COMPLETIONS - names.length), ...names, ...within]
     .filter((name) => {
-      const key = titleWords(name).join("");
+      const key = titleKey(titleWords(name));
       return !seen.has(key) && seen.add(key);
     })
     .slice(0, MAX_COMPLETIONS);
@@ -91,18 +91,18 @@ export function searchHelp(query: string, library: string[]): SearchHelp {
 }
 
 /** The name, or its last part, begins with what was typed. */
-function isNamed(typed: string[], name: string[]): boolean {
+function isNamed({ text: typed }: TitleWords, { text: name }: TitleWords): boolean {
   if (name.join("").startsWith(typed.join(""))) return true;
   return typed.length === 1 && name.length > 1 && name[name.length - 1]!.startsWith(typed[0]!);
 }
 
-function closest(typed: string[], names: Known[]): { name: string; slips: number } | undefined {
+function closest(typed: TitleWords, names: Known[]): { name: string; slips: number } | undefined {
   let best: { name: string; slips: number; spare: number } | undefined;
   for (const { name, words } of names) {
     const slips = titleSlips(typed, words);
     if (slips === null) continue;
     // One word more or less than typed matters less than a slip, but more than fame.
-    const spare = Math.min(1, Math.abs(words.length - typed.length));
+    const spare = Math.min(1, Math.abs(words.text.length - typed.text.length));
     if (!best || slips < best.slips || (slips === best.slips && spare < best.spare)) best = { name, slips, spare };
   }
   return best;

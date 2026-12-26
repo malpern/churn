@@ -17,11 +17,17 @@ const SMALL_WORDS = new Set(["the", "teh", "a", "an", "and"]);
 
 /**
  * A title as words to compare: no accents, capitals, apostrophes or
- * punctuation, "II" and "two" as 2, and without "the" and "and" (unless
- * that is all there is).
+ * punctuation, and without "the" and "and" (unless that is all there is).
  */
-export function titleWords(text: string): string[] {
-  const words = text
+export interface TitleWords {
+  /** As written, so half a word still begins it: "thr" and "Three". */
+  text: string[];
+  /** With "II" and "two" as 2, to tell when two words are the same. */
+  same: string[];
+}
+
+export function titleWords(title: string): TitleWords {
+  const words = title
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
@@ -29,28 +35,44 @@ export function titleWords(text: string): string[] {
     .split(/[^\p{L}\p{N}]+/u)
     .filter(Boolean);
   const telling = words.filter((word) => !SMALL_WORDS.has(word));
-  return (telling.length > 0 ? telling : words).map(
-    (word, index) => NUMBERS[word] ?? (index > 0 ? LATER_NUMBERS[word] : undefined) ?? word,
-  );
+  const text = telling.length > 0 ? telling : words;
+  return {
+    text,
+    same: text.map((word, index) => NUMBERS[word] ?? (index > 0 ? LATER_NUMBERS[word] : undefined) ?? word),
+  };
+}
+
+/** One key for every way to write a title. */
+export function titleKey(words: TitleWords): string {
+  return words.same.join("");
 }
 
 /** How well a query finds a title: 0 is the title itself, 1 its beginning, 2 anywhere in it. */
-export function titleRank(query: string[], title: string[]): 0 | 1 | 2 | null {
-  if (query.length === 0 || title.length === 0) return null;
-  const typed = query.join("");
-  const whole = title.join("");
-  if (typed === whole) return 0;
+export function titleRank(query: TitleWords, title: TitleWords): 0 | 1 | 2 | null {
+  if (query.text.length === 0 || title.text.length === 0) return null;
+  if (titleKey(query) === titleKey(title)) return 0;
   // With or without the spaces: "spiderman" and "Spider-Man", "wall e" and "WALL·E".
-  if (whole.startsWith(typed) && (typed.length >= 4 || title[0]!.startsWith(typed))) return 1;
-  if (typed.length >= 4 && title.some((_, index) => index > 0 && title.slice(index).join("").startsWith(typed))) return 2;
+  const beginsAt = (start: number) =>
+    joinedBegins(query.text, title.text.slice(start)) || joinedBegins(query.same, title.same.slice(start));
+  const begins = (typed: number, at: number) =>
+    title.text[at]!.startsWith(query.text[typed]!) || title.same[at] === query.same[typed];
+  if (beginsAt(0) || (query.text.length === 1 && begins(0, 0))) return 1;
+  if (title.text.some((_, index) => index > 0 && beginsAt(index))) return 2;
   // Every word begins one of the title's, in any order.
-  const left = [...title];
-  for (const word of [...query].sort((a, b) => b.length - a.length)) {
-    const found = left.findIndex((candidate) => candidate.startsWith(word));
+  const left = title.text.map((_, index) => index);
+  const longestFirst = query.text.map((_, index) => index).sort((a, b) => query.text[b]!.length - query.text[a]!.length);
+  for (const typed of longestFirst) {
+    const found = left.findIndex((at) => begins(typed, at));
     if (found < 0) return null;
     left.splice(found, 1);
   }
   return 2;
+}
+
+/** Short ones have to keep to one word: "the god" isn't "Go, Dog. Go!". */
+function joinedBegins(query: string[], title: string[]): boolean {
+  const typed = query.join("");
+  return typed.length >= 4 && title.join("").startsWith(typed);
 }
 
 /** The slips a word of this length may have. Short words are too alike for any. */
@@ -63,17 +85,20 @@ function slips(length: number): number {
  * something else. A missing, extra, wrong or swapped letter is one slip. The
  * last word may be unfinished. The first letter has to be right.
  */
-export function titleSlips(query: string[], title: string[]): number | null {
-  if (query.length === 0 || title.length === 0) return null;
-  const typed = query.join("");
+export function titleSlips(query: TitleWords, title: TitleWords): number | null {
+  if (query.text.length === 0 || title.text.length === 0) return null;
+  const typed = query.text.join("");
   if (typed.length < 4) return null;
   let total: number | null = 0;
-  const left = [...title];
-  for (const [index, word] of query.entries()) {
+  const left = title.text.map((_, index) => index);
+  for (const [index, word] of query.text.entries()) {
     let best = slips(word.length) + 1;
     let at = -1;
     for (const [position, candidate] of left.entries()) {
-      const distance = wordSlips(word, candidate, best - 1, index === query.length - 1);
+      const distance =
+        query.same[index] === title.same[candidate]
+          ? 0
+          : wordSlips(word, title.text[candidate]!, best - 1, index === query.text.length - 1);
       if (distance !== null && distance < best) {
         best = distance;
         at = position;
@@ -87,7 +112,7 @@ export function titleSlips(query: string[], title: string[]): number | null {
     total += best;
   }
   // The spaces were wrong as well: "brave hart".
-  const joined = wordSlips(typed, title.join(""), slips(typed.length), false);
+  const joined = wordSlips(typed, title.text.join(""), slips(typed.length), false);
   if (total === null) return joined;
   return joined === null ? total : Math.min(total, joined);
 }
