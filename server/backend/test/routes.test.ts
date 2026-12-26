@@ -6921,7 +6921,7 @@ describe("playback", () => {
     };
     const answer = async (sonarr: () => Response) => {
       installFetch((url) => {
-        if (url.includes("sonarr.test")) return sonarr();
+        if (url.endsWith("/api/v3/series?tvdbId=77")) return sonarr();
         if (url.includes("/Items/series-1")) {
           return jsonResponse({ Id: "series-1", Type: "Series", ProviderIds: { Tvdb: "77" } });
         }

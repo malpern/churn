@@ -893,10 +893,8 @@ async function seasonContinues(
   }
   try {
     const timeoutMs = Math.min(config.requestTimeoutMs, SEASON_LOOKUP_TIMEOUT_MS);
-    const series = await createArrClient("sonarr", service, timeoutMs).listSeries();
-    const season = series
-      .find((entry) => entry.tvdbId === tvdbId)
-      ?.seasons?.find((entry) => entry.seasonNumber === episode.seasonNumber);
+    const series = await createArrClient("sonarr", service, timeoutMs).findSeries(tvdbId);
+    const season = series?.seasons?.find((entry) => entry.seasonNumber === episode.seasonNumber);
     return (season?.statistics?.totalEpisodeCount ?? 0) > episode.episodeNumber;
   } catch {
     return false;
