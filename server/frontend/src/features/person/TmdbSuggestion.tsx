@@ -29,7 +29,7 @@ export function TmdbSuggestion({ placement }: { placement: "search" | "person" }
       <span>
         {text}{" "}
         <a
-          href="#/settings"
+          href="#/settings?connection=tmdb"
           className="font-medium text-foreground underline underline-offset-4 hover:no-underline"
         >
           {placement === "person" ? "Add a key" : "Add one in Settings"}

@@ -160,7 +160,7 @@ function MoreFilms({ data }: { data: PersonResponse }) {
         <AlertDescription>
           <span>
             Their other films can’t be shown until the key is replaced.{" "}
-            <a href="#/settings" className="underline underline-offset-4">
+            <a href="#/settings?connection=tmdb" className="underline underline-offset-4">
               Update it in Settings
             </a>
           </span>

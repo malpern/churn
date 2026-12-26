@@ -44,6 +44,9 @@ export function unsupportedVersion(url: string): number | undefined {
 export const API_FEATURES: readonly string[] = [
   // Apple TVs an administrator set up in Settings, to play titles on.
   "apple-tvs",
+  // `/api/settings/connections`, which a paired phone or computer may change
+  // for an administrator, and `/api/film-ideas`.
+  "connections",
   "device-pairing",
   // A paired app may list waiting devices and approve them.
   "device-approval",
@@ -51,6 +54,8 @@ export const API_FEATURES: readonly string[] = [
   // `?client=tvos` on the playback routes.
   "playback-client-tvos",
   "profiles",
+  // `GET /api/ratings/movie/:tmdbId` and `/show/:tmdbId`.
+  "ratings",
   "release-search",
   "requests",
   "stats",

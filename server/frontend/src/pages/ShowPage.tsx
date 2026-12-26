@@ -26,6 +26,8 @@ import { EpisodeList, EpisodeRow } from "@/features/show/EpisodeRow";
 import { resumeTarget } from "@/features/show/episode-watch-state";
 import { ReleasePickerDialog } from "@/features/show/ReleasePickerDialog";
 import { SeasonTabs } from "@/features/show/SeasonTabs";
+import { ConnectionHint } from "@/features/connections/ConnectionHint";
+import { CriticsShelf } from "@/features/ratings/CriticsShelf";
 import { CastStrip } from "@/features/person/CastStrip";
 import { DeleteTitleDialog } from "@/features/title/DeleteTitleDialog";
 import { TitleHeader } from "@/features/title/TitleHeader";
@@ -469,7 +471,11 @@ export function ShowPage({
               </EmptyHeader>
             </Empty>
           )}
+          {showQuery.data?.series.tmdbId !== undefined ? (
+            <CriticsShelf kind="show" tmdbId={showQuery.data.series.tmdbId} />
+          ) : null}
           {source === "jellyfin" ? <CastStrip itemId={id} /> : null}
+          <ConnectionHint kind="show" />
           </div>
         </div>
       ) : null}

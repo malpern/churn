@@ -118,7 +118,7 @@ function StateNotice({ state }: { state: LearnResponse["state"] }) {
             <span>
               With a free key, each of your interests gets its own shelf, and you can browse
               by subject. Until then it shows the documentaries Radarr suggests.{" "}
-              <a href="#/settings" className="underline underline-offset-4">
+              <a href="#/settings?connection=tmdb" className="underline underline-offset-4">
                 Add a key in Settings
               </a>
             </span>
@@ -138,7 +138,7 @@ function StateNotice({ state }: { state: LearnResponse["state"] }) {
           isAdmin ? (
             <span>
               Replace it in{" "}
-              <a href="#/settings" className="underline underline-offset-4">
+              <a href="#/settings?connection=tmdb" className="underline underline-offset-4">
                 Settings
               </a>
               .

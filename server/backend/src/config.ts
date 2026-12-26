@@ -78,6 +78,8 @@ export interface AppConfig {
   /** Writable directory for persisted profiles and sessions. */
   stateDir: string;
   fictionTimeZone?: string;
+  /** Churn's client ID at MDBList, which lets people sign in with a code. Without it they paste a key. */
+  mdblistClientId?: string;
   /** Address used when a service URL must be rewritten but the request has no usable Host. */
   lanAddress?: string;
   services: Record<ServiceId, ServiceConfig>;
@@ -271,6 +273,7 @@ export function loadConfig(options: LoadConfigOptions = {}): AppConfig {
     passkeyOrigin: parsePasskeyOrigin(values.CHURN_PASSKEY_ORIGIN),
     stateDir: resolveStateDir(values.CHURN_STATE_DIR, serverDir),
     fictionTimeZone: parseFictionTimeZone(values.CHURN_FICTION_TIME_ZONE),
+    ...(nonEmpty(values.CHURN_MDBLIST_CLIENT_ID) ? { mdblistClientId: nonEmpty(values.CHURN_MDBLIST_CLIENT_ID) } : {}),
     lanAddress,
     services,
     qbittorrent,

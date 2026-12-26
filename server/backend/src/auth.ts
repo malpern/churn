@@ -292,7 +292,8 @@ export function requireAuth(request: FastifyRequest): AuthContext {
 
 export function requireAdmin(request: FastifyRequest): AuthContext {
   const auth = requireAuth(request);
-  // A paired TV never does admin work, even when an administrator paired it.
+  // A paired TV never does admin work, even when an administrator paired it. The one
+  // exception for phones and computers is `requireConnectionAdmin`, in routes/connections.ts.
   if (!auth.user.isAdmin || auth.kind === "device") {
     throw new ApiError(403, "forbidden", "Administrator access is required");
   }

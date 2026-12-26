@@ -13,11 +13,11 @@ import {
 } from "@/api/client";
 import type { HomeAssistantSettingsResponse } from "@/api/types";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
+import { useConnectionsChanged } from "@/features/connections/use-connections";
 import { replaceHash } from "@/hooks/use-hash-route";
 
 const QUERY_KEY = ["home-assistant-settings"];
@@ -36,7 +36,7 @@ function signInOutcome(): string | null {
 }
 
 /** Optional and off by default: opening Churn on an Apple TV through Home Assistant. */
-export function HomeAssistantCard() {
+export function HomeAssistantSettings() {
   const { data, error, refetch } = useQuery({
     queryKey: QUERY_KEY,
     queryFn: fetchHomeAssistantSettings,
@@ -54,29 +54,19 @@ export function HomeAssistantCard() {
   }, [outcome]);
   const problem = outcome && outcome !== "connected" ? (SIGN_IN_PROBLEMS[outcome] ?? SIGN_IN_PROBLEMS.failed) : null;
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Home Assistant</CardTitle>
-        <CardDescription className="max-w-prose">
-          Optional. Lets the iPhone and iPad app play a title on an Apple TV even when Churn is
-          closed there: Home Assistant opens it. Anyone signed in to Churn can then start a title
-          on the TVs you turn on, and the TV doesn’t ask first.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">
-        {problem ? <p role="alert" className="text-sm text-destructive">{problem}</p> : null}
-        {data ? (
-          data.configured ? <Connected settings={data} /> : <ConnectForm />
-        ) : error ? (
-          <div className="flex flex-wrap items-center gap-4">
-            <p className="text-sm text-muted-foreground">Could not load this setting.</p>
-            <Button variant="outline" onClick={() => void refetch()}>Try again</Button>
-          </div>
-        ) : (
-          <Skeleton className="h-9 w-full max-w-md" />
-        )}
-      </CardContent>
-    </Card>
+    <div className="flex flex-col gap-4">
+      {problem ? <p role="alert" className="text-sm text-destructive">{problem}</p> : null}
+      {data ? (
+        data.configured ? <Connected settings={data} /> : <ConnectForm />
+      ) : error ? (
+        <div className="flex flex-wrap items-center gap-4">
+          <p className="text-sm text-muted-foreground">Could not load this setting.</p>
+          <Button variant="outline" onClick={() => void refetch()}>Try again</Button>
+        </div>
+      ) : (
+        <Skeleton className="h-9 w-full max-w-md" />
+      )}
+    </div>
   );
 }
 
@@ -133,8 +123,7 @@ function ConnectForm({ address: saved = "", onDone }: { address?: string; onDone
       </ul>
       {signIn.error ? <FieldError>{messageOf(signIn.error, "Could not connect")}</FieldError> : null}
       <p className="text-sm text-muted-foreground">
-        You sign in on Home Assistant’s own page, then come back here. Churn gets the same access
-        as that user, so one who isn’t an administrator there is best.
+        You sign in on Home Assistant’s page. An account that isn’t an administrator there is best.
       </p>
       <div className="flex flex-wrap gap-3">
         <Button variant="outline" onClick={() => setByAddress(true)}>Enter an address instead</Button>
@@ -159,6 +148,7 @@ function AddressForm({ address: saved, note, cancel, onDone }: {
   onDone?: () => void;
 }) {
   const queryClient = useQueryClient();
+  const connectionsChanged = useConnectionsChanged();
   const [address, setAddress] = useState(saved);
   const [withToken, setWithToken] = useState(false);
   const [token, setToken] = useState("");
@@ -168,6 +158,7 @@ function AddressForm({ address: saved, note, cancel, onDone }: {
     onSuccess: (data) => {
       setToken("");
       queryClient.setQueryData(QUERY_KEY, data);
+      connectionsChanged();
       toast.success("Home Assistant connected");
       onDone?.();
     },
@@ -206,8 +197,7 @@ function AddressForm({ address: saved, note, cancel, onDone }: {
         />
         {withToken ? null : (
           <FieldDescription>
-            You sign in on Home Assistant’s own page, then come back here. Churn gets the same
-            access as that user, so one who isn’t an administrator there is best.
+            You sign in on Home Assistant’s page. An account that isn’t an administrator there is best.
           </FieldDescription>
         )}
         {addressError ? <FieldError>{addressError}</FieldError> : null}
@@ -245,6 +235,7 @@ function AddressForm({ address: saved, note, cancel, onDone }: {
 
 function Connected({ settings }: { settings: HomeAssistantSettingsResponse }) {
   const queryClient = useQueryClient();
+  const connectionsChanged = useConnectionsChanged();
   const [reconnecting, setReconnecting] = useState(false);
   const choose = useMutation({
     mutationFn: chooseAppleTvs,
@@ -255,6 +246,7 @@ function Connected({ settings }: { settings: HomeAssistantSettingsResponse }) {
     mutationFn: disconnectHomeAssistant,
     onSuccess: (data) => {
       queryClient.setQueryData(QUERY_KEY, data);
+      connectionsChanged();
       toast.success("Home Assistant disconnected");
     },
     onError: () => toast.error("Could not disconnect"),
@@ -279,14 +271,16 @@ function Connected({ settings }: { settings: HomeAssistantSettingsResponse }) {
       {settings.tvs.length > 0 ? (
         <div className="flex flex-col gap-3">
           <p className="text-sm text-muted-foreground">
-            Turn on the Apple TVs to play on. Other players are listed too, but can’t open Churn.
+            Anyone at home can start something on the Apple TVs you turn on. The TV doesn’t ask first.
           </p>
           <ul className="flex flex-col divide-y">
             {settings.tvs.map((tv) => (
               <li key={tv.id} className="flex items-center justify-between gap-4 py-3">
                 <span className="flex min-w-0 flex-col">
                   <span className="truncate font-medium">{tv.name}</span>
-                  <span className="truncate text-xs text-muted-foreground">{tv.id}</span>
+                  {settings.tvs.filter((other) => other.name === tv.name).length > 1 ? (
+                    <span className="truncate text-xs text-muted-foreground">{tv.id}</span>
+                  ) : null}
                 </span>
                 <Switch
                   checked={tv.chosen}

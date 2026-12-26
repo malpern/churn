@@ -140,6 +140,99 @@ export const TmdbSettingsResponse = model("TmdbSettingsResponse", Type.Object({
 }));
 export type TmdbSettingsResponse = Static<typeof TmdbSettingsResponse>;
 
+export const Score = model("Score", Type.Object({
+  /** Out of 100. */
+  score: Type.Integer({ minimum: 0, maximum: 100 }),
+  /** 60 or more: a red tomato or a full popcorn bucket, rather than a splat or a spilled one. */
+  fresh: Type.Boolean(),
+  /** How many reviews or ratings it comes from, when known. */
+  count: Type.Optional(Type.Number()),
+}));
+export type Score = Static<typeof Score>;
+
+export const Review = model("Review", Type.Object({
+  /** A short quotation from the review. */
+  text: Type.String(),
+  author: Type.Optional(Type.String()),
+  publication: Type.Optional(Type.String()),
+  /** The full review, or the page that lists it. */
+  url: Type.String(),
+}));
+export type Review = Static<typeof Review>;
+
+/** What critics and audiences made of a title. Everything is left out when unknown. */
+export const RatingsResponse = model("RatingsResponse", Type.Object({
+  /** Rotten Tomatoes' critics. */
+  critics: Type.Optional(ref(Score)),
+  /** Rotten Tomatoes' audience. Needs MDBList. */
+  audience: Type.Optional(ref(Score)),
+  /** Who liked it more, only when the two are 20 or more points apart. */
+  split: Type.Optional(stringEnum(["audience", "critics"])),
+  metacritic: Type.Optional(Type.Number()),
+  rottenTomatoesUrl: Type.Optional(Type.String()),
+  reviews: Type.Array(ref(Review)),
+  /** Who to credit for what is shown. */
+  sources: Type.Array(Type.Object({ name: Type.String(), url: Type.String() })),
+}));
+export type RatingsResponse = Static<typeof RatingsResponse>;
+
+export const FilmIdeasResponse = model("FilmIdeasResponse", Type.Object({
+  /**
+   * `ready`: nobody has asked about this film, and asking is allowed. `off`: not connected or
+   * switched off. `limit`: this month's limit is spent.
+   */
+  state: stringEnum(["ok", "ready", "off", "limit", "refused", "unavailable"]),
+  ideas: Type.Array(Type.Object({ reason: Type.String(), result: ref(SearchResult) })),
+}));
+export type FilmIdeasResponse = Static<typeof FilmIdeasResponse>;
+
+export const Connection = model("Connection", Type.Object({
+  /** `mdblist`, `tmdb`, `claude`, `home-assistant`. More may be added. */
+  id: Type.String(),
+  name: Type.String(),
+  /** What it adds, in a few words. This, not the service's name, is what people choose. */
+  adds: Type.String(),
+  /** One sentence about that. */
+  detail: Type.String(),
+  /** What it costs and what the service is told, in one line. */
+  note: Type.String(),
+  state: stringEnum(["off", "connected", "refused"]),
+  addedAt: Type.Optional(Type.String()),
+  addedBy: Type.Optional(Type.String()),
+  /** How to connect: paste a key, approve a code, or only on the web. */
+  methods: Type.Array(stringEnum(["key", "code", "web"])),
+  /** Where to get a key. */
+  keyUrl: Type.Optional(Type.String()),
+  /** True when a title page may mention it, in one quiet line. */
+  suggest: Type.Boolean(),
+  /** For AI, which is off until it is turned on. */
+  ai: Type.Optional(Type.Object({
+    enabled: Type.Boolean(),
+    monthlyLimitCents: Type.Number(),
+    spentCents: Type.Number(),
+  })),
+}));
+export type Connection = Static<typeof Connection>;
+
+export const ConnectionsResponse = model("ConnectionsResponse", Type.Object({
+  connections: Type.Array(ref(Connection)),
+}));
+export type ConnectionsResponse = Static<typeof ConnectionsResponse>;
+
+export const ConnectionCodeResponse = model("ConnectionCodeResponse", Type.Object({
+  id: Type.String(),
+  code: Type.String(),
+  /** Where to approve it, with the code filled in. */
+  url: Type.String(),
+  expiresInSeconds: Type.Number(),
+}));
+export type ConnectionCodeResponse = Static<typeof ConnectionCodeResponse>;
+
+export const ConnectionCodeStatus = model("ConnectionCodeStatus", Type.Object({
+  state: stringEnum(["waiting", "connected", "denied", "expired"]),
+}));
+export type ConnectionCodeStatus = Static<typeof ConnectionCodeStatus>;
+
 export const AppleTvsResponse = model("AppleTvsResponse", Type.Object({
   /** The Apple TVs churn can open its app on. Empty unless an administrator set some up. */
   tvs: Type.Array(Type.Object({ id: Type.String(), name: Type.String() })),

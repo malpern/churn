@@ -95,6 +95,7 @@ A rerun repairs the permissions.
 | `CHURN_SESSION_TTL_MS` | `43200000` (12 hours) | Server-side idle session TTL; clamped to 5 minutes–30 days |
 | `CHURN_STATE_DIR` | `server/.churn-state` (`/app/state` in the container) | Writable directory for profiles and persisted sessions |
 | `CHURN_COOKIE_SECURE` | `auto` | `auto`, `true` or `false`; controls the session cookie's `Secure` flag |
+| `CHURN_MDBLIST_CLIENT_ID` | unset | Client ID registered at mdblist.com/developer; offers signing in to MDBList with a code as well as pasting a key |
 | `CHURN_SERVER_DIR` | resolved from the backend module | Override the `server/` root |
 
 ### Live torrent progress
@@ -353,6 +354,16 @@ sign in with your password and enroll again.
 | `POST /api/tv/pair/:code/deny` | Refuse to pair the device |
 | `GET /api/tv/devices` | Paired devices: your own, or everyone's for an administrator |
 | `DELETE /api/tv/devices/:id` | Revoke a paired device |
+| `GET /api/ratings/:kind/:tmdbId` | A movie's or show's critic and audience scores, and short review quotations with links |
+| `GET /api/film-ideas/:tmdbId` | Films Claude already suggested after this one, or whether it can be asked |
+| `POST /api/film-ideas/:tmdbId` | Ask Claude, once per film; the answer is kept |
+| `GET /api/settings/connections` | Connections admin: the optional accounts, what each adds and its state |
+| `PUT /api/settings/connections/:id` | Connections admin: check and save a key for `mdblist`, `claude` or `tmdb` |
+| `DELETE /api/settings/connections/:id` | Connections admin: forget it |
+| `PUT /api/settings/connections/claude/options` | Connections admin: turn Claude on or off and set its monthly limit |
+| `POST /api/settings/connections/:id/quiet` | Connections admin: never suggest it again, on any device |
+| `POST /api/settings/connections/mdblist/code` | Connections admin: start signing in to MDBList with a code |
+| `GET /api/settings/connections/mdblist/code/:codeId` | Connections admin: whether the code was approved |
 | `GET /api/apple-tvs` | Apple TVs churn can open its app on; empty unless set up |
 | `POST /api/apple-tvs/:id/play` | Open the Apple TV app at a movie or episode |
 | `GET /api/settings/home-assistant` | Admin: the connected Home Assistant and its media players |
@@ -364,6 +375,13 @@ sign in with your password and enroll again.
 | `DELETE /api/settings/home-assistant` | Admin: forget it |
 | `GET /api/stories` | The stories |
 | `GET /api/stories/:id` | One story, with its movies marked owned or not |
+
+A connections admin is an administrator signed in to the dashboard, or on their
+own paired phone or computer, which is checked with Jellyfin each time. A paired
+TV can't change them, because anyone in the room can use it. The keys are kept in
+`CHURN_STATE_DIR/connections.json` (mode 0600) and never sent to a client.
+Critics' scores for movies and quotations from Wikipedia need no account; only a
+title's TMDB id is sent for them.
 
 Errors use `{ "error": { "code": "...", "message": "..." } }`. Protected API
 routes return `401 unauthenticated` without a session and `401 session_expired`

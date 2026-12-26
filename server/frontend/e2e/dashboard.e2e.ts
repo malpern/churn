@@ -196,6 +196,139 @@ test.describe("stories", () => {
   });
 });
 
+test.describe("critics", () => {
+  test("the shelf opens reviews, and the audience's score shows because it differs", async ({ page }) => {
+    await page.goto("/#/library/movie/jellyfin/m0");
+    const shelf = page.getByRole("region", { name: /^Critics/ });
+    await expect(shelf.getByText("Audiences liked it more than critics")).toBeVisible();
+    await expect(shelf.getByRole("img", { name: "83% of viewers liked it" })).toBeVisible();
+    await expect(shelf.getByRole("link", { name: /Two hours of fog.*Harbour Weekly/ })).toHaveAttribute("href", "https://example.com/reviews/2");
+    await expect(page.getByText("Metacritic")).toBeHidden();
+    // The shelf scrolls by itself; the page never does sideways.
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+
+    await shelf.getByRole("button", { name: /41% of critics liked it/ }).click();
+    const details = page.getByRole("dialog", { name: "Critics and audiences" });
+    await expect(details.getByText("Metacritic")).toBeVisible();
+    await expect(details.getByText("128 reviews, rotten: fewer than 60% liked it")).toBeVisible();
+    await expect(details.getByRole("link", { name: "MDBList" })).toHaveAttribute("href", "https://mdblist.com");
+  });
+
+  test("a show has one, without an audience line when nothing differs", async ({ page }) => {
+    await page.goto("/#/library/show/jellyfin/s0");
+    const shelf = page.getByRole("region", { name: /^Critics/ });
+    await expect(shelf.getByRole("button", { name: /96% of critics/ })).toBeVisible();
+    await expect(shelf.getByText(/liked it more/)).toBeHidden();
+  });
+
+  test("nothing shows when nothing is known", async ({ page }) => {
+    await page.route("**/api/ratings/**", (route) => route.fulfill({ json: { reviews: [], sources: [] } }));
+    await page.goto("/#/library/movie/jellyfin/m0");
+    await expect(page.getByRole("heading", { name: "The Keeper" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Critics" })).toHaveCount(0);
+  });
+
+  test("Claude is asked only when someone asks, and says why for each film", async ({ page }) => {
+    let asked = 0;
+    await page.route("**/api/film-ideas/1", async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      asked += 1;
+      const result = { key: "movie:4", kind: "movie", service: "radarr", tmdbId: 4, title: "Fog Signal", year: 1971, inLibrary: false };
+      await route.fulfill({ json: { state: "ok", ideas: [{ reason: "The same lamp, seen from the sea.", result }] } });
+    });
+    await page.goto("/#/library/movie/jellyfin/m0");
+    const ideas = page.getByRole("region", { name: "Where to go next" });
+    const ask = ideas.getByRole("button", { name: "Ask Claude" });
+    await expect(ask).toBeVisible();
+    expect(asked).toBe(0);
+    await ask.click();
+    await expect(ideas.getByText("The same lamp, seen from the sea.")).toBeVisible();
+    expect(asked).toBe(1);
+  });
+});
+
+test.describe("optional connections", () => {
+  const connection = (id: string, name: string, adds: string, more: object = {}) => ({
+    id, name, adds, detail: "What it does.", note: "Free.", state: "off", methods: ["key"],
+    keyUrl: "https://example.com/key", suggest: true, ...more,
+  });
+
+  test("one quiet line leads to its setting, and can be dismissed for good", async ({ page }) => {
+    let list = [connection("mdblist", "MDBList", "Ratings and reviews"), connection("claude", "Claude", "Suggestions from Claude")];
+    await page.route("**/api/settings/connections", (route) => route.fulfill({ json: { connections: list } }));
+    await page.route("**/api/settings/connections/mdblist/quiet", (route) => {
+      list = [{ ...list[0]!, suggest: false }, list[1]!];
+      return route.fulfill({ json: { connections: list } });
+    });
+    await page.goto("/#/library/movie/jellyfin/m0");
+    const ratings = page.getByRole("link", { name: "Add ratings and reviews" });
+    const recommendations = page.getByRole("link", { name: "Add recommendations" });
+    await expect(ratings).toBeVisible();
+    await expect(recommendations).toBeHidden();
+    await page.getByRole("button", { name: /Don’t suggest this again/ }).click();
+    await expect(ratings).toBeHidden();
+    await recommendations.click();
+    await expect(page.getByRole("dialog", { name: "Suggestions from Claude" })).toBeVisible();
+  });
+
+  test("a refused key says so, and Claude stays off until it is switched on", async ({ page }) => {
+    let claude = connection("claude", "Claude", "Suggestions from Claude");
+    const options: unknown[] = [];
+    await page.route("**/api/settings/connections", (route) => route.fulfill({ json: { connections: [claude] } }));
+    await page.route("**/api/settings/connections/claude", (route) => {
+      const { apiKey } = route.request().postDataJSON() as { apiKey: string };
+      if (apiKey === "wrong") {
+        return route.fulfill({ status: 400, json: { error: { code: "invalid_key", message: "Claude did not accept that key" } } });
+      }
+      claude = { ...claude, state: "connected", ai: { enabled: false, monthlyLimitCents: 500, spentCents: 0 } } as typeof claude;
+      return route.fulfill({ json: { connections: [claude] } });
+    });
+    await page.route("**/api/settings/connections/claude/options", (route) => {
+      const sent = route.request().postDataJSON() as { enabled: boolean; monthlyLimitCents: number };
+      options.push(sent);
+      claude = { ...claude, ai: { ...sent, spentCents: 0 } } as typeof claude;
+      return route.fulfill({ json: { connections: [claude] } });
+    });
+    await page.goto("/#/settings");
+    await page.getByRole("button", { name: "Suggestions from Claude Off" }).click();
+    const card = page.getByRole("dialog", { name: "Suggestions from Claude" });
+    await card.getByLabel("Claude key").fill("wrong");
+    await card.getByRole("button", { name: "Connect" }).click();
+    await expect(card.getByText("Claude did not accept that key")).toBeVisible();
+    await card.getByLabel("Claude key").fill("right");
+    await card.getByRole("button", { name: "Connect" }).click();
+    const use = card.getByRole("switch", { name: "Suggestions" });
+    await expect(use).not.toBeChecked();
+    await use.click();
+    await expect(use).toBeChecked();
+    await card.getByRole("combobox", { name: "Monthly spending limit" }).click();
+    await page.getByRole("option", { name: "$10" }).click();
+    await expect.poll(() => options).toEqual([{ enabled: true, monthlyLimitCents: 500 }, { enabled: true, monthlyLimitCents: 1000 }]);
+    await card.getByRole("button", { name: "Close" }).click();
+    await expect(page.getByRole("button", { name: "Suggestions from Claude On" })).toBeVisible();
+  });
+
+  test("signing in with a code finishes by itself", async ({ page }) => {
+    let mdblist = connection("mdblist", "MDBList", "Ratings and reviews", { methods: ["code", "key"] });
+    await page.route("**/api/settings/connections", (route) => route.fulfill({ json: { connections: [mdblist] } }));
+    await page.route("**/api/settings/connections/mdblist/code", (route) =>
+      route.fulfill({ json: { id: "c1", code: "ABCD", url: "https://mdblist.com/oauth/device/?code=ABCD", expiresInSeconds: 300 } }));
+    let polls = 0;
+    await page.route("**/api/settings/connections/mdblist/code/c1", (route) => {
+      polls += 1;
+      if (polls > 1) mdblist = { ...mdblist, state: "connected" };
+      return route.fulfill({ json: { state: polls > 1 ? "connected" : "waiting" } });
+    });
+    await page.goto("/#/settings");
+    await page.getByRole("button", { name: /^Ratings and reviews/ }).click();
+    const card = page.getByRole("dialog", { name: "Ratings and reviews" });
+    await card.getByRole("button", { name: "Sign in with MDBList" }).click();
+    await expect(card.getByText("ABCD")).toBeVisible();
+    await expect(card.getByRole("link", { name: /Approve on MDBList/ })).toHaveAttribute("href", "https://mdblist.com/oauth/device/?code=ABCD");
+    await expect(card.getByText("Connected to MDBList")).toBeVisible({ timeout: 10_000 });
+  });
+});
+
 test.describe("settings", () => {
   test("Home Assistant is off until connected, and each TV until turned on", async ({ page }) => {
     // This test's own answers; nothing here is a real Home Assistant.
@@ -223,7 +356,7 @@ test.describe("settings", () => {
     });
 
     await page.goto("/#/settings");
-    await expect(page.getByText("Home Assistant", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: /^Open Churn on Apple TV/ }).click();
     await page.getByRole("button", { name: "Enter an address instead" }).click();
     await page.getByRole("button", { name: "Use a token instead" }).click();
     await page.getByLabel("Address").fill("ha.test:8123");
@@ -257,6 +390,7 @@ test.describe("settings", () => {
       route.fulfill({ contentType: "text/html", body: "<h1>Home Assistant sign-in</h1>" }));
 
     await page.goto("/#/settings");
+    await page.getByRole("button", { name: /^Open Churn on Apple TV/ }).click();
     const connect = page.getByRole("button", { name: "Connect to Home" });
     await expect(connect).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -282,6 +416,7 @@ test.describe("settings", () => {
     await page.route("**/api/settings/home-assistant/sign-in", (route) =>
       route.fulfill({ status: 502, json: { error: { code: "home_assistant_unreachable", message: "Could not reach Home Assistant at that address" } } }));
     await page.goto("/#/settings");
+    await page.getByRole("button", { name: /^Open Churn on Apple TV/ }).click();
     await expect(page.getByText("Churn didn’t find Home Assistant")).toBeVisible();
     await page.getByLabel("Address").fill("ha.test");
     await page.getByRole("button", { name: "Connect", exact: true }).click();
