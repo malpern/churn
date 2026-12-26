@@ -35,8 +35,8 @@ export function namesPerson(typed: string[], name: string[]): boolean {
 
 /** Their whole name, or their surname: who somebody typing this wants. */
 export function isPersonsName(query: string, name: string): boolean {
-  const typed = titleWords(query);
-  const words = titleWords(name);
+  const typed = titleWords(query).text;
+  const words = titleWords(name).text;
   return typed.join("") === words.join("") || (typed.length === 1 && words[words.length - 1] === typed[0]);
 }
 
@@ -45,8 +45,8 @@ export function isPersonsName(query: string, name: string): boolean {
  * page for someone is the better one, so it is used when there is one.
  */
 export function mergePeople(query: string, jellyfin: JellyfinItem[], tmdb: TmdbPerson[]): SearchPerson[] {
-  const typed = titleWords(query);
-  const owned = jellyfin.filter((person) => person.Id && person.Name && namesPerson(typed, titleWords(person.Name)));
+  const typed = titleWords(query).text;
+  const owned = jellyfin.filter((person) => person.Id && person.Name && namesPerson(typed, titleWords(person.Name).text));
   const used = new Set<JellyfinItem>();
   const people: SearchPerson[] = [];
   const add = (person: JellyfinItem, photo?: string) => {
@@ -58,7 +58,7 @@ export function mergePeople(query: string, jellyfin: JellyfinItem[], tmdb: TmdbP
     people.push({ id: person.Id!, name: person.Name!, ...(imageUrl ? { imageUrl } : {}) });
   };
   for (const person of tmdb) {
-    if (!namesPerson(typed, titleWords(person.name))) continue;
+    if (!namesPerson(typed, titleWords(person.name).text)) continue;
     const photo = tmdbPhoto(person.profile_path);
     const same = owned.find((mine) => !used.has(mine) && providerString(mine, "tmdb") === String(person.id))
       ?? owned.find((mine) => !used.has(mine) && !providerString(mine, "tmdb") && mine.Name === person.name);

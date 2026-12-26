@@ -31,6 +31,16 @@ describe("matching a title", () => {
     ["M", "M"],
     ["ali", "Alien"],
     ["七人", "七人の侍"],
+    // Half typed, a number is still a word.
+    ["thr", "Three Billboards Outside Ebbing, Missouri"],
+    ["te", "Ten Things I Hate About You"],
+    ["ten", "Tenet"],
+    ["sev", "Seven"],
+    ["on", "One Flew Over the Cuckoo's Nest"],
+    ["ocean's ele", "Ocean's Eleven"],
+    ["rocky i", "Rocky II"],
+    ["twelve monk", "12 Monkeys"],
+    ["3 bill", "Three Billboards"],
   ])("%s finds %s", (query, title) => {
     expect(rank(query, title)).not.toBeNull();
   });
@@ -40,7 +50,8 @@ describe("matching a title", () => {
     ["paddington 3", "Paddington 2"],
     ["", "Heat"],
     ["the god", "Go, Dog. Go!"],
-    ["v", "Rocky V"],
+    ["one", "1917"],
+    ["rocky 2", "Rocky III"],
   ])("%s does not find %s", (query, title) => {
     expect(rank(query, title)).toBeNull();
   });
@@ -106,6 +117,12 @@ describe("did you mean", () => {
       expect(searchHelp(query, []).properTitle).toBe(title);
     },
   );
+
+  it("finishes a title that begins with a number, from its first letters", () => {
+    expect(searchHelp("three bill", []).completions[0]).toContain("Three Billboards");
+    expect(searchHelp("tene", []).completions).toContain("Tenet");
+    expect(searchHelp("tenett", []).didYouMean).toBe("Tenet");
+  });
 
   it("finishes titles and names, best known first and once each", () => {
     expect(searchHelp("interst", []).completions[0]).toBe("Interstellar");
