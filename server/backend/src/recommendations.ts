@@ -88,6 +88,35 @@ export function genreWeights(signals: TasteSignal[]): Map<string, number> {
   return weights;
 }
 
+/** The most a genre is worth for what is in the library and was played. */
+const HABIT_LIMIT = 10;
+/** The most a genre gains from ratings once the library is big. */
+const OPINION_LIMIT = 5;
+/** What a loved movie adds to its genres then. */
+const LOVED_IN_A_BIG_LIBRARY = 1;
+
+/**
+ * Genre weights that leave ratings a say. The weights add up over the library,
+ * so in one of hundreds of movies a common genre reached hundreds of points and
+ * no rating could be noticed. What was played and kept is scaled down to a
+ * fixed range, and ratings are added to it. A small library stays as it is.
+ */
+function balancedGenreWeights(signals: TasteSignal[]): Map<string, number> {
+  const habit = genreWeights(signals.filter((signal) => !signal.verdict));
+  const opinion = genreWeights(signals.filter((signal) => signal.verdict));
+  const largest = (weights: Map<string, number>) => Math.max(1, ...[...weights.values()].map(Math.abs));
+  const habitScale = Math.min(1, HABIT_LIMIT / largest(habit));
+  const opinionScale = Math.max(
+    habitScale,
+    Math.min(LOVED_IN_A_BIG_LIBRARY / VERDICT_WEIGHT.loved, OPINION_LIMIT / largest(opinion)),
+  );
+  const weights = new Map([...habit].map(([genre, weight]) => [genre, weight * habitScale]));
+  for (const [genre, weight] of opinion) {
+    weights.set(genre, (weights.get(genre) ?? 0) + weight * opinionScale);
+  }
+  return weights;
+}
+
 /** A suggestion a favourite led to is worth this much per favourite. */
 const FAVORITE_SEED_BONUS = 4;
 /** One a disliked movie led to loses this much, less than a loved one adds. */
@@ -110,7 +139,7 @@ export function rankRecommendations(
 ): SearchResult[] {
   const limit = options.limit ?? RECOMMENDATION_LIMIT;
   const favoriteIds = options.favoriteIds ?? new Set<number>();
-  const weights = genreWeights(signals);
+  const weights = balancedGenreWeights(signals);
   const seen = new Set<number>();
   const scored: Array<{ result: SearchResult; score: number; rating: number }> = [];
   for (const { movie, favoriteSeeds, dislikedSeeds = 0 } of candidates) {
