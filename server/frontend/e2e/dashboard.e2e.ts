@@ -596,6 +596,64 @@ test.describe("settings", () => {
   });
 });
 
+test.describe("watch later", () => {
+  /** A list that remembers, as the server's does. */
+  async function remembering(page: Page) {
+    const sent: string[] = [];
+    let items: { key: string }[] = [];
+    await page.route("**/api/watch-later**", async (route) => {
+      const request = route.request();
+      if (request.method() !== "GET") {
+        const key = new URL(request.url()).pathname.split("/").slice(-2).join(":");
+        sent.push(`${request.method()} ${key}`);
+        items = items.filter((item) => item.key !== key);
+        if (request.method() === "PUT") items = [{ key, kind: "movie", service: "radarr", inLibrary: true, ...request.postDataJSON() }, ...items];
+      }
+      await route.fulfill({ json: { items } });
+    });
+    return sent;
+  }
+
+  test("saves a title from its page, shows it at home, and takes it back", async ({ page }) => {
+    const sent = await remembering(page);
+    await page.goto("/#/library/movie/jellyfin/m0");
+    const save = page.getByRole("button", { name: "Watch Later" });
+    await save.click();
+    await expect(save).toHaveAttribute("aria-pressed", "true");
+    await page.goto("/#/library");
+    const shelf = page.getByRole("region", { name: "Watch Later" });
+    await expect(shelf.getByText("The Keeper")).toBeVisible();
+    await page.goto("/#/library/movie/jellyfin/m0");
+    await save.click();
+    await expect(save).toHaveAttribute("aria-pressed", "false");
+    await expect.poll(() => sent).toEqual(["PUT movie:1", "DELETE movie:1"]);
+    await page.goto("/#/library");
+    await expect(page.getByRole("heading", { name: "Movies" })).toBeVisible();
+    await expect(shelf).toHaveCount(0);
+  });
+
+  test("a title nobody owns opens in place, to request or take off", async ({ page }) => {
+    await page.goto("/#/library");
+    const shelf = page.getByRole("region", { name: "Watch Later" });
+    await shelf.getByRole("button", { name: /Fog Signal/ }).click();
+    const card = page.getByRole("dialog");
+    await expect(card.getByRole("button", { name: "Get" })).toBeVisible();
+    await expect(card.getByRole("button", { name: "Watch Fog Signal later" })).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("Escape");
+    await expect(card).toHaveCount(0);
+  });
+
+  test("a change that couldn't be saved goes back", async ({ page }) => {
+    await page.route("**/api/watch-later/**", (route) => route.fulfill({ status: 500, json: { error: { code: "x", message: "No room" } } }));
+    await page.goto("/#/library/movie/jellyfin/m0");
+    const save = page.getByRole("button", { name: "Watch Later" });
+    await expect(save).toHaveAttribute("aria-pressed", "true");
+    await save.click();
+    await expect(page.getByText("Could not change Watch Later")).toBeVisible();
+    await expect(save).toHaveAttribute("aria-pressed", "true");
+  });
+});
+
 test.describe("your rating", () => {
   test("one thumb at a time, and pressing it again takes it back", async ({ page }) => {
     const sent: string[] = [];

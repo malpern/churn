@@ -88,6 +88,7 @@ export type DiscoverRow = Schemas["DiscoverRow"];
 export type MovieRowsResponse = Schemas["MovieRowsResponse"];
 export type FavoriteMovieSummary = Schemas["FavoriteMovieSummary"];
 export type YourRatingsResponse = Schemas["YourRatingsResponse"];
+export type WatchLaterResponse = Schemas["WatchLaterResponse"];
 export type HiddenMovie = Schemas["HiddenMovie"];
 export type RecommendationPreferences = Schemas["RecommendationPreferences"];
 export type PersonCredit = Schemas["PersonCredit"];

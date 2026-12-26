@@ -59,6 +59,8 @@ import { registerRecommendationRoutes } from "./routes/recommendations.js";
 import { createFavoriteStore } from "./recommendation-favorites.js";
 import { createYourRatingStore } from "./your-ratings.js";
 import { registerYourRatingRoutes } from "./routes/your-ratings.js";
+import { registerWatchLaterRoutes } from "./routes/watch-later.js";
+import { createWatchLaterStore } from "./watch-later.js";
 import { createTmdbKeyStore } from "./tmdb-key.js";
 import { createHomeAssistantStore } from "./home-assistant.js";
 import { registerAppleTvRoutes, type AppleTvOptions } from "./routes/apple-tvs.js";
@@ -194,6 +196,10 @@ export async function buildServer(
     onWarning: (message) => app.log.warn(message),
   });
   const favorites = createFavoriteStore({
+    stateDir: config.stateDir,
+    onWarning: (message) => app.log.warn(message),
+  });
+  const watchLater = createWatchLaterStore({
     stateDir: config.stateDir,
     onWarning: (message) => app.log.warn(message),
   });
@@ -471,6 +477,7 @@ export async function buildServer(
   registerSearchRoutes(app, config, tmdbKey);
   registerRecommendationRoutes(app, config, favorites, yourRatings);
   registerYourRatingRoutes(app, yourRatings);
+  registerWatchLaterRoutes(app, config, watchLater);
   registerPersonRoutes(app, config, tmdbKey);
   registerRatingsRoutes(app, config, { ratings, ideas, notes, connections });
   registerTrailerRoutes(app, config, {

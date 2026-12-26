@@ -37,6 +37,7 @@ import { Toggle } from "@/components/ui/toggle";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useAuth } from "@/features/auth/AuthProvider";
 import { ContinueWatching } from "@/features/library/ContinueWatching";
+import { WatchLaterShelf } from "@/features/watch-later/WatchLater";
 import {
   LibraryGrid,
   LibraryGridSkeleton,
@@ -232,6 +233,7 @@ export function LibraryPage({ jellyfinUrl, view = "home" }: { jellyfinUrl?: stri
       {view === "home" ? (
         <>
           <ContinueWatching />
+          <WatchLaterShelf />
           <OnItsWayLink entries={onTheWay} />
           {loading ? (
             <>

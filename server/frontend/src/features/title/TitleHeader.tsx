@@ -18,6 +18,8 @@ export interface TitleHeaderProps {
   action: ReactNode;
   /** The Trailer button, when the title has one. */
   trailer?: ReactNode;
+  /** The Watch Later button. */
+  later?: ReactNode;
   /** The "⋯" menu, when the title has actions. */
   menu?: ReactNode;
   /** The person's own thumbs, for a title in the library. */
@@ -40,6 +42,7 @@ export function TitleHeader({
   dimmed = false,
   action,
   trailer,
+  later,
   menu,
   rating,
   attribution,
@@ -100,6 +103,7 @@ export function TitleHeader({
         <div className="flex flex-wrap items-center gap-3" data-dpad-title-actions="">
           {action}
           {trailer}
+          {later}
           {menu}
           {rating}
           {attribution ? (

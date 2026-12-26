@@ -166,6 +166,10 @@ const ROUTES: Record<string, unknown> = {
   "/api/film-ideas/1": { state: "ready", ideas: [] },
   "/api/title-notes/1": { state: "ready", notice: [], cameFrom: [], ledTo: [] },
   "/api/trailers/movie/1": { state: "ok", youtubeId: "7W1m5ER3I1Y", file: "off" },
+  "/api/watch-later": { items: [
+    { key: "movie:9004", kind: "movie", service: "radarr", title: "Fog Signal", year: 1971, overview: "A ship answers a lighthouse that was put out years ago.", tmdbId: 9004, inLibrary: false, available: false, imageUrl: poster("Fog Signal", 6) },
+    { key: "movie:1", kind: "movie", service: "radarr", title: "The Keeper", year: 1998, tmdbId: 1, inLibrary: true, available: true, imageUrl: poster("The Keeper", 1) },
+  ] },
   "/api/your-ratings": { ratings: [{ kind: "show", tmdbId: 95396, verdict: "loved" }] },
   "/api/settings/connections": { connections: DEMO_CONNECTIONS },
   "/api/settings/tmdb": { configured: false, suggest: false },

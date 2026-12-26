@@ -1,6 +1,7 @@
 import { useCallback, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
+  BookmarkIcon,
   CheckIcon,
   ClapperboardIcon,
   ClockIcon,
@@ -15,6 +16,7 @@ import {
 import { MotionImage } from "@/components/MotionImage";
 import type { SearchResult } from "@/api/types";
 import { TrailerDialog } from "@/features/title/TrailerButton";
+import { useWatchLater } from "@/features/watch-later/use-watch-later";
 import { Button } from "@/components/ui/button";
 import { Card, CardTitle } from "@/components/ui/card";
 
@@ -51,6 +53,7 @@ export function SearchResultCard({
 }: SearchResultCardProps) {
   const errorId = useId();
   const [trailer, setTrailer] = useState(false);
+  const later = useWatchLater(result);
   const restoreFocus = useRef(false);
   const trackAction = useCallback((node: HTMLButtonElement | HTMLAnchorElement | null) => {
     if (!node) return;
@@ -78,6 +81,13 @@ export function SearchResultCard({
       aria-current={current ? "page" : undefined}
     >
       <div className="aspect-[2/3] bg-muted">
+        {later.loaded ? (
+          <div className="absolute top-2 left-2 z-20">
+            <PosterAction label={`Watch ${result.title} later`} pressed={later.saved} onClick={later.toggle}>
+              <BookmarkIcon className={later.saved ? "fill-current text-primary" : undefined} />
+            </PosterAction>
+          </div>
+        ) : null}
         {result.kind === "movie" && result.tmdbId !== undefined ? (
           <div className="absolute top-2 right-2 z-20 flex gap-1.5">
             <PosterAction label={`Play the trailer for ${result.title}`} onClick={() => setTrailer(true)}>
