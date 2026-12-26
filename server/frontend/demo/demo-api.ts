@@ -145,6 +145,17 @@ const ROUTES: Record<string, unknown> = {
       { key: "k3", kind: "movie", service: "radarr", title: "Dune", year: 1984, inLibrary: true, available: false, rating: 6.3, votes: 3000, overview: "Lynch's adaptation.", imageUrl: poster("Dune 1984", 7) },
     ],
   },
+  "/api/person/p1": {
+    person: { id: "p1", name: "Denis Villeneuve", born: "1967-10-03", birthplace: "Gentilly, Québec, Canada" },
+    library: [
+      { id: "m2", name: "Dune: Part Two", type: "Movie", year: 2024, imageUrl: poster("Dune: Part Two", 1) },
+      { id: "m0", name: "Arrival", type: "Movie", year: 2016, imageUrl: poster("Arrival", 0) },
+    ],
+    more: { state: "ok", results: [
+      { key: "k7", kind: "movie", service: "radarr", title: "Prisoners", year: 2013, inLibrary: false, rating: 8.2, votes: 850000, imageUrl: poster("Prisoners", 6) },
+      { key: "k6", kind: "movie", service: "radarr", title: "Blade Runner 2049", year: 2017, inLibrary: false, rating: 8.0, votes: 700000, imageUrl: poster("Blade Runner 2049", 3) },
+    ] },
+  },
   "/api/ratings/movie/1": {
     critics: { score: 41, fresh: false, count: 128 }, audience: { score: 83, fresh: true, count: 2500 },
     split: "audience", metacritic: 48, rottenTomatoesUrl: "https://www.rottentomatoes.com/m/example",
@@ -159,6 +170,21 @@ const ROUTES: Record<string, unknown> = {
   "/api/settings/home-assistant": { configured: false, tvs: [] },
   "/api/settings/home-assistant/found": { found: [{ name: "Home", address: "http://homeassistant.local:8123" }] },
   "/api/disk-share": { state: "ok", enabled: false, customLimit: false, downloadBytes: 0, libraryBytes: 0, limitBytes: null, nearLimit: false, remainingBytes: null, usedBytes: 0, usedPercent: null, userCount: 1 },
+};
+
+const SERVICES = [{ id: "radarr", state: "ok", count: 0 }, { id: "sonarr", state: "ok", count: 0 }];
+/** A misspelt title and somebody's name; any other search is for Dune. */
+const SEARCHES: Record<string, unknown> = {
+  incepton: { query: "incepton", searchedAt: NOW, services: SERVICES, results: [], people: [], peopleFirst: false, didYouMean: "Inception", completions: [] },
+  inception: {
+    query: "Inception", searchedAt: NOW, services: SERVICES, people: [], peopleFirst: false, completions: [],
+    results: [{ key: "k9", kind: "movie", service: "radarr", title: "Inception", year: 2010, inLibrary: false, rating: 8.8, votes: 2400000, imageUrl: poster("Inception", 2) }],
+  },
+  villeneuve: {
+    query: "villeneuve", searchedAt: NOW, services: SERVICES, peopleFirst: true, completions: [],
+    people: [{ id: "p1", name: "Denis Villeneuve" }, { id: "tmdb-2", name: "Annie Villeneuve" }],
+    results: [{ key: "k8", kind: "movie", service: "radarr", title: "Villeneuve Pironi", year: 2022, inLibrary: false, rating: 7.9, votes: 900, imageUrl: poster("Villeneuve Pironi", 5) }],
+  },
 };
 
 function escapeXml(text: string): string {
@@ -191,7 +217,8 @@ export function demoApi(): Plugin {
           res.end(JSON.stringify({ error: { code: "demo", message: "The demo makes no changes." } }));
           return;
         }
-        const body = ROUTES[url.pathname];
+        const query = url.searchParams.get("q")?.trim().toLowerCase();
+        const body = (url.pathname === "/api/search" && query && SEARCHES[query]) || ROUTES[url.pathname];
         if (body === undefined) {
           res.statusCode = 404;
           res.end(JSON.stringify({ error: { code: "not_found", message: "Not in the demo." } }));

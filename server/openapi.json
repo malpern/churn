@@ -4159,6 +4159,25 @@
           }
         }
       },
+      "SearchPerson": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The key of their page, `/person/{personId}`."
+          },
+          "name": {
+            "type": "string"
+          },
+          "imageUrl": {
+            "type": "string"
+          }
+        }
+      },
       "SearchResponse": {
         "type": "object",
         "required": [
@@ -4186,6 +4205,28 @@
             "items": {
               "$ref": "#/components/schemas/SearchServiceState"
             }
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SearchPerson"
+            },
+            "description": "Actors, directors and writers of that name, best known first."
+          },
+          "peopleFirst": {
+            "type": "boolean",
+            "description": "The search is somebody's name rather than a title."
+          },
+          "didYouMean": {
+            "type": "string",
+            "description": "Probably what was meant, when nothing fits what was typed."
+          },
+          "completions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Well-known titles and names beginning with the query."
           }
         },
         "description": "Matching movies and series, best match first."

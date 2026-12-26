@@ -2379,6 +2379,54 @@ describe("cast, person pages and the TMDB key", () => {
     await app.close();
   });
 
+  it("finds people by name, and puts them first when that is what was typed", async () => {
+    clearPersonCache();
+    jellyfinPersonFetch((url) => {
+      if (url.includes("/Persons?")) {
+        expect(new URL(url).searchParams.get("searchTerm")).toBe("crowe");
+        return jsonResponse({ Items: [{ Id: "p-crowe", Name: "Russell Crowe", Type: "Person" }] });
+      }
+      if (url.includes("/lookup")) return jsonResponse([]);
+      return undefined;
+    });
+    const app = await buildAuthedServer(withJellyfin());
+    const body = (await app.inject({ method: "GET", url: "/api/search?q=crowe" })).json();
+    expect(body.people).toEqual([{ id: "p-crowe", name: "Russell Crowe" }]);
+    expect(body.peopleFirst).toBe(true);
+    expect(body.didYouMean).toBeUndefined();
+    await app.close();
+  });
+
+  it("has a page for someone only TMDB knows, with the household's films of theirs", async () => {
+    clearPersonCache();
+    jellyfinPersonFetch((url) => {
+      if (url.includes("ParentId=lib")) {
+        return jsonResponse({
+          Items: [{ Id: "movie-1", Name: "A Beautiful Mind", Type: "Movie", ProviderIds: { Tmdb: "453" } }],
+        });
+      }
+      if (!url.startsWith("https://api.themoviedb.org/")) return undefined;
+      if (url.includes("/configuration")) return jsonResponse({ images: {} });
+      if (url.includes("/person/77/movie_credits")) {
+        return jsonResponse({ cast: [{ id: 453, title: "A Beautiful Mind" }, { id: 98, title: "Gladiator" }] });
+      }
+      if (url.includes("/person/77")) {
+        return jsonResponse({ id: 77, name: "Someone Else", biography: "Acts.", birthday: "1970-01-02", profile_path: "/s.jpg" });
+      }
+      return jsonResponse({}, 404);
+    });
+    const app = await buildAuthedServer(withJellyfin());
+    expect((await app.inject({ method: "GET", url: "/api/person/tmdb-77" })).statusCode).toBe(404);
+    await app.inject({ method: "PUT", url: "/api/settings/tmdb", payload: { apiKey: "good-key" } });
+    const body = (await app.inject({ method: "GET", url: "/api/person/tmdb-77" })).json();
+    expect(body.person).toMatchObject({ id: "tmdb-77", name: "Someone Else", overview: "Acts.", born: "1970-01-02", tmdbId: 77 });
+    expect(body.person.imageUrl).toContain("s.jpg");
+    expect(body.library.map((item: { name: string }) => item.name)).toEqual(["A Beautiful Mind"]);
+    expect(body.more.results.map((movie: { title: string }) => movie.title)).toEqual(["Gladiator"]);
+    expect((await app.inject({ method: "GET", url: "/api/person/tmdb-78" })).statusCode).toBe(404);
+    await app.close();
+  });
+
   it("checks a key with TMDB before saving it, and uses it for the rest of a filmography", async () => {
     clearPersonCache();
     const tmdbCalls: string[] = [];
@@ -3444,6 +3492,38 @@ describe("search", () => {
       { id: "sonarr", state: "ok", count: 1, detail: undefined },
       { id: "radarr", state: "ok", count: 1, detail: undefined },
     ]);
+    await app.close();
+  });
+
+  it("looks a title up by its proper name when what was typed finds nothing", async () => {
+    installFetch((url) => {
+      if (url.includes("/movie/lookup")) {
+        const term = new URL(url).searchParams.get("term");
+        return jsonResponse(term === "Rocky II" ? [{ ...movieLookup, title: "Rocky II", tmdbId: 1367 }] : []);
+      }
+      if (url.includes("arr.test")) return jsonResponse([]);
+      if (url.includes("/Views")) return jsonResponse({ Items: [] });
+      throw new Error("connection refused");
+    });
+    const app = await buildAuthedServer(makeConfig());
+    const body = (await app.inject({ method: "GET", url: "/api/search?q=rocky%20two" })).json();
+    expect(body.query).toBe("rocky two");
+    expect(body.results.map((result: { title: string }) => result.title)).toEqual(["Rocky II"]);
+    await app.close();
+  });
+
+  it("asks what was meant when nothing fits, and still answers when people can't be looked up", async () => {
+    installFetch((url) => {
+      if (url.includes("/lookup") || url.includes("arr.test")) return jsonResponse([]);
+      if (url.includes("/Views")) return jsonResponse({ Items: [] });
+      throw new Error("connection refused");
+    });
+    const app = await buildAuthedServer(makeConfig());
+    const typo = (await app.inject({ method: "GET", url: "/api/search?q=incepton" })).json();
+    expect(typo).toMatchObject({ results: [], people: [], peopleFirst: false, didYouMean: "Inception" });
+    const unfinished = (await app.inject({ method: "GET", url: "/api/search?q=interst" })).json();
+    expect(unfinished.didYouMean).toBeUndefined();
+    expect(unfinished.completions[0]).toBe("Interstellar");
     await app.close();
   });
 

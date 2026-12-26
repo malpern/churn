@@ -29,6 +29,7 @@ import {
 import { DiscoverRows } from "@/features/search/DiscoverRows";
 import { RecommendedMovies } from "@/features/search/RecommendedMovies";
 import { useRecommendationPreferences } from "@/features/search/use-recommendation-preferences";
+import { PeopleResults } from "@/features/search/PeopleResults";
 import { SearchResults, SearchResultsSkeleton } from "@/features/search/SearchResults";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { useTitleRequests } from "@/features/search/use-title-requests";
@@ -74,6 +75,9 @@ export function SearchSection() {
     (discoverQuery.data?.state === "ok" && discoverQuery.data.rows.length > 0);
   const searchData = searchQuery.data;
   const results = searchData?.results ?? [];
+  const people = searchData?.people?.length ? (
+    <PeopleResults people={searchData.people} showFilms={searchData.peopleFirst === true} />
+  ) : null;
   const serviceNotices = searchData?.services.filter(
     (service) => service.state !== "ok" || service.detail,
   );
@@ -90,8 +94,8 @@ export function SearchSection() {
           data-dpad-search-input=""
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="Type your search here…"
-          aria-label="Search movies and series"
+          placeholder="Movies, shows and people"
+          aria-label="Search movies, series and people"
           data-search-field
           autoComplete="off"
           className="h-full pl-3! text-lg caret-primary placeholder:text-muted-foreground md:text-lg fire:text-base"
@@ -170,6 +174,22 @@ export function SearchSection() {
 
       {searchEnabled && searchQuery.isLoading ? <SearchResultsSkeleton /> : null}
 
+      {searchEnabled && searchData?.didYouMean ? (
+        <p role="status" className="text-lg">
+          Did you mean{" "}
+          <button
+            type="button"
+            className="cursor-pointer font-medium text-primary underline-offset-4 hover:underline focus-visible:underline"
+            onClick={() => setQuery(searchData.didYouMean ?? query)}
+          >
+            {searchData.didYouMean}
+          </button>
+          ?
+        </p>
+      ) : null}
+
+      {searchEnabled && searchData?.peopleFirst ? people : null}
+
       {searchEnabled && searchData && results.length > 0 ? (
         <SearchResults
           query={searchData.query}
@@ -187,9 +207,13 @@ export function SearchSection() {
         />
       ) : null}
 
+      {searchEnabled && searchData && !searchData.peopleFirst ? people : null}
+
       {searchEnabled &&
       searchData &&
       results.length === 0 &&
+      !searchData.people?.length &&
+      !searchData.didYouMean &&
       searchData.services.some((service) => service.state === "ok") ? (
         <Empty className="border">
           <EmptyHeader>

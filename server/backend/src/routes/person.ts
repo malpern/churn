@@ -5,6 +5,7 @@ import { requireAdmin, requireAuth, type AuthContext } from "../auth.js";
 import { ApiError, isUnauthorized } from "../errors.js";
 import { clearWatched, someoneHasWatched } from "../household-watched.js";
 import { isMovieAvailable, mapMovieResource } from "../search.js";
+import { tmdbPersonId, tmdbPhoto } from "../people-search.js";
 import type { TmdbKeyStore } from "../tmdb-key.js";
 import type {
   CreditsResponse,
@@ -25,6 +26,7 @@ import { errorMessage } from "../upstream/states.js";
 import {
   TMDB_IMAGE_URL,
   TmdbError,
+  tmdbPerson,
   tmdbPersonMovies,
   verifyTmdbKey,
   type TmdbMovieCredit,
@@ -84,6 +86,8 @@ export function registerPersonRoutes(
     }
     const client = userClient(config, auth);
     const personId = request.params.personId;
+    const known = tmdbPersonId(personId);
+    if (known !== undefined) return tmdbOnlyPerson(config, tmdbKey.get()?.apiKey, auth, personId, known);
     let response: PersonResponse;
     try {
       const [person, credited, library] = await Promise.all([
@@ -145,6 +149,67 @@ export function registerPersonRoutes(
     await forgetTmdbKey(tmdbKey);
     return settingsResponse(config, tmdbKey, auth);
   });
+}
+
+/** Someone a search found who isn't in anything Jellyfin lists people for. */
+async function tmdbOnlyPerson(
+  config: AppConfig,
+  apiKey: string | undefined,
+  auth: AuthContext,
+  personId: string,
+  tmdbId: number,
+): Promise<PersonResponse> {
+  const notFound = new ApiError(404, "person_not_found", "Person not found");
+  if (!apiKey) throw notFound;
+  const timeoutMs = config.requestTimeoutMs * 4;
+  let person;
+  let library;
+  let credited;
+  try {
+    [person, library, credited] = await Promise.all([
+      tmdbPerson(apiKey, tmdbId, timeoutMs),
+      userClient(config, auth).listLibrary(auth.user.id),
+      filmsOf(config, apiKey, tmdbId),
+    ]);
+  } catch (error) {
+    if (isUnauthorized(error)) {
+      auth.destroySession();
+      throw new ApiError(401, "session_expired", "Your Jellyfin session expired. Sign in again.");
+    }
+    if (error instanceof TmdbError && error.kind !== "http") {
+      throw new ApiError(502, "tmdb_unreachable", "Could not look them up on TMDB. Try again.");
+    }
+    throw notFound;
+  }
+  const films = new Set(credited.map((movie) => movie.id));
+  const photo = tmdbPhoto(person.profile_path);
+  const response: PersonResponse = {
+    person: {
+      id: personId,
+      name: person.name,
+      ...(person.biography ? { overview: person.biography } : {}),
+      ...(person.birthday ? { born: person.birthday } : {}),
+      ...(person.place_of_birth ? { birthplace: person.place_of_birth } : {}),
+      ...(photo ? { imageUrl: photo } : {}),
+      tmdbId,
+    },
+    library: library
+      .map(mapJellyfinItem)
+      .filter((item): item is LibraryItem => item?.type === "Movie" && item.tmdbId !== undefined && films.has(item.tmdbId))
+      .sort((a, b) => (b.year ?? 0) - (a.year ?? 0)),
+    more: { state: "ok", results: [] },
+  };
+  response.more = await moreFilms(config, apiKey, response);
+  return response;
+}
+
+/** A filmography from TMDB, kept for a day. */
+async function filmsOf(config: AppConfig, apiKey: string, tmdbId: number): Promise<TmdbMovieCredit[]> {
+  const cached = creditsCache.get(tmdbId);
+  if (cached && cached.expires > Date.now()) return cached.movies;
+  const movies = await tmdbPersonMovies(apiKey, tmdbId, config.requestTimeoutMs * 4);
+  creditsCache.set(tmdbId, { expires: Date.now() + CREDITS_TTL_MS, movies });
+  return movies;
 }
 
 /** Check a TMDB key with TMDB, then keep it. */
@@ -233,19 +298,13 @@ async function moreFilms(
   const tmdbId = person.person.tmdbId;
   if (tmdbId === undefined) return { state: "no_tmdb_id", results: [] };
   let movies: TmdbMovieCredit[];
-  const cached = creditsCache.get(tmdbId);
-  if (cached && cached.expires > Date.now()) {
-    movies = cached.movies;
-  } else {
-    try {
-      movies = await tmdbPersonMovies(apiKey, tmdbId, config.requestTimeoutMs * 4);
-      creditsCache.set(tmdbId, { expires: Date.now() + CREDITS_TTL_MS, movies });
-    } catch (error) {
-      return {
-        state: error instanceof TmdbError && error.kind === "invalid_key" ? "invalid_key" : "unavailable",
-        results: [],
-      };
-    }
+  try {
+    movies = await filmsOf(config, apiKey, tmdbId);
+  } catch (error) {
+    return {
+      state: error instanceof TmdbError && error.kind === "invalid_key" ? "invalid_key" : "unavailable",
+      results: [],
+    };
   }
 
   const inJellyfin = new Set(person.library.map((item) => item.tmdbId).filter(Boolean));

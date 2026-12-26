@@ -103,6 +103,33 @@ export async function tmdbPersonMovies(
   return merged.sort((a, b) => (b.vote_count ?? 0) - (a.vote_count ?? 0));
 }
 
+export interface TmdbPerson {
+  id: number;
+  name: string;
+  biography?: string;
+  birthday?: string | null;
+  place_of_birth?: string | null;
+  profile_path?: string | null;
+}
+
+/** Film people of that name, TMDB's best matches first. */
+export async function tmdbSearchPeople(key: string, query: string, timeoutMs: number): Promise<TmdbPerson[]> {
+  const response = await tmdbGet<{
+    results?: Array<TmdbPerson & { adult?: boolean; known_for_department?: string }>;
+  }>(key, `/search/person?${new URLSearchParams({ query, include_adult: "false" }).toString()}`, timeoutMs);
+  return (response.results ?? []).filter(
+    (person) =>
+      Number.isSafeInteger(person.id) &&
+      person.name &&
+      !person.adult &&
+      ["Acting", "Directing", "Writing"].includes(person.known_for_department ?? ""),
+  );
+}
+
+export async function tmdbPerson(key: string, personTmdbId: number, timeoutMs: number): Promise<TmdbPerson> {
+  return tmdbGet<TmdbPerson>(key, `/person/${personTmdbId}`, timeoutMs);
+}
+
 /** A movie or show from TMDB's discover, trending or search results. */
 export interface TmdbTitle {
   id: number;
