@@ -51,10 +51,11 @@ COPY stories ./stories
 # repackages library files so Apple devices play them directly. This is the
 # runtime stage's one emulated step on a foreign architecture.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg python3 \
+    && apt-get install -y --no-install-recommends ca-certificates ffmpeg python3 \
     && rm -rf /var/lib/apt/lists/*
 
-# yt-dlp for the optional trailers. The Python build, not the standalone one,
+# yt-dlp for the optional trailers. It needs the ca-certificates above: Node
+# brings its own, Python doesn't. The Python build, not the standalone one,
 # which unpacks itself into /tmp and can't run from there in a hardened container.
 # YouTube changes often: when trailers stop working, raise the version, with the
 # checksum of `yt-dlp` from that release's SHA2-256SUMS.
