@@ -30,6 +30,7 @@ import { PlaybackSettingsMenu, type PlaybackSwitch } from "@/features/player/Pla
 import { PlaybackDownloadButton } from "@/features/player/PlaybackDownloadButton";
 import { PlaybackTitleRow } from "@/features/player/PlaybackTitleRow";
 import { UpNextCard } from "@/features/player/UpNextCard";
+import { WhatToNotice } from "@/features/player/WhatToNotice";
 import { askAbout } from "@/features/your-rating/your-rating";
 import { AskForRating } from "@/features/your-rating/YourRating";
 import {
@@ -64,6 +65,7 @@ import {
   readCaptionPreference,
   writeCaptionPreference,
 } from "@/lib/captions";
+import { isFireTvDisplay } from "@/lib/fire-tv";
 import { isInsideSegment } from "@/lib/playback-segments";
 import { disableDirectFormats, shouldUseNativeHls } from "@/lib/playback-support";
 import {
@@ -262,6 +264,9 @@ export function PlayPage({
   }, [mediaIssue, recovering, switching, waiting]);
 
   const [ended, setEnded] = useState(false);
+  // Paused by someone, rather than loading or still to start.
+  const [paused, setPaused] = useState(false);
+  const [notesSlot, setNotesSlot] = useState<HTMLDivElement | null>(null);
   const [recovery, setRecovery] = useState<{
     itemId: string;
     targetTicks: number;
@@ -495,6 +500,7 @@ export function PlayPage({
     setWaiting(false);
     setNextPrompt(null);
     setEnded(false);
+    setPaused(false);
     setSubtitle(item ? preferredTracks(item).subtitle?.index ?? null : null);
     setCaptionsAnnouncement("");
     promptShownRef.current = false;
@@ -1045,6 +1051,7 @@ export function PlayPage({
   }
 
   function handlePlay() {
+    setPaused(false);
     holdPausedRef.current = false;
     if ((videoRef.current?.readyState ?? 0) < 3) setWaiting(true);
     if (!item || startedRef.current) {
@@ -1146,6 +1153,7 @@ export function PlayPage({
     setWaiting(false);
     const video = videoRef.current;
     if (video && !video.ended) {
+      setPaused(startedRef.current);
       positionRef.current = Math.round(video.currentTime * TICKS_PER_SECOND);
       reportProgress(true, "pause");
     }
@@ -1656,6 +1664,9 @@ export function PlayPage({
             question={asking ? <AskForRating key={asking.itemId} {...asking} /> : undefined}
           />
         ) : null}
+        {showPlaybackPrompt && paused && item.type === "Movie" && !isFireTvDisplay() ? (
+          <WhatToNotice key={item.id} itemId={item.id} below={notesSlot} />
+        ) : null}
         {showPlaybackPrompt && !showUpNext && showSkipIntro ? (
           <SkipIntroButton onClick={skipIntro} />
         ) : null}
@@ -1672,6 +1683,7 @@ export function PlayPage({
           />
         ) : null}
       </div>
+      <div ref={setNotesSlot} className="empty:hidden" />
 
       <PlaybackTitleRow
         item={item}

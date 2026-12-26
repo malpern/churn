@@ -6,14 +6,32 @@ import { ChevronRightIcon } from "lucide-react";
 import { askForTitleNotes, fetchTitleNotes } from "@/api/client";
 import { cn } from "@/lib/utils";
 
-type Notes = Awaited<ReturnType<typeof fetchTitleNotes>>;
+export type Notes = Awaited<ReturnType<typeof fetchTitleNotes>>;
 
-const PROBLEMS: Partial<Record<Notes["state"], string>> = {
+export const PROBLEMS: Partial<Record<Notes["state"], string>> = {
   limit: "This month’s limit for Claude is used up.",
   refused: "Claude no longer accepts Churn’s key. An administrator can fix it in Settings.",
   unavailable: "Claude couldn’t write this just now. Try again in a while.",
   unsourced: "Too little has been written about this film to introduce it.",
 };
+
+/** A film's notes, followed while they are written, and the way to ask for them. */
+export function useTitleNotes(tmdbId: number | undefined) {
+  const queryClient = useQueryClient();
+  const queryKey = ["title-notes", tmdbId];
+  const { data } = useQuery({
+    queryKey,
+    queryFn: () => fetchTitleNotes(tmdbId!),
+    enabled: tmdbId !== undefined,
+    staleTime: (query) => (query.state.data?.state === "ok" ? 60 * 60_000 : 0),
+    refetchInterval: (query) => (query.state.data?.state === "writing" ? 1000 : false),
+  });
+  const ask = useMutation({
+    mutationFn: () => askForTitleNotes(tmdbId!),
+    onSuccess: (answer) => queryClient.setQueryData(queryKey, answer),
+  });
+  return { data, ask, writing: ask.isPending || data?.state === "writing" };
+}
 
 /**
  * A short introduction to a film: why watch it, what to notice, and what it
@@ -21,19 +39,7 @@ const PROBLEMS: Partial<Record<Notes["state"], string>> = {
  * by piece as it is. Hidden unless an administrator has switched Claude on.
  */
 export function TitleNotes({ tmdbId }: { tmdbId: number }) {
-  const queryClient = useQueryClient();
-  const queryKey = ["title-notes", tmdbId];
-  const { data } = useQuery({
-    queryKey,
-    queryFn: () => fetchTitleNotes(tmdbId),
-    staleTime: (query) => (query.state.data?.state === "ok" ? 60 * 60_000 : 0),
-    refetchInterval: (query) => (query.state.data?.state === "writing" ? 1000 : false),
-  });
-  const ask = useMutation({
-    mutationFn: () => askForTitleNotes(tmdbId),
-    onSuccess: (answer) => queryClient.setQueryData(queryKey, answer),
-  });
-  const writing = ask.isPending || data?.state === "writing";
+  const { data, ask, writing } = useTitleNotes(tmdbId);
   // Pieces fade in only for someone who watched them being written.
   const watched = useRef(false);
   useEffect(() => {
