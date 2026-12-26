@@ -724,6 +724,144 @@
           }
         }
       },
+      "Connection": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "adds",
+          "detail",
+          "sends",
+          "cost",
+          "state",
+          "methods",
+          "suggest"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "adds": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "sends": {
+            "type": "string"
+          },
+          "cost": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "off",
+              "connected",
+              "refused"
+            ]
+          },
+          "addedAt": {
+            "type": "string"
+          },
+          "addedBy": {
+            "type": "string"
+          },
+          "methods": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "key",
+                "code",
+                "web"
+              ]
+            }
+          },
+          "keyUrl": {
+            "type": "string"
+          },
+          "suggest": {
+            "type": "boolean"
+          },
+          "ai": {
+            "type": "object",
+            "required": [
+              "enabled",
+              "monthlyLimitCents",
+              "spentCents"
+            ],
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "monthlyLimitCents": {
+                "type": "number"
+              },
+              "spentCents": {
+                "type": "number"
+              }
+            }
+          }
+        }
+      },
+      "ConnectionCodeResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "url",
+          "expiresInSeconds"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "expiresInSeconds": {
+            "type": "number"
+          }
+        }
+      },
+      "ConnectionCodeStatus": {
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "waiting",
+              "connected",
+              "denied",
+              "expired"
+            ]
+          }
+        }
+      },
+      "ConnectionsResponse": {
+        "type": "object",
+        "required": [
+          "connections"
+        ],
+        "properties": {
+          "connections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Connection"
+            }
+          }
+        }
+      },
       "ContinueWatchingItem": {
         "type": "object",
         "required": [
@@ -1528,6 +1666,44 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/FictionEvent"
+            }
+          }
+        }
+      },
+      "FilmIdeasResponse": {
+        "type": "object",
+        "required": [
+          "state",
+          "ideas"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "ready",
+              "off",
+              "limit",
+              "refused",
+              "unavailable"
+            ]
+          },
+          "ideas": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "reason",
+                "result"
+              ],
+              "properties": {
+                "reason": {
+                  "type": "string"
+                },
+                "result": {
+                  "$ref": "#/components/schemas/SearchResult"
+                }
+              }
             }
           }
         }
@@ -3426,6 +3602,58 @@
           }
         }
       },
+      "RatingsResponse": {
+        "type": "object",
+        "required": [
+          "reviews",
+          "sources"
+        ],
+        "properties": {
+          "critics": {
+            "$ref": "#/components/schemas/Score"
+          },
+          "audience": {
+            "$ref": "#/components/schemas/Score"
+          },
+          "split": {
+            "type": "string",
+            "enum": [
+              "audience",
+              "critics"
+            ]
+          },
+          "metacritic": {
+            "type": "number"
+          },
+          "rottenTomatoesUrl": {
+            "type": "string"
+          },
+          "reviews": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Review"
+            }
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "url"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
       "RecommendationPreferences": {
         "type": "object",
         "required": [
@@ -3838,6 +4066,47 @@
           },
           "count": {
             "type": "integer"
+          }
+        }
+      },
+      "Review": {
+        "type": "object",
+        "required": [
+          "text",
+          "url"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "author": {
+            "type": "string"
+          },
+          "publication": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "Score": {
+        "type": "object",
+        "required": [
+          "score",
+          "fresh"
+        ],
+        "properties": {
+          "score": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "fresh": {
+            "type": "boolean"
+          },
+          "count": {
+            "type": "number"
           }
         }
       },
@@ -8349,6 +8618,420 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/TmdbSettingsResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The request failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ratings/{kind}/{tmdbId}": {
+      "get": {
+        "operationId": "getRatings",
+        "tags": [
+          "Churn Home"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "kind",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "tmdbId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RatingsResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The request failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/film-ideas/{tmdbId}": {
+      "get": {
+        "operationId": "getFilmIdeas",
+        "tags": [
+          "Churn Home"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "tmdbId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilmIdeasResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The request failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "askForFilmIdeas",
+        "tags": [
+          "Churn Home"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "tmdbId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilmIdeasResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The request failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/settings/connections": {
+      "get": {
+        "operationId": "listConnections",
+        "tags": [
+          "Churn Home"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionsResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The request failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/settings/connections/{id}": {
+      "put": {
+        "operationId": "connectWithKey",
+        "tags": [
+          "Churn Home"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "apiKey"
+                ],
+                "properties": {
+                  "apiKey": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionsResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The request failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "disconnect",
+        "tags": [
+          "Churn Home"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionsResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The request failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/settings/connections/claude/options": {
+      "put": {
+        "operationId": "setAiOptions",
+        "tags": [
+          "Churn Home"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "enabled",
+                  "monthlyLimitCents"
+                ],
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "monthlyLimitCents": {
+                    "type": "number"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionsResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The request failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/settings/connections/{id}/quiet": {
+      "post": {
+        "operationId": "stopSuggestingConnection",
+        "tags": [
+          "Churn Home"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionsResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The request failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/settings/connections/mdblist/code": {
+      "post": {
+        "operationId": "startConnectionCode",
+        "tags": [
+          "Churn Home"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionCodeResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The request failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/settings/connections/mdblist/code/{codeId}": {
+      "get": {
+        "operationId": "pollConnectionCode",
+        "tags": [
+          "Churn Home"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "codeId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionCodeStatus"
                 }
               }
             }

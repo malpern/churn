@@ -45,6 +45,11 @@ import { registerRequestRoutes } from "./routes/requests.js";
 import { registerRequestedLibraryRoutes } from "./routes/requested.js";
 import { registerSearchRoutes } from "./routes/search.js";
 import { registerLearnRoutes } from "./routes/learn.js";
+import { createConnectionStore } from "./connections.js";
+import { createFilmIdeas } from "./film-ideas.js";
+import { createRatingsService } from "./ratings.js";
+import { registerConnectionRoutes } from "./routes/connections.js";
+import { registerRatingsRoutes } from "./routes/ratings.js";
 import { registerPersonRoutes } from "./routes/person.js";
 import { registerRecommendationRoutes } from "./routes/recommendations.js";
 import { createFavoriteStore } from "./recommendation-favorites.js";
@@ -190,6 +195,21 @@ export async function buildServer(
   });
   const homeAssistant = createHomeAssistantStore({
     stateDir: config.stateDir,
+    onWarning: (message) => app.log.warn(message),
+  });
+  const connections = createConnectionStore({
+    stateDir: config.stateDir,
+    onWarning: (message) => app.log.warn(message),
+  });
+  const ratings = createRatingsService({
+    connections,
+    timeoutMs: config.requestTimeoutMs * 4,
+    ...(config.mdblistClientId ? { mdblistClientId: config.mdblistClientId } : {}),
+    onWarning: (message) => app.log.warn(message),
+  });
+  const ideas = createFilmIdeas({
+    stateDir: config.stateDir,
+    connections,
     onWarning: (message) => app.log.warn(message),
   });
   const learningInterests = createLearningInterestStore({
@@ -432,6 +452,8 @@ export async function buildServer(
   registerSearchRoutes(app, config);
   registerRecommendationRoutes(app, config, favorites);
   registerPersonRoutes(app, config, tmdbKey);
+  registerRatingsRoutes(app, config, { ratings, ideas, connections });
+  registerConnectionRoutes(app, config, { connections, tmdbKey, homeAssistant, ratings, ideas });
   registerLearnRoutes(app, config, tmdbKey, learningInterests);
   registerAppleTvRoutes(app, config, { store: homeAssistant, ...options.appleTvs });
   registerDiscoverRoutes(app, config);

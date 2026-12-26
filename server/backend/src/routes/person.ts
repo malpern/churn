@@ -3,6 +3,7 @@ import type { FastifyInstance } from "fastify";
 import type { AppConfig } from "../config.js";
 import { requireAdmin, requireAuth, type AuthContext } from "../auth.js";
 import { ApiError, isUnauthorized } from "../errors.js";
+import { clearWatched, someoneHasWatched } from "../household-watched.js";
 import { isMovieAvailable, mapMovieResource } from "../search.js";
 import type { TmdbKeyStore } from "../tmdb-key.js";
 import type {
@@ -35,16 +36,13 @@ const CREW_TYPES: Record<string, string> = { Director: "Director", Writer: "Writ
 const MAX_MORE = 40;
 /** A filmography changes rarely. */
 const CREDITS_TTL_MS = 24 * 60 * 60 * 1000;
-/** Once anyone has watched something, they have; "not yet" is re-checked. */
-const NOT_WATCHED_TTL_MS = 10 * 60 * 1000;
 
 const creditsCache = new Map<number, { expires: number; movies: TmdbMovieCredit[] }>();
-let watched: { value: boolean; expires: number } | null = null;
 
 /** Forget cached TMDB answers and the watched check. For tests. */
 export function clearPersonCache(): void {
   creditsCache.clear();
-  watched = null;
+  clearWatched();
 }
 
 export function registerPersonRoutes(
@@ -137,30 +135,39 @@ export function registerPersonRoutes(
   app.put<{ Body: { apiKey?: unknown } }>("/api/settings/tmdb", async (request, reply) => {
     reply.header("cache-control", "no-store");
     const auth = requireAdmin(request);
-    const apiKey = typeof request.body?.apiKey === "string" ? request.body.apiKey.trim() : "";
-    if (!apiKey || apiKey.length > 1024 || /\s/.test(apiKey)) {
-      throw new ApiError(400, "invalid_key", "Paste the API key or read access token from TMDB");
-    }
-    try {
-      await verifyTmdbKey(apiKey, config.requestTimeoutMs * 4);
-    } catch (error) {
-      if (error instanceof TmdbError && error.kind === "invalid_key") {
-        throw new ApiError(400, "invalid_key", "TMDB did not accept that key");
-      }
-      throw new ApiError(502, "tmdb_unreachable", "Could not reach TMDB to check the key. Try again.");
-    }
-    await tmdbKey.set(apiKey, auth.user.name);
-    creditsCache.clear();
+    await saveTmdbKey(config, tmdbKey, request.body?.apiKey, auth.user.name);
     return settingsResponse(config, tmdbKey, auth);
   });
 
   app.delete("/api/settings/tmdb", async (request, reply) => {
     reply.header("cache-control", "no-store");
     const auth = requireAdmin(request);
-    await tmdbKey.clear();
-    creditsCache.clear();
+    await forgetTmdbKey(tmdbKey);
     return settingsResponse(config, tmdbKey, auth);
   });
+}
+
+/** Check a TMDB key with TMDB, then keep it. */
+export async function saveTmdbKey(config: AppConfig, store: TmdbKeyStore, given: unknown, addedBy: string): Promise<void> {
+  const apiKey = typeof given === "string" ? given.trim() : "";
+  if (!apiKey || apiKey.length > 1024 || /\s/.test(apiKey)) {
+    throw new ApiError(400, "invalid_key", "Paste the API key or read access token from TMDB");
+  }
+  try {
+    await verifyTmdbKey(apiKey, config.requestTimeoutMs * 4);
+  } catch (error) {
+    if (error instanceof TmdbError && error.kind === "invalid_key") {
+      throw new ApiError(400, "invalid_key", "TMDB did not accept that key");
+    }
+    throw new ApiError(502, "tmdb_unreachable", "Could not reach TMDB to check the key. Try again.");
+  }
+  await store.set(apiKey, addedBy);
+  creditsCache.clear();
+}
+
+export async function forgetTmdbKey(store: TmdbKeyStore): Promise<void> {
+  await store.clear();
+  creditsCache.clear();
 }
 
 function userClient(config: AppConfig, auth: AuthContext) {
@@ -304,31 +311,4 @@ async function settingsResponse(
     };
   }
   return { configured: false, suggest: await someoneHasWatched(config, auth) };
-}
-
-/**
- * Whether anyone in the household has finished a movie or an episode. The
- * signed-in administrator is checked first; the rest through the server's
- * Jellyfin key. Errors read as "not yet", which only delays a suggestion.
- */
-async function someoneHasWatched(config: AppConfig, auth: AuthContext): Promise<boolean> {
-  if (watched && (watched.value || watched.expires > Date.now())) return watched.value;
-  let value = false;
-  try {
-    value = await userClient(config, auth).hasPlayedAnything(auth.user.id);
-    if (!value && config.services.jellyfin.apiKey) {
-      const server = createJellyfinClient(config.services.jellyfin, config.requestTimeoutMs);
-      const users = await server.listUsers();
-      for (const user of users.slice(0, 20)) {
-        if (user.Id && user.Id !== auth.user.id && (await server.hasPlayedAnything(user.Id))) {
-          value = true;
-          break;
-        }
-      }
-    }
-  } catch {
-    value = false;
-  }
-  watched = { value, expires: Date.now() + NOT_WATCHED_TTL_MS };
-  return value;
 }

@@ -21,7 +21,13 @@ interface MetadataMovie {
   Genres?: string[];
   Studio?: string;
   Images?: Array<{ CoverType?: string; Url?: string }>;
-  MovieRatings?: { Tmdb?: { Value?: number; Count?: number }; Imdb?: { Value?: number; Count?: number } };
+  MovieRatings?: {
+    Tmdb?: { Value?: number; Count?: number };
+    Imdb?: { Value?: number; Count?: number };
+    /** The critics' score, out of 100. */
+    RottenTomatoes?: { Value?: number } | null;
+    Metacritic?: { Value?: number } | null;
+  };
   Recommendations?: Array<{ TmdbId?: unknown }>;
   Collection?: { TmdbId?: number; Name?: string } | null;
 }
@@ -80,6 +86,20 @@ export async function metadataRecommendations(
   return (movie?.Recommendations ?? [])
     .map((entry) => entry.TmdbId)
     .filter((id): id is number => typeof id === "number" && Number.isSafeInteger(id) && id > 0);
+}
+
+/** What critics made of a movie, out of 100. Radarr's metadata says 0 when it has no score. */
+export async function metadataScores(
+  tmdbId: number,
+  timeoutMs: number,
+  now: () => number = Date.now,
+): Promise<{ critics?: number; metacritic?: number }> {
+  const ratings = (await metadataMovie(tmdbId, timeoutMs, now))?.MovieRatings;
+  const given = (value: number | undefined) =>
+    typeof value === "number" && value > 0 && value <= 100 ? value : undefined;
+  const critics = given(ratings?.RottenTomatoes?.Value);
+  const metacritic = given(ratings?.Metacritic?.Value);
+  return { ...(critics ? { critics } : {}), ...(metacritic ? { metacritic } : {}) };
 }
 
 /** The collection `tmdbId` belongs to, or null when it has none or on any failure. */
