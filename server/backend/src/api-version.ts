@@ -70,6 +70,8 @@ export const API_FEATURES: readonly string[] = [
   // `/api/trailers/:kind/:tmdbId`.
   "trailers",
   "vpn-check",
+  // `/api/watch-later`: what the signed-in person means to watch.
+  "watch-later",
   // `/api/your-ratings`: what the signed-in person thought of what they watched.
   "your-ratings",
 ];

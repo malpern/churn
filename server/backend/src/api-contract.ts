@@ -72,6 +72,12 @@ const routes: Record<string, Route> = {
   }) },
   "DELETE /api/your-ratings/:kind/:tmdbId": { id: "clearYourRating", result: ref(models.YourRatingsResponse) },
   "POST /api/your-ratings/:kind/:tmdbId/asked": { id: "rememberAsked", result: ref(models.YourRatingsResponse), body: Type.Object(ratedTitle) },
+  "GET /api/watch-later": { id: "listWatchLater", result: ref(models.WatchLaterResponse) },
+  "PUT /api/watch-later/:kind/:id": { id: "saveForLater", result: ref(models.WatchLaterResponse), body: Type.Object({
+    title: Type.String(), year: Type.Optional(Type.Integer()), overview: Type.Optional(Type.String()),
+    imageUrl: Type.Optional(Type.String()), tmdbId: Type.Optional(Type.Integer()),
+  }) },
+  "DELETE /api/watch-later/:kind/:id": { id: "removeFromWatchLater", result: ref(models.WatchLaterResponse) },
   "GET /api/film-ideas/:tmdbId": { id: "getFilmIdeas", result: ref(models.FilmIdeasResponse) },
   "POST /api/film-ideas/:tmdbId": { id: "askForFilmIdeas", result: ref(models.FilmIdeasResponse) },
   "GET /api/title-notes/:tmdbId": { id: "getTitleNotes", result: ref(models.TitleNotesResponse) },

@@ -10,6 +10,7 @@ import { directFormatsParam } from "@/lib/playback-support";
 
 import type { components, paths } from "./generated/openapi";
 import type {
+  SearchResult,
   AddIndexerInput,
   CreateRequestInput,
   GrabMovieReleaseInput,
@@ -433,6 +434,16 @@ export const clearYourRating = (title: RatedTitle) =>
   unwrap(api.DELETE("/your-ratings/{kind}/{tmdbId}", { params: ratedPath(title) }));
 export const rememberAsked = ({ title, year, genres, ...id }: RatedTitle) =>
   unwrap(api.POST("/your-ratings/{kind}/{tmdbId}/asked", { params: ratedPath(id), body: { title, year, genres } }));
+export const fetchWatchLater = () => unwrap(api.GET("/watch-later"));
+/** `key` is a search result's: `movie:` and TMDB's id, or `series:` and TVDB's. */
+const savedPath = (key: string) => {
+  const [kind = "", id = ""] = key.split(":");
+  return { path: { kind, id } };
+};
+export const saveForLater = ({ key, title, year, overview, imageUrl, tmdbId }: SearchResult) =>
+  unwrap(api.PUT("/watch-later/{kind}/{id}", { params: savedPath(key), body: { title, year, overview, imageUrl, tmdbId } }));
+export const removeFromWatchLater = (key: string) =>
+  unwrap(api.DELETE("/watch-later/{kind}/{id}", { params: savedPath(key) }));
 export const fetchFilmIdeas = (tmdbId: number) =>
   unwrap(api.GET("/film-ideas/{tmdbId}", { params: { path: { tmdbId: String(tmdbId) } } }));
 export const askForFilmIdeas = (tmdbId: number) =>

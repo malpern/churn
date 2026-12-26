@@ -27,6 +27,7 @@ import { DeleteTitleDialog } from "@/features/title/DeleteTitleDialog";
 import { TitleHeader } from "@/features/title/TitleHeader";
 import { TitleMenu, type TitleMenuItem } from "@/features/title/TitleMenu";
 import { TrailerButton } from "@/features/title/TrailerButton";
+import { WatchLaterButton } from "@/features/watch-later/WatchLater";
 import { TitlePrimaryAction, type TitleAction } from "@/features/title/TitlePrimaryAction";
 import { playHash } from "@/hooks/use-hash-route";
 import {
@@ -212,6 +213,7 @@ export function MoviePage({
                   }}
                 />
               }
+              later={<WatchLaterButton title={{ kind: "movie", id: movie.tmdbId, title: movie.title, year: movie.year, overview: movie.overview, imageUrl: movie.imageUrl, tmdbId: movie.tmdbId }} />}
               menu={<TitleMenu items={menuItems} />}
               rating={jellyfinId === undefined ? undefined : <YourRating itemId={jellyfinId} />}
               attribution={
