@@ -5179,6 +5179,102 @@
           }
         }
       },
+      "TitleNotesResponse": {
+        "type": "object",
+        "required": [
+          "state",
+          "notice",
+          "cameFrom",
+          "ledTo"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "ready",
+              "writing",
+              "unsourced",
+              "off",
+              "limit",
+              "refused",
+              "unavailable"
+            ]
+          },
+          "why": {
+            "type": "string"
+          },
+          "notice": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "heading",
+                "text"
+              ],
+              "properties": {
+                "heading": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "cameFrom": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "reason",
+                "result"
+              ],
+              "properties": {
+                "reason": {
+                  "type": "string"
+                },
+                "result": {
+                  "$ref": "#/components/schemas/SearchResult"
+                }
+              }
+            }
+          },
+          "ledTo": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "reason",
+                "result"
+              ],
+              "properties": {
+                "reason": {
+                  "type": "string"
+                },
+                "result": {
+                  "$ref": "#/components/schemas/SearchResult"
+                }
+              }
+            }
+          },
+          "source": {
+            "type": "object",
+            "required": [
+              "name",
+              "url"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
       "TmdbSettingsResponse": {
         "type": "object",
         "required": [
@@ -9066,6 +9162,84 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/FilmIdeasResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The request failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/title-notes/{tmdbId}": {
+      "get": {
+        "operationId": "getTitleNotes",
+        "tags": [
+          "Churn Home"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "tmdbId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitleNotesResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The request failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "askForTitleNotes",
+        "tags": [
+          "Churn Home"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "tmdbId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitleNotesResponse"
                 }
               }
             }

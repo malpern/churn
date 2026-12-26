@@ -47,6 +47,8 @@ import { registerSearchRoutes } from "./routes/search.js";
 import { registerLearnRoutes } from "./routes/learn.js";
 import { createConnectionStore } from "./connections.js";
 import { createFilmIdeas } from "./film-ideas.js";
+import { createClaudeDesk } from "./kept-answers.js";
+import { createTitleNotes } from "./title-notes.js";
 import { createRatingsService } from "./ratings.js";
 import { registerConnectionRoutes } from "./routes/connections.js";
 import { registerRatingsRoutes } from "./routes/ratings.js";
@@ -213,9 +215,16 @@ export async function buildServer(
     ...(config.mdblistClientId ? { mdblistClientId: config.mdblistClientId } : {}),
     onWarning: (message) => app.log.warn(message),
   });
+  const desk = createClaudeDesk({ connections, onWarning: (message) => app.log.warn(message) });
   const ideas = createFilmIdeas({
     stateDir: config.stateDir,
-    connections,
+    desk,
+    onWarning: (message) => app.log.warn(message),
+  });
+  const notes = createTitleNotes({
+    stateDir: config.stateDir,
+    desk,
+    timeoutMs: config.requestTimeoutMs * 4,
     onWarning: (message) => app.log.warn(message),
   });
   const learningInterests = createLearningInterestStore({
@@ -459,8 +468,8 @@ export async function buildServer(
   registerRecommendationRoutes(app, config, favorites, yourRatings);
   registerYourRatingRoutes(app, yourRatings);
   registerPersonRoutes(app, config, tmdbKey);
-  registerRatingsRoutes(app, config, { ratings, ideas, connections });
-  registerConnectionRoutes(app, config, { connections, tmdbKey, homeAssistant, ratings, ideas });
+  registerRatingsRoutes(app, config, { ratings, ideas, notes, connections });
+  registerConnectionRoutes(app, config, { connections, tmdbKey, homeAssistant, ratings, desk });
   registerLearnRoutes(app, config, tmdbKey, learningInterests);
   registerAppleTvRoutes(app, config, { store: homeAssistant, ...options.appleTvs });
   registerDiscoverRoutes(app, config);

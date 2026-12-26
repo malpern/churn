@@ -35,7 +35,7 @@ const optional = (id: string, name: string, adds: string, detail: string, note: 
 });
 const DEMO_CONNECTIONS = [
   optional("mdblist", "MDBList", "Ratings and reviews", "See what audiences thought too, with more reviews and scores for shows.", "Free. MDBList is told which titles are opened, never by whom.", { suggest: true }),
-  optional("claude", "Claude", "Suggestions from Claude", "Ask what to watch after a movie, and why.", "The only extra that costs money: a few cents of Claude API credit for each new movie. Claude Max plans include some each month. Claude is told the title and year, never who asked.", { suggest: true }),
+  optional("claude", "Claude", "Film notes from Claude", "A short introduction to a movie, and what to watch after it.", "The only extra that costs money: a few cents of Claude API credit for each new movie. Claude Max plans include some each month. Claude is told the title and year, never who asked.", { suggest: true }),
   optional("tmdb", "TMDB", "Full filmographies", "See everything an actor or director has made, not only what you have.", "Free. TMDB is told which people are looked up, never by whom.", { state: "connected", addedBy: "Sam", addedAt: NOW }),
   optional("home-assistant", "Home Assistant", "Open Churn on Apple TV", "Start something from your phone, even when Churn isn’t open on the TV.", "Free. Nothing leaves your home network.", { methods: ["web"], keyUrl: undefined }),
 ];
@@ -152,6 +152,7 @@ const ROUTES: Record<string, unknown> = {
   },
   "/api/ratings/show/95396": { critics: { score: 96, fresh: true, count: 210 }, reviews: DEMO_REVIEWS.slice(0, 1), sources: [] },
   "/api/film-ideas/1": { state: "ready", ideas: [] },
+  "/api/title-notes/1": { state: "ready", notice: [], cameFrom: [], ledTo: [] },
   "/api/your-ratings": { ratings: [{ kind: "show", tmdbId: 95396, verdict: "loved" }] },
   "/api/settings/connections": { connections: DEMO_CONNECTIONS },
   "/api/settings/tmdb": { configured: false, suggest: false },

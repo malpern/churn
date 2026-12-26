@@ -25,7 +25,7 @@ export function useConnectionsChanged() {
   return (data?: { connections: Connection[] }) => {
     if (data) queryClient.setQueryData(QUERY_KEY, data);
     else void queryClient.invalidateQueries({ queryKey: QUERY_KEY });
-    for (const key of ["ratings", "film-ideas", "person", "tmdb-settings"]) {
+    for (const key of ["ratings", "film-ideas", "title-notes", "person", "tmdb-settings"]) {
       void queryClient.invalidateQueries({ queryKey: [key] });
     }
   };

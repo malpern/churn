@@ -5,7 +5,7 @@ import { requireAuth, type AuthContext } from "../auth.js";
 import type { AppConfig } from "../config.js";
 import { MAX_MONTHLY_LIMIT_CENTS, MICROS, type ConnectionStore } from "../connections.js";
 import { ApiError } from "../errors.js";
-import type { FilmIdeas } from "../film-ideas.js";
+import type { ClaudeDesk } from "../kept-answers.js";
 import type { HomeAssistantStore } from "../home-assistant.js";
 import { someoneHasWatched } from "../household-watched.js";
 import type { RatingsService } from "../ratings.js";
@@ -30,7 +30,7 @@ export interface ConnectionServices {
   tmdbKey: TmdbKeyStore;
   homeAssistant: HomeAssistantStore;
   ratings: RatingsService;
-  ideas: FilmIdeas;
+  desk: ClaudeDesk;
 }
 
 /**
@@ -39,7 +39,7 @@ export interface ConnectionServices {
  * phone or computer; a TV can't, because anyone in the room can use it.
  */
 export function registerConnectionRoutes(app: FastifyInstance, config: AppConfig, services: ConnectionServices): void {
-  const { connections, tmdbKey, homeAssistant, ratings, ideas } = services;
+  const { connections, tmdbKey, homeAssistant, ratings, desk } = services;
   const timeoutMs = config.requestTimeoutMs * 4;
   const clientId = config.mdblistClientId;
   /** Sign-ins under way, by an id that says nothing about MDBList's own secret code. */
@@ -71,10 +71,10 @@ export function registerConnectionRoutes(app: FastifyInstance, config: AppConfig
       {
         id: "claude",
         name: "Claude",
-        adds: "Suggestions from Claude",
-        detail: "Ask what to watch after a movie, and why.",
-        note: "The only extra that costs money: a few cents of Claude API credit for each new movie. Claude Max plans include some each month. Claude is told the title and year, never who asked.",
-        ...status(claude, ideas.refused()),
+        adds: "Film notes from Claude",
+        detail: "A short introduction to a movie, and what to watch after it.",
+        note: "The only extra that costs money: a few cents of Claude API credit for each new movie. Claude Max plans include some each month. Claude is sent the title, year and Wikipedia article, never who asked.",
+        ...status(claude, desk.refused()),
         methods: ["key"],
         keyUrl: CLAUDE_KEY_URL,
         suggest: mayMention && !claude && !connections.isQuiet("claude"),
@@ -147,7 +147,7 @@ export function registerConnectionRoutes(app: FastifyInstance, config: AppConfig
       ratings.forget();
     } else {
       await connections.connectClaude(apiKey, auth.user.name);
-      ideas.forgetRefusal();
+      desk.forgetRefusal();
     }
     return list(auth);
   });
@@ -160,7 +160,7 @@ export function registerConnectionRoutes(app: FastifyInstance, config: AppConfig
     else if (id === "mdblist" || id === "claude") {
       await connections.disconnect(id);
       if (id === "mdblist") ratings.forget();
-      else ideas.forgetRefusal();
+      else desk.forgetRefusal();
     } else throw unknownConnection();
     // Someone who takes it out doesn't want to be asked to put it back.
     await connections.quieten(id);

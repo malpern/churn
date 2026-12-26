@@ -198,6 +198,25 @@ export const FilmIdeasResponse = model("FilmIdeasResponse", Type.Object({
 }));
 export type FilmIdeasResponse = Static<typeof FilmIdeasResponse>;
 
+/** A short introduction to a film. While `writing`, only the pieces finished so far. */
+export const TitleNotesResponse = model("TitleNotesResponse", Type.Object({
+  /**
+   * `ready`: nobody has asked about this film, and asking is allowed. `writing`: ask again in a
+   * second. `unsourced`: too little is written about the film. The rest are as for film ideas.
+   */
+  state: stringEnum(["ok", "ready", "writing", "unsourced", "off", "limit", "refused", "unavailable"]),
+  /** Why it is worth watching. */
+  why: Type.Optional(Type.String()),
+  /** What to look or listen for, without giving the story away. */
+  notice: Type.Array(Type.Object({ heading: Type.String(), text: Type.String() })),
+  /** Films it drew on, only where the source says so. */
+  cameFrom: Type.Array(Type.Object({ reason: Type.String(), result: ref(SearchResult) })),
+  /** Films that drew on it. */
+  ledTo: Type.Array(Type.Object({ reason: Type.String(), result: ref(SearchResult) })),
+  source: Type.Optional(Type.Object({ name: Type.String(), url: Type.String() })),
+}));
+export type TitleNotesResponse = Static<typeof TitleNotesResponse>;
+
 export const Connection = model("Connection", Type.Object({
   /** `mdblist`, `tmdb`, `claude`, `home-assistant`. More may be added. */
   id: Type.String(),

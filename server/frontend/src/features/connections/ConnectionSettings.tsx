@@ -177,7 +177,7 @@ function AiOptions({ ai }: { ai: NonNullable<Connection["ai"]> }) {
   return (
     <div className="flex flex-col divide-y rounded-lg border">
       <label className="flex min-h-12 items-center justify-between gap-4 px-3 py-2">
-        Suggestions
+        Use Claude
         <Switch
           checked={ai.enabled}
           disabled={save.isPending}

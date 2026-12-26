@@ -1279,6 +1279,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/title-notes/{tmdbId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getTitleNotes"];
+        put?: never;
+        post: operations["askForTitleNotes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings/connections": {
         parameters: {
             query?: never;
@@ -3447,6 +3463,27 @@ export interface components {
             kicker?: string;
             subtitle?: string;
             imageUrl?: string;
+        };
+        TitleNotesResponse: {
+            /** @enum {string} */
+            state: "ok" | "ready" | "writing" | "unsourced" | "off" | "limit" | "refused" | "unavailable";
+            why?: string;
+            notice: {
+                heading: string;
+                text: string;
+            }[];
+            cameFrom: {
+                reason: string;
+                result: components["schemas"]["SearchResult"];
+            }[];
+            ledTo: {
+                reason: string;
+                result: components["schemas"]["SearchResult"];
+            }[];
+            source?: {
+                name: string;
+                url: string;
+            };
         };
         TmdbSettingsResponse: {
             configured: boolean;
@@ -6127,6 +6164,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FilmIdeasResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getTitleNotes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tmdbId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TitleNotesResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    askForTitleNotes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tmdbId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TitleNotesResponse"];
                 };
             };
             /** @description The request failed. */

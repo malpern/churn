@@ -67,6 +67,17 @@ export async function articleExcerpts(article: string, timeoutMs: number): Promi
   return findExcerpts(answer.query?.pages?.[0]?.revisions?.[0]?.slots?.main?.content ?? "");
 }
 
+/** A whole article as plain text, with its headings as `== Heading ==`. */
+export async function articleText(article: string, timeoutMs: number): Promise<string> {
+  const answer = await query<{ query?: { pages?: Array<{ extract?: string }> } }>(WIKIPEDIA, {
+    action: "query", prop: "extracts", explaintext: "1", redirects: "1", titles: article,
+  }, timeoutMs);
+  return answer.query?.pages?.[0]?.extract ?? "";
+}
+
+export const wikipediaPage = (article: string) =>
+  `https://en.wikipedia.org/wiki/${encodeURIComponent(article.replace(/ /g, "_")).replace(/%2C/g, ",").replace(/%3A/g, ":")}`;
+
 interface Source {
   url: string;
   author?: string;
