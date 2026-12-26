@@ -53,6 +53,8 @@ export const API_FEATURES: readonly string[] = [
   // A paired app may list waiting devices and approve them.
   "device-approval",
   "playback",
+  // `?client=android` on the playback routes.
+  "playback-client-android",
   // `?client=tvos` on the playback routes.
   "playback-client-tvos",
   "profiles",

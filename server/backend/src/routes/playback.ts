@@ -90,7 +90,7 @@ const DirectQuery = {
 };
 
 const ItemQuery = Type.Object({
-  client: Type.Optional(Type.String({ description: "Playback profile, web (default) or tvos." })),
+  client: Type.Optional(Type.String({ description: "Playback profile, web (default), tvos or android." })),
   quality: Type.Optional(PlaybackQuality),
   ...TrackQuery,
   ...DirectQuery,
@@ -112,7 +112,7 @@ const StreamQuery = Type.Object({
 const HlsQuery = Type.Object({
   mediaSourceId: Type.Optional(PlaybackIdParam),
   playSessionId: Type.Optional(PlaybackIdParam),
-  client: Type.Optional(Type.String({ description: "Playback profile, web (default) or tvos." })),
+  client: Type.Optional(Type.String({ description: "Playback profile, web (default), tvos or android." })),
   quality: Type.Optional(PlaybackQuality),
   ...TrackQuery,
   ...DirectQuery,

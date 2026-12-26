@@ -738,8 +738,9 @@ decode; the dashboard sends nothing and gets `web`. The rules live in
 | --- | --- | --- |
 | `web` | MP4/MOV/WebM with H.264, VP8, VP9 or AV1; AAC, MP3, Opus, Vorbis, FLAC or PCM | H.264 and AAC stereo in MPEG-TS |
 | `tvos` | MP4/MOV with H.264 or HEVC; AAC, AC-3, E-AC-3, ALAC, MP3 or FLAC | At Max: video and audio the Apple TV can decode are copied, so an MKV is only repackaged; other audio (DTS, TrueHD) becomes E-AC-3 5.1; fragmented MP4 segments; text subtitles listed in the playlist. Lower qualities re-encode to H.264 |
+| `android` | MP4/MOV/MKV/WebM with H.264, HEVC, VP8 or VP9; AAC, AC-3, E-AC-3, MP3, FLAC, Opus or Vorbis | As `tvos`, except that text subtitles are only in the item's own list |
 
-`GET /api/meta` lists `playback-client-tvos` when the server supports it.
+`GET /api/meta` lists `playback-client-tvos` and `playback-client-android` when the server supports them.
 
 ## Development
 

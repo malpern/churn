@@ -3316,7 +3316,8 @@
             "type": "string",
             "enum": [
               "web",
-              "tvos"
+              "tvos",
+              "android"
             ]
           },
           "chapters": {
@@ -7095,7 +7096,7 @@
             "in": "query",
             "name": "client",
             "required": false,
-            "description": "Playback profile, web (default) or tvos."
+            "description": "Playback profile, web (default), tvos or android."
           },
           {
             "schema": {
@@ -7211,7 +7212,7 @@
             "in": "query",
             "name": "client",
             "required": false,
-            "description": "Playback profile, web (default) or tvos."
+            "description": "Playback profile, web (default), tvos or android."
           },
           {
             "schema": {

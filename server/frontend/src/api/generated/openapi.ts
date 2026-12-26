@@ -2910,7 +2910,7 @@ export interface components {
             playSessionId?: string;
             mediaSourceId?: string;
             /** @enum {string} */
-            client: "web" | "tvos";
+            client: "web" | "tvos" | "android";
             chapters?: {
                 startTicks: number;
                 name?: string;
@@ -4774,7 +4774,7 @@ export interface operations {
     getPlaybackItem: {
         parameters: {
             query?: {
-                /** @description Playback profile, web (default) or tvos. */
+                /** @description Playback profile, web (default), tvos or android. */
                 client?: string;
                 quality?: "max" | "high" | "medium" | "low";
                 /** @description `index` of the audio track to play; the file's default when omitted. */
@@ -4818,7 +4818,7 @@ export interface operations {
             query?: {
                 mediaSourceId?: string;
                 playSessionId?: string;
-                /** @description Playback profile, web (default) or tvos. */
+                /** @description Playback profile, web (default), tvos or android. */
                 client?: string;
                 quality?: "max" | "high" | "medium" | "low";
                 /** @description `index` of the audio track to play; the file's default when omitted. */

@@ -515,6 +515,8 @@ export function canDirectPlay(
     video.every(
       (stream) =>
         stream.Codec !== undefined &&
+        // No Apple TV or Fire TV decodes 10-bit H.264.
+        !isHighBitDepthH264(stream) &&
         profile.videoCodecs.has(stream.Codec.toLowerCase()),
     ) &&
     audio.every(
@@ -928,8 +930,8 @@ export function mapPlaybackItem(
     quality,
     qualities: availablePlaybackQualities(source),
     audioTracks: mapAudioTracks(source),
-    // Churn Home decodes a required WebVTT URL. Image subtitles are web-only.
-    subtitles: mapSubtitles(itemId, source).filter((track) => client !== "tvos" || track.url !== undefined),
+    // The apps need a WebVTT URL. Image subtitles are web-only.
+    subtitles: mapSubtitles(itemId, source).filter((track) => client === "web" || track.url !== undefined),
     trickplay: selectTrickplay(item, source?.Id),
   };
   assignIfDefined(playback, "chapters", mapChapters(item.Chapters, item.RunTimeTicks));
