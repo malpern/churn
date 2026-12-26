@@ -71,9 +71,9 @@ export function registerConnectionRoutes(app: FastifyInstance, config: AppConfig
       {
         id: "claude",
         name: "Claude",
-        adds: "Recommendations",
+        adds: "Suggestions from Claude",
         detail: "Ask what to watch after a movie, and why.",
-        note: "Anthropic charges a few cents a movie. Claude is told its title and year, never who asked.",
+        note: "The only extra that costs money: Anthropic charges your own Claude account a few cents for each new movie. Claude is told its title and year, never who asked.",
         ...status(claude, ideas.refused()),
         methods: ["key"],
         keyUrl: CLAUDE_KEY_URL,

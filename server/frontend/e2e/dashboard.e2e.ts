@@ -254,7 +254,7 @@ test.describe("optional connections", () => {
   });
 
   test("one quiet line leads to its setting, and can be dismissed for good", async ({ page }) => {
-    let list = [connection("mdblist", "MDBList", "Ratings and reviews"), connection("claude", "Claude", "Recommendations")];
+    let list = [connection("mdblist", "MDBList", "Ratings and reviews"), connection("claude", "Claude", "Suggestions from Claude")];
     await page.route("**/api/settings/connections", (route) => route.fulfill({ json: { connections: list } }));
     await page.route("**/api/settings/connections/mdblist/quiet", (route) => {
       list = [{ ...list[0]!, suggest: false }, list[1]!];
@@ -268,11 +268,11 @@ test.describe("optional connections", () => {
     await page.getByRole("button", { name: /Don’t suggest this again/ }).click();
     await expect(ratings).toBeHidden();
     await recommendations.click();
-    await expect(page.getByRole("dialog", { name: "Recommendations" })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "Suggestions from Claude" })).toBeVisible();
   });
 
   test("a refused key says so, and Claude stays off until it is switched on", async ({ page }) => {
-    let claude = connection("claude", "Claude", "Recommendations");
+    let claude = connection("claude", "Claude", "Suggestions from Claude");
     const options: unknown[] = [];
     await page.route("**/api/settings/connections", (route) => route.fulfill({ json: { connections: [claude] } }));
     await page.route("**/api/settings/connections/claude", (route) => {
@@ -290,22 +290,22 @@ test.describe("optional connections", () => {
       return route.fulfill({ json: { connections: [claude] } });
     });
     await page.goto("/#/settings");
-    await page.getByRole("button", { name: "Recommendations Off" }).click();
-    const card = page.getByRole("dialog", { name: "Recommendations" });
+    await page.getByRole("button", { name: "Suggestions from Claude Off" }).click();
+    const card = page.getByRole("dialog", { name: "Suggestions from Claude" });
     await card.getByLabel("Claude key").fill("wrong");
     await card.getByRole("button", { name: "Connect" }).click();
     await expect(card.getByText("Claude did not accept that key")).toBeVisible();
     await card.getByLabel("Claude key").fill("right");
     await card.getByRole("button", { name: "Connect" }).click();
-    const use = card.getByRole("switch", { name: "Recommendations" });
+    const use = card.getByRole("switch", { name: "Suggestions" });
     await expect(use).not.toBeChecked();
     await use.click();
     await expect(use).toBeChecked();
-    await card.getByRole("combobox", { name: "Monthly limit" }).click();
+    await card.getByRole("combobox", { name: "Monthly spending limit" }).click();
     await page.getByRole("option", { name: "$10" }).click();
     await expect.poll(() => options).toEqual([{ enabled: true, monthlyLimitCents: 500 }, { enabled: true, monthlyLimitCents: 1000 }]);
     await card.getByRole("button", { name: "Close" }).click();
-    await expect(page.getByRole("button", { name: "Recommendations On" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Suggestions from Claude On" })).toBeVisible();
   });
 
   test("signing in with a code finishes by itself", async ({ page }) => {
