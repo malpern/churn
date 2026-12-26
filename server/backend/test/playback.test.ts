@@ -939,6 +939,31 @@ describe("playback client profiles", () => {
     expect(params.has("MaxHeight")).toBe(false);
   });
 
+  it("lets a Fire TV play an MKV directly, but not DTS, TrueHD or AV1", () => {
+    const [video, audio] = mkvHevc.MediaStreams;
+    expect(canDirectPlay(mkvHevc, "android")).toBe(true);
+    expect(canDirectPlay(mp4Hevc, "android")).toBe(true);
+    for (const codec of ["dts", "truehd"]) {
+      expect(canDirectPlay({ ...mkvHevc, MediaStreams: [video!, { ...audio!, Codec: codec }] }, "android")).toBe(false);
+    }
+    expect(canDirectPlay({ ...mkvHevc, MediaStreams: [{ ...video!, Codec: "av1" }, audio!] }, "android")).toBe(false);
+  });
+
+  it("converts only the sound of a DTS film for a Fire TV, and leaves subtitles to the app", () => {
+    const params = new URL(
+      buildJellyfinHlsUrl("https://media.test", "item-1", mkvHevc, "session-1", "max", {}, undefined, "android"),
+    ).searchParams;
+    expect(params.get("VideoCodec")).toBe("hevc,h264");
+    expect(params.get("AllowVideoStreamCopy")).toBe("true");
+    expect(params.get("AudioCodec")).toBe("eac3,ac3,aac");
+    expect(params.has("EnableSubtitlesInManifest")).toBe(false);
+  });
+
+  it.each(["tvos", "android"] as const)("doesn't send 10-bit H.264 as it is to %s", (client) => {
+    const hi10 = { Type: "Video", Codec: "h264", Profile: "High 10", BitDepth: 10 };
+    expect(canDirectPlay({ ...mp4Hevc, MediaStreams: [hi10, mkvHevc.MediaStreams[1]!] }, client)).toBe(false);
+  });
+
   it("re-encodes for Apple TV only when a lower quality is chosen", () => {
     const params = new URL(
       buildJellyfinHlsUrl("https://media.test", "item-1", mkvHevc, "session-1", "high", {}, undefined, "tvos"),

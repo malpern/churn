@@ -137,7 +137,7 @@ export const PlaybackItem = model(
     }),
     playSessionId: Type.Optional(Type.String()),
     mediaSourceId: Type.Optional(Type.String()),
-    client: stringEnum(["web", "tvos"]),
+    client: stringEnum(["web", "tvos", "android"]),
     chapters: Type.Optional(Type.Array(Type.Object({
       startTicks: Type.Integer({ minimum: 0 }),
       name: Type.Optional(Type.String()),

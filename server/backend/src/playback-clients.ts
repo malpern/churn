@@ -6,9 +6,9 @@ import { ApiError } from "./errors.js";
  * itself with `?client=` on the playback routes; the dashboard sends nothing
  * and gets `web`.
  */
-export type PlaybackClientId = "web" | "tvos";
+export type PlaybackClientId = "web" | "tvos" | "android";
 
-export const PLAYBACK_CLIENTS: readonly PlaybackClientId[] = ["web", "tvos"];
+export const PLAYBACK_CLIENTS: readonly PlaybackClientId[] = ["web", "tvos", "android"];
 
 export interface PlaybackClientProfile {
   /** Files the client can play as they are. */
@@ -74,6 +74,28 @@ export const PLAYBACK_CLIENT_PROFILES: Record<PlaybackClientId, PlaybackClientPr
       segmentContainer: "mp4",
       copyAtMax: true,
       subtitlesInManifest: true,
+    },
+  },
+  /**
+   * Churn for Fire TV and Android TV, with ExoPlayer. Set for the oldest 4K
+   * Fire TV Stick (2018): it opens an MKV as it is and decodes HEVC, HDR and
+   * Dolby Digital, but not AV1, DTS or TrueHD. The app adds text subtitles
+   * itself, from the item's list.
+   */
+  android: {
+    directPlay: {
+      containers: new Set(["mp4", "m4v", "mov", "mkv", "matroska", "webm"]),
+      videoCodecs: new Set(["h264", "avc1", "hevc", "h265", "hvc1", "vp8", "vp9"]),
+      audioCodecs: new Set(["aac", "ac3", "eac3", "mp3", "flac", "opus", "vorbis"]),
+    },
+    hls: {
+      videoCodecs: "hevc,h264",
+      audioCodecs: "eac3,ac3,aac",
+      maxAudioChannels: 6,
+      audioBitrate: 640_000,
+      segmentContainer: "mp4",
+      copyAtMax: true,
+      subtitlesInManifest: false,
     },
   },
 };
