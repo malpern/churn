@@ -135,6 +135,23 @@ describe("a title's trailer", () => {
 });
 
 describe("the trailers kept", () => {
+  it("include one just fetched, whatever date its file came with", async () => {
+    const dir = folder();
+    for (let n = 0; n < 40; n += 1) writeFileSync(path.join(dir, `old${String(n).padStart(8, "0")}.mp4`), BYTES);
+    const trailers = createTrailerFiles({
+      dir,
+      // yt-dlp gives the file the date the video was uploaded.
+      fetch: async (_, file) => {
+        writeFileSync(file, BYTES);
+        utimesSync(file, new Date("2016-08-16"), new Date("2016-08-16"));
+      },
+    });
+    await trailers.start(ID);
+    await vi.waitFor(async () => expect(await trailers.state(ID)).not.toBe("fetching"));
+    expect(await trailers.state(ID)).toBe("ready");
+    expect(readdirSync(dir).filter((name) => name.endsWith(".mp4"))).toHaveLength(40);
+  });
+
   it("are the ones watched last", async () => {
     const dir = folder();
     mkdirSync(dir, { recursive: true });

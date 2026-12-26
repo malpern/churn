@@ -66,6 +66,9 @@ export function createTrailerFiles(options: {
       await mkdir(work, { recursive: true });
       const part = path.join(work, "trailer.mp4");
       await fetchTrailer(id, part);
+      // It comes with the date the video was uploaded, which would make it the first to go.
+      const fetched = new Date(now());
+      await utimes(part, fetched, fetched);
       await rename(part, place(id));
       failed.delete(id);
       await prune();
