@@ -270,6 +270,46 @@ test.describe("critics", () => {
     await expect(notes.getByRole("button")).toHaveCount(0);
   });
 
+  test("pausing a film offers what to notice in it, and playing on takes it away", async ({ page }) => {
+    const nothing = { notice: [], cameFrom: [], ledTo: [] };
+    let now: object = { state: "ready", ...nothing };
+    let asked = 0;
+    await page.route("**/api/title-notes/1", (route) => {
+      if (route.request().method() === "POST") {
+        asked += 1;
+        now = { state: "ok", ...nothing, why: "A patient film.", notice: [{ heading: "The foghorn", text: "Listen for it." }], source: { name: "Wikipedia", url: "https://en.wikipedia.org/wiki/Example" } };
+      }
+      return route.fulfill({ json: now });
+    });
+    await page.route("**/api/playback/items/m0**", (route) => route.fulfill({ json: { state: "ok", item: {
+      id: "m0", type: "Movie", name: "The Keeper", streamUrl: "/demo/film.webm", downloadUrl: "/demo/film.webm", client: "web",
+      directPlay: true, playbackMethod: "direct", quality: "max", qualities: [{ id: "max", label: "Original" }], audioTracks: [], subtitles: [],
+    } } }));
+    // Never answered: the test plays and pauses by the player's own events.
+    await page.route("**/demo/film.webm", () => {});
+    await page.goto("/#/play/m0");
+    const video = page.locator("video");
+    const notice = page.getByRole("button", { name: "What to notice" });
+    await video.dispatchEvent("play");
+    await expect(notice).toHaveCount(0);
+    await video.dispatchEvent("pause");
+    await expect(notice).toBeVisible();
+    expect(asked).toBe(0);
+    await notice.click();
+    const notes = page.getByRole("region", { name: "What to notice" });
+    await expect(notes.getByText("The foghorn")).toBeVisible();
+    await expect(notes.getByText(/Written by Claude from Wikipedia/)).toBeVisible();
+    // All of it can be read, over the film or under a small player.
+    await expect(notes.getByText(/Written by Claude from Wikipedia/)).toBeInViewport({ ratio: 1 });
+    // Following a film's roots would mean leaving this one.
+    await expect(notes.getByText("A patient film.")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(notes).toHaveCount(0);
+    await video.dispatchEvent("play");
+    await expect(notice).toHaveCount(0);
+    expect(asked).toBe(1);
+  });
+
   test("Claude is asked only when someone asks, and says why for each film", async ({ page }) => {
     let asked = 0;
     await page.route("**/api/film-ideas/1", async (route) => {
