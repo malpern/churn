@@ -255,6 +255,23 @@
   }
 }
 
+/* A rating's thumbs (YourRating.tsx). */
+@keyframes thumb-up {
+  35% { transform: translateY(-5px) scale(1.2) rotate(-8deg); }
+  70% { transform: translateY(1px) scale(0.96); }
+}
+
+@keyframes thumb-down {
+  35% { transform: translateY(4px) scale(0.92); }
+  70% { transform: translateY(-1px); }
+}
+
+@keyframes heart-fly {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.2); }
+  20%, 55% { opacity: 1; }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--fly-x)), calc(-50% + var(--fly-y))) scale(0.9); }
+}
+
 @keyframes popover-reveal {
   from {
     opacity: 0;

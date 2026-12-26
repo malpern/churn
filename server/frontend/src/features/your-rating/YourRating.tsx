@@ -1,6 +1,6 @@
-import { useEffect, useRef } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ThumbsDownIcon, ThumbsUpIcon } from "lucide-react";
+import { HeartIcon, ThumbsDownIcon, ThumbsUpIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { clearYourRating, fetchLibrary, fetchYourRatings, rateTitle, rememberAsked } from "@/api/client";
@@ -18,6 +18,8 @@ const KEY = ["your-ratings"];
  */
 export function YourRating({ itemId, className }: { itemId: string; className?: string }) {
   const { title, rating, loaded, choose } = useYourRating(itemId);
+  // The thumb just pressed, so one that was already chosen doesn't move when the page opens.
+  const [pressed, setPressed] = useState<Verdict>();
   if (!title || !loaded) return null;
   return (
     <div role="group" aria-label="Your rating" className={cn("flex items-center gap-1", className)}>
@@ -30,13 +32,16 @@ export function YourRating({ itemId, className }: { itemId: string; className?: 
             aria-label={label}
             title={label}
             aria-pressed={chosen}
-            onClick={() => choose(chosen ? undefined : verdict)}
+            onClick={() => {
+              setPressed(chosen ? undefined : verdict);
+              choose(chosen ? undefined : verdict);
+            }}
             className={cn(
               "flex h-11 min-w-11 items-center justify-center rounded-full px-3 outline-none transition-[color,background-color,transform] duration-100 focus-visible:ring-2 focus-visible:ring-ring active:scale-95 motion-reduce:transition-none",
               chosen ? "bg-primary/15 text-primary" : "text-muted-foreground hover:bg-muted hover:text-foreground",
             )}
           >
-            <VerdictIcon verdict={verdict} filled={chosen} />
+            <VerdictIcon verdict={verdict} filled={chosen} moving={chosen && pressed === verdict} />
           </button>
         );
       })}
@@ -110,14 +115,35 @@ function useYourRating(itemId: string) {
   };
 }
 
-function VerdictIcon({ verdict, filled }: { verdict: Verdict; filled: boolean }) {
+/** Each answer moves in its own way: a dip, a bounce, or two bounces and a few hearts. */
+function VerdictIcon({ verdict, filled, moving }: { verdict: Verdict; filled: boolean; moving: boolean }) {
   const fill = filled ? "currentColor" : "none";
-  if (verdict === "disliked") return <ThumbsDownIcon aria-hidden="true" className="size-5" fill={fill} />;
-  if (verdict === "liked") return <ThumbsUpIcon aria-hidden="true" className="size-5" fill={fill} />;
+  const bounce = moving && "motion-safe:animate-[thumb-up_400ms_ease-out_both]";
+  if (verdict === "disliked") {
+    return (
+      <ThumbsDownIcon
+        aria-hidden="true"
+        className={cn("size-5", moving && "motion-safe:animate-[thumb-down_400ms_ease-out_both]")}
+        fill={fill}
+      />
+    );
+  }
+  if (verdict === "liked") return <ThumbsUpIcon aria-hidden="true" className={cn("size-5", bounce)} fill={fill} />;
   return (
-    <span aria-hidden="true" className="flex">
-      <ThumbsUpIcon className="size-5" fill={fill} />
-      <ThumbsUpIcon className="-ml-1.5 size-5" fill={fill} />
+    <span aria-hidden="true" className="relative flex">
+      <ThumbsUpIcon className={cn("size-5", bounce)} fill={fill} />
+      <ThumbsUpIcon className={cn("ml-0.5 size-5", moving && "motion-safe:animate-[thumb-up_400ms_ease-out_130ms_both]")} fill={fill} />
+      {moving && HEARTS.map(([x, y]) => (
+        <HeartIcon
+          key={x}
+          className="pointer-events-none absolute left-1/2 top-1/2 size-2.5 text-pink-500 opacity-0 motion-safe:animate-[heart-fly_700ms_ease-out_130ms]"
+          fill="currentColor"
+          style={{ "--fly-x": `${x}px`, "--fly-y": `${y}px` } as CSSProperties}
+        />
+      ))}
     </span>
   );
 }
+
+/** Where the hearts fly to: a fan above the thumbs. */
+const HEARTS = [[-34, -10], [-20, -26], [0, -36], [20, -26], [34, -10]] as const;

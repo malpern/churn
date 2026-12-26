@@ -444,6 +444,10 @@ test.describe("your rating", () => {
     await loved.click();
     await expect(loved).toHaveAttribute("aria-pressed", "true");
     await expect(liked).toHaveAttribute("aria-pressed", "false");
+    // Its thumbs bounce one after the other, not together.
+    const delays = await loved.locator(".lucide-thumbs-up").evaluateAll((thumbs) =>
+      thumbs.map((thumb) => [getComputedStyle(thumb).animationName, getComputedStyle(thumb).animationDelay]));
+    expect(delays).toEqual([["thumb-up", "0s"], ["thumb-up", "0.13s"]]);
     await loved.click();
     await expect(loved).toHaveAttribute("aria-pressed", "false");
     await expect.poll(() => sent).toEqual(["liked", "loved", "DELETE"]);
