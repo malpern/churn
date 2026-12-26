@@ -173,4 +173,25 @@ describe("media plan chapters", () => {
     );
     expect(planMedia(probe(MP4, [video(), audio(1, "aac")]), "Movie.mp4").verdict).toBe("direct");
   });
+
+  it("names one of several audio tracks only by a name somebody gave it", () => {
+    const named = (tags: Record<string, string>, comment = 0) =>
+      planMedia(
+        {
+          format: { format_name: "matroska,webm", duration: "100" },
+          streams: [
+            { index: 0, codec_type: "video", codec_name: "h264", pix_fmt: "yuv420p" },
+            { index: 1, codec_type: "audio", codec_name: "aac", channels: 2 },
+            { index: 2, codec_type: "audio", codec_name: "aac", channels: 2, tags, disposition: { comment } },
+          ],
+        },
+        "Film.mkv",
+      ).audio[1]?.title;
+    expect(named({ title: "Commentary 1", handler_name: "SoundHandler" })).toBe("Commentary 1");
+    expect(named({ handler_name: "Commentary 2" })).toBe("Commentary 2");
+    for (const stock of ["SoundHandler", "Core Media Audio", "Sound Media Handler", "Stereo"]) {
+      expect(named({ handler_name: stock })).toBeUndefined();
+    }
+    expect(named({ handler_name: "SoundHandler" }, 1)).toBe("Commentary");
+  });
 });

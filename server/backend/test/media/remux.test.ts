@@ -59,6 +59,9 @@ function fakeDeps(options: { existing?: string[]; output?: ProbeResult; ffmpegFa
         }
       }
     },
+    async nameTracks() {
+      calls.push("name tracks");
+    },
     async probe(file) {
       calls.push(`probe ${file}`);
       return options.output ?? goodOutput();
@@ -176,6 +179,7 @@ describe("remux", () => {
     const calls: string[] = [];
     const result = await remuxFile(source, retag, {
       runFfmpeg: async () => undefined,
+      nameTracks: async () => undefined,
       probe: async () => ({
         format: { format_name: "mov,mp4", duration: "100" },
         streams: [{ index: 0, codec_type: "video", codec_tag_string: "hvc1" }],

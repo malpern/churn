@@ -2401,6 +2401,27 @@
             "type": "string",
             "description": "Jellyfin item id, when the movie is available to play."
           },
+          "commentary": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "index",
+                "name"
+              ],
+              "properties": {
+                "index": {
+                  "type": "integer",
+                  "description": "Pass as `audio` to `GET /api/playback/items/{itemId}`."
+                },
+                "name": {
+                  "type": "string",
+                  "description": "The track's own name, e.g. \"Commentary 1\"."
+                }
+              }
+            },
+            "description": "Audio commentaries in the movie's file. Absent when there are none."
+          },
           "radarrId": {
             "type": "integer",
             "description": "Radarr movie id, when the movie is tracked in Radarr."
@@ -3199,6 +3220,13 @@
           "default": {
             "type": "boolean",
             "description": "The file marks this track as its default."
+          },
+          "commentary": {
+            "type": "boolean",
+            "description": "People talking about the film, by the track's name.",
+            "enum": [
+              true
+            ]
           }
         }
       },
@@ -3358,6 +3386,13 @@
           },
           "nextEpisode": {
             "$ref": "#/components/schemas/PlaybackNextEpisode"
+          },
+          "seasonContinues": {
+            "type": "boolean",
+            "description": "The season has later episodes that aren't in the library yet, so this isn't its end.",
+            "enum": [
+              true
+            ]
           },
           "segments": {
             "$ref": "#/components/schemas/IntroDbSegments"

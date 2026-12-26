@@ -44,6 +44,8 @@ export function unsupportedVersion(url: string): number | undefined {
 export const API_FEATURES: readonly string[] = [
   // Apple TVs an administrator set up in Settings, to play titles on.
   "apple-tvs",
+  // `commentary` on a movie, and `audio` tracks marked as commentary.
+  "commentary",
   // `/api/settings/connections`, which a paired phone or computer may change
   // for an administrator, and `/api/film-ideas`.
   "connections",

@@ -5,6 +5,7 @@ import { Type } from "typebox";
 import type { AppConfig } from "../config.js";
 import { movieMetadata } from "../activity.js";
 import { requireAuth, type AuthContext } from "../auth.js";
+import { commentaryTracks } from "../commentary.js";
 import { ApiError, isUnauthorized, isUpstreamNotFound, UpstreamError } from "../errors.js";
 import {
   directGrabError,
@@ -331,7 +332,7 @@ async function loadJellyfinMovie(
     });
   let item: JellyfinItem;
   try {
-    item = await client.getItem(itemId);
+    item = await client.getItem(itemId, undefined, ["MediaStreams"]);
   } catch (error) {
     if (isUnauthorized(error)) {
       auth.destroySession();
@@ -405,12 +406,14 @@ async function loadJellyfinMovie(
       ...(tmdbId !== undefined ? { tmdbId } : {}),
     },
   );
+  const commentary = commentaryTracks(item.MediaStreams);
   return {
     source: "jellyfin",
     state: "ok",
     ...(radarrDetail ? { detail: radarrDetail } : {}),
     movie,
     ...(item.Id ? { jellyfinId: item.Id } : {}),
+    ...(commentary.length > 0 ? { commentary } : {}),
     ...(radarrMovie?.id !== undefined ? { radarrId: radarrMovie.id } : {}),
     ...(download ? { download } : {}),
   };

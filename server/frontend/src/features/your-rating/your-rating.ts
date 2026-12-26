@@ -30,12 +30,12 @@ export function ratingOf(ratings: Rating[] | undefined, title: RatedTitle): Rati
 
 /**
  * What to ask about once `item` has played to its end: the movie, or the show
- * when this was its season's last episode so far. Otherwise nothing.
+ * when this was its season's last episode. Otherwise nothing.
  */
 export function askAbout(item: PlaybackItem): { itemId: string; name: string } | undefined {
   if (item.type === "Movie") return { itemId: item.id, name: item.name };
   if (item.type !== "Episode" || !item.seriesId) return undefined;
   // Specials aren't a season anyone finishes.
-  if (!item.seasonNumber || item.nextEpisode?.seasonNumber === item.seasonNumber) return undefined;
+  if (!item.seasonNumber || item.seasonContinues || item.nextEpisode?.seasonNumber === item.seasonNumber) return undefined;
   return { itemId: item.seriesId, name: item.seriesName ?? item.name };
 }

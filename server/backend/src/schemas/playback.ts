@@ -60,6 +60,9 @@ export const PlaybackAudioTrack = model(
     language: Type.Optional(Type.String()),
     channels: Type.Optional(Type.Integer()),
     default: Type.Boolean({ description: "The file marks this track as its default." }),
+    commentary: Type.Optional(
+      Type.Literal(true, { description: "People talking about the film, by the track's name." }),
+    ),
   }),
 );
 export type PlaybackAudioTrack = Static<typeof PlaybackAudioTrack>;
@@ -157,6 +160,12 @@ export const PlaybackItem = model(
     ),
     // The next episode in Jellyfin's list, when this item is an episode.
     nextEpisode: Type.Optional(ref(PlaybackNextEpisode)),
+    seasonContinues: Type.Optional(
+      Type.Literal(true, {
+        description:
+          "The season has later episodes that aren't in the library yet, so this isn't its end.",
+      }),
+    ),
     // Intro/recap/credits ranges warmed from IntroDB when the season or episode was grabbed. Absent when there is no cached data for this episode.
     segments: Type.Optional(ref(IntroDbSegments)),
     trickplay: Type.Optional(ref(PlaybackTrickplay)),

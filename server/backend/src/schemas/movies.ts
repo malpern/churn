@@ -24,6 +24,17 @@ export const MovieDetailResponse = model(
       jellyfinId: Type.Optional(
         Type.String({ description: "Jellyfin item id, when the movie is available to play." }),
       ),
+      commentary: Type.Optional(
+        Type.Array(
+          Type.Object({
+            index: Type.Integer({
+              description: "Pass as `audio` to `GET /api/playback/items/{itemId}`.",
+            }),
+            name: Type.String({ description: 'The track\'s own name, e.g. "Commentary 1".' }),
+          }),
+          { description: "Audio commentaries in the movie's file. Absent when there are none." },
+        ),
+      ),
       radarrId: Type.Optional(
         Type.Integer({ description: "Radarr movie id, when the movie is tracked in Radarr." }),
       ),

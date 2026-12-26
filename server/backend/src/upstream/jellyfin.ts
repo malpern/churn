@@ -99,6 +99,8 @@ export interface JellyfinItem {
   Trickplay?: Record<string, Record<string, JellyfinTrickplayInfo>>;
   /** Chapter marks read from the file; only returned when the query asks for Chapters. */
   Chapters?: JellyfinChapter[];
+  /** The default file's tracks; only returned when the query asks for MediaStreams. */
+  MediaStreams?: JellyfinMediaStream[];
 }
 
 export interface JellyfinChapter {

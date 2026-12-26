@@ -1,3 +1,4 @@
+import { isCommentary } from "./commentary.js";
 import { PLAYBACK_CLIENT_PROFILES, type PlaybackClientId } from "./playback-clients.js";
 import { ApiError } from "./errors.js";
 import type {
@@ -793,6 +794,9 @@ function mapAudioTracks(source: JellyfinMediaSource | undefined): PlaybackAudioT
     assignIfDefined(track, "title", stream.Title || undefined);
     assignIfDefined(track, "language", stream.Language || undefined);
     assignIfDefined(track, "channels", stream.Channels);
+    if (isCommentary(stream)) {
+      track.commentary = true;
+    }
     tracks.push(track);
   }
   return tracks;

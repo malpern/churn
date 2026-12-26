@@ -5538,6 +5538,10 @@ describe("movie detail", () => {
           CommunityRating: 8.1,
           ProviderIds: { Tmdb: "438631" },
           ImageTags: { Primary: "tag-1" },
+          MediaStreams: [
+            { Type: "Audio", Index: 1, Title: "Surround" },
+            { Type: "Audio", Index: 2, Title: "Commentary 1" },
+          ],
         });
       }
       if (url.includes("radarr.test") && url.endsWith("/api/v3/movie")) {
@@ -5567,6 +5571,7 @@ describe("movie detail", () => {
       source: "jellyfin",
       state: "ok",
       jellyfinId: "jellyfin-movie",
+      commentary: [{ index: 2, name: "Commentary 1" }],
       radarrId: 7,
       movie: {
         title: "Dune",
@@ -6903,6 +6908,41 @@ describe("playback", () => {
       episodeNumber: 3,
     });
     await app.close();
+  });
+
+  it("says when a season has more to come than the library holds", async () => {
+    const episode = {
+      ...playbackItem,
+      Type: "Episode",
+      Name: "Newest",
+      SeriesId: "series-1",
+      ParentIndexNumber: 2,
+      IndexNumber: 4,
+    };
+    const answer = async (sonarr: () => Response) => {
+      installFetch((url) => {
+        if (url.endsWith("/api/v3/series?tvdbId=77")) return sonarr();
+        if (url.includes("/Items/series-1")) {
+          return jsonResponse({ Id: "series-1", Type: "Series", ProviderIds: { Tvdb: "77" } });
+        }
+        if (url.includes("/PlaybackInfo")) return jsonResponse(playbackInfo);
+        if (url.includes("/Items/item-1")) return jsonResponse(episode);
+        if (url.includes("jellyfin.test")) return jsonResponse({ Items: [] });
+        throw new Error(`unexpected URL ${url}`);
+      });
+      const app = await buildAuthedServer(makeConfig());
+      const response = await app.inject({ method: "GET", url: "/api/playback/items/item-1" });
+      await app.close();
+      expect(response.json().state).toBe("ok");
+      return response.json().item.seasonContinues;
+    };
+    const season = (totalEpisodeCount: number) => () =>
+      jsonResponse([{ id: 1, tvdbId: 77, seasons: [{ seasonNumber: 2, statistics: { totalEpisodeCount } }] }]);
+
+    expect(await answer(season(8))).toBe(true);
+    expect(await answer(season(4))).toBeUndefined();
+    // Sonarr being down never stops playback.
+    expect(await answer(() => jsonResponse({ message: "down" }, 500))).toBeUndefined();
   });
 
   it("omits the next episode at the end of the series or when Jellyfin fails", async () => {

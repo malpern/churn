@@ -415,6 +415,12 @@ export function createArrClient(service: ArrServiceId, config: ServiceConfig, ti
       return get<ServarrSeriesResource[]>("/api/v3/series");
     },
 
+    /** One show, by its TVDB id: far less to send than the whole list. */
+    async findSeries(tvdbId: number): Promise<ServarrSeriesResource | undefined> {
+      const found = await get<ServarrSeriesResource[]>(`/api/v3/series?tvdbId=${tvdbId}`);
+      return found.find((series) => series.tvdbId === tvdbId);
+    },
+
     async listMovies(): Promise<ServarrMovieResource[]> {
       return get<ServarrMovieResource[]>("/api/v3/movie");
     },

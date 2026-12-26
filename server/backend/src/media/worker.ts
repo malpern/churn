@@ -29,7 +29,7 @@ export type MediaStatus =
  * Bump when the planner starts finding something new, so files recorded by an
  * older planner are looked at again (once).
  */
-export const PLAN_VERSION = 2;
+export const PLAN_VERSION = 3;
 
 export interface MediaRecord {
   /** `size:mtimeMs` when recorded; a change means the file is new again. */

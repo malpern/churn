@@ -16,6 +16,8 @@ describe("askAbout", () => {
   it("asks nothing in the middle of a season, or after a special", () => {
     expect(askAbout(item({ nextEpisode: { seasonNumber: 1 } }))).toBeUndefined();
     expect(askAbout(item({ seasonNumber: 0 }))).toBeUndefined();
+    // The newest episode of a season that is still airing.
+    expect(askAbout(item({ seasonContinues: true }))).toBeUndefined();
   });
 });
 
