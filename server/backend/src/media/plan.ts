@@ -94,8 +94,8 @@ const HEVC_PIX = new Set(["yuv420p", "yuvj420p", "nv12", "yuv420p10le", "p010le"
 const PROGRESSIVE = new Set(["progressive", "unknown"]);
 const SURROUND_BITRATE = 640_000;
 const STEREO_BITRATE = 224_000;
-/** What ffmpeg calls every audio track that wasn't given a name. */
-const DEFAULT_HANDLER = "SoundHandler";
+/** What programs call a track that wasn't given a name: "SoundHandler", "Core Media Audio"… */
+const STOCK_HANDLER = /handler|core media|iso media|gpac|l-smash|mainconcept|^(sound|audio|stereo|mono|surround)$/i;
 
 export function planMedia(
   probe: ProbeResult,
@@ -268,7 +268,7 @@ function trackTitle(stream: ProbeStream): string | undefined {
   if (own) {
     return own;
   }
-  if (handler?.trim() && handler.trim() !== DEFAULT_HANDLER) {
+  if (handler?.trim() && !STOCK_HANDLER.test(handler.trim())) {
     return handler.trim();
   }
   return stream.disposition?.comment === 1 ? "Commentary" : undefined;
