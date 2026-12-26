@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 
 import type { AppConfig } from "../src/config.js";
 import { createConnectionStore, MICROS } from "../src/connections.js";
+import { createFilmIdeas } from "../src/film-ideas.js";
 import { clearWatched } from "../src/household-watched.js";
 import { clearMetadataCache } from "../src/radarr-metadata.js";
 import { buildServer } from "../src/server.js";
@@ -176,6 +177,19 @@ async function start(world: FakeWorld, options: { clientId?: string; dir?: strin
     expect((await call("PUT", "/settings/connections/claude/options", { enabled: true, monthlyLimitCents })).statusCode).toBe(200);
   };
   return { app, call, device, connection, turnOnClaude, serverDir, stateFile: path.join(serverDir, "state", "connections.json") };
+}
+
+/** Only the suggestions, with Claude switched on and the search for a film in the test's hands. */
+async function alone(monthlyLimitCents = 500) {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const world = new FakeWorld().install();
+  const stateDir = mkdtempSync(path.join(tmpdir(), "churn-ideas-"));
+  onTestFinished(() => rmSync(stateDir, { recursive: true, force: true }));
+  const store = createConnectionStore({ stateDir });
+  await store.connectClaude(CLAUDE_KEY, "Ada");
+  await store.setClaudeOptions({ enabled: true, monthlyLimitCents });
+  const find = vi.fn<(idea: { title: string }) => Promise<number | null>>();
+  return { store, find, ideas: createFilmIdeas({ stateDir, connections: store }), asked: () => world.claudeRequests.length };
 }
 
 describe("ratings", () => {
@@ -459,6 +473,38 @@ describe("suggestions from Claude", () => {
     await turnOnClaude();
     expect((await call("POST", `/film-ideas/${FILM}`)).json()).toEqual({ state: "unavailable", ideas: [] });
     expect((await connection("claude")).ai.spentCents).toBe(3);
+    // Pressing again doesn't pay again.
+    expect((await call("POST", `/film-ideas/${FILM}`)).json().state).toBe("unavailable");
+    expect(world.claudeRequests).toHaveLength(1);
+  });
+
+  it("looks for the films again without paying again, and gives up on them after a day", async () => {
+    const { ideas, find, asked } = await alone();
+    const film = { tmdbId: FILM, title: "Past Lives", year: 2023 };
+    find.mockRejectedValue(new Error("Radarr is away"));
+    expect((await ideas.ask(film, find)).state).toBe("unavailable");
+    find.mockResolvedValue(851);
+    expect(await ideas.ask(film, find)).toMatchObject({ state: "ok", ideas: [{ tmdbId: 851 }] });
+    expect(asked()).toBe(1);
+
+    find.mockResolvedValue(null);
+    const other = { tmdbId: 5, title: "Other", year: 2000 };
+    await ideas.ask(other, find);
+    vi.setSystemTime(Date.now() + 25 * 60 * 60 * 1000);
+    await ideas.ask(other, find);
+    expect(asked()).toBe(3);
+  });
+
+  it("keeps a paid answer when its cost can't be saved, and still counts it", async () => {
+    const { ideas, find, asked, store } = await alone(100);
+    vi.spyOn(store, "addSpend").mockRejectedValue(new Error("disk full"));
+    // Room for one more answer at its dearest, but not after another that cost 2.2 cents.
+    vi.spyOn(store, "spent").mockReturnValue(0.82 * MICROS);
+    find.mockResolvedValue(851);
+    expect((await ideas.ask({ tmdbId: FILM, title: "Past Lives" }, find)).state).toBe("ok");
+    expect(store.addSpend).toHaveBeenCalledTimes(1);
+    expect((await ideas.ask({ tmdbId: 5, title: "Other" }, find)).state).toBe("limit");
+    expect(asked()).toBe(1);
   });
 
   it("says when Anthropic refuses the key, and costs nothing", async () => {
