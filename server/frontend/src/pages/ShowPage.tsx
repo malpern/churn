@@ -28,6 +28,7 @@ import { ReleasePickerDialog } from "@/features/show/ReleasePickerDialog";
 import { SeasonTabs } from "@/features/show/SeasonTabs";
 import { ConnectionHint } from "@/features/connections/ConnectionHint";
 import { CriticsShelf } from "@/features/ratings/CriticsShelf";
+import { YourRating } from "@/features/your-rating/YourRating";
 import { CastStrip } from "@/features/person/CastStrip";
 import { DeleteTitleDialog } from "@/features/title/DeleteTitleDialog";
 import { TitleHeader } from "@/features/title/TitleHeader";
@@ -555,6 +556,7 @@ function ShowHeader({
         dimmed={!playable}
         action={hideAction ? undefined : <TitlePrimaryAction action={action} />}
         menu={<TitleMenu items={menuItems} />}
+        rating={jellyfinId === undefined ? undefined : <YourRating itemId={jellyfinId} />}
         attribution={
           addedBy ? `${playable ? "Added" : "Requested"} by ${addedBy.name}` : undefined
         }

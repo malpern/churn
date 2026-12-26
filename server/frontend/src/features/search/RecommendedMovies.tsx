@@ -66,6 +66,7 @@ export function RecommendedMovies({
             requesting={requestingKey === result.key}
             requestDisabled={requestDisabled}
             favorite={isFavorite(result)}
+            because={data.because?.find((entry) => entry.tmdbId === result.tmdbId)?.title}
             onToggleFavorite={onToggleFavorite}
             onDismiss={onDismiss}
           />

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import {
   CircleAlertIcon,
   RotateCcwIcon,
@@ -16,15 +17,19 @@ export function EndedOverlay({
   onWatchAgain,
   backHref,
   backLabel,
+  question,
 }: {
   onWatchAgain: () => void;
   backHref: string;
   backLabel: string;
+  /** Asked above the buttons, when there is something to ask. */
+  question?: ReactNode;
 }) {
   return (
     <div
-      className={`pointer-events-none absolute inset-x-0 top-0 z-20 ${CONTROL_BAR_INSET} flex items-center justify-center bg-background/75 px-6`}
+      className={`pointer-events-none absolute inset-x-0 top-0 z-20 ${CONTROL_BAR_INSET} flex flex-col items-center justify-center gap-6 bg-background/75 px-6`}
     >
+      {question ? <div className="pointer-events-auto">{question}</div> : null}
       <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2.5">
         <Button type="button" className="h-12 gap-2 px-5" onClick={onWatchAgain}>
           <RotateCcwIcon className="size-4" />

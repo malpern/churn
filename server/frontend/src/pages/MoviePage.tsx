@@ -6,6 +6,7 @@ import { fetchMovie, fetchMovieDownload } from "@/api/client";
 import { ConnectionHint } from "@/features/connections/ConnectionHint";
 import { FilmIdeas } from "@/features/movie/FilmIdeas";
 import { CriticsShelf } from "@/features/ratings/CriticsShelf";
+import { YourRating } from "@/features/your-rating/YourRating";
 import { MoreLikeThis } from "@/features/movie/MoreLikeThis";
 import { CastStrip } from "@/features/person/CastStrip";
 import { PartOfSeries } from "@/features/movie/PartOfSeries";
@@ -198,6 +199,7 @@ export function MoviePage({
               dimmed={!playable}
               action={showPicker && action.kind === "downloading" ? undefined : <TitlePrimaryAction action={action} />}
               menu={<TitleMenu items={menuItems} />}
+              rating={jellyfinId === undefined ? undefined : <YourRating itemId={jellyfinId} />}
               attribution={
                 addedBy
                   ? `${playable ? "Added" : "Requested"} by ${addedBy.name}`

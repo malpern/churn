@@ -30,6 +30,8 @@ import { PlaybackSettingsMenu, type PlaybackSwitch } from "@/features/player/Pla
 import { PlaybackDownloadButton } from "@/features/player/PlaybackDownloadButton";
 import { PlaybackTitleRow } from "@/features/player/PlaybackTitleRow";
 import { UpNextCard } from "@/features/player/UpNextCard";
+import { askAbout } from "@/features/your-rating/your-rating";
+import { AskForRating } from "@/features/your-rating/YourRating";
 import {
   resumeStartSeconds,
   TICKS_PER_SECOND,
@@ -1525,6 +1527,7 @@ export function PlayPage({
     );
   }
 
+  const asking = askAbout(item);
   const showUpNext = nextPrompt !== null && item.nextEpisode !== undefined;
   const showWait = !mediaIssue && !ended && showBuffering;
   const showPlaybackPrompt = !mediaIssue && !ended && !waiting && !recovering &&
@@ -1650,6 +1653,7 @@ export function PlayPage({
             onWatchAgain={watchAgain}
             backHref={backHref}
             backLabel={backLabel}
+            question={asking ? <AskForRating key={asking.itemId} {...asking} /> : undefined}
           />
         ) : null}
         {showPlaybackPrompt && !showUpNext && showSkipIntro ? (

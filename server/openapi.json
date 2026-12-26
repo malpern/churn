@@ -3708,6 +3708,24 @@
             "items": {
               "$ref": "#/components/schemas/SearchResult"
             }
+          },
+          "because": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "tmdbId",
+                "title"
+              ],
+              "properties": {
+                "tmdbId": {
+                  "type": "number"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       },
@@ -5313,6 +5331,44 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/WaitingPairing"
+            }
+          }
+        }
+      },
+      "YourRatingsResponse": {
+        "type": "object",
+        "required": [
+          "ratings"
+        ],
+        "properties": {
+          "ratings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "kind",
+                "tmdbId"
+              ],
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "movie",
+                    "show"
+                  ]
+                },
+                "tmdbId": {
+                  "type": "number"
+                },
+                "verdict": {
+                  "type": "string",
+                  "enum": [
+                    "disliked",
+                    "liked",
+                    "loved"
+                  ]
+                }
+              }
             }
           }
         }
@@ -8433,6 +8489,241 @@
         "responses": {
           "204": {
             "description": "Done"
+          },
+          "default": {
+            "description": "The request failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/your-ratings": {
+      "get": {
+        "operationId": "listYourRatings",
+        "tags": [
+          "Churn Home"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YourRatingsResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The request failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/your-ratings/{kind}/{tmdbId}": {
+      "put": {
+        "operationId": "rateTitle",
+        "tags": [
+          "Churn Home"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "title",
+                  "verdict"
+                ],
+                "properties": {
+                  "title": {
+                    "type": "string"
+                  },
+                  "year": {
+                    "type": "number"
+                  },
+                  "genres": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "verdict": {
+                    "type": "string",
+                    "enum": [
+                      "disliked",
+                      "liked",
+                      "loved"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "kind",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "tmdbId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YourRatingsResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The request failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "clearYourRating",
+        "tags": [
+          "Churn Home"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "kind",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "tmdbId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YourRatingsResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The request failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/your-ratings/{kind}/{tmdbId}/asked": {
+      "post": {
+        "operationId": "rememberAsked",
+        "tags": [
+          "Churn Home"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "title"
+                ],
+                "properties": {
+                  "title": {
+                    "type": "string"
+                  },
+                  "year": {
+                    "type": "number"
+                  },
+                  "genres": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "kind",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "tmdbId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YourRatingsResponse"
+                }
+              }
+            }
           },
           "default": {
             "description": "The request failed.",

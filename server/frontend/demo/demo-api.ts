@@ -19,8 +19,8 @@ export const DEMO_MOVIES = ["Arrival", "Paddington 2", "Dune: Part Two", "The Ir
 export const DEMO_SHOWS = ["Severance", "The Bear", "Bluey", "Slow Horses", "Andor", "Shōgun", "Reservation Dogs", "Mythic Quest", "Taskmaster"];
 
 const library = [
-  ...DEMO_MOVIES.map((name, i) => ({ id: `m${i}`, name, type: "Movie", year: 2000 + i, imageUrl: poster(name, i), overview: `${name}, a film.`, runtimeMinutes: 100 + i })),
-  ...DEMO_SHOWS.map((name, i) => ({ id: `s${i}`, name, type: "Series", year: 2015 + i, imageUrl: poster(name, i + 3) })),
+  ...DEMO_MOVIES.map((name, i) => ({ id: `m${i}`, name, type: "Movie", tmdbId: i + 1, year: 2000 + i, imageUrl: poster(name, i), overview: `${name}, a film.`, runtimeMinutes: 100 + i })),
+  ...DEMO_SHOWS.map((name, i) => ({ id: `s${i}`, name, type: "Series", tmdbId: 95396 + i, year: 2015 + i, imageUrl: poster(name, i + 3) })),
 ];
 
 /** Made-up reviews from made-up papers. */
@@ -152,6 +152,7 @@ const ROUTES: Record<string, unknown> = {
   },
   "/api/ratings/show/95396": { critics: { score: 96, fresh: true, count: 210 }, reviews: DEMO_REVIEWS.slice(0, 1), sources: [] },
   "/api/film-ideas/1": { state: "ready", ideas: [] },
+  "/api/your-ratings": { ratings: [{ kind: "show", tmdbId: 95396, verdict: "loved" }] },
   "/api/settings/connections": { connections: DEMO_CONNECTIONS },
   "/api/settings/tmdb": { configured: false, suggest: false },
   "/api/settings/home-assistant": { configured: false, tvs: [] },

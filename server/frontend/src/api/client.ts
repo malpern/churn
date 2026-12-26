@@ -424,6 +424,15 @@ export const fetchPerson = (personId: string) => unwrap(api.GET("/person/{person
 export const fetchTmdbSettings = () => unwrap(api.GET("/settings/tmdb"));
 export const fetchRatings = (kind: "movie" | "show", tmdbId: number) =>
   unwrap(api.GET("/ratings/{kind}/{tmdbId}", { params: { path: { kind, tmdbId: String(tmdbId) } } }));
+type RatedTitle = { kind: "movie" | "show"; tmdbId: number; title: string; year?: number; genres?: string[] };
+const ratedPath = ({ kind, tmdbId }: Pick<RatedTitle, "kind" | "tmdbId">) => ({ path: { kind, tmdbId: String(tmdbId) } });
+export const fetchYourRatings = () => unwrap(api.GET("/your-ratings"));
+export const rateTitle = ({ title, year, genres, ...id }: RatedTitle, verdict: "disliked" | "liked" | "loved") =>
+  unwrap(api.PUT("/your-ratings/{kind}/{tmdbId}", { params: ratedPath(id), body: { title, year, genres, verdict } }));
+export const clearYourRating = (title: RatedTitle) =>
+  unwrap(api.DELETE("/your-ratings/{kind}/{tmdbId}", { params: ratedPath(title) }));
+export const rememberAsked = ({ title, year, genres, ...id }: RatedTitle) =>
+  unwrap(api.POST("/your-ratings/{kind}/{tmdbId}/asked", { params: ratedPath(id), body: { title, year, genres } }));
 export const fetchFilmIdeas = (tmdbId: number) =>
   unwrap(api.GET("/film-ideas/{tmdbId}", { params: { path: { tmdbId: String(tmdbId) } } }));
 export const askForFilmIdeas = (tmdbId: number) =>

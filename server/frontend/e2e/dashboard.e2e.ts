@@ -423,3 +423,37 @@ test.describe("settings", () => {
     await expect(page.getByText("Could not reach Home Assistant at that address")).toBeVisible();
   });
 });
+
+test.describe("your rating", () => {
+  test("one thumb at a time, and pressing it again takes it back", async ({ page }) => {
+    const sent: string[] = [];
+    let ratings: object[] = [];
+    await page.route("**/api/your-ratings/movie/1", async (route) => {
+      const method = route.request().method();
+      const verdict = method === "PUT" ? route.request().postDataJSON().verdict : undefined;
+      sent.push(verdict ?? method);
+      ratings = verdict ? [{ kind: "movie", tmdbId: 1, verdict }] : [];
+      await route.fulfill({ json: { ratings } });
+    });
+    await page.goto("/#/library/movie/jellyfin/m0");
+    const yours = page.getByRole("group", { name: "Your rating" });
+    const [liked, loved] = [yours.getByRole("button", { name: "I liked it" }), yours.getByRole("button", { name: "I loved it" })];
+    await expect(liked).toHaveAttribute("aria-pressed", "false");
+    await liked.click();
+    await expect(liked).toHaveAttribute("aria-pressed", "true");
+    await loved.click();
+    await expect(loved).toHaveAttribute("aria-pressed", "true");
+    await expect(liked).toHaveAttribute("aria-pressed", "false");
+    await loved.click();
+    await expect(loved).toHaveAttribute("aria-pressed", "false");
+    await expect.poll(() => sent).toEqual(["liked", "loved", "DELETE"]);
+  });
+
+  test("a rating that couldn't be saved goes back to what it was", async ({ page }) => {
+    await page.goto("/#/library/show/jellyfin/s0");
+    const yours = page.getByRole("group", { name: "Your rating" });
+    await yours.getByRole("button", { name: "Not for me" }).click();
+    await expect(page.getByText("Could not save your rating")).toBeVisible();
+    await expect(yours.getByRole("button", { name: "I loved it" })).toHaveAttribute("aria-pressed", "true");
+  });
+});
