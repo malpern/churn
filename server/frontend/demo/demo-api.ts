@@ -23,6 +23,24 @@ const library = [
   ...DEMO_SHOWS.map((name, i) => ({ id: `s${i}`, name, type: "Series", year: 2015 + i, imageUrl: poster(name, i + 3) })),
 ];
 
+/** Made-up reviews from made-up papers. */
+const DEMO_REVIEWS = [
+  { text: "A patient film about a man and a lamp, and somehow never a dull one.", author: "Robin Vale", publication: "The Demo Gazette", url: "https://example.com/reviews/1" },
+  { text: "Two hours of fog. The fog is very good.", author: "Jo March", publication: "Harbour Weekly", url: "https://example.com/reviews/2" },
+  { text: "It asks for your patience and does not always earn it back.", author: "Lee Stone", url: "https://example.com/reviews/3" },
+];
+
+const optional = (id: string, name: string, adds: string, more: object = {}) => ({
+  id, name, adds, detail: `${adds}, from ${name}.`, sends: "Which titles people look at.", cost: "Free",
+  state: "off", methods: ["key"], keyUrl: "https://example.com/key", suggest: false, ...more,
+});
+const DEMO_CONNECTIONS = [
+  optional("mdblist", "MDBList", "Ratings and reviews", { suggest: true }),
+  optional("claude", "Claude", "Recommendations with reasons", { cost: "Paid to Anthropic", suggest: true }),
+  optional("tmdb", "TMDB", "Everything an actor has made"),
+  optional("home-assistant", "Home Assistant", "Open Churn on your Apple TV", { methods: ["web"], keyUrl: undefined }),
+];
+
 const activity = [
   { key: "a1", kind: "movie", title: "Perfect Days", year: 2023, progress: 42, status: "downloading", downloadClients: ["qbittorrent"], protocols: ["torrent"], queueCount: 1, service: "radarr", movieId: 41, downloadSpeedBytes: 4_200_000, sizeBytes: 3e9, sizeLeftBytes: 1.7e9, timeLeft: "00:07:10", imageUrl: poster("Perfect Days", 5) },
   { key: "a2", kind: "series", title: "Pluribus", year: 2025, progress: 10, status: "downloading", downloadClients: ["qbittorrent"], protocols: ["torrent"], queueCount: 1, service: "sonarr", seriesId: 9, seasons: [1], imageUrl: poster("Pluribus", 6) },
@@ -101,9 +119,14 @@ const ROUTES: Record<string, unknown> = {
       { id: "m0", kind: "movie", title: "Arrival", playedPercentage: 65, positionTicks: 4e10, runtimeTicks: 6.9e10, imageUrl: poster("Arrival", 0) },
     ],
   },
+  "/api/library/movies/jellyfin/m0": {
+    source: "jellyfin", state: "ok", jellyfinId: "m0", radarrId: 11,
+    movie: { title: "The Keeper", year: 1998, runtimeMinutes: 104, rating: 7.9, tmdbId: 1, overview: "A lighthouse keeper refuses to leave.", imageUrl: poster("The Keeper", 1) },
+  },
+  "/api/library/movies/jellyfin/m0/download": { checkedAt: NOW, ready: true },
   "/api/library/shows/jellyfin/s0": {
     source: "jellyfin", state: "ok", defaultSeason: 2,
-    series: { title: "Severance", year: 2022, network: "Apple TV+", rating: 8.7, imageUrl: poster("Severance", 3), overview: "Mark leads a team of office workers whose memories have been surgically divided between their work and personal lives." },
+    series: { title: "Severance", year: 2022, tmdbId: 95396, network: "Apple TV+", rating: 8.7, imageUrl: poster("Severance", 3), overview: "Mark leads a team of office workers whose memories have been surgically divided between their work and personal lives." },
     seasons: [
       { seasonNumber: 1, name: "Season 1", episodeCount: 9, availableCount: 9, downloadingCount: 0 },
       { seasonNumber: 2, name: "Season 2", episodeCount: 10, availableCount: 6, downloadingCount: 0 },
@@ -123,6 +146,14 @@ const ROUTES: Record<string, unknown> = {
       { key: "k3", kind: "movie", service: "radarr", title: "Dune", year: 1984, inLibrary: true, available: false, rating: 6.3, votes: 3000, overview: "Lynch's adaptation.", imageUrl: poster("Dune 1984", 7) },
     ],
   },
+  "/api/ratings/movie/1": {
+    critics: { score: 41, fresh: false, count: 128 }, audience: { score: 83, fresh: true, count: 2500 },
+    split: "audience", metacritic: 48, rottenTomatoesUrl: "https://www.rottentomatoes.com/m/example",
+    reviews: DEMO_REVIEWS, sources: [{ name: "Wikipedia", url: "https://en.wikipedia.org/" }, { name: "MDBList", url: "https://mdblist.com" }],
+  },
+  "/api/ratings/show/95396": { critics: { score: 96, fresh: true, count: 210 }, reviews: DEMO_REVIEWS.slice(0, 1), sources: [] },
+  "/api/film-ideas/1": { state: "ready", ideas: [] },
+  "/api/settings/connections": { connections: DEMO_CONNECTIONS },
   "/api/settings/tmdb": { configured: false, suggest: false },
   "/api/settings/home-assistant": { configured: false, tvs: [] },
   "/api/settings/home-assistant/found": { found: [{ name: "Home", address: "http://homeassistant.local:8123" }] },

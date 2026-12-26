@@ -3,6 +3,9 @@ import { useQuery } from "@tanstack/react-query";
 import { CircleAlertIcon } from "lucide-react";
 
 import { fetchMovie, fetchMovieDownload } from "@/api/client";
+import { ConnectionHint } from "@/features/connections/ConnectionHint";
+import { FilmIdeas } from "@/features/movie/FilmIdeas";
+import { CriticsShelf } from "@/features/ratings/CriticsShelf";
 import { MoreLikeThis } from "@/features/movie/MoreLikeThis";
 import { CastStrip } from "@/features/person/CastStrip";
 import { PartOfSeries } from "@/features/movie/PartOfSeries";
@@ -249,9 +252,12 @@ export function MoviePage({
             />
           ) : null}
 
+          {movie.tmdbId !== undefined ? <CriticsShelf kind="movie" tmdbId={movie.tmdbId} /> : null}
           {jellyfinId !== undefined ? <CastStrip itemId={jellyfinId} /> : null}
           {movie.tmdbId !== undefined ? <PartOfSeries tmdbId={movie.tmdbId} /> : null}
           {movie.tmdbId !== undefined ? <MoreLikeThis tmdbId={movie.tmdbId} /> : null}
+          {movie.tmdbId !== undefined ? <FilmIdeas tmdbId={movie.tmdbId} /> : null}
+          <ConnectionHint kind="movie" />
 
           <DeleteTitleDialog
             open={deleteOpen}

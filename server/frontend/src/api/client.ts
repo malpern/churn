@@ -422,8 +422,24 @@ export const unhideRecommendation = (id: number) =>
 export const fetchCast = (itemId: string) => unwrap(api.GET("/cast/{itemId}", { params: { path: { itemId } } }));
 export const fetchPerson = (personId: string) => unwrap(api.GET("/person/{personId}", { params: { path: { personId } } }));
 export const fetchTmdbSettings = () => unwrap(api.GET("/settings/tmdb"));
-export const saveTmdbKey = (apiKey: string) => unwrap(api.PUT("/settings/tmdb", { body: { apiKey } }));
-export const removeTmdbKey = () => unwrap(api.DELETE("/settings/tmdb"));
+export const fetchRatings = (kind: "movie" | "show", tmdbId: number) =>
+  unwrap(api.GET("/ratings/{kind}/{tmdbId}", { params: { path: { kind, tmdbId: String(tmdbId) } } }));
+export const fetchFilmIdeas = (tmdbId: number) =>
+  unwrap(api.GET("/film-ideas/{tmdbId}", { params: { path: { tmdbId: String(tmdbId) } } }));
+export const askForFilmIdeas = (tmdbId: number) =>
+  unwrap(api.POST("/film-ideas/{tmdbId}", { params: { path: { tmdbId: String(tmdbId) } } }));
+export const fetchConnections = () => unwrap(api.GET("/settings/connections"));
+export const connectWithKey = (id: string, apiKey: string) =>
+  unwrap(api.PUT("/settings/connections/{id}", { params: { path: { id } }, body: { apiKey } }));
+export const disconnectService = (id: string) =>
+  unwrap(api.DELETE("/settings/connections/{id}", { params: { path: { id } } }));
+export const saveAiOptions = (body: { enabled: boolean; monthlyLimitCents: number }) =>
+  unwrap(api.PUT("/settings/connections/claude/options", { body }));
+export const stopSuggestingConnection = (id: string) =>
+  unwrap(api.POST("/settings/connections/{id}/quiet", { params: { path: { id } } }));
+export const startConnectionCode = () => unwrap(api.POST("/settings/connections/mdblist/code"));
+export const pollConnectionCode = (codeId: string) =>
+  unwrap(api.GET("/settings/connections/mdblist/code/{codeId}", { params: { path: { codeId } } }));
 export const fetchHomeAssistantSettings = () => unwrap(api.GET("/settings/home-assistant"));
 export const connectHomeAssistant = (body: { address: string; token: string }) =>
   unwrap(api.PUT("/settings/home-assistant", { body }));
