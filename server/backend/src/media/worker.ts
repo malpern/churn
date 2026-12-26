@@ -165,6 +165,9 @@ export async function runMediaPass(
       continue;
     }
     converted.push(result.output);
+    for (const warning of result.warnings) {
+      deps.log(`media: ${result.output}: ${warning}`);
+    }
     if (result.output !== file.path) {
       files[result.output] = {
         ...record("converted", { output: result.output }),

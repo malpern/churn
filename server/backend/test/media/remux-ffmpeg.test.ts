@@ -162,7 +162,7 @@ describe.skipIf(!ffmpegAvailable)("remux with real ffmpeg", () => {
 
     const plan = planMedia(await probeFile(film), "Film.mp4");
     expect(plan).toMatchObject({ verdict: "remux", reasons: ["audio track names players can't read"] });
-    expect(await remuxFile(film, plan, tools)).toMatchObject({ ok: true, output: film });
+    expect(await remuxFile(film, plan, tools)).toMatchObject({ ok: true, output: film, warnings: [] });
     expect((await audioTags(film))?.[1]?.handler_name).toBe("Commentary by Zoë");
     expect((await readdir(dir))).toEqual(["Film.mp4"]);
     expect(planMedia(await probeFile(film), "Film.mp4").verdict).toBe("direct");

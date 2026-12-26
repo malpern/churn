@@ -55,7 +55,7 @@ function fake(options: {
     },
     remux: async (path) => {
       remuxed.push(path);
-      return options.remux?.(path) ?? { ok: true, output: path.replace(/\.mkv$/, ".mp4"), sidecars: [] };
+      return options.remux?.(path) ?? { ok: true, output: path.replace(/\.mkv$/, ".mp4"), sidecars: [], warnings: [] };
     },
     announce: async (before, after) => void announced.push([before, after]),
     now: () => NOW,

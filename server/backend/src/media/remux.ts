@@ -168,8 +168,8 @@ export function checkRemux(plan: MediaPlan, result: ProbeResult): string[] {
 
 export interface RemuxDeps {
   runFfmpeg(args: string[]): Promise<void>;
-  /** Name the audio tracks for Apple's players, in place. */
-  nameTracks(file: string): Promise<unknown>;
+  /** Name the audio tracks for Apple's players, in place. Returns how many it named. */
+  nameTracks(file: string): Promise<number>;
   probe(file: string): Promise<ProbeResult>;
   exists(file: string): Promise<boolean>;
   writeFile(file: string, contents: string): Promise<void>;
@@ -178,7 +178,8 @@ export interface RemuxDeps {
 }
 
 export type RemuxResult =
-  | { ok: true; output: string; sidecars: string[] }
+  /** `warnings`: the file plays, but something about it is less than it should be. */
+  | { ok: true; output: string; sidecars: string[]; warnings: string[] }
   | { ok: false; problems: string[] };
 
 export async function remuxFile(
@@ -206,13 +207,18 @@ export async function remuxFile(
     }
   };
 
+  const warnings: string[] = [];
   try {
     if (outputs.chapters) {
       await deps.writeFile(outputs.chapters, chaptersMetadata(plan.chapters));
     }
     await deps.runFfmpeg(remuxArgs(source, plan, outputs));
-    if (plan.audio.some((track) => track.title)) {
-      await deps.nameTracks(outputs.temporary);
+    const titled = plan.audio.filter((track) => track.title).length;
+    if (titled > 0) {
+      const named = await deps.nameTracks(outputs.temporary);
+      if (named !== titled) {
+        warnings.push(`only ${named} of ${titled} audio track names will show in Apple's players`);
+      }
     }
   } catch (error) {
     await cleanUp();
@@ -247,6 +253,7 @@ export async function remuxFile(
     ok: true,
     output: outputs.output,
     sidecars: outputs.sidecars.map((sidecar) => sidecar.output),
+    warnings,
   };
 }
 
