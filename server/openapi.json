@@ -731,8 +731,7 @@
           "name",
           "adds",
           "detail",
-          "sends",
-          "cost",
+          "note",
           "state",
           "methods",
           "suggest"
@@ -750,10 +749,7 @@
           "detail": {
             "type": "string"
           },
-          "sends": {
-            "type": "string"
-          },
-          "cost": {
+          "note": {
             "type": "string"
           },
           "state": {

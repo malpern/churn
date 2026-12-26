@@ -249,12 +249,12 @@ test.describe("critics", () => {
 
 test.describe("optional connections", () => {
   const connection = (id: string, name: string, adds: string, more: object = {}) => ({
-    id, name, adds, detail: "What it does.", sends: "Titles.", cost: "Free", state: "off", methods: ["key"],
+    id, name, adds, detail: "What it does.", note: "Free.", state: "off", methods: ["key"],
     keyUrl: "https://example.com/key", suggest: true, ...more,
   });
 
-  test("one quiet line leads to its card, and can be dismissed for good", async ({ page }) => {
-    let list = [connection("mdblist", "MDBList", "Ratings and reviews"), connection("claude", "Claude", "Recommendations with reasons")];
+  test("one quiet line leads to its setting, and can be dismissed for good", async ({ page }) => {
+    let list = [connection("mdblist", "MDBList", "Ratings and reviews"), connection("claude", "Claude", "Recommendations")];
     await page.route("**/api/settings/connections", (route) => route.fulfill({ json: { connections: list } }));
     await page.route("**/api/settings/connections/mdblist/quiet", (route) => {
       list = [{ ...list[0]!, suggest: false }, list[1]!];
@@ -268,11 +268,11 @@ test.describe("optional connections", () => {
     await page.getByRole("button", { name: /Don’t suggest this again/ }).click();
     await expect(ratings).toBeHidden();
     await recommendations.click();
-    await expect(page.getByRole("group", { name: "Recommendations with reasons" })).toBeInViewport();
+    await expect(page.getByRole("dialog", { name: "Recommendations" })).toBeVisible();
   });
 
   test("a refused key says so, and Claude stays off until it is switched on", async ({ page }) => {
-    let claude = connection("claude", "Claude", "Recommendations with reasons");
+    let claude = connection("claude", "Claude", "Recommendations");
     const options: unknown[] = [];
     await page.route("**/api/settings/connections", (route) => route.fulfill({ json: { connections: [claude] } }));
     await page.route("**/api/settings/connections/claude", (route) => {
@@ -290,21 +290,22 @@ test.describe("optional connections", () => {
       return route.fulfill({ json: { connections: [claude] } });
     });
     await page.goto("/#/settings");
-    const card = page.getByRole("group", { name: "Recommendations with reasons" });
-    await card.getByLabel("Claude API key").fill("wrong");
-    await card.getByRole("button", { name: "Connect Claude" }).click();
+    await page.getByRole("button", { name: "Recommendations Off" }).click();
+    const card = page.getByRole("dialog", { name: "Recommendations" });
+    await card.getByLabel("Claude key").fill("wrong");
+    await card.getByRole("button", { name: "Connect" }).click();
     await expect(card.getByText("Claude did not accept that key")).toBeVisible();
-    await card.getByLabel("Claude API key").fill("right");
-    await card.getByRole("button", { name: "Connect Claude" }).click();
-    const use = card.getByRole("switch", { name: /Use Claude in Churn/ });
+    await card.getByLabel("Claude key").fill("right");
+    await card.getByRole("button", { name: "Connect" }).click();
+    const use = card.getByRole("switch", { name: "Recommendations" });
     await expect(use).not.toBeChecked();
     await use.click();
     await expect(use).toBeChecked();
-    await card.getByLabel(/Monthly limit/).fill("0");
-    await expect(card.getByText("Choose from $1 to $100.")).toBeVisible();
-    await card.getByLabel(/Monthly limit/).fill("10");
-    await card.getByRole("button", { name: "Save limit" }).click();
+    await card.getByRole("combobox", { name: "Monthly limit" }).click();
+    await page.getByRole("option", { name: "$10" }).click();
     await expect.poll(() => options).toEqual([{ enabled: true, monthlyLimitCents: 500 }, { enabled: true, monthlyLimitCents: 1000 }]);
+    await card.getByRole("button", { name: "Close" }).click();
+    await expect(page.getByRole("button", { name: "Recommendations On" })).toBeVisible();
   });
 
   test("signing in with a code finishes by itself", async ({ page }) => {
@@ -319,11 +320,12 @@ test.describe("optional connections", () => {
       return route.fulfill({ json: { state: polls > 1 ? "connected" : "waiting" } });
     });
     await page.goto("/#/settings");
-    const card = page.getByRole("group", { name: "Ratings and reviews" });
+    await page.getByRole("button", { name: /^Ratings and reviews/ }).click();
+    const card = page.getByRole("dialog", { name: "Ratings and reviews" });
     await card.getByRole("button", { name: "Sign in with MDBList" }).click();
     await expect(card.getByText("ABCD")).toBeVisible();
     await expect(card.getByRole("link", { name: /Approve on MDBList/ })).toHaveAttribute("href", "https://mdblist.com/oauth/device/?code=ABCD");
-    await expect(card.getByText("Connected")).toBeVisible({ timeout: 10_000 });
+    await expect(card.getByText("Connected to MDBList")).toBeVisible({ timeout: 10_000 });
   });
 });
 
@@ -354,7 +356,7 @@ test.describe("settings", () => {
     });
 
     await page.goto("/#/settings");
-    await expect(page.getByText("Home Assistant", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: /^Open Churn on Apple TV/ }).click();
     await page.getByRole("button", { name: "Enter an address instead" }).click();
     await page.getByRole("button", { name: "Use a token instead" }).click();
     await page.getByLabel("Address").fill("ha.test:8123");
@@ -388,6 +390,7 @@ test.describe("settings", () => {
       route.fulfill({ contentType: "text/html", body: "<h1>Home Assistant sign-in</h1>" }));
 
     await page.goto("/#/settings");
+    await page.getByRole("button", { name: /^Open Churn on Apple TV/ }).click();
     const connect = page.getByRole("button", { name: "Connect to Home" });
     await expect(connect).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -413,6 +416,7 @@ test.describe("settings", () => {
     await page.route("**/api/settings/home-assistant/sign-in", (route) =>
       route.fulfill({ status: 502, json: { error: { code: "home_assistant_unreachable", message: "Could not reach Home Assistant at that address" } } }));
     await page.goto("/#/settings");
+    await page.getByRole("button", { name: /^Open Churn on Apple TV/ }).click();
     await expect(page.getByText("Churn didn’t find Home Assistant")).toBeVisible();
     await page.getByLabel("Address").fill("ha.test");
     await page.getByRole("button", { name: "Connect", exact: true }).click();

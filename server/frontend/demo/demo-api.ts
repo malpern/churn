@@ -30,15 +30,14 @@ const DEMO_REVIEWS = [
   { text: "It asks for your patience and does not always earn it back.", author: "Lee Stone", url: "https://example.com/reviews/3" },
 ];
 
-const optional = (id: string, name: string, adds: string, more: object = {}) => ({
-  id, name, adds, detail: `${adds}, from ${name}.`, sends: "Which titles people look at.", cost: "Free",
-  state: "off", methods: ["key"], keyUrl: "https://example.com/key", suggest: false, ...more,
+const optional = (id: string, name: string, adds: string, detail: string, note: string, more: object = {}) => ({
+  id, name, adds, detail, note, state: "off", methods: ["key"], keyUrl: "https://example.com/key", suggest: false, ...more,
 });
 const DEMO_CONNECTIONS = [
-  optional("mdblist", "MDBList", "Ratings and reviews", { suggest: true }),
-  optional("claude", "Claude", "Recommendations with reasons", { cost: "Paid to Anthropic", suggest: true }),
-  optional("tmdb", "TMDB", "Everything an actor has made"),
-  optional("home-assistant", "Home Assistant", "Open Churn on your Apple TV", { methods: ["web"], keyUrl: undefined }),
+  optional("mdblist", "MDBList", "Ratings and reviews", "See what audiences thought too, with more reviews and scores for shows.", "Free. MDBList is told which titles are opened, never by whom.", { suggest: true }),
+  optional("claude", "Claude", "Recommendations", "Ask what to watch after a movie, and why.", "Anthropic charges a few cents a movie. Claude is told its title and year, never who asked.", { suggest: true }),
+  optional("tmdb", "TMDB", "Full filmographies", "See everything an actor or director has made, not only what you have.", "Free. TMDB is told which people are looked up, never by whom.", { state: "connected", addedBy: "Sam", addedAt: NOW }),
+  optional("home-assistant", "Home Assistant", "Open Churn on Apple TV", "Start something from your phone, even when Churn isn’t open on the TV.", "Free. Nothing leaves your home network.", { methods: ["web"], keyUrl: undefined }),
 ];
 
 const activity = [

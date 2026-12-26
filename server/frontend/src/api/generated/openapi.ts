@@ -2136,8 +2136,7 @@ export interface components {
             name: string;
             adds: string;
             detail: string;
-            sends: string;
-            cost: string;
+            note: string;
             /** @enum {string} */
             state: "off" | "connected" | "refused";
             addedAt?: string;

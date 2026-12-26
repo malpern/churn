@@ -190,12 +190,12 @@ export const Connection = model("Connection", Type.Object({
   /** `mdblist`, `tmdb`, `claude`, `home-assistant`. More may be added. */
   id: Type.String(),
   name: Type.String(),
-  /** What it adds, in a few words. */
+  /** What it adds, in a few words. This, not the service's name, is what people choose. */
   adds: Type.String(),
+  /** One sentence about that. */
   detail: Type.String(),
-  /** What churn sends it. */
-  sends: Type.String(),
-  cost: Type.String(),
+  /** What it costs and what the service is told, in one line. */
+  note: Type.String(),
   state: stringEnum(["off", "connected", "refused"]),
   addedAt: Type.Optional(Type.String()),
   addedBy: Type.Optional(Type.String()),
