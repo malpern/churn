@@ -54,6 +54,18 @@ export function PersonPage({ id }: { id: string }) {
   );
 }
 
+/** Their films under a search for them: what is here, then the rest. */
+export function PersonFilms({ data }: { data: PersonResponse }) {
+  return (
+    <>
+      {data.library.length > 0 ? (
+        <LibrarySection items={data.library} heading={`${data.person.name} in your library`} name={data.person.name} />
+      ) : null}
+      {data.more.state === "ok" ? <MoreFilms data={data} /> : null}
+    </>
+  );
+}
+
 function PersonHeader({ person }: { person: PersonResponse["person"] }) {
   const facts = [
     person.born ? `Born ${formatDate(person.born)}` : null,
@@ -89,11 +101,19 @@ function PersonHeader({ person }: { person: PersonResponse["person"] }) {
   );
 }
 
-function LibrarySection({ items, name }: { items: LibraryItem[]; name: string }) {
+function LibrarySection({
+  items,
+  name,
+  heading = "In your library",
+}: {
+  items: LibraryItem[];
+  name: string;
+  heading?: string;
+}) {
   return (
     <section aria-labelledby="person-library" className="flex flex-col gap-4">
       <h2 id="person-library" className="font-heading text-xl font-semibold tracking-tight">
-        In your library
+        {heading}
       </h2>
       {items.length === 0 ? (
         <p className="text-sm text-muted-foreground">Nothing with {name} in the library right now.</p>

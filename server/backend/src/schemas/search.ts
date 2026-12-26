@@ -48,6 +48,16 @@ export const SearchServiceState = model(
 );
 export type SearchServiceState = Static<typeof SearchServiceState>;
 
+export const SearchPerson = model(
+  "SearchPerson",
+  Type.Object({
+    id: Type.String({ description: "The key of their page, `/person/{personId}`." }),
+    name: Type.String(),
+    imageUrl: Type.Optional(Type.String()),
+  }),
+);
+export type SearchPerson = Static<typeof SearchPerson>;
+
 export const SearchResponse = model(
   "SearchResponse",
   Type.Object(
@@ -56,6 +66,18 @@ export const SearchResponse = model(
       searchedAt: Timestamp,
       results: Type.Array(ref(SearchResult)),
       services: Type.Array(ref(SearchServiceState)),
+      people: Type.Optional(
+        Type.Array(ref(SearchPerson), { description: "Actors, directors and writers of that name, best known first." }),
+      ),
+      peopleFirst: Type.Optional(
+        Type.Boolean({ description: "The search is somebody's name rather than a title." }),
+      ),
+      didYouMean: Type.Optional(
+        Type.String({ description: "Probably what was meant, when nothing fits what was typed." }),
+      ),
+      completions: Type.Optional(
+        Type.Array(Type.String(), { description: "Well-known titles and names beginning with the query." }),
+      ),
     },
     { description: "Matching movies and series, best match first." },
   ),

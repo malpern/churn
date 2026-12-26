@@ -1,9 +1,13 @@
+import { titleRank, titleSlips, titleWords } from "../../../../backend/src/title-match";
+
 import { entryTitle, type LibraryEntry } from "@/features/library/library-entries";
 
 /**
  * Frontend-only library search. Titles are matched by default, but the year,
  * network, rating and overview are searchable too so "2021", "hbo" or "spiders"
- * narrow the grid without leaving the page.
+ * narrow the grid without leaving the page. Titles forgive punctuation, spaces
+ * and numerals, and when nothing at all matches, the closest titles are shown
+ * in case of a typo.
  */
 export function searchLibraryEntries(
   entries: LibraryEntry[],
@@ -14,10 +18,13 @@ export function searchLibraryEntries(
     return entries;
   }
 
+  const typed = titleWords(query);
   const scored: { entry: LibraryEntry; rank: number }[] = [];
   for (const entry of entries) {
     const titleTokens = tokenize(entryTitle(entry));
-    const titleHit = tokens.every((token) => matches(titleTokens, token));
+    const titleHit =
+      tokens.every((token) => matches(titleTokens, token)) ||
+      titleRank(typed, titleWords(entryTitle(entry))) !== null;
     if (!titleHit) {
       const haystack = [...titleTokens, ...tokenize(otherFields(entry))];
       if (!tokens.every((token) => matches(haystack, token))) {
@@ -25,6 +32,14 @@ export function searchLibraryEntries(
       }
     }
     scored.push({ entry, rank: titleHit ? 0 : 1 });
+  }
+
+  if (scored.length === 0) {
+    return entries
+      .map((entry) => ({ entry, slips: titleSlips(typed, titleWords(entryTitle(entry))) }))
+      .filter((close): close is { entry: LibraryEntry; slips: number } => close.slips !== null)
+      .sort((left, right) => left.slips - right.slips)
+      .map((close) => close.entry);
   }
 
   // Stable sort: title hits come first, the grid's existing activity/library

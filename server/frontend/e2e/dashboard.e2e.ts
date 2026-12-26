@@ -72,6 +72,8 @@ test.describe("Home", () => {
 
   test("See all opens the full grid of that kind", async ({ page }) => {
     await page.goto("/#/library");
+    // Requested shows can arrive first, and then theirs is the only shelf.
+    await expect(page.getByRole("img", { name: "Arrival poster" })).toBeVisible();
     await page.getByRole("link", { name: "See all" }).first().click();
     await expect(page).toHaveURL(/#\/library\/movies$/);
     await expect(page.getByText("14 titles")).toBeVisible();
@@ -156,12 +158,43 @@ test.describe("Find Something New", () => {
     await expect(page.getByRole("heading", { name: "Continue Watching" })).toBeVisible();
     await page.keyboard.press("/");
     await expect(page).toHaveURL(/#\/search$/);
-    await expect(page.getByRole("textbox", { name: "Search movies and series" })).toBeFocused();
+    await expect(page.getByRole("textbox", { name: "Search movies, series and people" })).toBeFocused();
+  });
+
+  test("a misspelt title is corrected with one press", async ({ page }) => {
+    await page.goto("/#/search");
+    const field = page.getByRole("textbox", { name: "Search movies, series and people" });
+    await field.fill("incepton");
+    await expect(page.getByText("Did you mean Inception?")).toBeVisible();
+    await expect(page.getByText("No results for")).toBeHidden();
+    // What was typed stays until the correction is taken.
+    await expect(field).toHaveValue("incepton");
+    await page.getByRole("button", { name: "Inception" }).click();
+    await expect(field).toHaveValue("Inception");
+    await expect(page.getByText("Did you mean")).toBeHidden();
+    await expect(page.getByText("2010").filter({ visible: true }).first()).toBeVisible();
+  });
+
+  test("a name finds the person first, then their films here and elsewhere", async ({ page }) => {
+    await page.goto("/#/search");
+    await page.getByRole("textbox", { name: "Search movies, series and people" }).fill("villeneuve");
+    const headings = ["People", "Denis Villeneuve in your library", "More from Denis Villeneuve"];
+    let above = 0;
+    for (const name of headings) {
+      const heading = page.getByRole("heading", { name });
+      await expect(heading).toBeVisible();
+      const top = (await heading.boundingBox())!.y;
+      expect(top).toBeGreaterThan(above);
+      above = top;
+    }
+    await page.getByRole("link", { name: "Denis Villeneuve" }).click();
+    await expect(page).toHaveURL(/#\/person\/p1$/);
+    await expect(page.getByRole("heading", { level: 1, name: "Denis Villeneuve" })).toBeVisible();
   });
 
   test("results offer Get, or say they are on their way", async ({ page }) => {
     await page.goto("/#/search");
-    await page.getByRole("textbox", { name: "Search movies and series" }).fill("dune");
+    await page.getByRole("textbox", { name: "Search movies, series and people" }).fill("dune");
     await expect(page.getByRole("button", { name: "Get" })).toBeVisible();
     await expect(page.getByText("On Its Way", { exact: true }).last()).toBeVisible();
     await expect(page.getByText("Available", { exact: true })).toBeVisible();

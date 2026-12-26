@@ -3159,6 +3159,12 @@ export interface components {
             fresh: boolean;
             count?: number;
         };
+        SearchPerson: {
+            /** @description The key of their page, `/person/{personId}`. */
+            id: string;
+            name: string;
+            imageUrl?: string;
+        };
         /** @description Matching movies and series, best match first. */
         SearchResponse: {
             query: string;
@@ -3166,6 +3172,14 @@ export interface components {
             searchedAt: string;
             results: components["schemas"]["SearchResult"][];
             services: components["schemas"]["SearchServiceState"][];
+            /** @description Actors, directors and writers of that name, best known first. */
+            people?: components["schemas"]["SearchPerson"][];
+            /** @description The search is somebody's name rather than a title. */
+            peopleFirst?: boolean;
+            /** @description Probably what was meant, when nothing fits what was typed. */
+            didYouMean?: string;
+            /** @description Well-known titles and names beginning with the query. */
+            completions?: string[];
         };
         SearchResult: {
             key: string;

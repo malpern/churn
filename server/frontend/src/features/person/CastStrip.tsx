@@ -75,7 +75,7 @@ function crewVerb(role: string): string {
     .concat(" by");
 }
 
-function CastCard({ person }: { person: PersonCredit }) {
+export function CastCard({ person }: { person: PersonCredit }) {
   return (
     <a href={personHash(person.id)} onClick={openAtTop} className="group flex flex-col gap-2 rounded-lg outline-none">
       <div className="motion-poster-card aspect-square overflow-hidden rounded-full bg-muted ring-offset-2 ring-offset-background group-focus-visible:ring-2 group-focus-visible:ring-ring">

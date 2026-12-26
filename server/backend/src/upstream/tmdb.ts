@@ -13,6 +13,7 @@ export class TmdbError extends Error {
   constructor(
     readonly kind: "invalid_key" | "unreachable" | "http",
     message: string,
+    readonly status?: number,
   ) {
     super(message);
   }
@@ -64,7 +65,7 @@ async function tmdbGet<T>(key: string, pathname: string, timeoutMs: number): Pro
     throw new TmdbError("invalid_key", "TMDB did not accept that key");
   }
   if (!response.ok) {
-    throw new TmdbError("http", `TMDB returned HTTP ${response.status}`);
+    throw new TmdbError("http", `TMDB returned HTTP ${response.status}`, response.status);
   }
   return (await response.json()) as T;
 }
@@ -101,6 +102,33 @@ export async function tmdbPersonMovies(
     merged.push(credit);
   }
   return merged.sort((a, b) => (b.vote_count ?? 0) - (a.vote_count ?? 0));
+}
+
+export interface TmdbPerson {
+  id: number;
+  name: string;
+  biography?: string;
+  birthday?: string | null;
+  place_of_birth?: string | null;
+  profile_path?: string | null;
+}
+
+/** Film people of that name, TMDB's best matches first. */
+export async function tmdbSearchPeople(key: string, query: string, timeoutMs: number): Promise<TmdbPerson[]> {
+  const response = await tmdbGet<{
+    results?: Array<TmdbPerson & { adult?: boolean; known_for_department?: string }>;
+  }>(key, `/search/person?${new URLSearchParams({ query, include_adult: "false" }).toString()}`, timeoutMs);
+  return (response.results ?? []).filter(
+    (person) =>
+      Number.isSafeInteger(person.id) &&
+      person.name &&
+      !person.adult &&
+      ["Acting", "Directing", "Writing"].includes(person.known_for_department ?? ""),
+  );
+}
+
+export async function tmdbPerson(key: string, personTmdbId: number, timeoutMs: number): Promise<TmdbPerson> {
+  return tmdbGet<TmdbPerson>(key, `/person/${personTmdbId}`, timeoutMs);
 }
 
 /** A movie or show from TMDB's discover, trending or search results. */

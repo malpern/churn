@@ -9,11 +9,17 @@ import {
   isAllowedArtworkUrl,
   mapMovieResource,
   mapSeriesResource,
+  normalizeTitle,
   rankSearchResults,
 } from "../search.js";
 import { ErrorResponse, fileContent, ref } from "../schemas/common.js";
-import { SearchResponse, type SearchResult, type SearchServiceState } from "../schemas/search.js";
+import { SearchResponse, type SearchPerson, type SearchResult, type SearchServiceState } from "../schemas/search.js";
+import { isPersonsName, mergePeople } from "../people-search.js";
+import { searchHelp } from "../search-help.js";
+import { titleRank, titleWords } from "../title-match.js";
+import type { TmdbKeyStore } from "../tmdb-key.js";
 import { createJellyfinClient, mapJellyfinItem } from "../upstream/jellyfin.js";
+import { tmdbSearchPeople } from "../upstream/tmdb.js";
 import { createArrClient, type ArrServiceId } from "../upstream/servarr.js";
 import { errorMessage, stateForError } from "../upstream/states.js";
 
@@ -22,7 +28,12 @@ interface ServiceSearch {
   status: SearchServiceState;
 }
 
-export function registerSearchRoutes(app: FastifyInstance, config: AppConfig): void {
+/** Titles with this many votes are what people usually mean by that name. */
+const WELL_KNOWN_VOTES = 1000;
+/** People come from other services than the titles, which don't wait long for them. */
+const PEOPLE_TIMEOUT_MS = 3000;
+
+export function registerSearchRoutes(app: FastifyInstance, config: AppConfig, tmdbKey: TmdbKeyStore): void {
   const api = app.withTypeProvider<TypeBoxTypeProvider>();
 
   api.get("/api/search", {
@@ -42,16 +53,50 @@ export function registerSearchRoutes(app: FastifyInstance, config: AppConfig): v
     const query = parseSearchQuery(request.query.q);
     const timeoutMs = Math.max(config.requestTimeoutMs, config.searchTimeoutMs);
     const jellyfin = await loadJellyfinAvailability(config, auth);
-    const [sonarr, radarr] = await Promise.all([
-      searchSonarr(config.services.sonarr, query, timeoutMs, jellyfin),
-      searchRadarr(config.services.radarr, query, timeoutMs, jellyfin),
+    const lookUp = (term: string) =>
+      Promise.all([
+        searchSonarr(config.services.sonarr, term, timeoutMs, jellyfin),
+        searchRadarr(config.services.radarr, term, timeoutMs, jellyfin),
+      ]);
+    const [[sonarr, radarr], people] = await Promise.all([
+      lookUp(query),
+      searchPeople(config, auth, tmdbKey.get()?.apiKey, query),
     ]);
+    const typed = titleWords(query);
+    const library = jellyfin?.names ?? [];
+    const { didYouMean, completions, properTitle } = searchHelp(query, library);
+    const found = [...sonarr.results, ...radarr.results];
+    // Radarr and Sonarr are strict about how a title is written, so ask again
+    // for "Rocky II" when "rocky two" didn't find it.
+    if (
+      properTitle &&
+      normalizeTitle(properTitle) !== normalizeTitle(query) &&
+      (sonarr.status.state === "ok" || radarr.status.state === "ok") &&
+      !found.some((result) => titleRank(typed, titleWords(result.title)) === 0)
+    ) {
+      const keys = new Set(found.map((result) => result.key));
+      for (const { results } of await lookUp(properTitle)) {
+        found.push(...results.filter((result) => !keys.has(result.key)));
+      }
+    }
+    const results = rankSearchResults(found, properTitle ?? query);
+    // A title wins over a name when the household has it or many people know it.
+    const isTitle =
+      library.some((name) => (titleRank(typed, titleWords(name)) ?? 2) < 2) ||
+      results.some((result) => (result.votes ?? 0) >= WELL_KNOWN_VOTES && titleRank(typed, titleWords(result.title)) === 0);
+    const fits =
+      people.length > 0 ||
+      results.some((result) => (result.votes ?? 0) >= WELL_KNOWN_VOTES && titleRank(typed, titleWords(result.title)) !== null);
 
     const response: SearchResponse = {
       query,
       searchedAt: new Date().toISOString(),
-      results: rankSearchResults([...sonarr.results, ...radarr.results], query),
+      results,
       services: [sonarr.status, radarr.status],
+      people,
+      peopleFirst: !isTitle && people.length > 0 && isPersonsName(query, people[0]!.name),
+      ...(didYouMean && !fits ? { didYouMean } : {}),
+      completions,
     };
     return response;
   });
@@ -217,6 +262,26 @@ async function searchRadarr(
 interface JellyfinAvailability {
   tvdbIds: Set<number>;
   tmdbIds: Set<number>;
+  /** Every title in the library. */
+  names: string[];
+}
+
+/** Nobody, rather than a failed search, when it can't be looked up. */
+async function searchPeople(
+  config: AppConfig,
+  auth: AuthContext,
+  tmdbApiKey: string | undefined,
+  query: string,
+): Promise<SearchPerson[]> {
+  if (titleWords(query).join("").length < 3) return [];
+  const jellyfin = createJellyfinClient(config.services.jellyfin, PEOPLE_TIMEOUT_MS, auth.accessToken, {
+    deviceId: auth.deviceId,
+  });
+  const [mine, everyone] = await Promise.all([
+    jellyfin.searchPeople(query, auth.user.id).catch(() => []),
+    tmdbApiKey ? tmdbSearchPeople(tmdbApiKey, query, PEOPLE_TIMEOUT_MS).catch(() => []) : [],
+  ]);
+  return mergePeople(query, mine, everyone);
 }
 
 /** Playability in search results comes only from the signed-in Jellyfin user. */
@@ -242,7 +307,7 @@ async function loadJellyfinAvailability(
         tmdbIds.add(item.tmdbId);
       }
     }
-    return { tvdbIds, tmdbIds };
+    return { tvdbIds, tmdbIds, names: items.map((item) => item.name) };
   } catch {
     return undefined;
   }

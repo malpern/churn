@@ -464,7 +464,7 @@ export async function buildServer(
   registerPlaybackRoutes(app, config, introDb);
   registerRequestedLibraryRoutes(app, config, mediaCache, releaseSearch, mediaAttribution);
   registerMovieRoutes(app, config, releaseSearch, diskShares, mediaAttribution);
-  registerSearchRoutes(app, config);
+  registerSearchRoutes(app, config, tmdbKey);
   registerRecommendationRoutes(app, config, favorites, yourRatings);
   registerYourRatingRoutes(app, yourRatings);
   registerPersonRoutes(app, config, tmdbKey);

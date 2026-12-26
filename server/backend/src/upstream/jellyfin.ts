@@ -627,6 +627,26 @@ export function createJellyfinClient(
       return response.Items ?? [];
     },
 
+    /** People in the library's cast and crew whose name contains `name`. */
+    async searchPeople(name: string, userId: string): Promise<JellyfinItem[]> {
+      if (!token) {
+        throw new UpstreamError("jellyfin", "unauthorized", "Jellyfin API key is not configured");
+      }
+      const query = new URLSearchParams({
+        searchTerm: name,
+        userId,
+        Limit: "40",
+        Fields: "ProviderIds",
+        EnableImageTypes: "Primary",
+      });
+      const response = await fetchJson<JellyfinItemsResponse>(
+        "jellyfin",
+        `${config.url}/Persons?${query.toString()}`,
+        { timeoutMs, headers: authHeaders() },
+      );
+      return response.Items ?? [];
+    },
+
     /** True once `userId` has finished at least one movie or episode. */
     async hasPlayedAnything(userId: string): Promise<boolean> {
       if (!token) {
