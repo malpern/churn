@@ -51,6 +51,8 @@ import { createClaudeDesk } from "./kept-answers.js";
 import { createTitleNotes } from "./title-notes.js";
 import { createRatingsService } from "./ratings.js";
 import { registerConnectionRoutes } from "./routes/connections.js";
+import { registerTrailerRoutes } from "./routes/trailers.js";
+import { createTrailerFiles, type FetchTrailer } from "./trailers.js";
 import { registerRatingsRoutes } from "./routes/ratings.js";
 import { registerPersonRoutes } from "./routes/person.js";
 import { registerRecommendationRoutes } from "./routes/recommendations.js";
@@ -91,6 +93,8 @@ export interface ServedResponse {
 }
 
 export interface BuildServerOptions {
+  /** Tests never fetch from YouTube. */
+  fetchTrailer?: FetchTrailer;
   logger?: boolean;
   /** Only the deployment entry point starts background VPN checks. */
   monitorVpn?: boolean;
@@ -469,6 +473,15 @@ export async function buildServer(
   registerYourRatingRoutes(app, yourRatings);
   registerPersonRoutes(app, config, tmdbKey);
   registerRatingsRoutes(app, config, { ratings, ideas, notes, connections });
+  registerTrailerRoutes(app, config, {
+    connections,
+    tmdbKey,
+    files: createTrailerFiles({
+      dir: path.join(cacheDir, "trailers"),
+      ...(options.fetchTrailer ? { fetch: options.fetchTrailer } : {}),
+      onWarning: (message) => app.log.warn(message),
+    }),
+  });
   registerConnectionRoutes(app, config, { connections, tmdbKey, homeAssistant, ratings, desk });
   registerLearnRoutes(app, config, tmdbKey, learningInterests);
   registerAppleTvRoutes(app, config, { store: homeAssistant, ...options.appleTvs });

@@ -98,6 +98,16 @@ export function registerConnectionRoutes(app: FastifyInstance, config: AppConfig
         suggest: mayMention && !tmdb && !connections.isQuiet("tmdb"),
       },
       {
+        id: "trailers",
+        name: "YouTube",
+        adds: "Trailers",
+        detail: "Play trailers inside Churn on every device. Without it, they open in YouTube.",
+        note: "Free. Your server gets the trailer from YouTube, which YouTube’s terms don’t allow. It may stop working at times.",
+        ...status(connections.trailers()),
+        methods: ["switch"],
+        suggest: false,
+      },
+      {
         id: "home-assistant",
         name: "Home Assistant",
         adds: "Open Churn on Apple TV",
@@ -157,6 +167,7 @@ export function registerConnectionRoutes(app: FastifyInstance, config: AppConfig
     const auth = await admin(request);
     const { id } = request.params;
     if (id === "tmdb") await forgetTmdbKey(tmdbKey);
+    else if (id === "trailers") await connections.disconnect(id);
     else if (id === "mdblist" || id === "claude") {
       await connections.disconnect(id);
       if (id === "mdblist") ratings.forget();
@@ -164,6 +175,15 @@ export function registerConnectionRoutes(app: FastifyInstance, config: AppConfig
     } else throw unknownConnection();
     // Someone who takes it out doesn't want to be asked to put it back.
     await connections.quieten(id);
+    return list(auth);
+  });
+
+  /** For an extra with no account, which is only on or off. DELETE turns it off. */
+  app.post<{ Params: { id: string } }>("/api/settings/connections/:id/on", async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    const auth = await admin(request);
+    if (request.params.id !== "trailers") throw unknownConnection();
+    await connections.turnOnTrailers(auth.user.name);
     return list(auth);
   });
 

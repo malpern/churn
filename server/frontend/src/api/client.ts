@@ -441,9 +441,21 @@ export const fetchTitleNotes = (tmdbId: number) =>
   unwrap(api.GET("/title-notes/{tmdbId}", { params: { path: { tmdbId: String(tmdbId) } } }));
 export const askForTitleNotes = (tmdbId: number) =>
   unwrap(api.POST("/title-notes/{tmdbId}", { params: { path: { tmdbId: String(tmdbId) } } }));
+const trailerOf = ({ kind, tmdbId, itemId }: { kind: "movie" | "show"; tmdbId?: number; itemId?: string }) => ({
+  // Zero is for a show known only by its place in the library.
+  params: { path: { kind, tmdbId: String(tmdbId ?? 0) }, query: itemId === undefined ? {} : { itemId } },
+});
+/** Whether there is a trailer, and how it can be watched. */
+export const fetchTrailer = (of: Parameters<typeof trailerOf>[0]) =>
+  unwrap(api.GET("/trailers/{kind}/{tmdbId}", trailerOf(of)));
+/** Has churn fetch it. Ask again to hear how that goes. */
+export const askForTrailer = (of: Parameters<typeof trailerOf>[0]) =>
+  unwrap(api.POST("/trailers/{kind}/{tmdbId}", trailerOf(of)));
 export const fetchConnections = () => unwrap(api.GET("/settings/connections"));
 export const connectWithKey = (id: string, apiKey: string) =>
   unwrap(api.PUT("/settings/connections/{id}", { params: { path: { id } }, body: { apiKey } }));
+export const turnOnConnection = (id: string) =>
+  unwrap(api.POST("/settings/connections/{id}/on", { params: { path: { id } } }));
 export const disconnectService = (id: string) =>
   unwrap(api.DELETE("/settings/connections/{id}", { params: { path: { id } } }));
 export const saveAiOptions = (body: { enabled: boolean; monthlyLimitCents: number }) =>

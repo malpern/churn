@@ -131,6 +131,23 @@ export async function tmdbPerson(key: string, personTmdbId: number, timeoutMs: n
   return tmdbGet<TmdbPerson>(key, `/person/${personTmdbId}`, timeoutMs);
 }
 
+/** The YouTube id of a title's trailer: an official one if there is one, and the newest of those. */
+export async function tmdbTrailer(
+  key: string,
+  kind: "movie" | "show",
+  tmdbId: number,
+  timeoutMs: number,
+): Promise<string | undefined> {
+  const { results = [] } = await tmdbGet<{
+    results?: Array<{ key?: string; site?: string; type?: string; official?: boolean; published_at?: string }>;
+  }>(key, `/${kind === "movie" ? "movie" : "tv"}/${tmdbId}/videos`, timeoutMs);
+  return results
+    .filter((video) => video.site === "YouTube" && video.type === "Trailer")
+    .sort((a, b) =>
+      Number(b.official ?? false) - Number(a.official ?? false) ||
+      (b.published_at ?? "").localeCompare(a.published_at ?? ""))[0]?.key;
+}
+
 /** A movie or show from TMDB's discover, trending or search results. */
 export interface TmdbTitle {
   id: number;

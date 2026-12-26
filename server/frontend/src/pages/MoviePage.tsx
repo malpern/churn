@@ -26,6 +26,7 @@ import {
 import { DeleteTitleDialog } from "@/features/title/DeleteTitleDialog";
 import { TitleHeader } from "@/features/title/TitleHeader";
 import { TitleMenu, type TitleMenuItem } from "@/features/title/TitleMenu";
+import { TrailerButton } from "@/features/title/TrailerButton";
 import { TitlePrimaryAction, type TitleAction } from "@/features/title/TitlePrimaryAction";
 import { playHash } from "@/hooks/use-hash-route";
 import {
@@ -201,6 +202,16 @@ export function MoviePage({
               synopsis={movie.overview}
               dimmed={!playable}
               action={showPicker && action.kind === "downloading" ? undefined : <TitlePrimaryAction action={action} />}
+              trailer={
+                <TrailerButton
+                  of={{
+                    kind: "movie",
+                    title: movie.title,
+                    ...(movie.tmdbId === undefined ? {} : { tmdbId: movie.tmdbId }),
+                    ...(jellyfinId === undefined ? {} : { itemId: jellyfinId }),
+                  }}
+                />
+              }
               menu={<TitleMenu items={menuItems} />}
               rating={jellyfinId === undefined ? undefined : <YourRating itemId={jellyfinId} />}
               attribution={

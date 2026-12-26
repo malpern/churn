@@ -51,8 +51,15 @@ COPY stories ./stories
 # repackages library files so Apple devices play them directly. This is the
 # runtime stage's one emulated step on a foreign architecture.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg \
+    && apt-get install -y --no-install-recommends ffmpeg python3 \
     && rm -rf /var/lib/apt/lists/*
+
+# yt-dlp for the optional trailers. The Python build, not the standalone one,
+# which unpacks itself into /tmp and can't run from there in a hardened container.
+# YouTube changes often: when trailers stop working, raise the version, with the
+# checksum of `yt-dlp` from that release's SHA2-256SUMS.
+ADD --chmod=755 --checksum=sha256:64dc23fcd1838b1c085d20b4e60c63add7d8847f93348f58f28dc91ddf9a07cf \
+    https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp /usr/local/bin/yt-dlp
 
 # Fresh named volumes inherit these directories' ownership, so the non-root
 # `node` user can write the release/media cache and the auth state. They are

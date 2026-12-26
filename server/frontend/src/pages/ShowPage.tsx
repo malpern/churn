@@ -31,6 +31,7 @@ import { CriticsShelf } from "@/features/ratings/CriticsShelf";
 import { YourRating } from "@/features/your-rating/YourRating";
 import { CastStrip } from "@/features/person/CastStrip";
 import { DeleteTitleDialog } from "@/features/title/DeleteTitleDialog";
+import { TrailerButton } from "@/features/title/TrailerButton";
 import { TitleHeader } from "@/features/title/TitleHeader";
 import { TitleMenu, type TitleMenuItem } from "@/features/title/TitleMenu";
 import {
@@ -555,6 +556,16 @@ function ShowHeader({
         synopsis={series.overview}
         dimmed={!playable}
         action={hideAction ? undefined : <TitlePrimaryAction action={action} />}
+        trailer={
+          <TrailerButton
+            of={{
+              kind: "show",
+              title: series.title,
+              ...(series.tmdbId === undefined ? {} : { tmdbId: series.tmdbId }),
+              ...(jellyfinId === undefined ? {} : { itemId: jellyfinId }),
+            }}
+          />
+        }
         menu={<TitleMenu items={menuItems} />}
         rating={jellyfinId === undefined ? undefined : <YourRating itemId={jellyfinId} />}
         attribution={

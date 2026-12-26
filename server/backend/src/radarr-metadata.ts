@@ -28,6 +28,7 @@ interface MetadataMovie {
     RottenTomatoes?: { Value?: number } | null;
     Metacritic?: { Value?: number } | null;
   };
+  YoutubeTrailerId?: string | null;
   Recommendations?: Array<{ TmdbId?: unknown }>;
   Collection?: { TmdbId?: number; Name?: string } | null;
 }
@@ -100,6 +101,15 @@ export async function metadataScores(
   const critics = given(ratings?.RottenTomatoes?.Value);
   const metacritic = given(ratings?.Metacritic?.Value);
   return { ...(critics ? { critics } : {}), ...(metacritic ? { metacritic } : {}) };
+}
+
+/** The YouTube id of a movie's trailer, if it has one. */
+export async function metadataTrailer(
+  tmdbId: number,
+  timeoutMs: number,
+  now: () => number = Date.now,
+): Promise<string | undefined> {
+  return (await metadataMovie(tmdbId, timeoutMs, now))?.YoutubeTrailerId || undefined;
 }
 
 /** The collection `tmdbId` belongs to, or null when it has none or on any failure. */

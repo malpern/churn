@@ -53,6 +53,8 @@ export interface JellyfinTrickplayInfo {
 }
 
 export interface JellyfinItem {
+  /** Asked for by name. */
+  RemoteTrailers?: Array<{ Url?: string }>;
   Id?: string;
   Name?: string;
   Type?: string;

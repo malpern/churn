@@ -202,4 +202,6 @@ jobs:
           done
           curl -fsS http://127.0.0.1:4100/api/health
           grep -q 'id="root"' <<<"$(curl -fsS http://127.0.0.1:4100/)"
+          docker run --rm --read-only --tmpfs /tmp --cap-drop ALL \
+            --security-opt no-new-privileges "$IMAGE:ci-smoke" yt-dlp --version
           echo "smoke test passed"
