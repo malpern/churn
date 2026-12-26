@@ -42,6 +42,7 @@ import {
   providerString,
   type JellyfinClient,
 } from "../upstream/jellyfin.js";
+import { createArrClient } from "../upstream/servarr.js";
 import { errorMessage } from "../upstream/states.js";
 
 type ReportKind = "start" | "progress" | "stop";
@@ -143,10 +144,7 @@ export function registerPlaybackRoutes(
   introDb: IntroDbService,
 ): void {
   const api = app.withTypeProvider<TypeBoxTypeProvider>();
-  const seriesImdbCache = new Map<
-    string,
-    { imdbId?: string; fetchedAt: number }
-  >();
+  const seriesIdsCache = new Map<string, SeriesIds & { fetchedAt: number }>();
   const getSeriesEpisodes = createNextEpisodeLookup();
   api.get(
     "/api/playback/items/:itemId",
@@ -274,11 +272,7 @@ export function registerPlaybackRoutes(
 
       if (episodeContext) {
         try {
-          const imdbId = await resolveSeriesImdb(
-            client,
-            episodeContext.seriesId,
-            seriesImdbCache,
-          );
+          const { imdbId } = await resolveSeriesIds(client, episodeContext.seriesId, seriesIdsCache);
           const segments = imdbId
             ? await introDb.segmentsFor(
                 imdbId,
@@ -297,6 +291,17 @@ export function registerPlaybackRoutes(
       const nextEpisode = await nextEpisodePromise;
       if (nextEpisode) {
         mapped.nextEpisode = nextEpisode;
+      }
+      if (episodeContext && nextEpisode?.seasonNumber !== episodeContext.seasonNumber) {
+        // The library's last episode of a season may not be the season's last.
+        const { tvdbId } = await resolveSeriesIds(
+          client,
+          episodeContext.seriesId,
+          seriesIdsCache,
+        ).catch(() => ({ tvdbId: undefined }));
+        if (await seasonContinues(config, tvdbId, episodeContext)) {
+          mapped.seasonContinues = true;
+        }
       }
 
       return { state: "ok", item: mapped };
@@ -831,34 +836,71 @@ function playbackRouteError(
   return new ApiError(502, "jellyfin_playback_failed", errorMessage(error));
 }
 
-const SERIES_IMDB_TTL_MS = 60 * 60 * 1000;
-const SERIES_IMDB_CACHE_MAX = 200;
+const SERIES_IDS_TTL_MS = 60 * 60 * 1000;
+const SERIES_IDS_CACHE_MAX = 200;
+/** Starting an episode waits for this, so it gets less time than other lookups. */
+const SEASON_LOOKUP_TIMEOUT_MS = 2_000;
+
+interface SeriesIds {
+  imdbId?: string;
+  tvdbId?: number;
+}
 
 /**
  * The episode item does not repeat the series provider ids, so read them from
  * the series once. Binging a season then costs one Jellyfin item lookup, not
  * one per episode.
  */
-async function resolveSeriesImdb(
+async function resolveSeriesIds(
   client: ReturnType<typeof createJellyfinClient>,
   seriesId: string,
-  cache: Map<string, { imdbId?: string; fetchedAt: number }>,
-): Promise<string | undefined> {
+  cache: Map<string, SeriesIds & { fetchedAt: number }>,
+): Promise<SeriesIds> {
   const cached = cache.get(seriesId);
-  if (cached && Date.now() - cached.fetchedAt < SERIES_IMDB_TTL_MS) {
-    return cached.imdbId;
+  if (cached && Date.now() - cached.fetchedAt < SERIES_IDS_TTL_MS) {
+    return cached;
   }
 
   const series = await client.getItem(seriesId);
   const imdbId = providerString(series, "imdb");
-  if (cache.size >= SERIES_IMDB_CACHE_MAX) {
+  const tvdbId = Number(providerString(series, "tvdb"));
+  if (cache.size >= SERIES_IDS_CACHE_MAX) {
     const oldest = cache.keys().next().value;
     if (oldest !== undefined) {
       cache.delete(oldest);
     }
   }
-  cache.set(seriesId, { ...(imdbId ? { imdbId } : {}), fetchedAt: Date.now() });
-  return imdbId;
+  const ids: SeriesIds = {
+    ...(imdbId ? { imdbId } : {}),
+    ...(Number.isSafeInteger(tvdbId) && tvdbId > 0 ? { tvdbId } : {}),
+  };
+  cache.set(seriesId, { ...ids, fetchedAt: Date.now() });
+  return ids;
+}
+
+/**
+ * Whether Sonarr knows of later episodes in this season: still to air, or not
+ * here yet. False when Sonarr can't say; playback must not depend on it.
+ */
+async function seasonContinues(
+  config: AppConfig,
+  tvdbId: number | undefined,
+  episode: { seasonNumber: number; episodeNumber: number },
+): Promise<boolean> {
+  const service = config.services.sonarr;
+  if (!service.apiKey || tvdbId === undefined) {
+    return false;
+  }
+  try {
+    const timeoutMs = Math.min(config.requestTimeoutMs, SEASON_LOOKUP_TIMEOUT_MS);
+    const series = await createArrClient("sonarr", service, timeoutMs).listSeries();
+    const season = series
+      .find((entry) => entry.tvdbId === tvdbId)
+      ?.seasons?.find((entry) => entry.seasonNumber === episode.seasonNumber);
+    return (season?.statistics?.totalEpisodeCount ?? 0) > episode.episodeNumber;
+  } catch {
+    return false;
+  }
 }
 
 function parseHlsAsset(value: string): string {

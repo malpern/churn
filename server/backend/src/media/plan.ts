@@ -66,7 +66,8 @@ export interface MediaPlan {
   reasons: string[];
   /** Set for `remux`. */
   video?: { index: number; tagHvc1: boolean; stripDolbyVision: boolean };
-  audio: Array<{ index: number; action: AudioAction }>;
+  /** `title` names one of several tracks, so people can tell them apart. */
+  audio: Array<{ index: number; action: AudioAction; title?: string }>;
   /** Text subtitles, converted to MP4 text tracks. */
   textSubtitles: number[];
   /** PGS subtitles, written beside the MP4 as `.sup` files. */
@@ -93,6 +94,8 @@ const HEVC_PIX = new Set(["yuv420p", "yuvj420p", "nv12", "yuv420p10le", "p010le"
 const PROGRESSIVE = new Set(["progressive", "unknown"]);
 const SURROUND_BITRATE = 640_000;
 const STEREO_BITRATE = 224_000;
+/** What ffmpeg calls every audio track that wasn't given a name. */
+const DEFAULT_HANDLER = "SoundHandler";
 
 export function planMedia(
   probe: ProbeResult,
@@ -144,7 +147,13 @@ export function planMedia(
 
   const audio = streams
     .filter((stream) => stream.codec_type === "audio")
-    .map((stream) => ({ index: stream.index, action: audioAction(stream) }));
+    .map((stream, _position, all) => {
+      const title = all.length > 1 ? trackTitle(stream) : undefined;
+      return { index: stream.index, action: audioAction(stream), ...(title ? { title } : {}) };
+    });
+  if (isMp4 && audio.length > 1 && streams.some(hasUnreadName)) {
+    reasons.push("audio track names players can't read");
+  }
   for (const [position, track] of audio.entries()) {
     if (track.action.kind !== "copy") {
       const codec = streams.find((stream) => stream.index === track.index)?.codec_name;
@@ -251,6 +260,24 @@ function videoSwapReasons(video: ProbeStream, options: PlanOptions): string[] {
     reasons.push("Dolby Vision profile 7, and this ffmpeg can't convert it");
   }
   return reasons;
+}
+
+function trackTitle(stream: ProbeStream): string | undefined {
+  const { title, name, handler_name: handler } = stream.tags ?? {};
+  const own = title?.trim() || name?.trim();
+  if (own) {
+    return own;
+  }
+  if (handler?.trim() && handler.trim() !== DEFAULT_HANDLER) {
+    return handler.trim();
+  }
+  return stream.disposition?.comment === 1 ? "Commentary" : undefined;
+}
+
+/** Named only by ffmpeg's `name` atom, which players ignore (see track-names.ts). */
+function hasUnreadName(stream: ProbeStream): boolean {
+  const name = stream.tags?.name?.trim();
+  return stream.codec_type === "audio" && Boolean(name) && stream.tags?.handler_name?.trim() !== name;
 }
 
 function audioAction(stream: ProbeStream): AudioAction {

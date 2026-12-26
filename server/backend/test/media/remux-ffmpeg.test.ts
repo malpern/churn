@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtemp, open, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, open, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ffmpegRemuxDeps, probeFile } from "../../src/media/ffmpeg.js";
 import { planMedia } from "../../src/media/plan.js";
 import { remuxFile } from "../../src/media/remux.js";
+import { readTrackNames } from "../../src/media/track-names.js";
 
 function hasTool(name: string): boolean {
   try {
@@ -111,5 +112,59 @@ describe.skipIf(!ffmpegAvailable)("remux with real ffmpeg", () => {
     const output = await probeFile(path.join(dir, "Movie.mp4"));
     expect(output.chapters?.map((chapter) => chapter.tags?.title)).toEqual(["Chapter 1", "Chapter 2"]);
     expect(planMedia(output, "Movie.mp4").verdict).toBe("direct");
+  });
+
+  /** An MKV with the film's sound and one or two more tracks. */
+  async function filmWithCommentary(dir: string, name: string, extra: string[] = []): Promise<string> {
+    const source = path.join(dir, name);
+    execFileSync("ffmpeg", [
+      "-v", "error",
+      "-f", "lavfi", "-i", "testsrc2=duration=2:size=64x64:rate=24",
+      "-f", "lavfi", "-i", "sine=frequency=440:duration=2:sample_rate=48000",
+      "-f", "lavfi", "-i", "sine=frequency=880:duration=2:sample_rate=48000",
+      "-map", "0:v", "-map", "1:a", "-map", "2:a",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+      "-metadata:s:a:1", "title=Commentary by Zoë",
+      ...extra,
+      source,
+    ]);
+    return source;
+  }
+  const tools = ffmpegRemuxDeps({ ffmpeg: "ffmpeg", ffprobe: "ffprobe" });
+  const audioTags = async (file: string) =>
+    (await probeFile(file)).streams?.filter((stream) => stream.codec_type === "audio").map((stream) => stream.tags);
+
+  it("keeps a commentary's name where Jellyfin and Apple's players each look", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "churn-remux-"));
+    dirs.push(dir);
+    const source = await filmWithCommentary(dir, "Film.mkv");
+
+    const result = await remuxFile(source, planMedia(await probeFile(source), "Film.mkv"), tools);
+    expect(result).toMatchObject({ ok: true });
+
+    const output = path.join(dir, "Film.mp4");
+    const tags = await audioTags(output);
+    expect(tags?.map((entry) => entry?.handler_name)).toEqual(["SoundHandler", "Commentary by Zoë"]);
+    const bytes = await readFile(output);
+    const at = bytes.indexOf("titl", 0, "latin1");
+    expect(bytes.readUInt32BE(at + 4)).toBe(0);
+    expect(bytes.subarray(at + 10, bytes.indexOf(0, at + 10)).toString("utf8")).toBe("Commentary by Zoë");
+    // Nothing else moved: every frame of every track still decodes.
+    execFileSync("ffmpeg", ["-v", "error", "-xerror", "-i", output, "-map", "0:v", "-map", "0:a", "-f", "null", "-"]);
+    expect(planMedia(await probeFile(output), "Film.mp4").verdict).toBe("direct");
+  });
+
+  it("mends an MP4 whose track names no player reads, once", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "churn-remux-"));
+    dirs.push(dir);
+    const film = await filmWithCommentary(dir, "Film.mp4");
+    expect((await readTrackNames(film)).filter(Boolean)).toEqual(["Commentary by Zoë"]);
+
+    const plan = planMedia(await probeFile(film), "Film.mp4");
+    expect(plan).toMatchObject({ verdict: "remux", reasons: ["audio track names players can't read"] });
+    expect(await remuxFile(film, plan, tools)).toMatchObject({ ok: true, output: film });
+    expect((await audioTags(film))?.[1]?.handler_name).toBe("Commentary by Zoë");
+    expect((await readdir(dir))).toEqual(["Film.mp4"]);
+    expect(planMedia(await probeFile(film), "Film.mp4").verdict).toBe("direct");
   });
 });

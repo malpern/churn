@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { NAME_PADDING } from "./track-names.js";
 import { hasChapterTrack, type MediaPlan, type PlanChapter, type ProbeResult } from "./plan.js";
 
 /**
@@ -91,6 +92,12 @@ export function remuxArgs(source: string, plan: MediaPlan, outputs: RemuxOutputs
   }
   plan.audio.forEach((track, position) => {
     const action = track.action;
+    if (track.title) {
+      // The handler name is what Jellyfin reads; the padded title becomes
+      // what Apple's players read once ffmpeg is done (see track-names.ts).
+      args.push(`-metadata:s:a:${position}`, `handler_name=${track.title}`);
+      args.push(`-metadata:s:a:${position}`, `title=${track.title}${NAME_PADDING}`);
+    }
     if (action.kind === "copy") {
       args.push(`-c:a:${position}`, "copy");
     } else if (action.kind === "alac") {
@@ -161,6 +168,8 @@ export function checkRemux(plan: MediaPlan, result: ProbeResult): string[] {
 
 export interface RemuxDeps {
   runFfmpeg(args: string[]): Promise<void>;
+  /** Name the audio tracks for Apple's players, in place. */
+  nameTracks(file: string): Promise<unknown>;
   probe(file: string): Promise<ProbeResult>;
   exists(file: string): Promise<boolean>;
   writeFile(file: string, contents: string): Promise<void>;
@@ -202,6 +211,9 @@ export async function remuxFile(
       await deps.writeFile(outputs.chapters, chaptersMetadata(plan.chapters));
     }
     await deps.runFfmpeg(remuxArgs(source, plan, outputs));
+    if (plan.audio.some((track) => track.title)) {
+      await deps.nameTracks(outputs.temporary);
+    }
   } catch (error) {
     await cleanUp();
     return { ok: false, problems: [`ffmpeg failed: ${errorText(error)}`] };

@@ -3,6 +3,7 @@ import { access, rename, unlink, writeFile } from "node:fs/promises";
 
 import type { ProbeResult } from "./plan.js";
 import type { RemuxDeps } from "./remux.js";
+import { nameTracksForApple, readTrackNames } from "./track-names.js";
 
 export interface FfmpegTools {
   ffmpeg: string;
@@ -34,7 +35,25 @@ export async function probeFile(file: string, tools: FfmpegTools = DEFAULT_TOOLS
     ["-v", "error", "-show_format", "-show_streams", "-show_chapters", "-of", "json", file],
     false,
   );
-  return JSON.parse(output) as ProbeResult;
+  const probe = JSON.parse(output) as ProbeResult;
+  await addTrackNames(file, probe);
+  return probe;
+}
+
+/** Older ffprobes don't report an MP4's track names, so read them from the file. */
+async function addTrackNames(file: string, probe: ProbeResult): Promise<void> {
+  const audio = (probe.streams ?? []).filter((stream) => stream.codec_type === "audio");
+  if (audio.length < 2 || !(probe.format?.format_name ?? "").split(",").includes("mp4")) {
+    return;
+  }
+  // Without them the file still plays; its tracks just stay unnamed.
+  const names = await readTrackNames(file).catch(() => []);
+  for (const stream of audio) {
+    const name = names[stream.index];
+    if (name && !stream.tags?.name) {
+      stream.tags = { ...stream.tags, name };
+    }
+  }
 }
 
 /** True when this ffmpeg can turn Dolby Vision profile 7 into plain HDR10. */
@@ -52,6 +71,7 @@ export function ffmpegRemuxDeps(tools: FfmpegTools = DEFAULT_TOOLS): RemuxDeps {
     runFfmpeg: async (args) => {
       await run(tools.ffmpeg, args, tools.nice !== false);
     },
+    nameTracks: nameTracksForApple,
     probe: (file) => probeFile(file, tools),
     exists: async (file) => {
       try {

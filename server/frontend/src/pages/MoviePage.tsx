@@ -194,6 +194,8 @@ export function MoviePage({
                 movie.rating === undefined
                   ? undefined
                   : `${movie.rating.toFixed(1)} / 10`,
+                // Chosen under Audio in the player's settings.
+                movieQuery.data.commentary ? "Commentary" : undefined,
               ]}
               synopsis={movie.overview}
               dimmed={!playable}

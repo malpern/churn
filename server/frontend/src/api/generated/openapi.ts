@@ -2626,6 +2626,13 @@ export interface components {
             };
             /** @description Jellyfin item id, when the movie is available to play. */
             jellyfinId?: string;
+            /** @description Audio commentaries in the movie's file. Absent when there are none. */
+            commentary?: {
+                /** @description Pass as `audio` to `GET /api/playback/items/{itemId}`. */
+                index: number;
+                /** @description The track's own name, e.g. "Commentary 1". */
+                name: string;
+            }[];
             /** @description Radarr movie id, when the movie is tracked in Radarr. */
             radarrId?: number;
             /** @description Radarr imported the file but Jellyfin does not list the movie yet: the in-between state between a finished download and a playable title. */
@@ -2855,6 +2862,11 @@ export interface components {
             channels?: number;
             /** @description The file marks this track as its default. */
             default: boolean;
+            /**
+             * @description People talking about the film, by the track's name.
+             * @enum {boolean}
+             */
+            commentary?: true;
         };
         PlaybackItem: {
             id: string;
@@ -2902,6 +2914,11 @@ export interface components {
             /** @description Index of the image subtitle track burned into `streamUrl`. */
             burnedSubtitle?: number;
             nextEpisode?: components["schemas"]["PlaybackNextEpisode"];
+            /**
+             * @description The season has later episodes that aren't in the library yet, so this isn't its end.
+             * @enum {boolean}
+             */
+            seasonContinues?: true;
             segments?: components["schemas"]["IntroDbSegments"];
             trickplay?: components["schemas"]["PlaybackTrickplay"];
         };
