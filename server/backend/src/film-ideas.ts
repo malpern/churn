@@ -102,12 +102,18 @@ export function createFilmIdeas(options: {
 
   async function match(film: number, suggested: FilmIdea[], find: (idea: FilmIdea) => Promise<number | null>) {
     // A film that can't be found is left out, which also catches any Claude made up.
+    let missed = false;
     const found = await Promise.all(suggested.map(async (idea) => {
-      const tmdbId = await find(idea).catch(() => null);
+      const tmdbId = await find(idea).catch(() => {
+        missed = true;
+        return null;
+      });
       return tmdbId === null || tmdbId === film ? [] : [{ tmdbId, reason: idea.reason }];
     }));
     const ideas = [...new Map(found.flat().map((idea) => [idea.tmdbId, idea])).values()];
     if (!ideas.length) return { state: "unavailable" as const, ideas };
+    // Some films couldn't be looked up: show the rest now, and look for them all again next time.
+    if (missed) return { state: "ok" as const, ideas };
     unmatched.delete(film);
     answers.set(film, ideas);
     if (answers.size > MOST_FILMS) answers.delete(answers.keys().next().value!);

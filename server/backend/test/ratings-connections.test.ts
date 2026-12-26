@@ -495,6 +495,18 @@ describe("suggestions from Claude", () => {
     expect(asked()).toBe(3);
   });
 
+  it("doesn't settle for part of an answer when a film couldn't be looked up", async () => {
+    const { ideas, find, asked } = await alone();
+    const film = { tmdbId: FILM, title: "Past Lives", year: 2023 };
+    find.mockResolvedValue(null).mockResolvedValueOnce(851).mockRejectedValueOnce(new Error("Radarr is away"));
+    expect((await ideas.ask(film, find)).ideas).toHaveLength(1);
+    expect(ideas.kept(FILM)).toBeUndefined();
+    find.mockResolvedValueOnce(851).mockResolvedValueOnce(777);
+    expect((await ideas.ask(film, find)).ideas).toHaveLength(2);
+    expect(ideas.kept(FILM)).toHaveLength(2);
+    expect(asked()).toBe(1);
+  });
+
   it("keeps a paid answer when its cost can't be saved, and still counts it", async () => {
     const { ideas, find, asked, store } = await alone(100);
     vi.spyOn(store, "addSpend").mockRejectedValue(new Error("disk full"));
