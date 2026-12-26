@@ -217,8 +217,19 @@ export const TitleNotesResponse = model("TitleNotesResponse", Type.Object({
 }));
 export type TitleNotesResponse = Static<typeof TitleNotesResponse>;
 
+export const TrailerResponse = model("TrailerResponse", Type.Object({
+  state: stringEnum(["ok", "none"]),
+  /** For opening it in YouTube, when there is no file to play. */
+  youtubeId: Type.Optional(Type.String()),
+  /** The trailer as a file, for any app to play. `off` unless an administrator turned it on; `available` once asked for with POST. */
+  file: Type.Optional(stringEnum(["off", "available", "fetching", "ready", "failed"])),
+  /** An MP4, when `file` is `ready`. Supports `Range` requests. */
+  fileUrl: Type.Optional(Type.String()),
+}));
+export type TrailerResponse = Static<typeof TrailerResponse>;
+
 export const Connection = model("Connection", Type.Object({
-  /** `mdblist`, `tmdb`, `claude`, `home-assistant`. More may be added. */
+  /** `mdblist`, `tmdb`, `claude`, `trailers`, `home-assistant`. More may be added. */
   id: Type.String(),
   name: Type.String(),
   /** What it adds, in a few words. This, not the service's name, is what people choose. */
@@ -230,8 +241,8 @@ export const Connection = model("Connection", Type.Object({
   state: stringEnum(["off", "connected", "refused"]),
   addedAt: Type.Optional(Type.String()),
   addedBy: Type.Optional(Type.String()),
-  /** How to connect: paste a key, approve a code, or only on the web. */
-  methods: Type.Array(stringEnum(["key", "code", "web"])),
+  /** How to connect: paste a key, approve a code, turn it on, or only on the web. */
+  methods: Type.Array(stringEnum(["key", "code", "switch", "web"])),
   /** Where to get a key. */
   keyUrl: Type.Optional(Type.String()),
   /** True when a title page may mention it, in one quiet line. */

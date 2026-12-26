@@ -19,6 +19,7 @@ const favorites = Type.Object({ favorites: Type.Array(ref(models.FavoriteMovieSu
 const ratedTitle = {
   title: Type.String(), year: Type.Optional(Type.Number()), genres: Type.Optional(Type.Array(Type.String())),
 };
+const trailerQuery = Type.Object({ itemId: Type.Optional(Type.String()) });
 const poll = Type.Object({ "x-churn-pair-token": Type.String() });
 
 interface Route {
@@ -28,6 +29,9 @@ interface Route {
   public?: boolean;
   cookieOnly?: boolean;
   headers?: TSchema;
+  query?: TSchema;
+  /** The content type, when the answer is a file that supports ranges. */
+  file?: string;
 }
 
 const routes: Record<string, Route> = {
@@ -72,8 +76,12 @@ const routes: Record<string, Route> = {
   "POST /api/film-ideas/:tmdbId": { id: "askForFilmIdeas", result: ref(models.FilmIdeasResponse) },
   "GET /api/title-notes/:tmdbId": { id: "getTitleNotes", result: ref(models.TitleNotesResponse) },
   "POST /api/title-notes/:tmdbId": { id: "askForTitleNotes", result: ref(models.TitleNotesResponse) },
+  "GET /api/trailers/:kind/:tmdbId": { id: "getTrailer", result: ref(models.TrailerResponse), query: trailerQuery },
+  "POST /api/trailers/:kind/:tmdbId": { id: "fetchTrailer", result: ref(models.TrailerResponse), query: trailerQuery },
+  "GET /api/trailers/file/:id": { id: "streamTrailer", file: "video/mp4" },
   "GET /api/settings/connections": { id: "listConnections", result: ref(models.ConnectionsResponse) },
   "PUT /api/settings/connections/:id": { id: "connectWithKey", body: Type.Object({ apiKey: Type.String() }), result: ref(models.ConnectionsResponse) },
+  "POST /api/settings/connections/:id/on": { id: "turnOnConnection", result: ref(models.ConnectionsResponse) },
   "DELETE /api/settings/connections/:id": { id: "disconnect", result: ref(models.ConnectionsResponse) },
   "PUT /api/settings/connections/claude/options": { id: "setAiOptions", body: Type.Object({ enabled: Type.Boolean(), monthlyLimitCents: Type.Number() }), result: ref(models.ConnectionsResponse) },
   "POST /api/settings/connections/:id/quiet": { id: "stopSuggestingConnection", result: ref(models.ConnectionsResponse) },
@@ -98,7 +106,7 @@ export function registerDeploymentSchemas(app: FastifyInstance): void {
   app.addHook("onRoute", (route) => {
     const description = routes[`${route.method} ${route.url}`];
     if (!description) return;
-    const { id, result, body, headers, cookieOnly } = description;
+    const { id, result, body, headers, cookieOnly, query, file } = description;
     const params = [...route.url.matchAll(/:(\w+)/g)].map((match) => [match[1], Type.String()]);
     const schema: FastifySchema = {
       operationId: id,
@@ -107,8 +115,11 @@ export function registerDeploymentSchemas(app: FastifyInstance): void {
       ...(params.length ? { params: Type.Object(Object.fromEntries(params)) } : {}),
       ...(body ? { body } : {}),
       ...(headers ? { headers } : {}),
+      ...(query ? { querystring: query } : {}),
       response: {
         ...(id === "getServiceIcon" ? { 200: fileContent("image/*", "Service logo") }
+          : file ? { 200: fileContent(file, "The whole file"), 206: fileContent(file, "The requested range"),
+              416: { description: "The requested range is outside the file.", type: "null" } }
           : result ? { 200: result } : { 204: noContent("Done") }),
         default: ref(ErrorResponse),
       },

@@ -29,6 +29,8 @@ export interface ClaudeOptions {
 interface State {
   mdblist?: Added & { credential: MdblistCredential };
   claude?: Added & ClaudeOptions & { apiKey: string };
+  /** Fetching trailers from YouTube. There is no account: it is only on or off. */
+  trailers?: Added;
   /** Kept when Claude is disconnected, so reconnecting can't reset the limit. */
   spend?: { month: string; micros: number };
   /** Connections nobody should be reminded of again, on any device. */
@@ -52,9 +54,11 @@ export interface ConnectionStore {
   /** What this month's requests have cost, in millionths of a dollar. */
   spent(): number;
   addSpend(micros: number): Promise<void>;
+  trailers(): State["trailers"] | undefined;
+  turnOnTrailers(addedBy: string): Promise<void>;
   isQuiet(id: string): boolean;
   quieten(id: string): Promise<void>;
-  disconnect(id: "mdblist" | "claude"): Promise<void>;
+  disconnect(id: "mdblist" | "claude" | "trailers"): Promise<void>;
 }
 
 export function createConnectionStore(options: {
@@ -122,6 +126,9 @@ export function createConnectionStore(options: {
           micros: (current.spend?.month === month() ? current.spend.micros : 0) + Math.ceil(micros),
         },
       })),
+    trailers: () => state.trailers,
+    turnOnTrailers: (addedBy) =>
+      change((current) => (current.trailers ? current : { ...current, trailers: added(addedBy) })),
     isQuiet: (id) => state.quiet.includes(id),
     quieten: (id) =>
       change((current) => (current.quiet.includes(id) ? current : { ...current, quiet: [...current.quiet, id] })),
@@ -138,7 +145,7 @@ function load(filePath: string, onWarning: (message: string) => void): State {
   try {
     const parsed = JSON.parse(readFileSync(filePath, "utf8")) as Partial<State> & { version?: number };
     if (parsed.version !== VERSION) return { quiet: [] };
-    const { mdblist, claude, spend } = parsed;
+    const { mdblist, claude, spend, trailers } = parsed;
     const credential = mdblist?.credential as Record<string, unknown> | undefined;
     return {
       ...(typeof credential?.apiKey === "string" ||
@@ -148,6 +155,7 @@ function load(filePath: string, onWarning: (message: string) => void): State {
       ...(typeof claude?.apiKey === "string" && Number.isFinite(claude.monthlyLimitCents)
         ? { claude: { ...claude, enabled: claude.enabled === true } }
         : {}),
+      ...(typeof trailers?.addedAt === "string" ? { trailers } : {}),
       ...(typeof spend?.month === "string" && Number.isFinite(spend.micros) ? { spend } : {}),
       quiet: Array.isArray(parsed.quiet) ? parsed.quiet.filter((id) => typeof id === "string") : [],
     };

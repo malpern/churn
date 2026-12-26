@@ -65,6 +65,8 @@ export const API_FEATURES: readonly string[] = [
   "stats",
   // `GET /api/stories`: long reads with movies in them.
   "stories",
+  // `/api/trailers/:kind/:tmdbId`.
+  "trailers",
   "vpn-check",
   // `/api/your-ratings`: what the signed-in person thought of what they watched.
   "your-ratings",
