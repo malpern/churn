@@ -16,6 +16,8 @@ export interface TitleHeaderProps {
   dimmed?: boolean;
   /** Primary action: play, resume, not-downloaded or downloading. */
   action: ReactNode;
+  /** The Trailer button, when the title has one. */
+  trailer?: ReactNode;
   /** The "⋯" menu, when the title has actions. */
   menu?: ReactNode;
   /** The person's own thumbs, for a title in the library. */
@@ -37,6 +39,7 @@ export function TitleHeader({
   synopsis,
   dimmed = false,
   action,
+  trailer,
   menu,
   rating,
   attribution,
@@ -96,6 +99,7 @@ export function TitleHeader({
 
         <div className="flex flex-wrap items-center gap-3" data-dpad-title-actions="">
           {action}
+          {trailer}
           {menu}
           {rating}
           {attribution ? (

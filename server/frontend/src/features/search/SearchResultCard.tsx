@@ -1,7 +1,8 @@
-import { useCallback, useId, useRef } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
   CheckIcon,
+  ClapperboardIcon,
   ClockIcon,
   FilmIcon,
   HeartIcon,
@@ -13,6 +14,7 @@ import {
 
 import { MotionImage } from "@/components/MotionImage";
 import type { SearchResult } from "@/api/types";
+import { TrailerDialog } from "@/features/title/TrailerButton";
 import { Button } from "@/components/ui/button";
 import { Card, CardTitle } from "@/components/ui/card";
 
@@ -48,6 +50,7 @@ export function SearchResultCard({
   current = false,
 }: SearchResultCardProps) {
   const errorId = useId();
+  const [trailer, setTrailer] = useState(false);
   const restoreFocus = useRef(false);
   const trackAction = useCallback((node: HTMLButtonElement | HTMLAnchorElement | null) => {
     if (!node) return;
@@ -75,8 +78,12 @@ export function SearchResultCard({
       aria-current={current ? "page" : undefined}
     >
       <div className="aspect-[2/3] bg-muted">
-        {(onToggleFavorite || onDismiss) && result.kind === "movie" ? (
+        {result.kind === "movie" && result.tmdbId !== undefined ? (
           <div className="absolute top-2 right-2 z-20 flex gap-1.5">
+            <PosterAction label={`Play the trailer for ${result.title}`} onClick={() => setTrailer(true)}>
+              <ClapperboardIcon />
+            </PosterAction>
+            <TrailerDialog of={{ kind: "movie", title: result.title, tmdbId: result.tmdbId }} open={trailer} onOpenChange={setTrailer} />
             {onToggleFavorite ? (
               <PosterAction
                 label={favorite ? `Remove ${result.title} from favourites` : `Add ${result.title} to favourites`}

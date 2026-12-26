@@ -51,12 +51,15 @@ test.describe("navigation", () => {
     test.skip(desktop(page), "phone only");
     await page.goto("/#/library/show/jellyfin/s0");
     await expect(page.getByRole("heading", { name: "Severance" })).toBeVisible();
-    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
     const last = page.locator("main li").last();
     const bar = page.getByRole("navigation", { name: "Tabs" });
-    const lastBox = await last.boundingBox();
-    const barBox = await bar.boundingBox();
-    expect(lastBox && barBox && lastBox.y + lastBox.height <= barBox.y).toBeTruthy();
+    // Parts of the page arrive after the title and make it longer, so go to its end until it stays there.
+    await expect.poll(async () => {
+      await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+      const lastBox = await last.boundingBox();
+      const barBox = await bar.boundingBox();
+      return lastBox !== null && barBox !== null && lastBox.y + lastBox.height <= barBox.y;
+    }).toBe(true);
   });
 });
 
@@ -359,6 +362,60 @@ test.describe("critics", () => {
     await ask.click();
     await expect(ideas.getByText("The same lamp, seen from the sea.")).toBeVisible();
     expect(asked).toBe(1);
+  });
+});
+
+/** A second of grey, in a format the test browser plays. */
+const CLIP = Buffer.from("GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAJlEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHYTbuMU6uEElTDZ1OsggE0TbuMU6uEHFO7a1OsggJP7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsirXsYMPQkBNgI1MYXZmNjMuMTYuMTAwV0GNTGF2ZjYzLjE2LjEwMESJiECPQAAAAAAAFlSua9euAQAAAAAAAE7XgQFzxYhbq2ahTqEI/pyBACK1nIN1bmSIgQCGhVZfVlA4g4EBI+ODhAvrwgDgkLCBILqBEpqBAlWwhFW5gQFV7oEA7AEAAAAAAAACAAASVMNn/HNzoGPAgGfImkWjh0VOQ09ERVJEh41MYXZmNjMuMTYuMTAwc3PWY8CLY8WIW6tmoU6hCP5nyKFFo4dFTkNPREVSRIeUTGF2YzYzLjI0LjEwMCBsaWJ2cHhnyKFFo4hEVVJBVElPTkSHkzAwOjAwOjAxLjAwMDAwMDAwMAAfQ7Z1QJTngQCjs4EAAICQAgCdASogABIAAEcIhYWIhYSIAgICdaoCB/kBi8D+/kgK/uDM+rscP7mxzi2QwKOVgQDIALEBAAEQEAAYABhYL/QACHAAo5WBAZAAsQEAARAQABgAGFgv9AAIcACjlYECWACxAQABEBAAGAAYWC/0AAhwAKOVgQMgALEBAAEQEAAYABhYL/QACHAAHFO7a5G7j7OBALeK94EB8YIBtfCBAw==", "base64");
+
+test.describe("trailers", () => {
+  const trailer = (file: string, more: object = {}) => ({ json: { state: "ok", youtubeId: "7W1m5ER3I1Y", file, ...more } });
+
+  test("opens YouTube until an administrator turns trailers on", async ({ page }) => {
+    await page.goto("/#/library/movie/jellyfin/m0");
+    await expect(page.getByRole("link", { name: "Trailer" })).toHaveAttribute("href", "https://www.youtube.com/watch?v=7W1m5ER3I1Y");
+  });
+
+  test("plays here once churn has it", async ({ page }) => {
+    let asked = 0;
+    await page.route("**/api/trailers/movie/1**", (route) => {
+      if (route.request().method() === "GET") return route.fulfill(trailer("available"));
+      asked += 1;
+      return route.fulfill(asked < 2 ? trailer("fetching") : trailer("ready", { fileUrl: "/api/trailers/file/7W1m5ER3I1Y" }));
+    });
+    await page.route("**/api/trailers/file/**", (route) => route.fulfill({ contentType: "video/webm", body: CLIP }));
+    await page.goto("/#/library/movie/jellyfin/m0");
+    expect(asked).toBe(0);
+    await page.getByRole("button", { name: "Trailer" }).click();
+    const dialog = page.getByRole("dialog", { name: /trailer$/ });
+    await expect(dialog.getByRole("status", { name: "Getting the trailer" })).toBeVisible();
+    const video = dialog.locator("video");
+    await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime)).toBeGreaterThan(0);
+    await page.keyboard.press("Escape");
+    await expect(video).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Trailer" })).toBeFocused();
+  });
+
+  test("offers YouTube when churn can't get it", async ({ page }) => {
+    await page.route("**/api/trailers/movie/1**", (route) =>
+      route.fulfill(trailer(route.request().method() === "GET" ? "available" : "failed")));
+    await page.goto("/#/library/movie/jellyfin/m0");
+    await page.getByRole("button", { name: "Trailer" }).click();
+    await expect(page.getByRole("link", { name: "Watch on YouTube" })).toHaveAttribute("href", /7W1m5ER3I1Y$/);
+  });
+
+  test("is one switch in Settings", async ({ page }) => {
+    const extra = (state: string) => ({ json: { connections: [{ id: "trailers", name: "YouTube", adds: "Trailers", detail: "", note: "", state, methods: ["switch"], suggest: false }] } });
+    await page.route("**/api/settings/connections", (route) => route.fulfill(extra("off")));
+    await page.route("**/api/settings/connections/trailers/on", (route) => route.fulfill(extra("connected")));
+    await page.route("**/api/settings/connections/trailers", (route) => route.fulfill(extra("off")));
+    await page.goto("/#/settings");
+    await page.getByRole("button", { name: "Trailers Off" }).click();
+    const toggle = page.getByRole("switch", { name: "Trailers" });
+    await toggle.click();
+    await expect(toggle).toBeChecked();
+    await toggle.click();
+    await expect(toggle).not.toBeChecked();
   });
 });
 

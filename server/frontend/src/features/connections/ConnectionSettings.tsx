@@ -10,6 +10,7 @@ import {
   pollConnectionCode,
   saveAiOptions,
   startConnectionCode,
+  turnOnConnection,
 } from "@/api/client";
 import type { Connection } from "@/api/types";
 import { Button } from "@/components/ui/button";
@@ -22,7 +23,24 @@ import { useConnectionsChanged } from "./use-connections";
 
 /** One optional account: a way in, or what can be changed once it's connected. */
 export function ConnectionSettings({ connection }: { connection: Connection }) {
+  if (connection.methods.includes("switch")) return <OnOff connection={connection} />;
   return connection.state === "off" ? <Connect connection={connection} /> : <Connected connection={connection} />;
+}
+
+/** An extra with no account, which is only on or off. */
+function OnOff({ connection }: { connection: Connection }) {
+  const changed = useConnectionsChanged();
+  const save = useMutation({
+    mutationFn: (on: boolean) => (on ? turnOnConnection(connection.id) : disconnectService(connection.id)),
+    onSuccess: changed,
+    onError: (error) => toast.error(messageOf(error, "Could not save")),
+  });
+  return (
+    <label className="flex min-h-12 items-center justify-between gap-4 rounded-lg border px-3 py-2">
+      {connection.adds}
+      <Switch checked={connection.state === "connected"} disabled={save.isPending} onCheckedChange={(on) => save.mutate(on)} />
+    </label>
+  );
 }
 
 function Connect({ connection, onDone }: { connection: Connection; onDone?: () => void }) {
