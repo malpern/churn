@@ -2410,6 +2410,7 @@ describe("cast, person pages and the TMDB key", () => {
       if (url.includes("/person/77/movie_credits")) {
         return jsonResponse({ cast: [{ id: 453, title: "A Beautiful Mind" }, { id: 98, title: "Gladiator" }] });
       }
+      if (url.includes("/person/79")) return jsonResponse({}, 429);
       if (url.includes("/person/77")) {
         return jsonResponse({ id: 77, name: "Someone Else", biography: "Acts.", birthday: "1970-01-02", profile_path: "/s.jpg" });
       }
@@ -2424,6 +2425,10 @@ describe("cast, person pages and the TMDB key", () => {
     expect(body.library.map((item: { name: string }) => item.name)).toEqual(["A Beautiful Mind"]);
     expect(body.more.results.map((movie: { title: string }) => movie.title)).toEqual(["Gladiator"]);
     expect((await app.inject({ method: "GET", url: "/api/person/tmdb-78" })).statusCode).toBe(404);
+    // Too many requests isn't the same as nobody.
+    const busy = await app.inject({ method: "GET", url: "/api/person/tmdb-79" });
+    expect(busy.statusCode).toBe(502);
+    expect(busy.json().error.code).toBe("tmdb_unreachable");
     await app.close();
   });
 

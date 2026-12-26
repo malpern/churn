@@ -176,10 +176,14 @@ async function tmdbOnlyPerson(
       auth.destroySession();
       throw new ApiError(401, "session_expired", "Your Jellyfin session expired. Sign in again.");
     }
-    if (error instanceof TmdbError && error.kind !== "http") {
+    if (error instanceof TmdbError && error.status === 404) throw notFound;
+    if (error instanceof TmdbError && error.kind === "invalid_key") {
+      throw new ApiError(502, "invalid_key", "TMDB no longer accepts Churn's key.");
+    }
+    if (error instanceof TmdbError) {
       throw new ApiError(502, "tmdb_unreachable", "Could not look them up on TMDB. Try again.");
     }
-    throw notFound;
+    throw new ApiError(502, "jellyfin_unreachable", "Could not reach Jellyfin. Try again.");
   }
   const films = new Set(credited.map((movie) => movie.id));
   const photo = tmdbPhoto(person.profile_path);

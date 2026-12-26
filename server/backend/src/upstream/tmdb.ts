@@ -13,6 +13,7 @@ export class TmdbError extends Error {
   constructor(
     readonly kind: "invalid_key" | "unreachable" | "http",
     message: string,
+    readonly status?: number,
   ) {
     super(message);
   }
@@ -64,7 +65,7 @@ async function tmdbGet<T>(key: string, pathname: string, timeoutMs: number): Pro
     throw new TmdbError("invalid_key", "TMDB did not accept that key");
   }
   if (!response.ok) {
-    throw new TmdbError("http", `TMDB returned HTTP ${response.status}`);
+    throw new TmdbError("http", `TMDB returned HTTP ${response.status}`, response.status);
   }
   return (await response.json()) as T;
 }

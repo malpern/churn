@@ -266,7 +266,6 @@ interface JellyfinAvailability {
   names: string[];
 }
 
-/** Playability in search results comes only from the signed-in Jellyfin user. */
 /** Nobody, rather than a failed search, when it can't be looked up. */
 async function searchPeople(
   config: AppConfig,
@@ -285,6 +284,7 @@ async function searchPeople(
   return mergePeople(query, mine, everyone);
 }
 
+/** Playability in search results comes only from the signed-in Jellyfin user. */
 async function loadJellyfinAvailability(
   config: AppConfig,
   auth: AuthContext,
