@@ -204,6 +204,26 @@ test.describe("Find Something New", () => {
   });
 });
 
+test.describe("directors", () => {
+  test("open from Find Something New, and lead back to their page", async ({ page }) => {
+    await page.goto("/#/search");
+    await page.getByRole("link", { name: "See all directors" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Directors" })).toBeVisible();
+    await expect(page.getByRole("listitem").filter({ hasText: "Hana Mockup" })).toBeVisible();
+    await page.getByRole("link", { name: /Ada Example/ }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Ada Example" })).toBeVisible();
+    await page.getByRole("link", { name: "Directors" }).click();
+    await expect(page).toHaveURL(/#\/directors$/);
+  });
+
+  test("a face in the row opens that director's story", async ({ page }) => {
+    await page.goto("/#/search");
+    await page.getByRole("link", { name: "Ada Example" }).click();
+    await expect(page).toHaveURL(/#\/story\/ada-example$/);
+    await expect(page.getByRole("heading", { level: 1, name: "Ada Example" })).toBeVisible();
+  });
+});
+
 test.describe("stories", () => {
   test("opens from Find Something New, with its text, links and movies", async ({ page }) => {
     await page.goto("/#/search");

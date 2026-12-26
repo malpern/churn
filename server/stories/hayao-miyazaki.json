@@ -1,0 +1,65 @@
+{
+  "title": "Hayao Miyazaki",
+  "kicker": "Directors",
+  "subtitle": "Flying, wind in the grass, and nobody who is only a villain",
+  "source": {
+    "name": "Background from Wikipedia",
+    "url": "https://en.wikipedia.org/wiki/Hayao_Miyazaki"
+  },
+  "hero": {
+    "movie": 129
+  },
+  "director": {
+    "order": 11,
+    "portrait": "https://image.tmdb.org/t/p/h632/ouhjt9KugzhWtdEyBPipihB3ic8.jpg"
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "Miyazaki helped to found Studio Ghibli and made hand-drawn films that adults cry at and four-year-olds watch on repeat. He has announced his retirement more than once. It has never lasted."
+    },
+    {
+      "type": "heading",
+      "text": "How to spot one"
+    },
+    {
+      "type": "text",
+      "text": "Somebody will fly. Somebody will cook something, and you will want it. There are quiet moments when nothing happens but wind, water or waiting for a bus, and they are the best bits. The hero is often a girl who gets through by being useful and brave, not by beating anyone, and the frightening person usually turns out to have reasons."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*My Neighbor Totoro* for small children, and for anyone having a bad week. *Spirited Away* is the masterpiece. *Princess Mononoke* is fiercer, and not for little ones. *Kiki's Delivery Service* is the kindest film about burnout ever made."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        8392,
+        129,
+        128,
+        16859,
+        10515,
+        508883
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Who shaped him"
+    },
+    {
+      "type": "text",
+      "text": "He nearly gave up animation as a young man, until he saw the Russian film *The Snow Queen*. He loved Paul Grimault's [The King and the Mockingbird](movie:22504), and you can see its castles in his. He also names the manga artist Osamu Tezuka, the French artist Moebius (Jean Giraud), and writers such as Ursula K. Le Guin and Antoine de Saint-Exupéry. He starts drawing before he knows the ending."
+    },
+    {
+      "type": "heading",
+      "text": "Who came after"
+    },
+    {
+      "type": "text",
+      "text": "Wes Anderson counts him as an influence, and animators all over the world say the same."
+    }
+  ]
+}

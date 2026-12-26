@@ -140,6 +140,30 @@ describe("stories", () => {
     expect(story.imageUrl).toBeUndefined();
   });
 
+  it("keeps the directors on a page of their own, in their order", async () => {
+    const director = (order: number) => ({ order, portrait: `https://image.tmdb.org/t/p/h632/d${order}.jpg` });
+    const { get, world } = await start({
+      stories: {
+        lamps: STORY,
+        second: { ...STORY, title: "Bo Second", subtitle: "Quiet", director: director(2) },
+        first: { ...STORY, title: "Zed First", director: director(1) },
+      },
+    });
+    const portrait = (order: number) => `/api/search/images/radarr?url=${encodeURIComponent(director(order).portrait)}`;
+    expect((await get("/directors")).json()).toEqual({
+      directors: [
+        { id: "first", title: "Zed First", imageUrl: portrait(1) },
+        { id: "second", title: "Bo Second", subtitle: "Quiet", imageUrl: portrait(2) },
+      ],
+    });
+    // The portraits are in the files, so the page asks nobody for anything.
+    expect(world.asked).toEqual([]);
+    expect((await get("/stories")).json().stories.map((story: { id: string }) => story.id)).toEqual(["lamps"]);
+    expect((await get("/stories/first")).json()).toMatchObject({ title: "Zed First", director: true });
+    expect((await get("/stories/lamps")).json().director).toBeUndefined();
+    expect((await get("/directors", false)).statusCode).toBe(401);
+  });
+
   it("skips a damaged file and lists the newest first", async () => {
     const { get, storiesDir } = await start({
       stories: {
@@ -157,11 +181,18 @@ describe("stories", () => {
 
 const shipped = fileURLToPath(new URL("../../stories", import.meta.url));
 describe("the stories in this repository", () => {
+  it("have twenty directors, each in a place of their own", () => {
+    const places = readdirSync(shipped)
+      .flatMap((name) => (JSON.parse(readFileSync(path.join(shipped, name), "utf8")) as StoryFile).director?.order ?? []);
+    expect(places.sort((a, b) => a - b)).toEqual(Array.from({ length: 20 }, (_, index) => index + 1));
+  });
+
   it.each(readdirSync(shipped))("%s can be shown", (name) => {
     expect(name.endsWith(".json") && isStoryId(name.slice(0, -".json".length))).toBe(true);
     const story: unknown = JSON.parse(readFileSync(path.join(shipped, name), "utf8"));
     expect(Check(StoryFile, story)).toBe(true);
-    const { hero, blocks } = story as StoryFile;
+    const { director, hero, blocks } = story as StoryFile;
+    if (director) expect(isAllowedArtworkUrl(director.portrait)).toBe(true);
     for (const picture of [hero, ...blocks.filter((block) => block.type === "image")]) {
       if (picture) expect(picture.url === undefined ? picture.movie : isAllowedArtworkUrl(picture.url)).toBeTruthy();
     }

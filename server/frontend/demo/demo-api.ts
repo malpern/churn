@@ -94,7 +94,20 @@ const STORY = {
   mentioned: ["movie:4"], libraryState: "ok",
 };
 
+/** Made-up directors, enough to fill the row and wrap the page. */
+const DIRECTORS = ["Ada Example", "Bo Sample", "Cleo Placeholder", "Dev Specimen", "Esme Instance", "Finn Prototype", "Gus Template", "Hana Mockup"]
+  .map((title, index) => ({
+    id: title.toLowerCase().replace(" ", "-"), title,
+    subtitle: ["Lighthouses, and the people who mind them", "Long takes and short tempers", "Every colour but green"][index % 3]!,
+    imageUrl: poster("", index),
+  }));
+
 const ROUTES: Record<string, unknown> = {
+  "/api/directors": { directors: DIRECTORS },
+  "/api/stories/ada-example": {
+    ...STORY, id: "ada-example", title: "Ada Example", kicker: "Directors", subtitle: DIRECTORS[0]!.subtitle,
+    byline: undefined, source: undefined, imageCaption: undefined, director: true,
+  },
   "/api/stories": { stories: [{ id: STORY.id, title: STORY.title, kicker: STORY.kicker, subtitle: STORY.subtitle, imageUrl: STORY.imageUrl }] },
   [`/api/stories/${STORY.id}`]: STORY,
   "/api/auth/session": { authenticated: true, kind: "admin", user: ME },

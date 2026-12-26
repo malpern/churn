@@ -1,0 +1,57 @@
+{
+  "title": "Francis Ford Coppola",
+  "kicker": "Directors",
+  "subtitle": "Family, power, and betting the house on the next film",
+  "source": {
+    "name": "Background from Wikipedia",
+    "url": "https://en.wikipedia.org/wiki/Francis_Ford_Coppola"
+  },
+  "hero": {
+    "movie": 238
+  },
+  "director": {
+    "order": 8,
+    "portrait": "https://image.tmdb.org/t/p/h632/IwGgkmW6IoJ9vuNF0T9CU3FYUX.jpg"
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "In the 1970s Coppola made four films in a row that most directors would give a career for: two *Godfathers*, *The Conversation* and *Apocalypse Now*. He has gambled his own money more than once, won some and lost some, and never seemed to want to play it safe."
+    },
+    {
+      "type": "heading",
+      "text": "How to spot one"
+    },
+    {
+      "type": "text",
+      "text": "Big ceremonies, such as weddings, baptisms and parties, with something terrible going on in the next room. Faces half lost in shadow. Sound used to put you inside someone's head: *The Conversation* is built on one recorded sentence heard over and over. His subject is nearly always what power does to a family."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*The Godfather*, of course, and then *Part II*, which tells a father's story and his son's side by side. Follow them with *The Conversation*, a small, tense film made between the two. Then *Apocalypse Now*, as loud as you dare."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        238,
+        240,
+        592,
+        28,
+        6114,
+        227
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Who shaped him"
+    },
+    {
+      "type": "text",
+      "text": "Seeing Eisenstein's *October* made him choose film over theatre, and Eisenstein's two-part [Ivan the Terrible](movie:9797) gave him the idea of calling a sequel *Part II*. He credits Elia Kazan as a writer and director. *The Conversation* grew out of Antonioni's [Blow-Up](movie:1052). And Roger Corman, king of the cheap quick picture, gave him his start."
+    }
+  ]
+}

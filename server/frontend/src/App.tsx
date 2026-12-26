@@ -20,6 +20,7 @@ import { DeviceSignInPage, useDeviceSignIn } from "@/pages/DeviceSignInPage";
 import { PeoplePage } from "@/pages/PeoplePage";
 import { PersonPage } from "@/pages/PersonPage";
 import { LearnPage } from "@/pages/LearnPage";
+import { DirectorsPage } from "@/pages/DirectorsPage";
 import { StoryPage } from "@/pages/StoryPage";
 import { RecommendationsPage } from "@/pages/RecommendationsPage";
 import { PlayPage } from "@/pages/PlayPage";
@@ -156,6 +157,7 @@ function Dashboard({ onManagePasskeys, onChangePassword }: {
         {route.page === "settings" && isAdmin ? <SettingsPage /> : null}
         {route.page === "person" ? <PersonPage key={route.id} id={route.id} /> : null}
         {route.page === "learn" ? <LearnPage subject={route.subject} /> : null}
+        {route.page === "directors" ? <DirectorsPage /> : null}
         {route.page === "story" ? <StoryPage key={route.id} id={route.id} /> : null}
         {route.page === "pair" ? <PairPage key={route.code ?? ""} code={route.code} /> : null}
         {route.page === "indexers" && isAdmin ? <IndexersPage /> : null}

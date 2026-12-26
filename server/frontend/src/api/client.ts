@@ -474,6 +474,7 @@ export const startHomeAssistantSignIn = (address: string) =>
 export const chooseAppleTvs = (ids: string[]) => unwrap(api.PUT("/settings/home-assistant/tvs", { body: { ids } }));
 export const disconnectHomeAssistant = () => unwrap(api.DELETE("/settings/home-assistant"));
 export const fetchStories = () => unwrap(api.GET("/stories"));
+export const fetchDirectors = () => unwrap(api.GET("/directors"));
 export const fetchStory = (id: string) => unwrap(api.GET("/stories/{id}", { params: { path: { id } } }));
 export const fetchLearn = () => unwrap(api.GET("/learn"));
 export const fetchLearnSubject = (subjectId: string) =>

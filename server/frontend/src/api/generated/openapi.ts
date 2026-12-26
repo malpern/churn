@@ -1650,6 +1650,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/directors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the directors with a story */
+        get: operations["listDirectors"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/stories/{id}": {
         parameters: {
             query?: never;
@@ -2367,6 +2384,9 @@ export interface components {
         };
         /** @enum {string} */
         DeviceKind: "tv" | "phone" | "computer";
+        DirectorsResponse: {
+            directors: components["schemas"]["StorySummary"][];
+        };
         DiscoverResponse: {
             results: components["schemas"]["DiscoverResult"][];
             /** @description Titles matching the type and genre filters. */
@@ -3514,6 +3534,8 @@ export interface components {
             blocks: components["schemas"]["StoryBlock"][];
             /** @description Every movie the story shows or links to. */
             titles: components["schemas"]["SearchResult"][];
+            /** @description It is on the Directors page. */
+            director?: boolean;
             /** @description Keys of movies linked in the text but shown nowhere in it. */
             mentioned: string[];
             /** @enum {string} */
@@ -7172,6 +7194,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StoriesResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listDirectors: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectorsResponse"];
                 };
             };
             /** @description The request failed. */

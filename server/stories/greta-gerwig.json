@@ -1,0 +1,55 @@
+{
+  "title": "Greta Gerwig",
+  "kicker": "Directors",
+  "subtitle": "Everyone talking at once, and meaning it",
+  "source": {
+    "name": "Background from Wikipedia",
+    "url": "https://en.wikipedia.org/wiki/Greta_Gerwig"
+  },
+  "hero": {
+    "movie": 391713
+  },
+  "director": {
+    "order": 20,
+    "portrait": "https://image.tmdb.org/t/p/h632/dxKAhpkz4XNwmRzMG5QOpXjPZ1N.jpg"
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "Gerwig came to directing through acting and writing, and it shows: her films are full of people who seem to have been alive before the film started. She has made only a few on her own, and each has been bigger than the last. *Barbie* filled cinemas all over the world."
+    },
+    {
+      "type": "heading",
+      "text": "How to spot one"
+    },
+    {
+      "type": "text",
+      "text": "Mothers and daughters, sisters and friends, loving each other and arguing at full speed. The talk sounds made up on the spot, but she keeps closely to the script. The look is warm and carefully composed, not shaky or rough: she wanted *Lady Bird* to feel like a memory. Money is always there, and people actually mention it."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*Lady Bird* first. It's short, funny, and you may want to ring your mother. *Little Women* shuffles the order of a story you thought you knew, and makes the ending new. *Barbie* is sillier and stranger than an advert has any right to be."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        391713,
+        331482,
+        346698,
+        121986
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Who shaped her"
+    },
+    {
+      "type": "text",
+      "text": "She has called Woody Allen an influence that is hard to measure because it runs so deep. She also names Howard Hawks and Ernst Lubitsch, Joan Didion and Patti Smith, Fellini, Mike Leigh, Chantal Akerman, Claire Denis and Agnès Varda, who made [Cléo from 5 to 7](movie:499). She starts from her own life, she says, and then the story spins off by itself. She co-wrote and starred in *Frances Ha*, which Noah Baumbach directed."
+    }
+  ]
+}

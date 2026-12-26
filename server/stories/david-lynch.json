@@ -1,0 +1,65 @@
+{
+  "title": "David Lynch",
+  "kicker": "Directors",
+  "subtitle": "The dream you can't explain and can't shake off",
+  "source": {
+    "name": "Background from Wikipedia",
+    "url": "https://en.wikipedia.org/wiki/David_Lynch"
+  },
+  "hero": {
+    "movie": 1018
+  },
+  "director": {
+    "order": 12,
+    "portrait": "https://image.tmdb.org/t/p/h632/wwBzRDoIW6Ld64h6OkQ6ImCZKsR.jpg"
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "Lynch started as a painter who wanted his pictures to move. He never explained what his films meant, and gently declined whenever anyone asked. His advice was to trust your intuition and feel your way through."
+    },
+    {
+      "type": "heading",
+      "text": "How to spot one"
+    },
+    {
+      "type": "text",
+      "text": "A sunny, ordinary place with something wrong underneath it. Red curtains, a singer on a small stage, a low industrial hum you notice only when it stops. Angelo Badalamenti's music is so romantic that it becomes frightening. People are sweeter than in most films, and the darkness is darker."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*The Elephant Man* and *The Straight Story* are moving films that anyone can follow. *Blue Velvet* opens the door to the rest. *Mulholland Drive* is the great one: watch it late, don't take notes, and talk about it afterwards."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        1955,
+        404,
+        793,
+        1018,
+        985,
+        1923
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Who shaped him"
+    },
+    {
+      "type": "text",
+      "text": "Philadelphia, he said, was the biggest influence of his life: he lived there as a student and was scared by it, and *Eraserhead* is what came out. The painter Francis Bacon mattered too. He returned again and again to [The Wizard of Oz](movie:630), and loved Wilder's [Sunset Boulevard](movie:599), Fellini, Bergman, Hitchcock and Jacques Tati."
+    },
+    {
+      "type": "heading",
+      "text": "Who came after"
+    },
+    {
+      "type": "text",
+      "text": "Kubrick said that *Eraserhead* was one of his favourite films. Bong Joon Ho put two of Lynch's on his list of films that inspire him."
+    }
+  ]
+}

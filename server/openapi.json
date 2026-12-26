@@ -1176,6 +1176,20 @@
           "computer"
         ]
       },
+      "DirectorsResponse": {
+        "type": "object",
+        "required": [
+          "directors"
+        ],
+        "properties": {
+          "directors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StorySummary"
+            }
+          }
+        }
+      },
       "DiscoverResponse": {
         "type": "object",
         "required": [
@@ -5181,6 +5195,10 @@
               "$ref": "#/components/schemas/SearchResult"
             },
             "description": "Every movie the story shows or links to."
+          },
+          "director": {
+            "type": "boolean",
+            "description": "It is on the Directors page."
           },
           "mentioned": {
             "type": "array",
@@ -10480,6 +10498,37 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/StoriesResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The request failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/directors": {
+      "get": {
+        "operationId": "listDirectors",
+        "summary": "List the directors with a story",
+        "tags": [
+          "Discovery"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectorsResponse"
                 }
               }
             }

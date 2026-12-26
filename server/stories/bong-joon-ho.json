@@ -1,0 +1,57 @@
+{
+  "title": "Bong Joon Ho",
+  "kicker": "Directors",
+  "subtitle": "The joke, the shock, and the bill",
+  "source": {
+    "name": "Background from Wikipedia",
+    "url": "https://en.wikipedia.org/wiki/Bong_Joon-ho"
+  },
+  "hero": {
+    "movie": 496243
+  },
+  "director": {
+    "order": 19,
+    "portrait": "https://image.tmdb.org/t/p/h632/stwnTvZAoD8gEJEDHpDQyLCyDy5.jpg"
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "When *Parasite* won the Oscar for Best Picture, it was the first film not in English to do it. People who knew Bong's work weren't surprised that it was that good, only that the Academy had noticed."
+    },
+    {
+      "type": "heading",
+      "text": "How to spot one"
+    },
+    {
+      "type": "text",
+      "text": "The mood turns on a coin, sometimes in the middle of a scene: slapstick, then horror, then something close to heartbreak. Nobody is quite in charge, least of all the police. And there's always a question of who has money and who has to clean up, often shown by who lives upstairs."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "Start with *Parasite*, and don't read anything first. *Memories of Murder* is a detective film about not knowing, and may be even better. *The Host* is a monster film about a hopeless, lovable family. *Mother* is the one that will floor you."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        496243,
+        11423,
+        1255,
+        30018,
+        110415,
+        387426
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Who shaped him"
+    },
+    {
+      "type": "text",
+      "text": "He studied Scorsese's films, and thanked him from the stage when he won the Oscar for directing. He names Guillermo del Toro, and in particular [The Devil's Backbone](movie:1433), and the Japanese director Nagisa Ōshima. Two films by Kim Ki-young, who made [The Housemaid](movie:42506), are on his list of films that inspire him, along with two by Hitchcock. He also learns from comics, and calls Naoki Urasawa the greatest storyteller of our time."
+    }
+  ]
+}

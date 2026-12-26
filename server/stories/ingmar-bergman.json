@@ -1,0 +1,65 @@
+{
+  "title": "Ingmar Bergman",
+  "kicker": "Directors",
+  "subtitle": "Faces, silence, and the questions you ask at three in the morning",
+  "source": {
+    "name": "Background from Wikipedia",
+    "url": "https://en.wikipedia.org/wiki/Ingmar_Bergman"
+  },
+  "hero": {
+    "movie": 490
+  },
+  "director": {
+    "order": 5,
+    "portrait": "https://image.tmdb.org/t/p/h632/nkmOaXNRoioViN9OQf2n9Iu6akA.jpg"
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "Bergman has a reputation for gloom, and there is some. But he is also direct, quick and often funny, and he never wastes your time. He was a minister's son who said he lost his faith at eight, and much of his work is an argument with the silence that followed."
+    },
+    {
+      "type": "heading",
+      "text": "How to spot one"
+    },
+    {
+      "type": "text",
+      "text": "He films faces as other directors film landscapes, close and for a long time. Casts are small, the same actors return, and many of the later films were shot on Fårö, the bare island where he lived. With the cinematographer Sven Nykvist he pared the light down until a window was enough."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*Wild Strawberries*, about an old man on a long drive, is the warmest way in. *The Seventh Seal* has the knight playing chess with Death, and more jokes than you'd expect. *Persona* is short, strange and unforgettable. *Fanny and Alexander* is a big family Christmas film that turns into something darker."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        614,
+        490,
+        797,
+        5961,
+        10238,
+        12761
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Who shaped him"
+    },
+    {
+      "type": "text",
+      "text": "The theatre came first. As a boy he staged Strindberg's plays with puppets and did all the voices himself, and he directed for the stage all his life. The Swedish director Victor Sjöström, who made [The Phantom Carriage](movie:58129), plays the old man in *Wild Strawberries*."
+    },
+    {
+      "type": "heading",
+      "text": "Who came after"
+    },
+    {
+      "type": "text",
+      "text": "Kubrick wrote to tell him that no other films had moved him so deeply. Woody Allen took him as a model and hired Nykvist for [Crimes and Misdemeanors](movie:11562). Spielberg, Wes Anderson and Villeneuve all name him too."
+    }
+  ]
+}

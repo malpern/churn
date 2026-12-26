@@ -1,0 +1,65 @@
+{
+  "title": "Billy Wilder",
+  "kicker": "Directors",
+  "subtitle": "Sharp talk, tight plots, and a soft heart kept well hidden",
+  "source": {
+    "name": "Background from Wikipedia",
+    "url": "https://en.wikipedia.org/wiki/Billy_Wilder"
+  },
+  "hero": {
+    "movie": 284
+  },
+  "director": {
+    "order": 4,
+    "portrait": "https://image.tmdb.org/t/p/h632/nWV9BDDCbRegP7etiPjl3vYnJEq.jpg"
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "Wilder was a writer first and never forgot it. He left Europe as the Nazis took power, learned English as an adult, and went on to write some of the best American dialogue there is. He could make a murder film, a prison camp film and a farce, and all of them sound like him."
+    },
+    {
+      "type": "heading",
+      "text": "How to spot one"
+    },
+    {
+      "type": "text",
+      "text": "You won't notice the camera, and that is deliberate: he thought showy shots pulled people out of the story. Notice how early he plants things. A key, a hat or a cracked mirror turns up as a detail and comes back as the whole point. His people are on the make, and usually ashamed of it by the end."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*The Apartment* is the one to start with: a comedy about loneliness that gets sadder and better every time. *Some Like It Hot* is the funniest. *Double Indemnity* and *Sunset Boulevard* are two of the films that defined film noir."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        284,
+        239,
+        996,
+        599,
+        632,
+        25364
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Who shaped him"
+    },
+    {
+      "type": "text",
+      "text": "His first big success was co-writing [Ninotchka](movie:1859) for Ernst Lubitsch, another émigré, who was a master of saying things without saying them. His writing partners shaped him as well, above all Charles Brackett and later I. A. L. Diamond. Wilder liked to write with someone who would argue."
+    },
+    {
+      "type": "heading",
+      "text": "Who came after"
+    },
+    {
+      "type": "text",
+      "text": "He stretched what Hollywood was allowed to talk about: adultery, drink, ambition, desire. David Lynch, about as different a director as you could find, counted *Sunset Boulevard* among his favourite films."
+    }
+  ]
+}

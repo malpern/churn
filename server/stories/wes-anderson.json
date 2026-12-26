@@ -1,0 +1,57 @@
+{
+  "title": "Wes Anderson",
+  "kicker": "Directors",
+  "subtitle": "Sad families in beautiful boxes",
+  "source": {
+    "name": "Background from Wikipedia",
+    "url": "https://en.wikipedia.org/wiki/Wes_Anderson"
+  },
+  "hero": {
+    "movie": 120467
+  },
+  "director": {
+    "order": 17,
+    "portrait": "https://image.tmdb.org/t/p/h632/s03CeUeC5yAXyB1acqP0zGNo2SC.jpg"
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "You can recognise a Wes Anderson film from a single frame, and people have made a sport of copying them. What the copies miss is the feeling. Under the neat rows and the pastel paint, somebody has usually lost a parent and can't quite say so."
+    },
+    {
+      "type": "heading",
+      "text": "How to spot one"
+    },
+    {
+      "type": "text",
+      "text": "Everything is lined up, facing you, dead centre. The camera slides sideways or whips round at a right angle. The colours have been chosen like a box of paints, the props look handmade, and many of the sets are miniatures. The same troupe keeps coming back, Bill Murray and Jason Schwartzman among them. The jokes are said with a straight face."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*The Grand Budapest Hotel* is the best place to begin: funny, fast and sadder than you expect. *Fantastic Mr. Fox* suits every age. *Rushmore* and *The Royal Tenenbaums* are the early ones, looser and just as good."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        120467,
+        10315,
+        9428,
+        11545,
+        83666,
+        747188
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Who shaped him"
+    },
+    {
+      "type": "text",
+      "text": "It's a long list. It includes Truffaut, Orson Welles, Satyajit Ray, Hal Ashby, who made [Harold and Maude](movie:343), Scorsese, Kubrick, Bergman, Fellini, Kurosawa and Miyazaki. He turned Roald Dahl's *Fantastic Mr Fox* into his first stop-motion film."
+    }
+  ]
+}

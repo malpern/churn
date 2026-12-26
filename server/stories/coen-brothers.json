@@ -1,0 +1,65 @@
+{
+  "title": "The Coen Brothers",
+  "kicker": "Directors",
+  "subtitle": "Bad plans, carried out by people who are sure they've thought of everything",
+  "source": {
+    "name": "Background from Wikipedia",
+    "url": "https://en.wikipedia.org/wiki/Coen_brothers"
+  },
+  "hero": {
+    "movie": 275
+  },
+  "director": {
+    "order": 13,
+    "portrait": "https://image.tmdb.org/t/p/h632/rgVaJNkZCgMarUcZuUAsVfXMWk3.jpg"
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "Joel and Ethan Coen write, direct and edit together, so closely that actors say you can ask either one a question and get the same answer. They take an old kind of film, a noir or a western or a screwball comedy, and tip it until something odd falls out."
+    },
+    {
+      "type": "heading",
+      "text": "How to spot one"
+    },
+    {
+      "type": "text",
+      "text": "Somebody ordinary wants a sum of money and has a scheme. It goes wrong at once. The talk has its own music, whether it's Minnesota politeness or Texas menace. Look for wide, empty landscapes, sudden violence, and a minor character who walks off with the scene. Roger Deakins shot many of the best looking ones."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*Fargo* is the perfect introduction: funny, horrible and good-hearted. *The Big Lebowski* gets better every time. *No Country for Old Men* is the frightening one, and *Inside Llewyn Davis* the sad one, with a cat."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        275,
+        115,
+        6977,
+        379,
+        86829,
+        44264
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Who shaped them"
+    },
+    {
+      "type": "text",
+      "text": "They read as much as they watched. *Miller's Crossing* comes from Dashiell Hammett's crime novels, and *The Big Lebowski* from Raymond Chandler, by way of [The Big Sleep](movie:910) and Robert Altman's [The Long Goodbye](movie:1847). *The Hudsucker Proxy* is their tribute to Frank Capra and Howard Hawks. Early on, Joel worked for their friend Sam Raimi, helping to edit *The Evil Dead*."
+    },
+    {
+      "type": "heading",
+      "text": "Who came after"
+    },
+    {
+      "type": "text",
+      "text": "*Fargo* became a long-running television series, made by other people. Denis Villeneuve counts the brothers among his influences."
+    }
+  ]
+}

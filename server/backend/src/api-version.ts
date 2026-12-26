@@ -52,6 +52,8 @@ export const API_FEATURES: readonly string[] = [
   "device-pairing",
   // A paired app may list waiting devices and approve them.
   "device-approval",
+  // `GET /api/directors`: directors, each with a story at `/api/stories/:id`.
+  "directors",
   "playback",
   // `?client=android` on the playback routes.
   "playback-client-android",

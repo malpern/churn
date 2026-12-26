@@ -1,0 +1,57 @@
+{
+  "title": "Denis Villeneuve",
+  "kicker": "Directors",
+  "subtitle": "Enormous, quiet, and slightly dreadful",
+  "source": {
+    "name": "Background from Wikipedia",
+    "url": "https://en.wikipedia.org/wiki/Denis_Villeneuve"
+  },
+  "hero": {
+    "movie": 329865
+  },
+  "director": {
+    "order": 18,
+    "portrait": "https://image.tmdb.org/t/p/h632/433lXlkdMGXzrpwnKM4Ul1sln15.jpg"
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "Villeneuve made small, serious films in Quebec before Hollywood gave him the keys to *Blade Runner* and *Dune*. He didn't speed up. His blockbusters have the patience of art films, and they trust you to sit in silence and look."
+    },
+    {
+      "type": "heading",
+      "text": "How to spot one"
+    },
+    {
+      "type": "text",
+      "text": "Tiny people, vast shapes, and fog. The shots are long and steady, and nobody explains what you're seeing. Whole stretches go by without a word. In the middle there is someone who isn't sure who they are, in a world that doesn't much care."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*Arrival* is the one to begin with, a film about aliens that turns out to be about something else. *Sicario* is almost unbearably tense. *Prisoners* is a grim, gripping mystery. Then *Dune* and *Dune: Part Two*, back to back, with the sound up."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        329865,
+        273481,
+        146233,
+        335984,
+        438631,
+        693134
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Who shaped him"
+    },
+    {
+      "type": "text",
+      "text": "He gives a long list: Spielberg, Kubrick, Hitchcock, the Coen brothers, Paul Thomas Anderson, Ridley Scott, Bergman, Truffaut, Godard and Nolan. With *Blade Runner 2049* he had to follow one of them directly, making the sequel to Scott's [Blade Runner](movie:78). His earlier film [Incendies](movie:46738) is worth finding too."
+    }
+  ]
+}

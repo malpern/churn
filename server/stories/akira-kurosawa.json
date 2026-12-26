@@ -1,0 +1,65 @@
+{
+  "title": "Akira Kurosawa",
+  "kicker": "Directors",
+  "subtitle": "Weather, movement, and people deciding what kind of person to be",
+  "source": {
+    "name": "Background from Wikipedia",
+    "url": "https://en.wikipedia.org/wiki/Akira_Kurosawa"
+  },
+  "hero": {
+    "movie": 346
+  },
+  "director": {
+    "order": 3,
+    "portrait": "https://image.tmdb.org/t/p/h632/ca8fRqLDfTJTCamLKHp70up23ET.jpg"
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "Kurosawa wrote, directed and edited, and his films move like nobody else's. Rain comes down in sheets, banners snap in the wind, a crowd turns all at once. Inside all that motion there is usually one person working out how to do the decent thing."
+    },
+    {
+      "type": "heading",
+      "text": "How to spot one"
+    },
+    {
+      "type": "text",
+      "text": "Watch the weather, which always means something. Watch how groups move, and how one still figure stands out against them. He liked long lenses, which press people together, and a cut that lands on a movement so you hardly notice it. Toshiro Mifune, prowling and scratching, is in many of the best ones."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*Seven Samurai* is over three hours and doesn't feel it. *Yojimbo* is shorter, funnier and meaner. *High and Low* is a modern kidnap thriller that starts in one room. *Ikiru*, about a dull official with months to live, may be the one that stays with you."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        346,
+        11878,
+        12493,
+        3782,
+        548,
+        11645
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Who shaped him"
+    },
+    {
+      "type": "text",
+      "text": "His older brother and a favourite teacher shaped him early. His favourite directors included Frank Capra and Murnau, and he drew on books as much as films: Dostoevsky was his favourite writer, [Throne of Blood](movie:3777) is *Macbeth*, and *Ran* comes partly from *King Lear*."
+    },
+    {
+      "type": "heading",
+      "text": "Who came after"
+    },
+    {
+      "type": "text",
+      "text": "Few directors have been borrowed from so openly. *Seven Samurai* became [The Magnificent Seven](movie:966). *Yojimbo* became [A Fistful of Dollars](movie:391), without permission, and Kurosawa's studio won the lawsuit. George Lucas took ideas from *The Hidden Fortress* for [Star Wars](movie:11)."
+    }
+  ]
+}

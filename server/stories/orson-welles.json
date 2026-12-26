@@ -1,0 +1,65 @@
+{
+  "title": "Orson Welles",
+  "kicker": "Directors",
+  "subtitle": "He made his first film at 25, and changed the rest",
+  "source": {
+    "name": "Background from Wikipedia",
+    "url": "https://en.wikipedia.org/wiki/Orson_Welles"
+  },
+  "hero": {
+    "movie": 15
+  },
+  "director": {
+    "order": 2,
+    "portrait": "https://image.tmdb.org/t/p/h632/e9lGmqQq3EsHeUQgQLByo275hcc.jpg"
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "Welles came to Hollywood from theatre and radio with almost no idea what a camera wasn't supposed to do. That turned out to be the point. *Citizen Kane* was his first feature, and he spent the rest of his life fighting studios, and then a lack of money, to make the others."
+    },
+    {
+      "type": "heading",
+      "text": "How to spot one"
+    },
+    {
+      "type": "text",
+      "text": "Everything is sharp, from the glass by the camera to the figure in the far doorway, so you choose where to look. He and the cinematographer Gregg Toland pushed that further than anyone had. Add low angles, long takes, deep shadow and voices that overlap as they do in life, a habit he brought from radio. His stories often begin at the end and are pieced together by people who disagree."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*Citizen Kane* is livelier than its reputation: watch it as a detective story. Then *Touch of Evil*, which opens with one of the most famous unbroken shots there is. *Chimes at Midnight*, with Welles as Falstaff, is the one his admirers love most."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        15,
+        1480,
+        965,
+        3766,
+        986,
+        43003
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Who shaped him"
+    },
+    {
+      "type": "text",
+      "text": "Welles liked to say that he learned by watching John Ford's [Stagecoach](movie:995) over and over before he made *Kane*. Shakespeare runs through his whole career, on stage, on radio and on film. So does stage magic: one of his theatre shows took its cue from Georges Méliès, the magician who became a film pioneer."
+    },
+    {
+      "type": "heading",
+      "text": "Who came after"
+    },
+    {
+      "type": "text",
+      "text": "His biographer Simon Callow wrote that he has inspired more directors than anyone else, yet left no school behind him. Wes Anderson lists him as an influence, and the critic Robert Kolker sees Welles's moving camera in Stanley Kubrick's films."
+    }
+  ]
+}
