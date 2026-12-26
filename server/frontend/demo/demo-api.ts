@@ -119,7 +119,7 @@ const ROUTES: Record<string, unknown> = {
     ],
   },
   "/api/library/movies/jellyfin/m0": {
-    source: "jellyfin", state: "ok", jellyfinId: "m0", radarrId: 11,
+    source: "jellyfin", state: "ok", jellyfinId: "m0", radarrId: 11, commentary: [{ index: 2, name: "Commentary 1" }],
     movie: { title: "The Keeper", year: 1998, runtimeMinutes: 104, rating: 7.9, tmdbId: 1, overview: "A lighthouse keeper refuses to leave.", imageUrl: poster("The Keeper", 1) },
   },
   "/api/library/movies/jellyfin/m0/download": { checkedAt: NOW, ready: true },

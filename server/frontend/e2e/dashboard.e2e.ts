@@ -197,6 +197,11 @@ test.describe("stories", () => {
 });
 
 test.describe("critics", () => {
+  test("a movie with a commentary says so", async ({ page }) => {
+    await page.goto("/#/library/movie/jellyfin/m0");
+    await expect(page.getByText("Commentary", { exact: true })).toBeVisible();
+  });
+
   test("the shelf opens reviews, and the audience's score shows because it differs", async ({ page }) => {
     await page.goto("/#/library/movie/jellyfin/m0");
     const shelf = page.getByRole("region", { name: /^Critics/ });

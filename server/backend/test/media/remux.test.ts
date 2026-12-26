@@ -61,6 +61,7 @@ function fakeDeps(options: { existing?: string[]; output?: ProbeResult; ffmpegFa
     },
     async nameTracks() {
       calls.push("name tracks");
+      return 0;
     },
     async probe(file) {
       calls.push(`probe ${file}`);
@@ -127,6 +128,15 @@ describe("remux", () => {
     expect(checkRemux(plan, missingAudio)).toEqual(["expected 2 audio streams, found 1"]);
   });
 
+  it("still delivers a file whose track names couldn't be written, and says so", async () => {
+    const named = { ...plan, audio: plan.audio.map((track, i) => (i === 1 ? { ...track, title: "Commentary" } : track)) };
+    const result = await remuxFile(SOURCE, named, fakeDeps().deps);
+    expect(result).toMatchObject({
+      ok: true,
+      warnings: ["only 0 of 1 audio track names will show in Apple's players"],
+    });
+  });
+
   it("puts the MP4 and sidecars in place, then removes the source", async () => {
     const fake = fakeDeps();
     const result = await remuxFile(SOURCE, plan, fake.deps);
@@ -134,6 +144,7 @@ describe("remux", () => {
       ok: true,
       output: `${DIR}/Show.S01E01.mp4`,
       sidecars: [`${DIR}/Show.S01E01.eng.sup`, `${DIR}/Show.S01E01.eng.2.sup`],
+      warnings: [],
     });
     expect([...fake.files].sort()).toEqual([
       `${DIR}/Show.S01E01.eng.2.sup`,
@@ -179,7 +190,7 @@ describe("remux", () => {
     const calls: string[] = [];
     const result = await remuxFile(source, retag, {
       runFfmpeg: async () => undefined,
-      nameTracks: async () => undefined,
+      nameTracks: async () => 0,
       probe: async () => ({
         format: { format_name: "mov,mp4", duration: "100" },
         streams: [{ index: 0, codec_type: "video", codec_tag_string: "hvc1" }],
