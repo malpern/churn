@@ -132,7 +132,7 @@ function VerdictIcon({ verdict, filled, moving }: { verdict: Verdict; filled: bo
   return (
     <span aria-hidden="true" className="relative flex">
       <ThumbsUpIcon className={cn("size-5", bounce)} fill={fill} />
-      <ThumbsUpIcon className={cn("-ml-1.5 size-5", bounce, moving && "[animation-delay:130ms]")} fill={fill} />
+      <ThumbsUpIcon className={cn("ml-0.5 size-5", moving && "motion-safe:animate-[thumb-up_400ms_ease-out_130ms_both]")} fill={fill} />
       {moving && HEARTS.map(([x, y]) => (
         <HeartIcon
           key={x}
