@@ -233,6 +233,43 @@ test.describe("critics", () => {
     await expect(page.getByRole("heading", { name: "Critics" })).toHaveCount(0);
   });
 
+  test("a film's introduction is written when someone asks, and appears as it is", async ({ page }) => {
+    const film = (id: number, title: string, year: number) => ({ key: `movie:${id}`, kind: "movie", service: "radarr", tmdbId: id, title, year, inLibrary: false });
+    const nothing = { notice: [], cameFrom: [], ledTo: [] };
+    const part = { state: "writing", ...nothing, why: "A patient film about a man and a lamp.", notice: [{ heading: "The foghorn", text: "Listen for it." }] };
+    let now: object = { state: "ready", ...nothing };
+    let asked = 0;
+    await page.route("**/api/title-notes/1", (route) => {
+      if (route.request().method() === "POST") {
+        asked += 1;
+        now = { state: "writing", ...nothing };
+      }
+      return route.fulfill({ json: now });
+    });
+    await page.goto("/#/library/movie/jellyfin/m0");
+    const notes = page.getByRole("region", { name: "About this film" });
+    await expect(notes.getByText("Why watch it, and what to notice")).toBeVisible();
+    expect(asked).toBe(0);
+    await notes.getByRole("button", { name: "About this film" }).click();
+    await expect(notes.getByText("Reading about it…")).toBeVisible();
+    now = part;
+    await expect(notes.getByText("The foghorn")).toBeVisible();
+    await expect(notes.getByText("Written by Claude")).toBeHidden();
+    now = { ...part, state: "ok", cameFrom: [{ reason: "The same lamp.", result: film(4, "Fog Signal", 1971) }], source: { name: "Wikipedia", url: "https://en.wikipedia.org/wiki/Example" } };
+    await expect(notes.getByRole("heading", { name: "Came from" })).toBeVisible();
+    await expect(notes.getByRole("heading", { name: "Led to" })).toHaveCount(0);
+    await expect(notes.getByText(/Written by Claude from Wikipedia/)).toBeVisible();
+    expect(asked).toBe(1);
+  });
+
+  test("a film nobody has written about says so, with nothing to press", async ({ page }) => {
+    await page.route("**/api/title-notes/1", (route) => route.fulfill({ json: { state: "unsourced", notice: [], cameFrom: [], ledTo: [] } }));
+    await page.goto("/#/library/movie/jellyfin/m0");
+    const notes = page.getByRole("region", { name: "About this film" });
+    await expect(notes.getByText(/Too little has been written/)).toBeVisible();
+    await expect(notes.getByRole("button")).toHaveCount(0);
+  });
+
   test("Claude is asked only when someone asks, and says why for each film", async ({ page }) => {
     let asked = 0;
     await page.route("**/api/film-ideas/1", async (route) => {
@@ -259,7 +296,7 @@ test.describe("optional connections", () => {
   });
 
   test("one quiet line leads to its setting, and can be dismissed for good", async ({ page }) => {
-    let list = [connection("mdblist", "MDBList", "Ratings and reviews"), connection("claude", "Claude", "Suggestions from Claude")];
+    let list = [connection("mdblist", "MDBList", "Ratings and reviews"), connection("claude", "Claude", "Film notes from Claude")];
     await page.route("**/api/settings/connections", (route) => route.fulfill({ json: { connections: list } }));
     await page.route("**/api/settings/connections/mdblist/quiet", (route) => {
       list = [{ ...list[0]!, suggest: false }, list[1]!];
@@ -273,11 +310,11 @@ test.describe("optional connections", () => {
     await page.getByRole("button", { name: /Don’t suggest this again/ }).click();
     await expect(ratings).toBeHidden();
     await recommendations.click();
-    await expect(page.getByRole("dialog", { name: "Suggestions from Claude" })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "Film notes from Claude" })).toBeVisible();
   });
 
   test("a refused key says so, and Claude stays off until it is switched on", async ({ page }) => {
-    let claude = connection("claude", "Claude", "Suggestions from Claude");
+    let claude = connection("claude", "Claude", "Film notes from Claude");
     const options: unknown[] = [];
     await page.route("**/api/settings/connections", (route) => route.fulfill({ json: { connections: [claude] } }));
     await page.route("**/api/settings/connections/claude", (route) => {
@@ -295,14 +332,14 @@ test.describe("optional connections", () => {
       return route.fulfill({ json: { connections: [claude] } });
     });
     await page.goto("/#/settings");
-    await page.getByRole("button", { name: "Suggestions from Claude Off" }).click();
-    const card = page.getByRole("dialog", { name: "Suggestions from Claude" });
+    await page.getByRole("button", { name: "Film notes from Claude Off" }).click();
+    const card = page.getByRole("dialog", { name: "Film notes from Claude" });
     await card.getByLabel("Claude key").fill("wrong");
     await card.getByRole("button", { name: "Connect" }).click();
     await expect(card.getByText("Claude did not accept that key")).toBeVisible();
     await card.getByLabel("Claude key").fill("right");
     await card.getByRole("button", { name: "Connect" }).click();
-    const use = card.getByRole("switch", { name: "Suggestions" });
+    const use = card.getByRole("switch", { name: "Use Claude" });
     await expect(use).not.toBeChecked();
     await use.click();
     await expect(use).toBeChecked();
@@ -310,7 +347,7 @@ test.describe("optional connections", () => {
     await page.getByRole("option", { name: "$10" }).click();
     await expect.poll(() => options).toEqual([{ enabled: true, monthlyLimitCents: 500 }, { enabled: true, monthlyLimitCents: 1000 }]);
     await card.getByRole("button", { name: "Close" }).click();
-    await expect(page.getByRole("button", { name: "Suggestions from Claude On" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Film notes from Claude On" })).toBeVisible();
   });
 
   test("signing in with a code finishes by itself", async ({ page }) => {

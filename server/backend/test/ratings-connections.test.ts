@@ -7,10 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import type { AppConfig } from "../src/config.js";
 import { createConnectionStore, MICROS } from "../src/connections.js";
 import { createFilmIdeas } from "../src/film-ideas.js";
+import { createClaudeDesk } from "../src/kept-answers.js";
 import { clearWatched } from "../src/household-watched.js";
 import { clearMetadataCache } from "../src/radarr-metadata.js";
 import { buildServer } from "../src/server.js";
 import { createContractChecker } from "./support/api-contract-check.js";
+import { claudeStream } from "./support/claude-stream.js";
 
 const contract = createContractChecker();
 const KEY = "mdblist-secret-key";
@@ -48,7 +50,7 @@ class FakeWorld {
   });
   code: Array<Record<string, unknown>> = [];
   claudeStatus = 200;
-  claude: Record<string, unknown> = {};
+  claude: { stop_reason?: string } = {};
   claudeRequests: Array<Record<string, any>> = [];
   ideas = [
     { title: "Brief Encounter", year: 1945, reason: "Two people who can’t have the life they imagine." },
@@ -131,11 +133,7 @@ class FakeWorld {
         if (this.claudeStatus !== 200) {
           return Response.json({ type: "error", error: { type: "api_error", message: "no" } }, { status: this.claudeStatus });
         }
-        return Response.json({
-          id: "msg", type: "message", role: "assistant", model: body.model, stop_reason: "end_turn",
-          content: [{ type: "text", text: JSON.stringify({ films: this.ideas }) }],
-          usage: { input_tokens: 500, output_tokens: 1000 }, ...this.claude,
-        });
+        return claudeStream({ model: body.model, text: JSON.stringify({ films: this.ideas }), ...this.claude });
       }
     }
     throw new TypeError(`Nothing may reach ${url.host}`);
@@ -189,7 +187,7 @@ async function alone(monthlyLimitCents = 500) {
   await store.connectClaude(CLAUDE_KEY, "Ada");
   await store.setClaudeOptions({ enabled: true, monthlyLimitCents });
   const find = vi.fn<(idea: { title: string }) => Promise<number | null>>();
-  return { store, find, ideas: createFilmIdeas({ stateDir, connections: store }), asked: () => world.claudeRequests.length };
+  return { store, find, ideas: createFilmIdeas({ stateDir, desk: createClaudeDesk({ connections: store }) }), asked: () => world.claudeRequests.length };
 }
 
 describe("ratings", () => {

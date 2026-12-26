@@ -70,6 +70,8 @@ const routes: Record<string, Route> = {
   "POST /api/your-ratings/:kind/:tmdbId/asked": { id: "rememberAsked", result: ref(models.YourRatingsResponse), body: Type.Object(ratedTitle) },
   "GET /api/film-ideas/:tmdbId": { id: "getFilmIdeas", result: ref(models.FilmIdeasResponse) },
   "POST /api/film-ideas/:tmdbId": { id: "askForFilmIdeas", result: ref(models.FilmIdeasResponse) },
+  "GET /api/title-notes/:tmdbId": { id: "getTitleNotes", result: ref(models.TitleNotesResponse) },
+  "POST /api/title-notes/:tmdbId": { id: "askForTitleNotes", result: ref(models.TitleNotesResponse) },
   "GET /api/settings/connections": { id: "listConnections", result: ref(models.ConnectionsResponse) },
   "PUT /api/settings/connections/:id": { id: "connectWithKey", body: Type.Object({ apiKey: Type.String() }), result: ref(models.ConnectionsResponse) },
   "DELETE /api/settings/connections/:id": { id: "disconnect", result: ref(models.ConnectionsResponse) },

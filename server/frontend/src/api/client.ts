@@ -437,6 +437,10 @@ export const fetchFilmIdeas = (tmdbId: number) =>
   unwrap(api.GET("/film-ideas/{tmdbId}", { params: { path: { tmdbId: String(tmdbId) } } }));
 export const askForFilmIdeas = (tmdbId: number) =>
   unwrap(api.POST("/film-ideas/{tmdbId}", { params: { path: { tmdbId: String(tmdbId) } } }));
+export const fetchTitleNotes = (tmdbId: number) =>
+  unwrap(api.GET("/title-notes/{tmdbId}", { params: { path: { tmdbId: String(tmdbId) } } }));
+export const askForTitleNotes = (tmdbId: number) =>
+  unwrap(api.POST("/title-notes/{tmdbId}", { params: { path: { tmdbId: String(tmdbId) } } }));
 export const fetchConnections = () => unwrap(api.GET("/settings/connections"));
 export const connectWithKey = (id: string, apiKey: string) =>
   unwrap(api.PUT("/settings/connections/{id}", { params: { path: { id } }, body: { apiKey } }));

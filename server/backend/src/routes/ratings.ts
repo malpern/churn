@@ -4,19 +4,24 @@ import { requireAuth } from "../auth.js";
 import type { AppConfig } from "../config.js";
 import type { ConnectionStore } from "../connections.js";
 import { ApiError } from "../errors.js";
-import type { FilmIdeas, FoundIdea } from "../film-ideas.js";
+import type { FilmIdeas, FindFilm, FoundIdea } from "../film-ideas.js";
 import { metadataCollection, metadataMovies } from "../radarr-metadata.js";
 import type { RatingsService } from "../ratings.js";
 import { isMovieAvailable, mapMovieResource } from "../search.js";
-import type { FilmIdeasResponse } from "../types.js";
-import type { FilmIdea } from "../upstream/claude.js";
+import type { TitleNotesService } from "../title-notes.js";
+import type { FilmIdeasResponse, TitleNotesResponse } from "../types.js";
 import { createArrClient } from "../upstream/servarr.js";
 
 /** Scores and reviews for a title, and films to watch after it. */
 export function registerRatingsRoutes(
   app: FastifyInstance,
   config: AppConfig,
-  { ratings, ideas, connections }: { ratings: RatingsService; ideas: FilmIdeas; connections: ConnectionStore },
+  { ratings, ideas, notes, connections }: {
+    ratings: RatingsService;
+    ideas: FilmIdeas;
+    notes: TitleNotesService;
+    connections: ConnectionStore;
+  },
 ): void {
   app.get<{ Params: { kind: string; tmdbId: string } }>("/api/ratings/:kind/:tmdbId", async (request, reply) => {
     reply.header("cache-control", "no-store");
@@ -39,19 +44,58 @@ export function registerRatingsRoutes(
     reply.header("cache-control", "no-store");
     requireAuth(request);
     const tmdbId = parseTmdbId(request.params.tmdbId);
-    const film = (await metadataMovies([tmdbId], config.requestTimeoutMs)).movies.get(tmdbId);
-    if (!film?.title) throw new ApiError(404, "movie_not_found", "Could not find that movie");
-    const series = new Set((await metadataCollection(tmdbId, config.requestTimeoutMs))?.parts.map((part) => part.tmdbId));
-    const answer = await ideas.ask({ tmdbId, title: film.title, year: film.year }, async (idea) => {
-      const found = await find(idea);
-      // "More in the series" has its own row.
-      return found !== null && series.has(found) ? null : found;
-    });
+    const film = await movie(tmdbId);
+    const answer = await ideas.ask({ tmdbId, title: film.title, year: film.year }, await outsideSeries(tmdbId));
     return respond(answer.state, answer.ideas);
   });
 
+  app.get<{ Params: { tmdbId: string } }>("/api/title-notes/:tmdbId", async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    requireAuth(request);
+    return notesNow(parseTmdbId(request.params.tmdbId));
+  });
+
+  /** Answers at once; the notes appear in GET as they are written, for whoever is looking. */
+  app.post<{ Params: { tmdbId: string } }>("/api/title-notes/:tmdbId", async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    requireAuth(request);
+    const tmdbId = parseTmdbId(request.params.tmdbId);
+    if (connections.claude()?.enabled && !["ok", "writing"].includes(notes.now(tmdbId).state)) {
+      await movie(tmdbId);
+      notes.start(tmdbId, await outsideSeries(tmdbId));
+    }
+    return notesNow(tmdbId);
+  });
+
+  async function notesNow(tmdbId: number): Promise<TitleNotesResponse> {
+    const nothing = { notice: [], cameFrom: [], ledTo: [] };
+    if (!connections.claude()?.enabled) return { state: "off", ...nothing };
+    const { cameFrom = [], ledTo = [], ...now } = notes.now(tmdbId);
+    const films = await results([...cameFrom, ...ledTo]);
+    const shown = (found: FoundIdea[]) => found.flatMap(({ tmdbId: id, reason }) => {
+      const result = films.get(id);
+      return result ? [{ reason, result }] : [];
+    });
+    return { ...nothing, ...now, cameFrom: shown(cameFrom), ledTo: shown(ledTo) };
+  }
+
+  async function movie(tmdbId: number) {
+    const film = (await metadataMovies([tmdbId], config.requestTimeoutMs)).movies.get(tmdbId);
+    if (!film?.title) throw new ApiError(404, "movie_not_found", "Could not find that movie");
+    return { title: film.title, year: film.year };
+  }
+
+  /** Finds films, but none in this one's series, which has its own row. */
+  async function outsideSeries(tmdbId: number): Promise<FindFilm> {
+    const series = new Set((await metadataCollection(tmdbId, config.requestTimeoutMs))?.parts.map((part) => part.tmdbId));
+    return async (idea) => {
+      const found = await find(idea);
+      return found !== null && series.has(found) ? null : found;
+    };
+  }
+
   /** The film an idea means: the same title, within a year, as release dates differ by country. */
-  async function find(idea: FilmIdea): Promise<number | null> {
+  async function find(idea: Parameters<FindFilm>[0]): Promise<number | null> {
     const client = createArrClient("radarr", config.services.radarr, Math.max(config.requestTimeoutMs, config.searchTimeoutMs));
     const results = await client.lookupMovie(`${idea.title} ${idea.year}`);
     const wanted = simplify(idea.title);
@@ -63,21 +107,32 @@ export function registerRatingsRoutes(
   }
 
   async function respond(state: FilmIdeasResponse["state"], found: FoundIdea[]): Promise<FilmIdeasResponse> {
-    if (!found.length) return { state, ideas: [] };
+    const films = await results(found);
+    return {
+      state,
+      ideas: found.flatMap(({ tmdbId, reason }) => {
+        const result = films.get(tmdbId);
+        return result ? [{ reason, result }] : [];
+      }),
+    };
+  }
+
+  /** What to show for each film, and whether the household has it. */
+  async function results(found: FoundIdea[]) {
+    const shown = new Map<number, FilmIdeasResponse["ideas"][number]["result"]>();
+    if (!found.length) return shown;
     const [{ movies }, library] = await Promise.all([
       metadataMovies(found.map((idea) => idea.tmdbId), config.requestTimeoutMs),
       createArrClient("radarr", config.services.radarr, config.requestTimeoutMs).listMovies().catch(() => null),
     ]);
-    const owned = library && new Map(library.map((movie) => [movie.tmdbId, movie]));
-    return {
-      state,
-      ideas: found.flatMap(({ tmdbId, reason }) => {
-        const mine = owned?.get(tmdbId);
-        const movie = mine ?? movies.get(tmdbId);
-        const result = movie && mapMovieResource(movie, owned ? mine !== undefined : null, mine ? isMovieAvailable(mine) : undefined);
-        return result ? [{ reason, result: mine?.id ? { ...result, radarrId: mine.id } : result }] : [];
-      }),
-    };
+    const owned = library && new Map(library.map((film) => [film.tmdbId, film]));
+    for (const { tmdbId } of found) {
+      const mine = owned?.get(tmdbId);
+      const film = mine ?? movies.get(tmdbId);
+      const result = film && mapMovieResource(film, owned ? mine !== undefined : null, mine ? isMovieAvailable(mine) : undefined);
+      if (result) shown.set(tmdbId, mine?.id ? { ...result, radarrId: mine.id } : result);
+    }
+    return shown;
   }
 }
 
