@@ -18,6 +18,8 @@ export interface TitleHeaderProps {
   action: ReactNode;
   /** The "⋯" menu, when the title has actions. */
   menu?: ReactNode;
+  /** The person's own thumbs, for a title in the library. */
+  rating?: ReactNode;
   /** "Added by …" / "Requested by …". */
   attribution?: ReactNode;
   backHref?: string;
@@ -36,6 +38,7 @@ export function TitleHeader({
   dimmed = false,
   action,
   menu,
+  rating,
   attribution,
   backHref,
   backLabel,
@@ -94,6 +97,7 @@ export function TitleHeader({
         <div className="flex flex-wrap items-center gap-3" data-dpad-title-actions="">
           {action}
           {menu}
+          {rating}
           {attribution ? (
             <div className="ml-2 text-[0.8125rem] text-muted-foreground">
               {attribution}

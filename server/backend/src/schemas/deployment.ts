@@ -23,8 +23,20 @@ export const RecommendationsResponse = model("RecommendationsResponse", Type.Obj
   state: ArrServiceState,
   detail: Type.Optional(Type.String()),
   results: Type.Array(ref(SearchResult)),
+  /** For results that came from a movie this person loved: its title. */
+  because: Type.Optional(Type.Array(Type.Object({ tmdbId: Type.Number(), title: Type.String() }))),
 }));
 export type RecommendationsResponse = Static<typeof RecommendationsResponse>;
+
+export const YourRatingsResponse = model("YourRatingsResponse", Type.Object({
+  ratings: Type.Array(Type.Object({
+    kind: stringEnum(["movie", "show"]),
+    tmdbId: Type.Number(),
+    /** Absent when this person was asked and didn't answer: don't ask again. */
+    verdict: Type.Optional(stringEnum(["disliked", "liked", "loved"])),
+  })),
+}));
+export type YourRatingsResponse = Static<typeof YourRatingsResponse>;
 
 export const CollectionResponse = model("CollectionResponse", Type.Object({
   state: ArrServiceState,

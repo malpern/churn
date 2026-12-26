@@ -53,6 +53,8 @@ import { registerRatingsRoutes } from "./routes/ratings.js";
 import { registerPersonRoutes } from "./routes/person.js";
 import { registerRecommendationRoutes } from "./routes/recommendations.js";
 import { createFavoriteStore } from "./recommendation-favorites.js";
+import { createYourRatingStore } from "./your-ratings.js";
+import { registerYourRatingRoutes } from "./routes/your-ratings.js";
 import { createTmdbKeyStore } from "./tmdb-key.js";
 import { createHomeAssistantStore } from "./home-assistant.js";
 import { registerAppleTvRoutes, type AppleTvOptions } from "./routes/apple-tvs.js";
@@ -186,6 +188,10 @@ export async function buildServer(
     onWarning: (message) => app.log.warn(message),
   });
   const favorites = createFavoriteStore({
+    stateDir: config.stateDir,
+    onWarning: (message) => app.log.warn(message),
+  });
+  const yourRatings = createYourRatingStore({
     stateDir: config.stateDir,
     onWarning: (message) => app.log.warn(message),
   });
@@ -450,7 +456,8 @@ export async function buildServer(
   registerRequestedLibraryRoutes(app, config, mediaCache, releaseSearch, mediaAttribution);
   registerMovieRoutes(app, config, releaseSearch, diskShares, mediaAttribution);
   registerSearchRoutes(app, config);
-  registerRecommendationRoutes(app, config, favorites);
+  registerRecommendationRoutes(app, config, favorites, yourRatings);
+  registerYourRatingRoutes(app, yourRatings);
   registerPersonRoutes(app, config, tmdbKey);
   registerRatingsRoutes(app, config, { ratings, ideas, connections });
   registerConnectionRoutes(app, config, { connections, tmdbKey, homeAssistant, ratings, ideas });

@@ -7,6 +7,7 @@ import { isMovieAvailable, mapMovieResource } from "../search.js";
 import { buildDiscoverRows } from "../discover.js";
 import { metadataCollection, metadataRecommendations } from "../radarr-metadata.js";
 import type { FavoriteStore } from "../recommendation-favorites.js";
+import type { YourRatingStore } from "../your-ratings.js";
 import {
   rankRecommendations,
   tasteSignals,
@@ -40,6 +41,8 @@ const LOOKUP_TTL_MS = 24 * 60 * 60 * 1000;
 /** Favourites that seed suggestions, newest first, and suggestions taken from each. */
 const SEEDING_FAVORITES = 10;
 const SEEDS_PER_FAVORITE = 6;
+/** Movies someone disliked whose suggestions are held back, newest first. */
+const HOLDING_BACK = 10;
 
 let radarrCache: { url: string; expires: number; movies: ServarrRecommendedMovie[] } | null = null;
 let discoverCache: {
@@ -61,6 +64,7 @@ export function registerRecommendationRoutes(
   app: FastifyInstance,
   config: AppConfig,
   favorites: FavoriteStore,
+  yourRatings: YourRatingStore,
 ): void {
   app.get("/api/recommendations/movies", async (request, reply) => {
     reply.header("cache-control", "no-store");
@@ -75,7 +79,18 @@ export function registerRecommendationRoutes(
       return response;
     }
 
-    const loved = favorites.list(auth.user.id);
+    const ratings = yourRatings.list(auth.user.id).filter((rating) => rating.verdict !== undefined);
+    const ratedMovies = ratings.filter((rating) => rating.kind === "movie");
+    const ratedIds = new Set(ratedMovies.map((movie) => movie.tmdbId));
+    // A rating is the later, plainer word on a movie than a heart.
+    const hearts = favorites.list(auth.user.id).filter((movie) => !ratedIds.has(movie.tmdbId));
+    const loved = [
+      ...ratedMovies
+        .filter((movie) => movie.verdict === "loved")
+        .map((movie) => ({ tmdbId: movie.tmdbId, title: movie.title, at: movie.at })),
+      ...hearts.map((movie) => ({ tmdbId: movie.tmdbId, title: movie.title, at: movie.addedAt })),
+    ].sort((a, b) => b.at.localeCompare(a.at));
+    const disliked = ratedMovies.filter((movie) => movie.verdict === "disliked");
     const jellyfin = createJellyfinClient(
       config.services.jellyfin,
       config.requestTimeoutMs,
@@ -95,16 +110,21 @@ export function registerRecommendationRoutes(
       return response;
     }
 
-    const candidates = await withFavoriteSeeds(config, suggested.value, loved);
+    const { candidates, because } = await withSeeds(config, suggested.value, loved, disliked);
     // Without Jellyfin the suggestions still show, ordered by favourites and rating.
     const signals: TasteSignal[] = [
-      ...(library.status === "fulfilled" ? tasteSignals(library.value) : []),
-      ...loved.map((movie) => ({ genres: movie.genres, playCount: 0, favorite: true })),
+      ...tasteSignals(library.status === "fulfilled" ? library.value : [], ratings),
+      ...hearts.map((movie) => ({ genres: movie.genres, playCount: 0, favorite: true })),
     ];
+    const results = rankRecommendations(candidates, signals, {
+      favoriteIds: new Set([...ratedIds, ...hearts.map((movie) => movie.tmdbId)]),
+    });
     const response: RecommendationsResponse = {
       state: "ok",
-      results: rankRecommendations(candidates, signals, {
-        favoriteIds: new Set(loved.map((movie) => movie.tmdbId)),
+      results,
+      because: results.flatMap(({ tmdbId }) => {
+        const title = tmdbId === undefined ? undefined : because.get(tmdbId);
+        return title === undefined ? [] : [{ tmdbId: tmdbId!, title }];
       }),
     };
     return response;
@@ -376,34 +396,45 @@ async function loadRadarrRecommendations(config: AppConfig): Promise<ServarrReco
 }
 
 /**
- * Radarr only suggests from the library, so each favourite adds the movies
- * Radarr's metadata recommends for it. Those are looked up through Radarr for
- * their posters and details, and marked as owned or excluded the way Radarr's
- * own suggestions already are. Any failure here leaves Radarr's list as it is.
+ * Radarr only suggests from the library, so each movie this person loved, newest
+ * first, adds the movies Radarr's metadata recommends for it. Those are looked
+ * up through Radarr for their posters and details, and marked as owned or
+ * excluded the way Radarr's own suggestions already are. Any failure here leaves
+ * Radarr's list as it is. A disliked movie adds nothing; what it led to is only
+ * counted against it. `because` names the loved movie behind each suggestion.
  */
-async function withFavoriteSeeds(
+async function withSeeds(
   config: AppConfig,
   suggested: ServarrRecommendedMovie[],
-  loved: FavoriteMovieSummary[],
-): Promise<Candidate[]> {
+  loved: Array<{ tmdbId: number; title: string }>,
+  disliked: Array<{ tmdbId: number }>,
+): Promise<{ candidates: Candidate[]; because: Map<number, string> }> {
   const seeds = new Map<number, number>();
+  const because = new Map<number, string>();
+  const heldBack = new Map<number, number>();
   const seeding = loved.slice(0, SEEDING_FAVORITES);
-  const lists = await Promise.all(
-    seeding.map((movie) => metadataRecommendations(movie.tmdbId, config.requestTimeoutMs)),
-  );
-  for (const ids of lists) {
+  const [lists, against] = await Promise.all([
+    Promise.all(seeding.map((movie) => metadataRecommendations(movie.tmdbId, config.requestTimeoutMs))),
+    Promise.all(
+      disliked.slice(0, HOLDING_BACK).map((movie) => metadataRecommendations(movie.tmdbId, config.requestTimeoutMs)),
+    ),
+  ]);
+  lists.forEach((ids, index) => {
     for (const id of ids.slice(0, SEEDS_PER_FAVORITE)) {
       seeds.set(id, (seeds.get(id) ?? 0) + 1);
+      if (!because.has(id)) because.set(id, seeding[index]!.title);
     }
-  }
+  });
+  for (const id of against.flat()) heldBack.set(id, (heldBack.get(id) ?? 0) + 1);
   const candidates: Candidate[] = suggested.map((movie) => ({
     movie,
     favoriteSeeds: movie.tmdbId ? (seeds.get(movie.tmdbId) ?? 0) : 0,
+    dislikedSeeds: movie.tmdbId ? (heldBack.get(movie.tmdbId) ?? 0) : 0,
   }));
   const known = new Set(suggested.map((movie) => movie.tmdbId));
   const missing = [...seeds.keys()].filter((id) => !known.has(id));
   if (missing.length === 0) {
-    return candidates;
+    return { candidates, because };
   }
 
   const client = createArrClient("radarr", config.services.radarr, config.requestTimeoutMs);
@@ -420,7 +451,7 @@ async function withFavoriteSeeds(
   ]);
   if (!libraryIds) {
     // Without the library list an owned movie could be suggested; skip seeding.
-    return candidates;
+    return { candidates, because };
   }
   missing.forEach((id, index) => {
     const movie = looked[index];
@@ -428,9 +459,10 @@ async function withFavoriteSeeds(
     candidates.push({
       movie: { ...movie, isExisting: libraryIds.has(id), isExcluded: excludedIds.has(id) },
       favoriteSeeds: seeds.get(id) ?? 0,
+      dislikedSeeds: heldBack.get(id) ?? 0,
     });
   });
-  return candidates;
+  return { candidates, because };
 }
 
 /** How many related movies the movie page shows. */

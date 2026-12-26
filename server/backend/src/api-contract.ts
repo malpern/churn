@@ -16,6 +16,9 @@ const favorite = Type.Object({
   genres: Type.Optional(Type.Array(Type.String())), imageUrl: Type.Optional(Type.String()),
 });
 const favorites = Type.Object({ favorites: Type.Array(ref(models.FavoriteMovieSummary)) });
+const ratedTitle = {
+  title: Type.String(), year: Type.Optional(Type.Number()), genres: Type.Optional(Type.Array(Type.String())),
+};
 const poll = Type.Object({ "x-churn-pair-token": Type.String() });
 
 interface Route {
@@ -59,6 +62,12 @@ const routes: Record<string, Route> = {
   "PUT /api/settings/tmdb": { id: "saveTmdbKey", body: Type.Object({ apiKey: Type.String() }), result: ref(models.TmdbSettingsResponse) },
   "DELETE /api/settings/tmdb": { id: "removeTmdbKey", result: ref(models.TmdbSettingsResponse) },
   "GET /api/ratings/:kind/:tmdbId": { id: "getRatings", result: ref(models.RatingsResponse) },
+  "GET /api/your-ratings": { id: "listYourRatings", result: ref(models.YourRatingsResponse) },
+  "PUT /api/your-ratings/:kind/:tmdbId": { id: "rateTitle", result: ref(models.YourRatingsResponse), body: Type.Object({
+    ...ratedTitle, verdict: stringEnum(["disliked", "liked", "loved"]),
+  }) },
+  "DELETE /api/your-ratings/:kind/:tmdbId": { id: "clearYourRating", result: ref(models.YourRatingsResponse) },
+  "POST /api/your-ratings/:kind/:tmdbId/asked": { id: "rememberAsked", result: ref(models.YourRatingsResponse), body: Type.Object(ratedTitle) },
   "GET /api/film-ideas/:tmdbId": { id: "getFilmIdeas", result: ref(models.FilmIdeasResponse) },
   "POST /api/film-ideas/:tmdbId": { id: "askForFilmIdeas", result: ref(models.FilmIdeasResponse) },
   "GET /api/settings/connections": { id: "listConnections", result: ref(models.ConnectionsResponse) },

@@ -25,6 +25,8 @@ interface SearchResultCardProps {
   requestDisabled: boolean;
   /** Present for movies: a favourite steers recommendations without adding it to the library. */
   favorite?: boolean;
+  /** The movie this person loved that led to this one. */
+  because?: string;
   onToggleFavorite?: (result: SearchResult) => void;
   /** Present on recommendations: never suggest this movie again. */
   onDismiss?: (result: SearchResult) => void;
@@ -40,6 +42,7 @@ export function SearchResultCard({
   requestError,
   requestDisabled,
   favorite = false,
+  because,
   onToggleFavorite,
   onDismiss,
   current = false,
@@ -124,6 +127,11 @@ export function SearchResultCard({
             {current ? <span className="font-medium text-primary">This movie · </span> : null}
             {facts.join(" · ")}
           </p>
+          {because ? (
+            <p className="truncate text-xs text-primary" title={`Because you loved ${because}`}>
+              Because you loved {because}
+            </p>
+          ) : null}
         </div>
 
         {result.overview ? (
