@@ -73,7 +73,7 @@ export function registerConnectionRoutes(app: FastifyInstance, config: AppConfig
         name: "Claude",
         adds: "Suggestions from Claude",
         detail: "Ask what to watch after a movie, and why.",
-        note: "The only extra that costs money: Anthropic charges your own Claude account a few cents for each new movie. Claude is told its title and year, never who asked.",
+        note: "The only extra that costs money: a few cents of Claude API credit for each new movie. Claude Max plans include some each month. Claude is told the title and year, never who asked.",
         ...status(claude, ideas.refused()),
         methods: ["key"],
         keyUrl: CLAUDE_KEY_URL,

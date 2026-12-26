@@ -188,7 +188,7 @@ function AiOptions({ ai }: { ai: NonNullable<Connection["ai"]> }) {
         <div className="flex min-h-12 items-center justify-between gap-4 px-3 py-2">
           <span className="flex flex-col">
             <span id="ai-limit">Monthly spending limit</span>
-            <span className="text-xs text-muted-foreground">{dollars(ai.spentCents)} spent on your Claude account this month</span>
+            <span className="text-xs text-muted-foreground">{dollars(ai.spentCents)} used this month</span>
           </span>
           <Select
             value={String(ai.monthlyLimitCents)}
