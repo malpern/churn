@@ -1,4 +1,6 @@
 import { createVpnAlerts } from "./vpn-alerts.js";
+import { createReadyAlerts, READY_CHECK_MS } from "./ready-alerts.js";
+import { createJellyfinClient, mapJellyfinItem } from "./upstream/jellyfin.js";
 import { createVpnClient } from "./upstream/vpn.js";
 import { accessSync, constants, existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -315,6 +317,36 @@ export async function buildServer(
         log: { info: (message) => app.log.info(message), warn: (message) => app.log.warn(message) },
       })
     : undefined;
+  const readyAlerts = apns
+    ? createReadyAlerts({
+        stateDir: config.stateDir,
+        store: signInAlertStore,
+        sender: apns.sender,
+        devices: () => sessionStore.listDevices().map((device) => ({
+          deviceId: device.deviceId,
+          userId: device.user.id,
+          accessToken: device.accessToken,
+          ...(device.deviceKind ? { deviceKind: device.deviceKind } : {}),
+        })),
+        activity: options.liveActivity?.activity ?? (() => activityFeed.get()),
+        library: async (device) => {
+          const client = createJellyfinClient(config.services.jellyfin, config.requestTimeoutMs, device.accessToken, {
+            deviceId: device.deviceId,
+          });
+          return (await client.listLibrary(device.userId)).map(mapJellyfinItem).filter((item) => item !== null);
+        },
+        onProviderTokenRejected: () => apns.signer.reset(),
+        ...(options.liveActivity?.now ? { now: options.liveActivity.now } : {}),
+        log: { info: (message) => app.log.info(message), warn: (message) => app.log.warn(message) },
+      })
+    : undefined;
+  app.decorate("readyAlerts", readyAlerts);
+  if (readyAlerts) {
+    const look = () => void readyAlerts.check().catch((error: Error) => app.log.error(`ready alerts: ${error.message}`));
+    const interval = setInterval(look, READY_CHECK_MS);
+    interval.unref();
+    app.addHook("onClose", async () => { clearInterval(interval); });
+  }
   // Registrations saved before a restart pick up where they left off.
   liveActivityPusher?.wake();
   if (options.monitorVpn && apns) {
@@ -521,7 +553,7 @@ export async function buildServer(
     // Tell signed-in phones, without holding up the device that asked.
     onWaiting: signInAlerts ? (pairing) => void signInAlerts.deviceWaiting(pairing) : undefined,
   });
-  registerSignInAlertRoutes(app, { store: signInAlertStore, sender: signInAlerts });
+  registerSignInAlertRoutes(app, { store: signInAlertStore, sender: signInAlerts, ready: readyAlerts });
   registerLiveActivityRoutes(app, {
     store: liveActivityStore,
     pusher: liveActivityPusher,

@@ -2,10 +2,14 @@ import type { FastifyInstance } from "fastify";
 
 import { requireAuth } from "../auth.js";
 import { ApiError } from "../errors.js";
+import type { ReadyAlerts } from "../ready-alerts.js";
 import type { SignInAlertSender, SignInAlertStore } from "../sign-in-alerts.js";
 
 /** APNs device tokens are bytes shown as hex. */
 const TOKEN_PATTERN = /^(?:[0-9a-f]{2}){8,256}$/;
+/** What the apps call a title they are waiting for. */
+const KEY_PATTERN = /^(?:movie|series|download):[\w:.-]{1,200}$/;
+const MAX_CLAIMS = 200;
 const BUNDLE_ID_PATTERN = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
 
 /**
@@ -14,7 +18,7 @@ const BUNDLE_ID_PATTERN = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
  */
 export function registerSignInAlertRoutes(
   app: FastifyInstance,
-  deps: { store: SignInAlertStore; sender: SignInAlertSender | undefined; now?: () => number },
+  deps: { store: SignInAlertStore; sender: SignInAlertSender | undefined; ready: ReadyAlerts | undefined; now?: () => number },
 ): void {
   const now = deps.now ?? Date.now;
 
@@ -41,8 +45,23 @@ export function registerSignInAlertRoutes(
     deps.store.put({
       deviceId: auth.deviceId, token, environment, bundleId, registeredAt: now(),
       ...(auth.deviceKind === "computer" && bundleId === "com.malpern.churn" ? { vpnOnly: true } : {}),
+      ...(record.ready === true ? { ready: true } : {}),
     });
     return reply.code(204).send();
+  });
+
+  /** A running app asks before it announces arrivals, so they aren't announced twice. */
+  app.post<{ Body: unknown }>("/api/ready-alerts/claim", async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    const auth = requireAuth(request);
+    if (!deps.ready) {
+      throw new ApiError(501, "ready_alerts_unavailable", "This Churn can't send alerts: no APNs key is set up.");
+    }
+    const keys = (request.body as { keys?: unknown } | null)?.keys;
+    if (!Array.isArray(keys) || keys.length > MAX_CLAIMS || !keys.every((key) => typeof key === "string" && KEY_PATTERN.test(key))) {
+      throw new ApiError(400, "invalid_keys", "keys must be titles such as movie:438631 or series:371980");
+    }
+    return { keys: deps.ready.claim(auth.deviceId, keys as string[]) };
   });
 
   app.delete("/api/sign-in-alerts", async (request, reply) => {

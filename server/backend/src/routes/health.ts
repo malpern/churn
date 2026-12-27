@@ -11,6 +11,8 @@ import type { MetaResponse } from "../types.js";
 export const LIVE_ACTIVITY_PUSH_FEATURE = "live-activity-push";
 /** Phones can be alerted when a device starts signing in. */
 export const SIGN_IN_ALERTS_FEATURE = "sign-in-alerts";
+/** Phones and computers are told when a download is ready to watch, even with the app closed. */
+export const READY_ALERTS_FEATURE = "ready-alerts";
 
 export function registerHealthRoutes(
   app: FastifyInstance,
@@ -19,7 +21,7 @@ export function registerHealthRoutes(
   const features = [
     ...API_FEATURES,
     ...(options.liveActivityPush ? [LIVE_ACTIVITY_PUSH_FEATURE] : []),
-    ...(options.signInAlerts ? [SIGN_IN_ALERTS_FEATURE] : []),
+    ...(options.signInAlerts ? [SIGN_IN_ALERTS_FEATURE, READY_ALERTS_FEATURE] : []),
   ];
   app.withTypeProvider<TypeBoxTypeProvider>().get("/api/health", {
     schema: {

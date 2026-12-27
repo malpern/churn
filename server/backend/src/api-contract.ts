@@ -11,6 +11,7 @@ const push = Type.Object({
   environment: stringEnum(["development", "production"]),
   bundleId: Type.String(),
 });
+const claim = Type.Object({ keys: Type.Array(Type.String()) });
 const favorite = Type.Object({
   title: Type.String(), year: Type.Optional(Type.Number()),
   genres: Type.Optional(Type.Array(Type.String())), imageUrl: Type.Optional(Type.String()),
@@ -47,7 +48,8 @@ const routes: Record<string, Route> = {
   "DELETE /api/tv/devices/:id": { id: "revokePairedDevice", cookieOnly: true },
   "POST /api/live-activity": { id: "registerLiveActivity", body: push },
   "DELETE /api/live-activity": { id: "removeLiveActivity" },
-  "POST /api/sign-in-alerts": { id: "registerSignInAlerts", body: push },
+  "POST /api/sign-in-alerts": { id: "registerSignInAlerts", body: Type.Object({ ...push.properties, ready: Type.Optional(Type.Boolean()) }) },
+  "POST /api/ready-alerts/claim": { id: "claimReadyTitles", body: claim, result: claim },
   "DELETE /api/sign-in-alerts": { id: "removeSignInAlerts" },
   "GET /api/recommendations/movies": { id: "recommendedMovies", result: ref(models.RecommendationsResponse) },
   "GET /api/recommendations/similar/:tmdbId": { id: "similarMovies", result: ref(models.RecommendationsResponse) },

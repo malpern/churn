@@ -95,7 +95,7 @@ const PROGRESSIVE = new Set(["progressive", "unknown"]);
 const SURROUND_BITRATE = 640_000;
 const STEREO_BITRATE = 224_000;
 /** What programs call a track that wasn't given a name: "SoundHandler", "Core Media Audio"… */
-const STOCK_HANDLER = /handler|core media|iso media|gpac|l-smash|mainconcept|^(sound|audio|stereo|mono|surround)$/i;
+export const STOCK_HANDLER = /handler|core media|iso media|gpac|l-smash|mainconcept|^(sound|audio|stereo|mono|surround)$/i;
 
 export function planMedia(
   probe: ProbeResult,

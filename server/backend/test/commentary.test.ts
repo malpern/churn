@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { commentaryTracks, isCommentary } from "../src/commentary.js";
+import { commentaryTracks, isCommentary, unnamedTracks } from "../src/commentary.js";
 import { mapPlaybackItem } from "../src/playback.js";
 
 const audio = (Index: number, Title?: string) => ({ Type: "Audio", Index, ...(Title ? { Title } : {}) });
@@ -30,6 +30,32 @@ describe("commentary tracks", () => {
       { index: 3, name: "Commentary 2" },
     ]);
     expect(commentaryTracks(undefined)).toEqual([]);
+  });
+
+  it("offers extra tracks the file doesn't name by what is known of them", () => {
+    const main = { ...audio(1, "Surround 5.1"), Language: "eng", Channels: 6, IsDefault: true };
+    const extra = (Index: number, Title: string | undefined, Language: string | undefined, Channels?: number) => ({
+      ...audio(Index, Title), ...(Language ? { Language } : {}), ...(Channels ? { Channels } : {}),
+    });
+    expect(unnamedTracks([
+      main,
+      extra(2, undefined, "eng", 2),
+      extra(3, "SoundHandler", "und", 1),
+      extra(4, "English AC3 5.1 @ 448 kbps", "eng", 6),
+      extra(5, "Commentary 1", "eng", 2),
+      extra(6, "Descriptive Audio", "eng", 2),
+      extra(7, undefined, "fre", 6),
+      extra(8, undefined, undefined),
+    ])).toEqual([
+      { index: 2, name: "Track 2: English, stereo" },
+      { index: 3, name: "Track 3: mono" },
+      { index: 4, name: "Track 4: English, 5.1" },
+      { index: 8, name: "Track 8" },
+    ]);
+    // The film's own sound is never "extra", wherever it is in the file.
+    expect(unnamedTracks([audio(1), { ...audio(2), IsDefault: true }])).toEqual([{ index: 1, name: "Track 1" }]);
+    expect(unnamedTracks([audio(1)])).toEqual([]);
+    expect(unnamedTracks(undefined)).toEqual([]);
   });
 
   it("marks them among a title's audio tracks", () => {

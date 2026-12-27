@@ -23,6 +23,8 @@ export interface SignInAlertRegistration {
   registeredAt: number;
   /** Churn Home on Mac handles nearby TV pairing without remote prompts. */
   vpnOnly?: boolean;
+  /** It also wants to hear when something is ready to watch (ready-alerts.ts). */
+  ready?: boolean;
 }
 
 const STORE_FILE = "sign-in-alerts.json";
@@ -75,7 +77,8 @@ export function createSignInAlertStore(options: { stateDir: string; onWarning?: 
         existing?.token === record.token &&
         existing.environment === record.environment &&
         existing.bundleId === record.bundleId &&
-        existing.vpnOnly === record.vpnOnly
+        existing.vpnOnly === record.vpnOnly &&
+        existing.ready === record.ready
       ) {
         return;
       }

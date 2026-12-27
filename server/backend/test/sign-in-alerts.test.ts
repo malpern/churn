@@ -107,6 +107,32 @@ async function serverFor(apns: FakeApns | undefined) {
 
 const body = { token: TOKEN, environment: "production", bundleId: "com.malpern.churn" };
 
+describe("ready alerts", () => {
+  it("let a paired app claim what it announces itself", async () => {
+    const { app, session } = await serverFor(new FakeApns());
+    const phone = session("phone-1", "phone");
+    expect((await app.inject({ method: "GET", url: "/api/v1/meta" })).json().features).toContain("ready-alerts");
+    const registered = await app.inject({ method: "POST", url: "/api/v1/sign-in-alerts", headers: phone, payload: { ...body, ready: true } });
+    expect(registered.statusCode).toBe(204);
+    const claim = (keys: unknown) =>
+      app.inject({ method: "POST", url: "/api/v1/ready-alerts/claim", headers: phone, payload: { keys } });
+    expect((await claim(["movie:1", "series:2"])).json()).toEqual({ keys: ["movie:1", "series:2"] });
+    expect((await claim(["movie:1", "movie:3"])).json()).toEqual({ keys: ["movie:3"] });
+    expect((await claim(["../etc"])).statusCode).toBe(400);
+    expect((await claim("movie:1")).statusCode).toBe(400);
+    await app.close();
+  });
+
+  it("answer 501 without an APNs key", async () => {
+    const { app, session } = await serverFor(undefined);
+    const answer = await app.inject({
+      method: "POST", url: "/api/v1/ready-alerts/claim", headers: session("phone-1", "phone"), payload: { keys: [] },
+    });
+    expect(answer.statusCode).toBe(501);
+    await app.close();
+  });
+});
+
 describe("sign-in alerts", () => {
   it("tell a registered phone when a TV starts signing in", async () => {
     const apns = new FakeApns();
