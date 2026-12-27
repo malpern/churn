@@ -133,10 +133,11 @@ export async function buildServer(
 ): Promise<FastifyInstance> {
   // Funnel is the only proxy in front of the app and it connects from loopback,
   // so trust forwarded headers only from there: remote clients cannot spoof
-  // request.ip, and request.protocol is https under Funnel.
+  // request.ip, and request.protocol is https under Funnel. The Mac app's relay
+  // passes on what devices send, so there nothing forwarded is trusted.
   const app = Fastify({
     logger: options.logger ?? false,
-    trustProxy: "loopback",
+    trustProxy: config.ignoreForwarded ? false : "loopback",
     // `/api/v1/...` is served by the same routes as `/api/...`.
     rewriteUrl: (request) => routeUrlFor(request.url ?? "/"),
     // Validate requests without rewriting them. Coercion would turn a null

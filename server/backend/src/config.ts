@@ -77,6 +77,12 @@ export interface AppConfig {
   sessionTtlMs: number;
   cookieSecure: CookieSecureSetting;
   passkeyOrigin?: string;
+  /**
+   * CHURN_TRUST_PROXY=off: never believe X-Forwarded-For. For Churn's Mac app,
+   * which passes every device's connection on from this machine unread, so a
+   * device could otherwise claim any address and dodge the sign-in limits.
+   */
+  ignoreForwarded?: boolean;
   /** Writable directory for persisted profiles and sessions. */
   stateDir: string;
   fictionTimeZone?: string;
@@ -274,6 +280,7 @@ export function loadConfig(options: LoadConfigOptions = {}): AppConfig {
     sessionTtlMs: parseSessionTtl(values.CHURN_SESSION_TTL_MS),
     cookieSecure: parseCookieSecure(values.CHURN_COOKIE_SECURE),
     passkeyOrigin: parsePasskeyOrigin(values.CHURN_PASSKEY_ORIGIN),
+    ignoreForwarded: values.CHURN_TRUST_PROXY?.trim().toLowerCase() === "off" || undefined,
     stateDir: resolveStateDir(values.CHURN_STATE_DIR, serverDir),
     fictionTimeZone: parseFictionTimeZone(values.CHURN_FICTION_TIME_ZONE),
     ...(nonEmpty(values.CHURN_MDBLIST_CLIENT_ID) ? { mdblistClientId: nonEmpty(values.CHURN_MDBLIST_CLIENT_ID) } : {}),
