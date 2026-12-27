@@ -1,0 +1,72 @@
+{
+  "title": "Pixar",
+  "kicker": "Guide",
+  "subtitle": "What if they had feelings?",
+  "byline": "Written by Claude. It can be wrong.",
+  "source": {
+    "name": "Background from NPR",
+    "url": "https://www.npr.org/2008/06/27/91894500/wall-e-speaking-volumes-with-stillness-and-stars"
+  },
+  "hero": {
+    "movie": 862
+  },
+  "guide": {
+    "order": 7,
+    "films": [
+      {"title": "Toy Story", "poster": "https://image.tmdb.org/t/p/w342/uXDfjJbdP4ijW5hWSBrPrlKpxab.jpg"},
+      {"title": "Up", "poster": "https://image.tmdb.org/t/p/w342/mFvoEwSfLqbcWwFsDjQebn9bzFe.jpg"},
+      {"title": "Inside Out", "poster": "https://image.tmdb.org/t/p/w342/2H1TmgdfNtsKlU9jKdeNyYL5y8T.jpg"}
+    ]
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "What if toys had feelings? What if fish did, or robots, or feelings themselves? It's nearly always the same question, and it nearly always ends with a grown-up in the dark pretending to have something in their eye."
+    },
+    {
+      "type": "heading",
+      "text": "What to look for"
+    },
+    {
+      "type": "text",
+      "text": "Two characters who can't stand each other get lost and have to come home together. Once you've noticed, you'll see it everywhere. What makes it work is the small stuff: how a lamp hops, how a robot tilts its head. The people who made *WALL·E* watched Chaplin and Buster Keaton films at lunch for a year or more, to learn how to say things without words."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*Toy Story* still works, thirty years on, because it's written like a good comedy. *Up* does a whole marriage in its first few minutes, so have something ready. *Inside Out* makes the case for being sad, and children understand it faster than you do. *Finding Nemo* is about a worried father, whatever they tell you. *Ratatouille* is the one for people who say they don't like Pixar."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        862,
+        14160,
+        150540,
+        12,
+        2062,
+        10681
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Go further"
+    },
+    {
+      "type": "text",
+      "text": "*Toy Story 2* and *Toy Story 3* are the rare sequels that go somewhere, and the third isn't really for children at all. *Coco* has the songs, and the grandmother. *Monsters, Inc.* is two workmates and a small person they're scared of. *Turning Red* is about being thirteen, and is the least tidy of them, in a good way. For where the quiet half of *WALL·E* came from, try Chaplin's [City Lights](movie:901) and Keaton's [Sherlock Jr.](movie:992)"
+    },
+    {
+      "type": "titles",
+      "movies": [
+        863,
+        10193,
+        354912,
+        585,
+        508947
+      ]
+    }
+  ]
+}

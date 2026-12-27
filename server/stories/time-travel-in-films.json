@@ -1,0 +1,72 @@
+{
+  "title": "Time travel in films",
+  "kicker": "Guide",
+  "subtitle": "Everybody wants to fix one thing",
+  "byline": "Written by Claude. It can be wrong.",
+  "source": {
+    "name": "Background from Rolling Stone",
+    "url": "https://www.rollingstone.com/movies/movie-lists/best-time-travel-movies-14354/"
+  },
+  "hero": {
+    "movie": 105
+  },
+  "guide": {
+    "order": 2,
+    "films": [
+      {"title": "Back to the Future", "poster": "https://image.tmdb.org/t/p/w342/vN5B5WgYscRGcQpVhHl6p9DDTP0.jpg"},
+      {"title": "Groundhog Day", "poster": "https://image.tmdb.org/t/p/w342/gCgt1WARPZaXnq523ySQEUKinCs.jpg"},
+      {"title": "Looper", "poster": "https://image.tmdb.org/t/p/w342/sNjL6SqErDBE8OUZlrDLkexfsCj.jpg"}
+    ]
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "It's never really about the machine. Somebody wants to put one thing right, or have one more day, or meet their parents before they were tired. The rest is rules, and half the pleasure is catching the film breaking them."
+    },
+    {
+      "type": "heading",
+      "text": "What to look for"
+    },
+    {
+      "type": "text",
+      "text": "There are three sorts. In some, you can change the past, and had better be careful. In others you can't, and whatever you do turns out to have happened all along. And in the third you're stuck in the same day until you learn something. Work out which one you're in and you're ahead of the hero."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*Back to the Future*, for how neatly everything in the first half hour comes back later. *Groundhog Day* never explains why it's happening, and you never mind. *The Terminator* is a chase with a love story hidden in it. *Looper* sends Bruce Willis back to face his younger self across a diner table, and asks you not to fuss about how it works. *Edge of Tomorrow* is *Groundhog Day* with aliens, and better than that sounds."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        105,
+        137,
+        218,
+        59967,
+        137113,
+        587792
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Go further"
+    },
+    {
+      "type": "text",
+      "text": "*La Jetée* is 28 minutes long, made almost entirely of still photographs, and one of the saddest things here. Terry Gilliam's [Twelve Monkeys](movie:63) grew out of it. *Primer* was made for next to nothing by an engineer who saw no reason to explain it to you; watch it twice, or with a friend and a pencil. *Time Bandits* is Gilliam again, for children who like things slightly wrong. *Safety Not Guaranteed* starts with a small ad asking for a companion."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        662,
+        63,
+        14337,
+        36819,
+        84332
+      ]
+    }
+  ]
+}

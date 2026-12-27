@@ -1923,7 +1923,7 @@
             "items": {
               "$ref": "#/components/schemas/StorySummary"
             },
-            "description": "The finished ones, newest first."
+            "description": "The finished ones: Churn's own, then the household's, newest first."
           },
           "ideas": {
             "type": "array",
@@ -2620,6 +2620,28 @@
           }
         },
         "description": "Live download progress for the movie."
+      },
+      "MovieGuidesResponse": {
+        "type": "object",
+        "required": [
+          "guides",
+          "stories"
+        ],
+        "properties": {
+          "guides": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StorySummary"
+            }
+          },
+          "stories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StorySummary"
+            },
+            "description": "Directors' first. They open as stories, not guides."
+          }
+        }
       },
       "MovieRowsResponse": {
         "type": "object",
@@ -3328,6 +3350,9 @@
                 "type": "number"
               }
             }
+          },
+          "story": {
+            "$ref": "#/components/schemas/StorySummary"
           },
           "library": {
             "type": "array",
@@ -5261,7 +5286,7 @@
           },
           "text": {
             "type": "string",
-            "description": "Markdown: bold, italic and links. `movie:<TMDB id>` links are result keys."
+            "description": "Markdown: bold, italic and links. `movie:<TMDB id>` links are result keys, and `story:<id>` ones are in `stories`."
           },
           "imageUrl": {
             "type": "string"
@@ -5289,6 +5314,8 @@
           "blocks",
           "titles",
           "mentioned",
+          "stories",
+          "watched",
           "libraryState"
         ],
         "properties": {
@@ -5359,6 +5386,20 @@
             },
             "description": "Keys of movies linked in the text but shown nowhere in it."
           },
+          "stories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StorySummary"
+            },
+            "description": "The stories its text links to."
+          },
+          "watched": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Keys of the movies the signed-in person has watched."
+          },
           "libraryState": {
             "type": "string",
             "enum": [
@@ -5389,6 +5430,25 @@
           },
           "imageUrl": {
             "type": "string"
+          },
+          "films": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "title",
+                "imageUrl"
+              ],
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "imageUrl": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Three at most, the ones people are likeliest to know."
           }
         }
       },
@@ -10921,6 +10981,47 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/GuidesResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The request failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/guides/movie/{tmdbId}": {
+      "get": {
+        "operationId": "listMovieGuides",
+        "summary": "List the finished guides and the stories that recommend a movie",
+        "tags": [
+          "Discovery"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "tmdbId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MovieGuidesResponse"
                 }
               }
             }

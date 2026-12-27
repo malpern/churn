@@ -1,0 +1,71 @@
+{
+  "title": "Heist films",
+  "kicker": "Guide",
+  "subtitle": "A plan, a crew, and the one thing nobody thought of",
+  "byline": "Written by Claude. It can be wrong.",
+  "source": {
+    "name": "Background from the BFI",
+    "url": "https://www.bfi.org.uk/lists/10-great-heist-films"
+  },
+  "hero": {
+    "movie": 161
+  },
+  "guide": {
+    "order": 1,
+    "films": [
+      {"title": "Ocean's Eleven", "poster": "https://image.tmdb.org/t/p/w342/hQQCdZrsHtZyR6NbKH2YyCqd2fR.jpg"},
+      {"title": "Heat", "poster": "https://image.tmdb.org/t/p/w342/umSVjVdbVwtx5ryCA2QXL44Durm.jpg"},
+      {"title": "Inside Man", "poster": "https://image.tmdb.org/t/p/w342/ffMUgkDZICNiyaws1Jkv8qG8uFW.jpg"}
+    ]
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "Everyone at the table is good at one thing. Somebody has a plan, drawn on the back of something. You know it won't go the way they say, and you want them to get away with it anyway. That's the trick of a heist film: for two hours you're on the side of the thieves."
+    },
+    {
+      "type": "heading",
+      "text": "What to look for"
+    },
+    {
+      "type": "text",
+      "text": "Watch what they tell you about the plan. If you hear all of it beforehand, it's going to go wrong. If they cut away just as it gets interesting, it's going to go right, and you'll find out how afterwards. Then watch the crew. The job is only the excuse; the film is about who can be trusted, and who can't leave it at one last time."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*Ocean's Eleven* is the most fun, and everyone in it looks as if they know it. *Heat* is the serious one: Al Pacino and Robert De Niro as a policeman and a thief with the same trouble at home. *Inside Man* is a bank robbery that keeps changing its mind about what it is. *The Italian Job* has the Minis. *Logan Lucky* is *Ocean's Eleven* with worse cars and a better heart."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        161,
+        949,
+        388,
+        10536,
+        399170,
+        401469
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Go further"
+    },
+    {
+      "type": "text",
+      "text": "Go back to [The Asphalt Jungle](movie:16958) from 1950, where most critics start the story, and then to *Rififi*. Its robbery goes on and on without a word or a note of music, and people have been copying it ever since. *The Killing* is a young Stanley Kubrick shuffling the order of events. *Big Deal on Madonna Street* is the Italian answer to all of them, about a crew who are no good at it. And *Reservoir Dogs* leaves the robbery out."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        934,
+        247,
+        24382,
+        500
+      ]
+    }
+  ]
+}

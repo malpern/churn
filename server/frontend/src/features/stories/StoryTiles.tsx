@@ -26,15 +26,19 @@ export function StoryTiles() {
   );
 }
 
+/** A guide to a subject has three films people know in place of one picture. */
 export function StoryCard({ story, href }: { story: StorySummary; href: string }) {
+  const { films = [] } = story;
   return (
     <a
       href={href}
       onClick={openAtTop}
       className="motion-poster-card flex h-full flex-col overflow-hidden rounded-xl border bg-card outline-none transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring"
     >
-      <span className="flex aspect-video items-center justify-center overflow-hidden bg-muted">
-        {story.imageUrl ? (
+      <span className="flex aspect-video items-center justify-center gap-0.5 overflow-hidden bg-muted">
+        {films.length > 0 ? films.map((film) => (
+          <MotionImage key={film.title} src={film.imageUrl} alt="" loading="lazy" className="h-full min-w-0 flex-1 object-cover" />
+        )) : story.imageUrl ? (
           <MotionImage src={story.imageUrl} alt="" loading="lazy" className="size-full object-cover" />
         ) : (
           <BookOpenIcon className="size-8 text-muted-foreground" aria-hidden="true" />

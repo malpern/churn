@@ -1,0 +1,72 @@
+{
+  "title": "Car chases",
+  "kicker": "Guide",
+  "subtitle": "Real cars, real streets, and nobody saying a word",
+  "byline": "Written by Claude. It can be wrong.",
+  "source": {
+    "name": "Background from Grantland",
+    "url": "https://grantland.com/hollywood-prospectus/anatomy-of-the-car-chase-a-history-of-crash-and-bang-from-the-french-connection-to-mad-max-fury-road/"
+  },
+  "hero": {
+    "movie": 916
+  },
+  "guide": {
+    "order": 6,
+    "films": [
+      {"title": "Bullitt", "poster": "https://image.tmdb.org/t/p/w342/2ffzF1WmeXtH420fSUoCrecFvDA.jpg"},
+      {"title": "Mad Max: Fury Road", "poster": "https://image.tmdb.org/t/p/w342/ulcAi4dKpAjHwYGS08vNyx9H6I9.jpg"},
+      {"title": "Baby Driver", "poster": "https://image.tmdb.org/t/p/w342/tYzFuYXmT8LOYASlFCkaPiAFAl0.jpg"}
+    ]
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "A good chase is a scene like any other. Two people want different things, and neither can stop. It just happens at a hundred miles an hour, with no talking."
+    },
+    {
+      "type": "heading",
+      "text": "What to look for"
+    },
+    {
+      "type": "text",
+      "text": "See if you know where you are. In the great ones you could draw a map afterwards: who's in front, how far, what's coming. When a film cuts so fast that you can't, it's often hiding something. Then listen. In *Bullitt* the music gives way to the engines, and that's when it gets going."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*Bullitt* and the hills of San Francisco, which won its editor an Oscar. *The French Connection* chases a train from underneath it, through New York, without all the permits you'd hope for. *Mad Max: Fury Road* is one long chase out and back, with real trucks built for the purpose. *Baby Driver* is cut to the songs in its driver's ears. *Ronin* is for people who like their cars sensible and their streets narrow."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        916,
+        1051,
+        76341,
+        339403,
+        8195,
+        2502
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Go further"
+    },
+    {
+      "type": "text",
+      "text": "*Duel* is where Steven Spielberg started: a man, a car and a truck, and you never get a proper look at the driver. *The Blues Brothers* wrecks more police cars than seems reasonable, for laughs. *Mad Max 2* is where the desert part was worked out. *Drive* begins with a getaway that's mostly waiting. And *What's Up, Doc?* has the silliest chase in San Francisco, with a sheet of glass, naturally."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        839,
+        525,
+        8810,
+        64690,
+        6949
+      ]
+    }
+  ]
+}

@@ -1,0 +1,69 @@
+{
+  "title": "Spaghetti Westerns",
+  "kicker": "Guide",
+  "subtitle": "Dust, eyes, and somebody whistling",
+  "byline": "Written by Claude. It can be wrong.",
+  "source": {
+    "name": "Background from the BFI",
+    "url": "https://www.bfi.org.uk/lists/10-great-spaghetti-westerns"
+  },
+  "hero": {
+    "movie": 429
+  },
+  "guide": {
+    "order": 10,
+    "films": [
+      {"title": "The Good, the Bad and the Ugly", "poster": "https://image.tmdb.org/t/p/w342/bX2xnavhMYjWDoZp1VM6VnU1xwe.jpg"},
+      {"title": "A Fistful of Dollars", "poster": "https://image.tmdb.org/t/p/w342/lBwOEpwVeUAmrmglcstnaGcJq3Y.jpg"},
+      {"title": "Once Upon a Time in the West", "poster": "https://image.tmdb.org/t/p/w342/qbYgqOczabWNn2XKwgMtVrntD6P.jpg"}
+    ]
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "In the sixties the Italians took over the western and threw out the manners. No sheriff to rely on, no church social. Three men stand in a graveyard looking at each other for longer than you'd think possible, and it's the most exciting thing you've ever seen."
+    },
+    {
+      "type": "heading",
+      "text": "What to look for"
+    },
+    {
+      "type": "text",
+      "text": "Faces, enormous, and then a tiny man in a very big desert, with nothing in between. Voices that don't quite fit the mouths, because everyone was dubbed afterwards; you stop minding. And the music, which does most of the talking. Ennio Morricone used whistles, whips, bells and shouting, and you'll be humming it for a week."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*The Good, the Bad and the Ugly* is where everyone starts, and it's fine to. If you'd like to go in order, *A Fistful of Dollars* and *For a Few Dollars More* come first, and each is bigger than the last. *Once Upon a Time in the West* is the grand one: slow, sad, with Henry Fonda as the last person you'd expect. Give it a big screen and an evening."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        429,
+        391,
+        938,
+        335
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Go further"
+    },
+    {
+      "type": "text",
+      "text": "Sergio Leone wasn't the only one. *Django* drags a coffin through the mud, and gave Quentin Tarantino a name for [Django Unchained](movie:68718). *The Great Silence* is set in deep snow, with a hero who doesn't speak, and it doesn't care about your feelings. *They Call Me Trinity* is the funny one. As for where it began: *A Fistful of Dollars* follows Kurosawa's [Yojimbo](movie:11878) so closely that there was a lawsuit, and Kurosawa came away with a share of the takings."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        10772,
+        9028,
+        336,
+        9394
+      ]
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-import { CheckIcon, ClockIcon, FilmIcon, Loader2Icon, PlusIcon } from "lucide-react";
+import { CheckCheckIcon, CheckIcon, ClockIcon, FilmIcon, Loader2Icon, PlusIcon } from "lucide-react";
 
 import type { SearchResult } from "@/api/types";
 import { MotionImage } from "@/components/MotionImage";
@@ -13,10 +13,13 @@ import { storyCardId } from "./StoryText";
 export function StoryTitleCard({
   result,
   requests,
+  watched = false,
   anchor = false,
 }: {
   result: SearchResult;
   requests: ReturnType<typeof useTitleRequests>;
+  /** By the signed-in person. */
+  watched?: boolean;
   /** The card links in the text go to; only one per movie. */
   anchor?: boolean;
 }) {
@@ -59,7 +62,9 @@ export function StoryTitleCard({
         {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
       </div>
       <div className="shrink-0">
-        {result.available ? (
+        {watched ? (
+          <State icon={<CheckCheckIcon />} label="Watched" />
+        ) : result.available ? (
           <State icon={<CheckIcon />} label="In your library" />
         ) : result.inLibrary || requested ? (
           <State icon={<ClockIcon />} label="On Its Way" />

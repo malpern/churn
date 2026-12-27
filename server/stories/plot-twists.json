@@ -1,0 +1,70 @@
+{
+  "title": "Plot twists",
+  "kicker": "Guide",
+  "subtitle": "No spoilers here. Promise.",
+  "byline": "Written by Claude. It can be wrong.",
+  "source": {
+    "name": "Background from CrimeReads (it gives endings away)",
+    "url": "https://crimereads.com/on-the-art-of-the-plot-twist/"
+  },
+  "hero": {
+    "movie": 745
+  },
+  "guide": {
+    "order": 5,
+    "films": [
+      {"title": "The Sixth Sense", "poster": "https://image.tmdb.org/t/p/w342/vOyfUXNFSnaTk7Vk5AjpsKTUWsu.jpg"},
+      {"title": "The Usual Suspects", "poster": "https://image.tmdb.org/t/p/w342/99X2SgyFunJFXGAYnDv3sb9pnUD.jpg"},
+      {"title": "Parasite", "poster": "https://image.tmdb.org/t/p/w342/7IiTTgloJzvGI1TAYymCfbfl3vT.jpg"}
+    ]
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "The good ones don't cheat. Everything was in front of you, and you looked at the wrong thing because the film asked you nicely. That's why the best of them are better the second time, when you can watch it being done to you."
+    },
+    {
+      "type": "heading",
+      "text": "What to look for"
+    },
+    {
+      "type": "text",
+      "text": "Don't try to guess. People who guess spend the film doing sums and miss it. If you must play, notice what nobody mentions, and who never quite answers a question. And if a friend says there's a twist, they've already spoiled it a little. Sorry."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*The Sixth Sense*, if by some miracle nobody has told you. *The Usual Suspects* is a man in an office telling a story to a policeman. *The Prestige* is about two magicians, and explains at the start exactly what it's going to do to you. *Parasite* begins as a comedy about a poor family and a rich one, and that's all you should know. *Planet of the Apes* has been on so many T-shirts that few people see it fresh. Try."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        745,
+        629,
+        1124,
+        496243,
+        871
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Go further"
+    },
+    {
+      "type": "text",
+      "text": "*Diabolique* ended with a card asking the audience not to give it away, in 1955. Five years later Hitchcock went further with *Psycho*, and had cinemas refuse to let anybody in late. *Witness for the Prosecution* is Billy Wilder doing Agatha Christie, with a great deal of fun along the way. *The Others* is a ghost story in a dark house, and best seen in one."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        827,
+        539,
+        37257,
+        1933
+      ]
+    }
+  ]
+}

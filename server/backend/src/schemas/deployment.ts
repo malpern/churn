@@ -4,6 +4,7 @@ import { AuthUser } from "./auth.js";
 import { ArrServiceState, model, ref, stringEnum } from "./common.js";
 import { LibraryItem, LibraryState } from "./library.js";
 import { SearchResult } from "./search.js";
+import { StorySummary } from "./stories.js";
 
 /** `GET /api/meta`: what this server's API offers, for clients to check at start. */
 export const MetaResponse = model("MetaResponse", Type.Object({
@@ -136,6 +137,8 @@ export const PersonResponse = model("PersonResponse", Type.Object({
     imageUrl: Type.Optional(Type.String()),
     tmdbId: Type.Optional(Type.Number()),
   }),
+  /** The story about them, for a director who has one. */
+  story: Type.Optional(ref(StorySummary)),
   /** Their movies and shows the household has, newest first. */
   library: Type.Array(ref(LibraryItem)),
   /** The rest of their films, from TMDB; needs a TMDB key. */

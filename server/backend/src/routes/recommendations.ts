@@ -30,6 +30,7 @@ import {
   type ServarrRecommendedMovie,
 } from "../upstream/servarr.js";
 import { errorMessage, stateForError } from "../upstream/states.js";
+import { parseTmdbId } from "../tmdb-id.js";
 
 /**
  * Radarr asks its metadata service for every library movie, so its answer is
@@ -526,14 +527,6 @@ function summary(movie: FavoriteMovieSummary): FavoriteMovieSummary {
     genres: movie.genres,
     imageUrl: movie.imageUrl,
   };
-}
-
-function parseTmdbId(value: string): number {
-  const id = Number(value);
-  if (!Number.isSafeInteger(id) || id <= 0) {
-    throw new ApiError(400, "invalid_tmdb_id", "tmdbId must be a positive integer");
-  }
-  return id;
 }
 
 function parseFavoriteBody(body: unknown): Omit<FavoriteMovieSummary, "tmdbId"> {

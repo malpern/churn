@@ -5,11 +5,11 @@ export type StoryInline =
   | { type: "em"; children: StoryInline[] }
   | { type: "link"; href: string; children: StoryInline[] };
 
-const INLINE = /\*\*(.+?)\*\*|\*([^*\s](?:[^*]*[^*\s])?)\*|\[([^\]]+)\]\(((?:https:\/\/|movie:)[^\s)]+)\)/s;
+const INLINE = /\*\*(.+?)\*\*|\*([^*\s](?:[^*]*[^*\s])?)\*|\[([^\]]+)\]\(((?:https:\/\/|movie:|story:)[^\s)]+)\)/s;
 
 /**
  * The little markdown stories use: bold, italic and links, to the web or to a
- * movie (`movie:<TMDB id>`). Anything else stays as it was typed.
+ * movie (`movie:<TMDB id>`) or another story (`story:<id>`). Anything else stays as it was typed.
  */
 export function parseInline(text: string): StoryInline[] {
   const match = INLINE.exec(text);

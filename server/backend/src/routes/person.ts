@@ -6,6 +6,8 @@ import { ApiError, isUnauthorized } from "../errors.js";
 import { clearWatched, someoneHasWatched } from "../household-watched.js";
 import { isMovieAvailable, mapMovieResource } from "../search.js";
 import { tmdbPersonId, tmdbPhoto } from "../people-search.js";
+import type { StoryStore } from "../stories.js";
+import { summarizeStories } from "../story-response.js";
 import type { TmdbKeyStore } from "../tmdb-key.js";
 import type {
   CreditsResponse,
@@ -51,7 +53,16 @@ export function registerPersonRoutes(
   app: FastifyInstance,
   config: AppConfig,
   tmdbKey: TmdbKeyStore,
+  stories: StoryStore,
 ): void {
+  /** With the story about them, for a director who has one. */
+  async function withStory(response: PersonResponse): Promise<PersonResponse> {
+    const { tmdbId } = response.person;
+    const theirs = tmdbId === undefined ? [] : (await stories.directors()).filter(({ story }) => story.director?.people?.includes(tmdbId));
+    const [story] = await summarizeStories(config, theirs);
+    return story ? { ...response, story } : response;
+  }
+
   app.get<{ Params: { itemId: string } }>("/api/cast/:itemId", async (request, reply) => {
     reply.header("cache-control", "no-store");
     const auth = requireAuth(request);
@@ -87,7 +98,7 @@ export function registerPersonRoutes(
     const client = userClient(config, auth);
     const personId = request.params.personId;
     const known = tmdbPersonId(personId);
-    if (known !== undefined) return tmdbOnlyPerson(config, tmdbKey.get()?.apiKey, auth, personId, known);
+    if (known !== undefined) return withStory(await tmdbOnlyPerson(config, tmdbKey.get()?.apiKey, auth, personId, known));
     let response: PersonResponse;
     try {
       const [person, credited, library] = await Promise.all([
@@ -127,7 +138,7 @@ export function registerPersonRoutes(
       throw new ApiError(404, "person_not_found", "Person not found");
     }
     response.more = await moreFilms(config, tmdbKey.get()?.apiKey, response);
-    return response;
+    return withStory(response);
   });
 
   app.get("/api/settings/tmdb", async (request, reply) => {

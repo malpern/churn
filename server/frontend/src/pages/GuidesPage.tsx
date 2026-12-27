@@ -34,7 +34,7 @@ export function GuidesPage() {
           <Button variant="outline" size="sm" onClick={() => void query.refetch()}>Try again</Button>
         </div>
       ) : null}
-      {query.data && !group ? <p className="text-muted-foreground">Guides need Claude, which an administrator can turn on in Settings.</p> : null}
+      {query.data && !group && guides.length === 0 ? <p className="text-muted-foreground">Guides need Claude, which an administrator can turn on in Settings.</p> : null}
       {guides.length > 0 ? (
         <section aria-labelledby="ready-heading" className="flex flex-col gap-4">
           <h2 id="ready-heading" className="font-heading text-xl font-semibold tracking-tight">Ready to Read</h2>

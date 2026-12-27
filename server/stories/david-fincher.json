@@ -11,6 +11,7 @@
   },
   "director": {
     "order": 8,
+    "people": [7467],
     "portrait": "https://image.tmdb.org/t/p/h632/tpEczFclQZeKAiCeKZZ0adRvtfz.jpg",
     "films": [
       {"title": "Fight Club", "poster": "https://image.tmdb.org/t/p/w342/jSziioSwPVrOy9Yow3XhWIBDjq1.jpg"},

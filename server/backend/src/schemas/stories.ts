@@ -21,6 +21,9 @@ const Picture = {
   credit: Type.Optional(Type.String({ maxLength: 300 })),
 };
 
+/** The films most people would know a subject by. */
+const Films = Type.Array(Type.Object({ title: Line, poster: Type.String({ maxLength: 2000 }) }), { maxItems: 3 });
+
 /**
  * A story as someone writes it: a JSON file in `server/stories`. Text may use
  * **bold**, *italic*, [links](https://example.com) and links to movies by TMDB
@@ -39,9 +42,13 @@ export const StoryFile = Type.Object({
    */
   director: Type.Optional(Type.Object({
     order: Type.Integer({ minimum: 1 }),
+    /** Who they are on TMDB; two for a pair. Someone else may share the name. */
+    people: Type.Optional(Type.Array(Type.Integer({ minimum: 1 }))),
     portrait: Type.String({ maxLength: 2000 }),
-    films: Type.Optional(Type.Array(Type.Object({ title: Line, poster: Type.String({ maxLength: 2000 }) }), { maxItems: 3 })),
+    films: Type.Optional(Films),
   })),
+  /** A guide that is always there. The file is named for its subject in `guide-topics.ts`. */
+  guide: Type.Optional(Type.Object({ order: Type.Integer({ minimum: 1 }), films: Films })),
   blocks: Type.Array(Type.Union([
     Type.Object({ type: Type.Literal("heading"), text: Line }),
     Type.Object({ type: Type.Literal("text"), text: Type.String({ minLength: 1, maxLength: 20_000 }) }),
@@ -51,12 +58,18 @@ export const StoryFile = Type.Object({
 });
 export type StoryFile = Static<typeof StoryFile>;
 
+const KnownFilms = Type.Optional(Type.Array(Type.Object({
+  title: Type.String(),
+  imageUrl: Type.String(),
+}), { description: "Three at most, the ones people are likeliest to know." }));
+
 export const StorySummary = model("StorySummary", Type.Object({
   id: Type.String(),
   title: Type.String(),
   kicker: Type.Optional(Type.String()),
   subtitle: Type.Optional(Type.String()),
   imageUrl: Type.Optional(Type.String()),
+  films: KnownFilms,
 }));
 export type StorySummary = Static<typeof StorySummary>;
 
@@ -71,10 +84,7 @@ export const DirectorSummary = model("DirectorSummary", Type.Object({
   title: Type.String(),
   subtitle: Type.Optional(Type.String()),
   imageUrl: Type.Optional(Type.String()),
-  films: Type.Optional(Type.Array(Type.Object({
-    title: Type.String(),
-    imageUrl: Type.String(),
-  }), { description: "Three at most, the ones people are likeliest to know." })),
+  films: KnownFilms,
 }));
 
 export const DirectorsResponse = model("DirectorsResponse", Type.Object({
@@ -85,7 +95,7 @@ export type DirectorsResponse = Static<typeof DirectorsResponse>;
 /** One part of a story. Which fields it has follows from `type`; skip a type you don't know. */
 export const StoryBlock = model("StoryBlock", Type.Object({
   type: Type.String({ description: "`heading`, `text`, `image` or `titles`. More may be added." }),
-  text: Type.Optional(Type.String({ description: "Markdown: bold, italic and links. `movie:<TMDB id>` links are result keys." })),
+  text: Type.Optional(Type.String({ description: "Markdown: bold, italic and links. `movie:<TMDB id>` links are result keys, and `story:<id>` ones are in `stories`." })),
   imageUrl: Type.Optional(Type.String()),
   caption: Type.Optional(Type.String()),
   credit: Type.Optional(Type.String()),
@@ -106,12 +116,14 @@ export const StoryResponse = model("StoryResponse", Type.Object({
   titles: Type.Array(ref(SearchResult), { description: "Every movie the story shows or links to." }),
   director: Type.Optional(Type.Boolean({ description: "It is on the Directors page." })),
   mentioned: Type.Array(Type.String(), { description: "Keys of movies linked in the text but shown nowhere in it." }),
+  stories: Type.Array(ref(StorySummary), { description: "The stories its text links to." }),
+  watched: Type.Array(Type.String(), { description: "Keys of the movies the signed-in person has watched." }),
   libraryState: stringEnum(["ok", "unavailable"]),
 }));
 export type StoryResponse = Static<typeof StoryResponse>;
 
 export const GuidesResponse = model("GuidesResponse", Type.Object({
-  guides: Type.Array(ref(StorySummary), { description: "The finished ones, newest first." }),
+  guides: Type.Array(ref(StorySummary), { description: "The finished ones: Churn's own, then the household's, newest first." }),
   ideas: Type.Array(ref(GuideOffer), { description: "A few subjects nobody has had written yet, others each day." }),
   groups: Type.Array(Type.Object({
     title: Type.String(),
@@ -119,6 +131,12 @@ export const GuidesResponse = model("GuidesResponse", Type.Object({
   }), { description: "Every subject but directors, to browse." }),
 }));
 export type GuidesResponse = Static<typeof GuidesResponse>;
+
+export const MovieGuidesResponse = model("MovieGuidesResponse", Type.Object({
+  guides: Type.Array(ref(StorySummary)),
+  stories: Type.Array(ref(StorySummary), { description: "Directors' first. They open as stories, not guides." }),
+}));
+export type MovieGuidesResponse = Static<typeof MovieGuidesResponse>;
 
 /** A guide to a director, a kind of film, a movement or a technique. */
 export const GuideResponse = model("GuideResponse", Type.Object({

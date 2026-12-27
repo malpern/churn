@@ -19,10 +19,12 @@ export interface StoredStory {
  * are part of churn, in `server/stories`, and change only with a release.
  */
 export interface StoryStore {
-  /** All but the directors', newest first. */
+  /** All but the directors' and the guides, newest first. */
   list(): Promise<StoredStory[]>;
   /** The directors', in the order of their page. */
   directors(): Promise<StoredStory[]>;
+  /** The guides that come with churn, in the order to show them. */
+  guides(): Promise<StoredStory[]>;
   get(id: string): Promise<StoryFile | null>;
 }
 
@@ -57,9 +59,13 @@ export function createStoryStore(options: { directory?: string; onWarning?: (mes
       const order = ({ story }: StoredStory) => story.director?.order ?? 0;
       return (await all()).filter(({ story }) => story.director).sort((a, b) => order(a) - order(b));
     },
+    async guides() {
+      const order = ({ story }: StoredStory) => story.guide?.order ?? 0;
+      return (await all()).filter(({ story }) => story.guide).sort((a, b) => order(a) - order(b));
+    },
     async list() {
       return (await all())
-        .filter(({ story }) => !story.director)
+        .filter(({ story }) => !story.director && !story.guide)
         // Newest first; the ones without a date last, by title.
         .sort((a, b) =>
           (b.story.source?.date ?? "").localeCompare(a.story.source?.date ?? "") ||
@@ -87,6 +93,14 @@ export function storyImage(url: string | undefined): string | undefined {
   if (!url || !isAllowedArtworkUrl(url)) return undefined;
   const sized = url.replace(/^(https:\/\/image\.tmdb\.org\/t\/p\/)original\//, "$1w1280/");
   return `/api/search/images/radarr?url=${encodeURIComponent(sized)}`;
+}
+
+/** The films a subject is known by, with their posters. */
+export function knownFilms(films: ReadonlyArray<{ title: string; poster: string }> = []): Array<{ title: string; imageUrl: string }> {
+  return films.flatMap(({ title, poster }) => {
+    const imageUrl = storyImage(poster);
+    return imageUrl ? [{ title, imageUrl }] : [];
+  });
 }
 
 /** A story's blocks for clients: pictures resolved, and movies churn couldn't find left out. */

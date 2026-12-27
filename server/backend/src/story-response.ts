@@ -1,9 +1,12 @@
+import type { AuthContext } from "./auth.js";
 import type { AppConfig } from "./config.js";
 import { metadataMovies } from "./radarr-metadata.js";
 import type { SearchResult } from "./schemas/search.js";
 import type { StoryFile, StoryResponse, StorySummary } from "./schemas/stories.js";
 import { isMovieAvailable, mapMovieResource } from "./search.js";
-import { storyBlocks, storyImage, storyMovies, type StoredStory } from "./stories.js";
+import { knownFilms, storyBlocks, storyImage, storyMovies, type StoredStory } from "./stories.js";
+import { linkDirectors } from "./story-links.js";
+import { createJellyfinClient, providerString } from "./upstream/jellyfin.js";
 import { createArrClient, type ServarrMovieResource } from "./upstream/servarr.js";
 
 /** What a card for each story shows. */
@@ -14,25 +17,39 @@ export async function summarizeStories(config: AppConfig, stories: StoredStory[]
   );
   return stories.map(({ id, story }) => {
     const imageUrl = heroOf(story, art);
+    const films = knownFilms((story.guide ?? story.director)?.films);
     return {
       id,
       title: story.title,
       ...(story.kicker ? { kicker: story.kicker } : {}),
       ...(story.subtitle ? { subtitle: story.subtitle } : {}),
       ...(imageUrl ? { imageUrl } : {}),
+      ...(films.length ? { films } : {}),
     };
   });
 }
 
-/** A story as clients get it: with its movies, and which of them the household has. */
-export async function describeStory(config: AppConfig, id: string, story: StoryFile): Promise<StoryResponse> {
+/**
+ * A story as clients get it: with its movies, which of them the household has
+ * and this person has watched, and links to the directors it names.
+ */
+export async function describeStory(
+  config: AppConfig,
+  auth: AuthContext,
+  id: string,
+  written: StoryFile,
+  directors: StoredStory[],
+): Promise<StoryResponse> {
+  const { story, linked: people } = linkDirectors(id, written, directors);
   const { shown, linked } = storyMovies(story);
   const pictured = [story.hero, ...story.blocks.filter((block) => block.type === "image")]
     .flatMap((picture) => (picture?.movie && !picture.url ? [picture.movie] : []));
   const wanted = [...new Set([...shown, ...linked])];
-  const [{ movies, art }, owned] = await Promise.all([
+  const [{ movies, art }, owned, watched, stories] = await Promise.all([
     metadataMovies([...new Set([...wanted, ...pictured])], config.requestTimeoutMs),
     wanted.length ? ownedMovies(config) : new Map<number, ServarrMovieResource>(),
+    wanted.length ? watchedMovies(config, auth) : new Set<number>(),
+    summarizeStories(config, people),
   ]);
   const titles = new Map<number, SearchResult>();
   for (const id of wanted) {
@@ -59,12 +76,26 @@ export async function describeStory(config: AppConfig, id: string, story: StoryF
     blocks: storyBlocks(story, (id) => titles.has(id), (id) => art.get(id)),
     titles: [...titles.values()],
     mentioned: linked.filter((id) => titles.has(id) && !shown.includes(id)).map((id) => `movie:${id}`),
+    stories,
+    watched: [...titles.keys()].filter((id) => watched.has(id)).map((id) => `movie:${id}`),
     libraryState: owned ? "ok" as const : "unavailable" as const,
   };
 }
 
 function heroOf(story: StoryFile, art: Map<number, string>): string | undefined {
   return storyImage(story.hero?.url ?? (story.hero?.movie ? art.get(story.hero.movie) : undefined));
+}
+
+/** What this person has watched, by TMDB id; nothing when Jellyfin can't say. */
+async function watchedMovies(config: AppConfig, auth: AuthContext): Promise<Set<number>> {
+  try {
+    const client = createJellyfinClient(config.services.jellyfin, config.requestTimeoutMs, auth.accessToken, { deviceId: auth.deviceId });
+    const library = await client.listLibrary(auth.user.id);
+    return new Set(library.flatMap((item) =>
+      item.Type === "Movie" && item.UserData?.Played ? [Number(providerString(item, "tmdb"))] : []));
+  } catch {
+    return new Set();
+  }
 }
 
 /** The household's movies by TMDB id, or null when Radarr can't say. */

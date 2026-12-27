@@ -11,6 +11,7 @@
   },
   "director": {
     "order": 29,
+    "people": [40],
     "portrait": "https://image.tmdb.org/t/p/h632/e9lGmqQq3EsHeUQgQLByo275hcc.jpg",
     "films": [
       {"title": "Citizen Kane", "poster": "https://image.tmdb.org/t/p/w342/sav0jxhqiH0bPr2vZFU0Kjt2nZL.jpg"},

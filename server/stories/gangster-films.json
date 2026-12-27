@@ -1,0 +1,72 @@
+{
+  "title": "Gangster films",
+  "kicker": "Guide",
+  "subtitle": "The rise is the fun part",
+  "byline": "Written by Claude. It can be wrong.",
+  "source": {
+    "name": "Background from the BFI",
+    "url": "https://www.bfi.org.uk/lists/10-great-hollywood-gangster-films-1930s"
+  },
+  "hero": {
+    "movie": 238
+  },
+  "guide": {
+    "order": 4,
+    "films": [
+      {"title": "The Godfather", "poster": "https://image.tmdb.org/t/p/w342/3bhkrj58Vtu7enYsRolD1fZdja1.jpg"},
+      {"title": "GoodFellas", "poster": "https://image.tmdb.org/t/p/w342/9OkCLM73MIU2CrKZbqiT8Ln1wY2.jpg"},
+      {"title": "Scarface", "poster": "https://image.tmdb.org/t/p/w342/iQ5ztdjvteGeboxtmRdXEChJOHh.jpg"}
+    ]
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "A nobody wants to be somebody, and finds a shortcut. For an hour it's the best job in the world: the suits, the table by the band, everyone standing up when you come in. Then the bill arrives. You know it's coming, and so do they."
+    },
+    {
+      "type": "heading",
+      "text": "What to look for"
+    },
+    {
+      "type": "text",
+      "text": "Watch the food, the families and the doors. Business is done at dinner, somebody's wife is told not to ask, and a door closes. Listen to how politely people talk just before something awful. The films that last make you enjoy it first, so that you have to wonder about yourself later."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*The Godfather* moves slowly and you won't notice. The second one is as good, and some say better. *GoodFellas* is the opposite: it hardly draws breath, and it's very funny until it isn't. *Scarface* is the one with the big gun and no brakes. *City of God* moves it all to Rio, with children. *Donnie Brasco* is the sad one, about an undercover agent who gets too fond of the man he's going to ruin."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        238,
+        240,
+        769,
+        111,
+        598,
+        9366
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Go further"
+    },
+    {
+      "type": "text",
+      "text": "Hollywood worked it all out in the early thirties. James Cagney in *The Public Enemy* still seems to be moving faster than everyone around him, and the first [Scarface](movie:877) was held up for a year while its makers argued with the censors. Martin Scorsese said the rush of *GoodFellas* came from somewhere else, the opening of François Truffaut's [Jules and Jim](movie:1628). *Infernal Affairs* is the Hong Kong thriller that Scorsese remade as *The Departed*; see both. *Miller's Crossing* is the Coens' version, all hats and double-crosses."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        17687,
+        877,
+        10775,
+        1422,
+        379
+      ]
+    }
+  ]
+}

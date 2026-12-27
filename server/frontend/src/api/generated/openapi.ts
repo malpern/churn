@@ -1733,6 +1733,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/guides/movie/{tmdbId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the finished guides and the stories that recommend a movie */
+        get: operations["listMovieGuides"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/guides/{id}": {
         parameters: {
             query?: never;
@@ -2639,7 +2656,7 @@ export interface components {
             story?: components["schemas"]["StoryResponse"];
         };
         GuidesResponse: {
-            /** @description The finished ones, newest first. */
+            /** @description The finished ones: Churn's own, then the household's, newest first. */
             guides: components["schemas"]["StorySummary"][];
             /** @description A few subjects nobody has had written yet, others each day. */
             ideas: components["schemas"]["GuideOffer"][];
@@ -2839,6 +2856,11 @@ export interface components {
             ready: boolean;
             download?: components["schemas"]["ActivityItem"];
         };
+        MovieGuidesResponse: {
+            guides: components["schemas"]["StorySummary"][];
+            /** @description Directors' first. They open as stories, not guides. */
+            stories: components["schemas"]["StorySummary"][];
+        };
         MovieRowsResponse: {
             /** @enum {string} */
             state: "ok" | "unconfigured" | "unauthorized" | "unreachable";
@@ -3037,6 +3059,7 @@ export interface components {
                 imageUrl?: string;
                 tmdbId?: number;
             };
+            story?: components["schemas"]["StorySummary"];
             library: components["schemas"]["LibraryItem"][];
             more: {
                 state: components["schemas"]["PersonMoreState"];
@@ -3618,7 +3641,7 @@ export interface components {
         StoryBlock: {
             /** @description `heading`, `text`, `image` or `titles`. More may be added. */
             type: string;
-            /** @description Markdown: bold, italic and links. `movie:<TMDB id>` links are result keys. */
+            /** @description Markdown: bold, italic and links. `movie:<TMDB id>` links are result keys, and `story:<id>` ones are in `stories`. */
             text?: string;
             imageUrl?: string;
             caption?: string;
@@ -3647,6 +3670,10 @@ export interface components {
             director?: boolean;
             /** @description Keys of movies linked in the text but shown nowhere in it. */
             mentioned: string[];
+            /** @description The stories its text links to. */
+            stories: components["schemas"]["StorySummary"][];
+            /** @description Keys of the movies the signed-in person has watched. */
+            watched: string[];
             /** @enum {string} */
             libraryState: "ok" | "unavailable";
         };
@@ -3656,6 +3683,11 @@ export interface components {
             kicker?: string;
             subtitle?: string;
             imageUrl?: string;
+            /** @description Three at most, the ones people are likeliest to know. */
+            films?: {
+                title: string;
+                imageUrl: string;
+            }[];
         };
         TitleNotesResponse: {
             /** @enum {string} */
@@ -7498,6 +7530,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GuidesResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listMovieGuides: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tmdbId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MovieGuidesResponse"];
                 };
             };
             /** @description The request failed. */

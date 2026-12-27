@@ -11,6 +11,7 @@
   },
   "director": {
     "order": 19,
+    "people": [138781],
     "portrait": "https://image.tmdb.org/t/p/h632/v9ukVIUGT1vQ3KuPVLSua7FfS9s.jpg",
     "films": [
       {"title": "Nosferatu", "poster": "https://image.tmdb.org/t/p/w342/d0B8xDdqBZlzlPEzES8lu5LlNQn.jpg"},

@@ -7,7 +7,7 @@ import type { AppConfig } from "../config.js";
 import { ApiError } from "../errors.js";
 import { ErrorResponse, ref } from "../schemas/common.js";
 import { DirectorsResponse, StoriesResponse, StoryResponse } from "../schemas/stories.js";
-import { storyImage, type StoryStore } from "../stories.js";
+import { knownFilms, storyImage, type StoryStore } from "../stories.js";
 import { describeStory, summarizeStories } from "../story-response.js";
 
 const Params = Type.Object({ id: Type.String() });
@@ -42,10 +42,7 @@ export function registerStoryRoutes(app: FastifyInstance, config: AppConfig, sto
     return {
       directors: (await store.directors()).map(({ id, story }) => {
         const imageUrl = storyImage(story.director?.portrait);
-        const films = (story.director?.films ?? []).flatMap(({ title, poster }) => {
-          const imageUrl = storyImage(poster);
-          return imageUrl ? [{ title, imageUrl }] : [];
-        });
+        const films = knownFilms(story.director?.films);
         return {
           id,
           title: story.title,
@@ -66,10 +63,10 @@ export function registerStoryRoutes(app: FastifyInstance, config: AppConfig, sto
       response: { 200: ref(StoryResponse), default: ref(ErrorResponse) },
     },
   }, async (request, reply) => {
-    requireAuth(request);
+    const auth = requireAuth(request);
     reply.header("cache-control", "private, no-store");
     const story = await store.get(request.params.id);
     if (!story) throw new ApiError(404, "story_not_found", "That story isn't here any more");
-    return describeStory(config, request.params.id, story);
+    return describeStory(config, auth, request.params.id, story, await store.directors());
   });
 }

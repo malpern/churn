@@ -2,7 +2,7 @@ import { Fragment } from "react";
 
 import type { SearchResult } from "@/api/types";
 import { openAtTop } from "@/features/person/CastStrip";
-import { movieHash } from "@/hooks/use-hash-route";
+import { movieHash, storyHash } from "@/hooks/use-hash-route";
 
 import { parseInline, type StoryInline } from "./story-text";
 
@@ -25,6 +25,13 @@ function Inline({ pieces, titles }: { pieces: StoryInline[]; titles: Map<string,
     const children = <Inline pieces={piece.children} titles={titles} />;
     if (piece.type === "strong") return <strong key={index} className="font-semibold text-foreground">{children}</strong>;
     if (piece.type === "em") return <em key={index}>{children}</em>;
+    if (piece.href.startsWith("story:")) {
+      return (
+        <a key={index} href={storyHash(piece.href.slice("story:".length))} onClick={openAtTop} className={LINK}>
+          {children}
+        </a>
+      );
+    }
     if (!piece.href.startsWith("movie:")) {
       return (
         <a key={index} href={piece.href} target="_blank" rel="noreferrer" className={LINK}>
