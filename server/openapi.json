@@ -1168,6 +1168,47 @@
         },
         "description": "Titles that could be deleted to make room."
       },
+      "DeviceInviteResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "pass",
+          "path",
+          "expiresAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "pass": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string"
+          }
+        }
+      },
+      "DeviceInviteStatusResponse": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "waiting",
+              "used"
+            ]
+          },
+          "deviceName": {
+            "type": "string"
+          }
+        }
+      },
       "DeviceKind": {
         "type": "string",
         "enum": [
@@ -2518,6 +2559,9 @@
             "items": {
               "type": "string"
             }
+          },
+          "appLink": {
+            "type": "string"
           }
         }
       },
@@ -12040,6 +12084,136 @@
                 }
               }
             }
+          },
+          "default": {
+            "description": "The request failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tv/invites": {
+      "post": {
+        "operationId": "createDeviceInvite",
+        "tags": [
+          "Churn Home"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceInviteResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The request failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tv/invites/{id}": {
+      "get": {
+        "operationId": "getDeviceInvite",
+        "tags": [
+          "Churn Home"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceInviteStatusResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The request failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tv/pair/{code}/use-invite": {
+      "post": {
+        "operationId": "useDeviceInvite",
+        "tags": [
+          "Churn Home"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "pass"
+                ],
+                "properties": {
+                  "pass": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "code",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "x-churn-pair-token",
+            "required": true
+          }
+        ],
+        "security": [],
+        "responses": {
+          "204": {
+            "description": "Done"
           },
           "default": {
             "description": "The request failed.",

@@ -16,6 +16,8 @@ export const MetaResponse = model("MetaResponse", Type.Object({
   }),
   /** Optional parts of the API this server has. Names are only ever added. */
   features: Type.Array(Type.String()),
+  /** Where to get Churn's iPhone, iPad and Apple TV app, if this server was told. */
+  appLink: Type.Optional(Type.String()),
 }));
 export type MetaResponse = Static<typeof MetaResponse>;
 
@@ -424,6 +426,29 @@ export const WaitingPairingsResponse = model("WaitingPairingsResponse", Type.Obj
   pairings: Type.Array(ref(WaitingPairing)),
 }));
 export type WaitingPairingsResponse = Static<typeof WaitingPairingsResponse>;
+
+/**
+ * `POST /api/tv/invites`: a pass that signs in one new device as the person
+ * asking, within half an hour. Show it as a QR code of `path`.
+ */
+export const DeviceInviteResponse = model("DeviceInviteResponse", Type.Object({
+  id: Type.String(),
+  /** Keep private until it's shown to the person whose device it is for. */
+  pass: Type.String(),
+  /** The page that gets the app and hands it the pass, relative to the server. */
+  path: Type.String(),
+  /** ISO time the pass stops working. */
+  expiresAt: Type.String(),
+}));
+export type DeviceInviteResponse = Static<typeof DeviceInviteResponse>;
+
+/** `GET /api/tv/invites/{id}`, for whoever made it: has it been used yet? */
+export const DeviceInviteStatusResponse = model("DeviceInviteStatusResponse", Type.Object({
+  status: stringEnum(["waiting", "used"]),
+  /** The device it signed in. */
+  deviceName: Type.Optional(Type.String()),
+}));
+export type DeviceInviteStatusResponse = Static<typeof DeviceInviteStatusResponse>;
 
 /** `GET /api/tv/pair/{code}/preview`: what the device's own sign-in page shows. */
 export const PairingPreviewResponse = model("PairingPreviewResponse", Type.Object({

@@ -52,6 +52,8 @@ export const API_FEATURES: readonly string[] = [
   "device-pairing",
   // A paired app may list waiting devices and approve them.
   "device-approval",
+  // Or make a pass that signs one new device in: `POST /api/tv/invites`.
+  "device-invites",
   // `GET /api/directors`: directors, each with a story at `/api/stories/:id`.
   "directors",
   "playback",

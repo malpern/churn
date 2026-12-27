@@ -83,6 +83,8 @@ export interface AppConfig {
    * device could otherwise claim any address and dodge the sign-in limits.
    */
   ignoreForwarded?: boolean;
+  /** CHURN_APP_LINK: where to get Churn's app, on TestFlight or the App Store. */
+  appLink?: string;
   /** Writable directory for persisted profiles and sessions. */
   stateDir: string;
   fictionTimeZone?: string;
@@ -281,6 +283,7 @@ export function loadConfig(options: LoadConfigOptions = {}): AppConfig {
     cookieSecure: parseCookieSecure(values.CHURN_COOKIE_SECURE),
     passkeyOrigin: parsePasskeyOrigin(values.CHURN_PASSKEY_ORIGIN),
     ignoreForwarded: values.CHURN_TRUST_PROXY?.trim().toLowerCase() === "off" || undefined,
+    ...(parseAppLink(values.CHURN_APP_LINK) ? { appLink: parseAppLink(values.CHURN_APP_LINK) } : {}),
     stateDir: resolveStateDir(values.CHURN_STATE_DIR, serverDir),
     fictionTimeZone: parseFictionTimeZone(values.CHURN_FICTION_TIME_ZONE),
     ...(nonEmpty(values.CHURN_MDBLIST_CLIENT_ID) ? { mdblistClientId: nonEmpty(values.CHURN_MDBLIST_CLIENT_ID) } : {}),
@@ -578,6 +581,15 @@ function parseSessionTtl(value: string | undefined): number {
 function resolveStateDir(value: string | undefined, serverDir: string): string {
   const override = nonEmpty(value);
   return override ? path.resolve(override) : path.join(serverDir, ".churn-state");
+}
+
+/** Only Apple's own pages: people are told to install what is there. */
+function parseAppLink(value: string | undefined): string | undefined {
+  const link = value?.trim();
+  if (!link) return undefined;
+  if (/^https:\/\/(testflight|apps)\.apple\.com\/[\w\-./?=&]+$/.test(link)) return link;
+  console.warn("CHURN_APP_LINK isn't a TestFlight or App Store address, so it is ignored");
+  return undefined;
 }
 
 function parseCookieSecure(value: string | undefined): CookieSecureSetting {

@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createMemorySessionStore } from "../src/auth.js";
-import type { AppConfig } from "../src/config.js";
+import { loadConfig, type AppConfig } from "../src/config.js";
 import {
   cleanDeviceName,
   createPairingStore,
@@ -13,6 +13,7 @@ import {
   isPairingCode,
   normalizeCode,
 } from "../src/device-pairing.js";
+import { createDeviceInviteStore } from "../src/device-invites.js";
 import { buildServer as buildUncheckedServer } from "../src/server.js";
 import { createContractChecker } from "./support/api-contract-check.js";
 
@@ -456,6 +457,107 @@ describe("device pairing", () => {
       authenticated: true,
     });
     await app.close();
+  });
+});
+
+describe("device invites", () => {
+  async function invite(app: Awaited<ReturnType<typeof buildServer>>, headers: Record<string, string>) {
+    const response = await app.inject({ method: "POST", url: "/api/v1/tv/invites", headers });
+    expect(response.statusCode).toBe(200);
+    return response.json() as { id: string; pass: string; path: string; expiresAt: string };
+  }
+  const use = (app: Awaited<ReturnType<typeof buildServer>>, started: { code: string; pollToken: string }, pass: string) =>
+    app.inject({
+      method: "POST",
+      url: `/api/v1/tv/pair/${started.code}/use-invite`,
+      headers: { "x-churn-pair-token": started.pollToken },
+      payload: { pass },
+    });
+
+  it("sign in one new phone as the person who made it, with nothing to approve", async () => {
+    installJellyfin();
+    const app = await buildServer(makeConfig());
+    const mac = { authorization: `Bearer ${await pairFromDashboard(app, await signIn(app), "Ada's Mac", "computer")}` };
+    const made = await invite(app, mac);
+    expect(made.path).toBe(`/#/get?pass=${made.pass}`);
+    const status = () => app.inject({ method: "GET", url: `/api/v1/tv/invites/${made.id}`, headers: mac });
+    expect((await status()).json()).toEqual({ status: "waiting" });
+
+    const phone = await startPairing(app, "Ada's iPhone", "phone");
+    expect((await use(app, phone, made.pass)).statusCode).toBe(204);
+    const delivered = await app.inject({
+      method: "GET",
+      url: `/api/v1/tv/pair/${phone.code}`,
+      headers: { "x-churn-pair-token": phone.pollToken },
+    });
+    expect(delivered.json()).toMatchObject({ status: "approved", user: { name: "Ada" } });
+    expect((await status()).json()).toEqual({ status: "used", deviceName: "Ada's iPhone" });
+
+    // Once only.
+    const second = await startPairing(app, "Somebody's iPhone", "phone");
+    expect((await use(app, second, made.pass)).statusCode).toBe(404);
+    await app.close();
+  });
+
+  it("let in only one of two phones trying at the same moment", async () => {
+    installJellyfin();
+    const app = await buildServer(makeConfig());
+    const made = await invite(app, { cookie: await signIn(app) });
+    const phones = [await startPairing(app, "One", "phone"), await startPairing(app, "Two", "phone")];
+    const codes = (await Promise.all(phones.map((phone) => use(app, phone, made.pass)))).map((one) => one.statusCode);
+    expect(codes.sort()).toEqual([204, 404]);
+    await app.close();
+  });
+
+  it("stop working when the person who made it signs out, and need the device's own token", async () => {
+    installJellyfin();
+    const app = await buildServer(makeConfig());
+    const cookie = await signIn(app);
+    const made = await invite(app, { cookie });
+    const phone = await startPairing(app, "Ada's iPhone", "phone");
+    expect((await use(app, { ...phone, pollToken: "not-it" }, made.pass)).statusCode).toBe(404);
+    expect((await use(app, phone, "made-up")).statusCode).toBe(404);
+    await app.inject({ method: "POST", url: "/api/auth/logout", headers: { cookie } });
+    expect((await use(app, phone, made.pass)).statusCode).toBe(404);
+    await app.close();
+  });
+
+  it("can't be made by a TV or a stranger, or followed by someone else's device", async () => {
+    installJellyfin();
+    const app = await buildServer(makeConfig());
+    const cookie = await signIn(app);
+    const tv = { authorization: `Bearer ${await pairFromDashboard(app, cookie, "TV", "tv")}` };
+    expect((await app.inject({ method: "POST", url: "/api/tv/invites", headers: tv })).statusCode).toBe(403);
+    expect((await app.inject({ method: "POST", url: "/api/tv/invites" })).statusCode).toBe(401);
+    const made = await invite(app, { cookie });
+    const other = { authorization: `Bearer ${await pairFromDashboard(app, cookie, "Phone", "phone")}` };
+    expect((await app.inject({ method: "GET", url: `/api/tv/invites/${made.id}`, headers: other })).statusCode).toBe(404);
+    await app.close();
+  });
+
+  it("say where the app is only when that is Apple's own site", async () => {
+    installJellyfin();
+    const app = await buildServer({ ...makeConfig(), appLink: "https://testflight.apple.com/join/abc" });
+    expect((await app.inject({ method: "GET", url: "/api/v1/meta" })).json().appLink).toBe("https://testflight.apple.com/join/abc");
+    await app.close();
+    const link = (value: string) => loadConfig({ readDotEnv: false, env: { CHURN_APP_LINK: value } }).appLink;
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(link("https://testflight.apple.com/join/abc")).toBe("https://testflight.apple.com/join/abc");
+    expect(link("https://testflight.apple.com.evil.test/join/abc")).toBeUndefined();
+    expect(link("javascript:alert(1)")).toBeUndefined();
+  });
+
+  it("expire, and work again when the device couldn't be signed in", () => {
+    let now = 1_000;
+    const store = createDeviceInviteStore({ now: () => now, ttlMs: 60_000 });
+    const { invite: made, pass } = store.create({ sessionId: "s", madeBy: "mac" });
+    expect(store.take(pass)).toBe(made);
+    expect(store.take(pass)).toBeUndefined();
+    store.giveBack(made);
+    expect(store.take(pass)).toBe(made);
+    store.giveBack(made);
+    now += 60_000;
+    expect(store.take(pass)).toBeUndefined();
   });
 });
 

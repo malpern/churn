@@ -13,8 +13,11 @@ import {
 } from "../auth.js";
 import type { AppConfig } from "../config.js";
 import { cleanDeviceName, isPairingCode, type Pairing, type PairingStore } from "../device-pairing.js";
+import type { DeviceInviteStore } from "../device-invites.js";
 import { ApiError, UpstreamError } from "../errors.js";
 import type {
+  DeviceInviteResponse,
+  DeviceInviteStatusResponse,
   PairedDevice,
   PairedDevicesResponse,
   PairingApproveResponse,
@@ -29,6 +32,9 @@ import { createJellyfinClient } from "../upstream/jellyfin.js";
 const POLL_INTERVAL_SECONDS = 3;
 /** Pairing starts per address in the throttle window, approved or not. */
 const MAX_STARTS = 20;
+
+/** What approving needs to know about the person's session. */
+type Approver = Pick<SessionRecord, "user" | "accessToken" | "deviceId" | "kind" | "profileId">;
 
 /**
  * Device pairing (`churn-6nfv`): a TV shows a code, someone signed in
@@ -48,6 +54,7 @@ export function registerPairingRoutes(
   deps: {
     store: SessionStore;
     pairings: PairingStore;
+    invites: DeviceInviteStore;
     /** A device started pairing: tell phones that may approve it. */
     onWaiting?: (pairing: Pairing) => void;
   },
@@ -185,54 +192,108 @@ export function registerPairingRoutes(
     };
   });
 
+  /** Signs the waiting device in as `auth`'s person. */
+  async function approve(auth: Approver, pairing: Pairing): Promise<SessionRecord> {
+    if (pairing.status !== "pending") throw alreadyDecided();
+    let accessToken: string;
+    try {
+      const asApprover = createJellyfinClient(jellyfin, config.requestTimeoutMs, auth.accessToken, {
+        deviceId: auth.deviceId,
+      });
+      if (!(await asApprover.authorizeQuickConnect(pairing.quickConnectCode, auth.user.id))) {
+        throw new ApiError(502, "pairing_failed", "Jellyfin didn't accept the pairing. Start again on the TV.");
+      }
+      const asDevice = createJellyfinClient(jellyfin, config.requestTimeoutMs, undefined, {
+        deviceId: pairing.deviceId,
+        deviceName: pairing.deviceName,
+      });
+      const result = await asDevice.authenticateWithQuickConnect(pairing.quickConnectSecret);
+      if (!result.AccessToken || result.User?.Id !== auth.user.id) {
+        throw new ApiError(502, "pairing_failed", "Jellyfin didn't sign the device in. Start again on the TV.");
+      }
+      accessToken = result.AccessToken;
+    } catch (error) {
+      throw jellyfinError(error);
+    }
+
+    // Approving twice at once: the first one wins.
+    if (pairing.status !== "pending") throw alreadyDecided();
+    const session = deps.store.create(auth.user, accessToken, {
+      kind: "device",
+      deviceId: pairing.deviceId,
+      deviceName: pairing.deviceName,
+      deviceKind: pairing.deviceKind,
+      // Revoking the approving device revokes this one too.
+      ...(auth.kind === "device" ? { approvedBy: auth.deviceId } : {}),
+      ...(auth.profileId ? { profileId: auth.profileId } : {}),
+    });
+    pairing.status = "approved";
+    pairing.issued = {
+      token: session.cookieValue,
+      user: auth.user,
+      expiresAt: sessionExpiresAt(session.record, deps.store.ttlFor(session.record)),
+    };
+    return session.record;
+  }
+
   app.post<{ Params: { code: string } }>(
     "/api/tv/pair/:code/approve",
     async (request, reply): Promise<PairingApproveResponse> => {
       reply.header("cache-control", "no-store");
       // A person in the dashboard, or a paired phone or Mac signing in a TV.
       const auth = requireApprover(request);
-      const pairing = findPairing(deps.pairings, request.params.code);
-      if (pairing.status !== "pending") throw alreadyDecided();
+      const record = await approve(auth, findPairing(deps.pairings, request.params.code));
+      return { status: "approved", device: deviceSummary(record) };
+    },
+  );
 
-      let accessToken: string;
+  // An invite is an approval given ahead of time, for one device.
+  app.post("/api/tv/invites", async (request, reply): Promise<DeviceInviteResponse> => {
+    reply.header("cache-control", "no-store");
+    const auth = requireApprover(request);
+    const { invite, pass } = deps.invites.create({ sessionId: auth.sessionId, madeBy: auth.deviceId });
+    return {
+      id: invite.id,
+      pass,
+      // In the fragment, which browsers never send anywhere.
+      path: `/#/get?pass=${pass}`,
+      expiresAt: new Date(invite.expiresAt).toISOString(),
+    };
+  });
+
+  app.get<{ Params: { id: string } }>(
+    "/api/tv/invites/:id",
+    async (request, reply): Promise<DeviceInviteStatusResponse> => {
+      reply.header("cache-control", "no-store");
+      const auth = requireApprover(request);
+      const invite = deps.invites.get(request.params.id);
+      if (!invite || invite.madeBy !== auth.deviceId) throw inviteGone();
+      return invite.deviceName ? { status: "used", deviceName: invite.deviceName } : { status: "waiting" };
+    },
+  );
+
+  app.post<{ Params: { code: string }; Body: unknown }>(
+    "/api/tv/pair/:code/use-invite",
+    async (request, reply) => {
+      reply.header("cache-control", "no-store");
+      const pollToken = request.headers["x-churn-pair-token"];
+      const pairing =
+        typeof pollToken === "string" ? deps.pairings.getForDevice(request.params.code, pollToken) : undefined;
+      if (!pairing) throw notFound();
+      if (pairing.status !== "pending") throw alreadyDecided();
+      const pass = (request.body as { pass?: unknown } | null)?.pass;
+      const invite = typeof pass === "string" ? deps.invites.take(pass) : undefined;
+      if (!invite) throw inviteGone();
       try {
-        const asApprover = createJellyfinClient(jellyfin, config.requestTimeoutMs, auth.accessToken, {
-          deviceId: auth.deviceId,
-        });
-        if (!(await asApprover.authorizeQuickConnect(pairing.quickConnectCode, auth.user.id))) {
-          throw new ApiError(502, "pairing_failed", "Jellyfin didn't accept the pairing. Start again on the TV.");
-        }
-        const asDevice = createJellyfinClient(jellyfin, config.requestTimeoutMs, undefined, {
-          deviceId: pairing.deviceId,
-          deviceName: pairing.deviceName,
-        });
-        const result = await asDevice.authenticateWithQuickConnect(pairing.quickConnectSecret);
-        if (!result.AccessToken || result.User?.Id !== auth.user.id) {
-          throw new ApiError(502, "pairing_failed", "Jellyfin didn't sign the device in. Start again on the TV.");
-        }
-        accessToken = result.AccessToken;
+        const inviter = deps.store.get(invite.sessionId);
+        if (!inviter) throw inviteGone();
+        await approve(inviter, pairing);
       } catch (error) {
-        throw jellyfinError(error);
+        deps.invites.giveBack(invite);
+        throw error;
       }
-
-      // Approving twice at once: the first one wins.
-      if (pairing.status !== "pending") throw alreadyDecided();
-      const session = deps.store.create(auth.user, accessToken, {
-        kind: "device",
-        deviceId: pairing.deviceId,
-        deviceName: pairing.deviceName,
-        deviceKind: pairing.deviceKind,
-        // Revoking the approving device revokes this one too.
-        ...(auth.kind === "device" ? { approvedBy: auth.deviceId } : {}),
-        ...(auth.profileId ? { profileId: auth.profileId } : {}),
-      });
-      pairing.status = "approved";
-      pairing.issued = {
-        token: session.cookieValue,
-        user: auth.user,
-        expiresAt: sessionExpiresAt(session.record, deps.store.ttlFor(session.record)),
-      };
-      return { status: "approved", device: deviceSummary(session.record) };
+      invite.deviceName = pairing.deviceName;
+      return reply.code(204).send();
     },
   );
 
@@ -322,6 +383,10 @@ function deviceSummary(record: SessionRecord): PairedDevice {
     pairedAt: new Date(record.createdAt).toISOString(),
     lastSeenAt: new Date(record.lastSeenAt).toISOString(),
   };
+}
+
+function inviteGone(): ApiError {
+  return new ApiError(404, "invite_not_found", "That code has been used or has expired. Get a new one from your Mac.");
 }
 
 function notFound(): ApiError {

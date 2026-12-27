@@ -504,6 +504,7 @@ export const saveLearnInterests = (text: string) => unwrap(api.PUT("/learn/inter
 // Device pairing. The preview must never consume the single-use device token.
 export const fetchPairingDetails = (code: string) =>
   unwrap(api.GET("/tv/pair/{code}/details", { params: { path: { code } } }));
+export const fetchMeta = () => unwrap(api.GET("/meta"));
 export const previewPairing = (code: string, token: string) =>
   unwrap(api.GET("/tv/pair/{code}/preview", { params: { path: { code }, header: { "x-churn-pair-token": token } } }));
 export const approvePairing = (code: string) =>
