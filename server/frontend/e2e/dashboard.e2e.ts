@@ -249,6 +249,8 @@ test.describe("guides", () => {
     await page.getByRole("textbox", { name: "Search movies, series and people" }).fill("film noir");
     await page.getByRole("link", { name: /Write a guide to Film noir/ }).click();
     await expect(page.getByText("Reading about it…")).toBeVisible();
+    // It says so before the request has arrived, which sets `now` itself.
+    await expect.poll(() => asked).toBe(1);
     now = { state: "writing", ...about, story: story([...first, ...second]) };
     await expect(page.getByText("Nobody sleeps.")).toBeVisible();
     await expect(page.getByText("Writing…")).toBeVisible();
@@ -266,6 +268,32 @@ test.describe("guides", () => {
     await page.reload();
     await expect(page.getByText("Nobody sleeps.")).toBeVisible();
     expect(asked).toBe(1);
+  });
+
+  test("a slow first answer doesn't undo asking", async ({ page }) => {
+    const about = { id: "film-noir", title: "Film noir" };
+    let writing = false;
+    let answerFirst = () => {};
+    const held = new Promise<void>((resolve) => { answerFirst = resolve; });
+    let answered = false;
+    await page.route("**/api/guides/film-noir", async (route) => {
+      if (route.request().method() === "POST") writing = true;
+      else if (!answered) {
+        answered = true;
+        await held;
+        return route.fulfill({ json: { state: "ready", ...about } }).catch(() => {});
+      }
+      return route.fulfill({ json: { state: writing ? "writing" : "ready", ...about } });
+    });
+    await page.goto("/#/search");
+    await page.getByRole("textbox", { name: "Search movies, series and people" }).fill("film noir");
+    await page.getByRole("link", { name: /Write a guide to Film noir/ }).click();
+    // The title comes with the answer to asking.
+    await expect(page.getByRole("heading", { level: 1, name: "Film noir" })).toBeVisible();
+    answerFirst();
+    await page.waitForTimeout(500);
+    await expect(page.getByRole("button", { name: "Write the guide" })).toBeHidden();
+    await expect(page.getByText("Reading about it…")).toBeVisible();
   });
 
   test("an offer stands in for no results", async ({ page }) => {

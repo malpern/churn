@@ -28,7 +28,11 @@ export function useTitleNotes(tmdbId: number | undefined) {
   });
   const ask = useMutation({
     mutationFn: () => askForTitleNotes(tmdbId!),
-    onSuccess: (answer) => queryClient.setQueryData(queryKey, answer),
+    onSuccess: async (answer) => {
+      // An answer from before asking must not arrive after this one and undo it.
+      await queryClient.cancelQueries({ queryKey });
+      queryClient.setQueryData(queryKey, answer);
+    },
   });
   return { data, ask, writing: ask.isPending || data?.state === "writing" };
 }
