@@ -22,7 +22,11 @@ export function GuidePage({ id }: { id: string }) {
   });
   const ask = useMutation({
     mutationFn: () => askForGuide(id),
-    onSuccess: (answer) => queryClient.setQueryData(queryKey, answer),
+    onSuccess: async (answer) => {
+      // An answer from before asking must not arrive after this one and undo it.
+      await queryClient.cancelQueries({ queryKey });
+      queryClient.setQueryData(queryKey, answer);
+    },
   });
   const started = useRef(false);
   const { mutate } = ask;
