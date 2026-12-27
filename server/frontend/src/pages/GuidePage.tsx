@@ -55,9 +55,9 @@ export function GuidePage({ id }: { id: string }) {
     : state && PROBLEMS[state];
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6" aria-busy={writing}>
-      <a href="#/search" onClick={openAtTop} className="inline-flex w-fit items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+      <a href="#/guides" onClick={openAtTop} className="inline-flex w-fit items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
         <ChevronLeftIcon className="size-4" aria-hidden="true" />
-        Find Something New
+        Guides
       </a>
       {isLoading && !writing ? <Skeleton aria-busy="true" className="aspect-video w-full" /> : null}
       {error && !data ? (

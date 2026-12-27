@@ -7,9 +7,11 @@ import { titleWords } from "./title-match.js";
  * for real subjects and looking costs nothing and is sent nowhere.
  *
  * One to a line: the name to show, its article on the English Wikipedia when
- * that is called something else, and other names people type.
+ * that is called something else, and other names people type. A line with a
+ * `#` names the group those after it are browsed in.
  */
 const TOPICS = `
+# Genres
 Film noir||noir, films noirs
 Neo-noir
 Horror films|Horror film|horror
@@ -96,6 +98,7 @@ Stop motion||stop-motion, claymation, clay animation
 Hand-drawn animation|Traditional animation|traditional animation, hand drawn animation, hand-drawn, 2d animation
 Rotoscoping||rotoscope
 Silhouette animation||cutout animation
+# Movements
 German Expressionism|German expressionist cinema|german expressionist, expressionism, expressionist
 Soviet montage|Soviet montage theory|soviet montage theory, montage theory
 French Impressionist cinema|French impressionist cinema|french impressionism, impressionist cinema
@@ -132,12 +135,14 @@ Feminist film theory||feminist film, feminist, male gaze
 Women's cinema||female directors, women directors, women filmmakers
 Auteur theory|Auteur|auteur, auteurs, auteurism
 African American cinema||black cinema, african-american cinema
+# Genres
 Hammer Horror|Hammer Film Productions|hammer horror, hammer, hammer film productions
 Ealing comedies||ealing comedy, ealing
 Studio Ghibli||ghibli
 Pixar
 Aardman|Aardman Animations|aardman animations
 Universal Monsters||universal monster, universal horror
+# Countries
 French cinema|Cinema of France|french, france
 Italian cinema|Cinema of Italy|italian, italy
 German cinema|Cinema of Germany|german, germany
@@ -167,6 +172,7 @@ Canadian cinema|Cinema of Canada|canadian, canada
 African cinema|Cinema of Africa|african, africa
 Nigerian cinema|Cinema of Nigeria|nigerian, nollywood
 Senegalese cinema|Cinema of Senegal|senegalese, senegal
+# Filmmaking
 Long takes|Long take|long take, one shot, one-shot, oner, single take, tracking shot, unbroken shot
 Tracking shots|Tracking shot|tracking shot, dolly shot
 Montage|Montage (filmmaking)|film montage
@@ -209,6 +215,41 @@ Metacinema||films about films, movies about movies, films about filmmaking, movi
 Car chases|Car chase|car chase
 `;
 
+/** Good places to begin, a few of which are shown each day, taking turns between the groups. */
+const IDEAS = `
+Film noir
+French New Wave
+Long takes
+Japanese cinema
+Heist films
+Unreliable narrator
+Giallo
+Italian neorealism
+Film scores
+Korean cinema
+Screwball comedy
+Dolly zoom
+Spaghetti Westerns
+New Hollywood
+Match cuts
+Iranian New Wave
+Folk horror
+Technicolor
+Samurai films
+German Expressionism
+Sound design
+Hong Kong cinema
+Road movies
+Slow cinema
+Mise-en-scène
+Senegalese cinema
+Stop motion
+Dogme 95
+Femme fatale
+Mexican cinema
+`;
+const IDEAS_A_DAY = 6;
+
 export interface GuideTopic {
   /** Also names its guide, so the article it comes from must not change lightly. */
   id: string;
@@ -219,6 +260,7 @@ export interface GuideTopic {
 }
 
 interface Listed extends GuideTopic {
+  group?: string;
   keys: string[];
 }
 
@@ -226,12 +268,18 @@ let listed: { subjects: Listed[]; byKey: Map<string, Listed>; byId: Map<string, 
 
 function topics() {
   if (listed) return listed;
-  const subjects = TOPICS.trim().split("\n").map((line): Listed => {
+  let group = "";
+  const subjects = TOPICS.trim().split("\n").flatMap((line): Listed[] => {
+    if (line.startsWith("# ")) {
+      group = line.slice(2);
+      return [];
+    }
     const [name, article, others] = line.split("|");
-    return {
+    return [{
+      group,
       id: slug(name!), name: name!, article: article || name!, director: false,
       keys: [name!, ...(others ? others.split(", ") : [])].map(key),
-    };
+    }];
   });
   const directors = GUIDE_DIRECTORS.split("\n").map((article): Listed => {
     const name = article.replace(/ \(.*\)$/, "");
@@ -257,6 +305,20 @@ const key = (text: string) => titleWords(text).text.join(" ");
 const AROUND = /^(?:(?:best|great|greatest|good|classic|famous|guide|to|about|films?|movies?)\s+)+|\s+(?:films?|movies?|genre|directors?)$/g;
 /** This much of a name is enough to offer it before it is finished. */
 const ENOUGH_LETTERS = 7;
+
+/** Everything but directors, in groups to browse, each by name. */
+export function guideGroups(): Array<{ title: string; topics: GuideTopic[] }> {
+  const groups = new Map<string, GuideTopic[]>();
+  for (const topic of topics().subjects) groups.set(topic.group!, [...(groups.get(topic.group!) ?? []), shown(topic)]);
+  return [...groups].map(([title, found]) => ({ title, topics: found.sort((a, b) => a.name.localeCompare(b.name, "en")) }));
+}
+
+/** A few to try, others each day. `isOpen` says whether one can still be asked for. */
+export function guideIdeas(now: Date, isOpen: (topic: GuideTopic) => boolean): GuideTopic[] {
+  const ideas = IDEAS.trim().split("\n").map((name) => guideTopic(slug(name))!);
+  const first = (Math.floor(now.getTime() / 86_400_000) * IDEAS_A_DAY) % ideas.length;
+  return [...ideas.slice(first), ...ideas.slice(0, first)].filter(isOpen).slice(0, IDEAS_A_DAY);
+}
 
 export function guideTopic(id: string): GuideTopic | undefined {
   const found = topics().byId.get(id);

@@ -7,7 +7,8 @@ import type { AppConfig } from "../config.js";
 import type { ConnectionStore } from "../connections.js";
 import { ApiError } from "../errors.js";
 import { findFilm } from "../find-film.js";
-import { guideTopic, type GuideTopic } from "../guide-topics.js";
+import { guideGroups, guideIdeas, guideTopic, type GuideTopic } from "../guide-topics.js";
+import { offerOf } from "../guide-offer.js";
 import type { GuideService } from "../guides.js";
 import { ErrorResponse, ref } from "../schemas/common.js";
 import { GuideResponse, GuidesResponse } from "../schemas/stories.js";
@@ -29,14 +30,19 @@ export function registerGuideRoutes(
     schema: {
       operationId: "listGuides",
       tags,
-      summary: "List the guides somebody asked for, newest first",
+      summary: "List the guides somebody asked for, and the subjects there could be one to",
       response: { 200: ref(GuidesResponse), default: ref(ErrorResponse) },
     },
   }, async (request, reply) => {
     requireAuth(request);
     reply.header("cache-control", "private, no-store");
-    if (!isOn()) return { guides: [] };
-    return { guides: await summarizeStories(config, guides.list().map(({ topic, story }) => ({ id: topic.id, story }))) };
+    if (!isOn()) return { guides: [], ideas: [], groups: [] };
+    const offers = (topics: GuideTopic[]) => topics.flatMap((topic) => offerOf(topic, guides) ?? []);
+    return {
+      guides: await summarizeStories(config, guides.list().map(({ topic, story }) => ({ id: topic.id, story }))),
+      ideas: offers(guideIdeas(new Date(), ({ id }) => !["ok", "unsourced"].includes(guides.now(id).state))),
+      groups: guideGroups().map(({ title, topics }) => ({ title, subjects: offers(topics) })),
+    };
   });
 
   api.get("/api/guides/:id", {

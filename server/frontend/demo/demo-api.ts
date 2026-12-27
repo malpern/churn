@@ -41,6 +41,8 @@ const DEMO_CONNECTIONS = [
   optional("home-assistant", "Home Assistant", "Open Churn on Apple TV", "Start something from your phone, even when Churn isn’t open on the TV.", "Free. Nothing leaves your home network.", { methods: ["web"], keyUrl: undefined }),
 ];
 
+const subject = (title: string) => ({ state: "ready", id: title.toLowerCase().replaceAll(" ", "-"), title });
+
 const activity = [
   { key: "a1", kind: "movie", title: "Perfect Days", year: 2023, progress: 42, status: "downloading", downloadClients: ["qbittorrent"], protocols: ["torrent"], queueCount: 1, service: "radarr", movieId: 41, downloadSpeedBytes: 4_200_000, sizeBytes: 3e9, sizeLeftBytes: 1.7e9, timeLeft: "00:07:10", imageUrl: poster("Perfect Days", 5) },
   { key: "a2", kind: "series", title: "Pluribus", year: 2025, progress: 10, status: "downloading", downloadClients: ["qbittorrent"], protocols: ["torrent"], queueCount: 1, service: "sonarr", seriesId: 9, seasons: [1], imageUrl: poster("Pluribus", 6) },
@@ -121,7 +123,15 @@ const GUIDE = {
 };
 
 const ROUTES: Record<string, unknown> = {
-  "/api/guides": { guides: [{ id: GUIDE.id, title: GUIDE.title, kicker: GUIDE.kicker, subtitle: GUIDE.subtitle, imageUrl: GUIDE.imageUrl }] },
+  "/api/guides": { guides: [{ id: GUIDE.id, title: GUIDE.title, kicker: GUIDE.kicker, subtitle: GUIDE.subtitle, imageUrl: GUIDE.imageUrl }],
+    ideas: ["Film noir", "Long takes", "French New Wave", "Japanese cinema", "Heist films", "Unreliable narrator"].map(subject),
+    groups: [
+      { title: "Genres", subjects: [...["Film noir", "Giallo", "Heist films"].map(subject), { state: "ok", id: GUIDE.id, title: GUIDE.title, subtitle: GUIDE.subtitle }, ...["Road movies", "Sword-and-sandal", "Westerns"].map(subject)] },
+      { title: "Movements", subjects: ["Dogme 95", "French New Wave", "Italian neorealism"].map(subject) },
+      { title: "Countries", subjects: ["Japanese cinema", "Korean cinema", "Senegalese cinema"].map(subject) },
+      { title: "Filmmaking", subjects: ["Long takes", "Match cuts", "Unreliable narrator"].map(subject) },
+    ],
+  },
   "/api/guides/lighthouse-noir": { state: "ok", id: GUIDE.id, title: GUIDE.title, story: GUIDE },
   "/api/guides/film-noir": { state: "ready", id: "film-noir", title: "Film noir" },
   "/api/directors": { directors: DIRECTORS },

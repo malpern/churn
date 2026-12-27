@@ -1723,7 +1723,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List the guides somebody asked for, newest first */
+        /** List the guides somebody asked for, and the subjects there could be one to */
         get: operations["listGuides"];
         put?: never;
         post?: never;
@@ -2628,7 +2628,15 @@ export interface components {
             story?: components["schemas"]["StoryResponse"];
         };
         GuidesResponse: {
+            /** @description The finished ones, newest first. */
             guides: components["schemas"]["StorySummary"][];
+            /** @description A few subjects nobody has had written yet, others each day. */
+            ideas: components["schemas"]["GuideOffer"][];
+            /** @description Every subject but directors, to browse. */
+            groups: {
+                title: string;
+                subjects: components["schemas"]["GuideOffer"][];
+            }[];
         };
         /** @description The backend is running. */
         HealthResponse: {

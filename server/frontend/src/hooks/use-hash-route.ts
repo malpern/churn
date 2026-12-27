@@ -62,6 +62,7 @@ export type AppRoute =
   | { page: "story"; id: string }
   | { page: "guide"; id: string }
   | { page: "directors" }
+  | { page: "guides" }
   | { page: "pair"; code?: string };
 
 export function useHashRoute(
@@ -213,6 +214,9 @@ export function parseHash(hash: string): AppRoute {
   }
   if (parts.length === 1 && parts[0] === "directors") {
     return { page: "directors" };
+  }
+  if (parts.length === 1 && parts[0] === "guides") {
+    return { page: "guides" };
   }
   if (parts.length === 2 && parts[0] === "story" && parts[1]) {
     return { page: "story", id: decodeURIComponent(parts[1]) };

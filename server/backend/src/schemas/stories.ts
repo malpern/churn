@@ -1,6 +1,7 @@
 import { Type, type Static } from "typebox";
 
 import { model, ref, stringEnum } from "./common.js";
+import { GuideOffer } from "./guide-offer.js";
 import { SearchResult } from "./search.js";
 
 const TmdbId = Type.Integer({ minimum: 1 });
@@ -92,7 +93,12 @@ export const StoryResponse = model("StoryResponse", Type.Object({
 export type StoryResponse = Static<typeof StoryResponse>;
 
 export const GuidesResponse = model("GuidesResponse", Type.Object({
-  guides: Type.Array(ref(StorySummary)),
+  guides: Type.Array(ref(StorySummary), { description: "The finished ones, newest first." }),
+  ideas: Type.Array(ref(GuideOffer), { description: "A few subjects nobody has had written yet, others each day." }),
+  groups: Type.Array(Type.Object({
+    title: Type.String(),
+    subjects: Type.Array(ref(GuideOffer)),
+  }), { description: "Every subject but directors, to browse." }),
 }));
 export type GuidesResponse = Static<typeof GuidesResponse>;
 
