@@ -1,0 +1,60 @@
+{
+  "title": "Ryan Coogler",
+  "kicker": "Directors",
+  "subtitle": "Big films that never lose sight of home",
+  "source": {
+    "name": "Background from Mental Floss",
+    "url": "https://www.mentalfloss.com/movies/entertainment/ryan-coogler-favorite-movies"
+  },
+  "hero": {
+    "movie": 312221
+  },
+  "director": {
+    "order": 22,
+    "portrait": "https://image.tmdb.org/t/p/h632/dux4DCDaL6c639DTXGiV7nm1wcN.jpg",
+    "films": [
+      {"title": "Black Panther", "poster": "https://image.tmdb.org/t/p/w342/uxzzxijgPIY7slzFvMotPv8wjKA.jpg"},
+      {"title": "Sinners", "poster": "https://image.tmdb.org/t/p/w342/fWPgbnt2LSqkQ6cdQc0SZN9CpLm.jpg"},
+      {"title": "Creed", "poster": "https://image.tmdb.org/t/p/w342/1BfTsk5VWuw8FCocAhCyqnRbEzq.jpg"}
+    ]
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "Coogler has gone from a tiny true story to a boxing film, a Marvel giant and a vampire film soaked in the blues, and somehow they all feel like the work of one person. He grew up around Oakland, California, and home is never far away in his films, whatever the budget."
+    },
+    {
+      "type": "heading",
+      "text": "How to spot one"
+    },
+    {
+      "type": "text",
+      "text": "Look for Michael B. Jordan, who has been in every one of his features. Families and the dead matter a great deal: fathers who aren't there, and what they left behind. Music isn't decoration, it's half the story, and Ludwig Göransson has written the score every time. When there's a fight, you always know where everybody is standing."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*Creed* is the easy way in, even if you've never seen a *Rocky*; watch for the fight filmed as if in one breath. *Sinners* is the boldest: Mississippi in the 1930s, twins, a juke joint and visitors at the door. *Fruitvale Station* is small, true and very sad."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        312221,
+        1233413,
+        284054,
+        157354
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Who shaped him"
+    },
+    {
+      "type": "text",
+      "text": "He likes to say where things came from, and the list is long. For *Sinners* he has named Spike Lee and Brian De Palma, Carl Franklin's [Devil in a Blue Dress](movie:8512), and John Carpenter's [The Thing](movie:1091), his favorite horror film. He tells people to see [Seven Samurai](movie:346). He also got a villain's menace from the wolf in a *Puss in Boots* cartoon."
+    }
+  ]
+}

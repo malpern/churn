@@ -1,0 +1,61 @@
+{
+  "title": "Edgar Wright",
+  "kicker": "Directors",
+  "subtitle": "Every cut is a joke, and every joke comes back",
+  "source": {
+    "name": "Background from SlashFilm",
+    "url": "https://www.slashfilm.com/551785/10-movies-that-influenced-baby-driver/"
+  },
+  "hero": {
+    "movie": 747
+  },
+  "director": {
+    "order": 29,
+    "portrait": "https://image.tmdb.org/t/p/h632/3BqgbeAkNnDcIVtrDvG6LJnEkZK.jpg",
+    "films": [
+      {"title": "Shaun of the Dead", "poster": "https://image.tmdb.org/t/p/w342/dgXPhzNJH8HFTBjXPB177yNx6RI.jpg"},
+      {"title": "Hot Fuzz", "poster": "https://image.tmdb.org/t/p/w342/zPib4ukTSdXvHP9pxGkFCe34f3y.jpg"},
+      {"title": "Baby Driver", "poster": "https://image.tmdb.org/t/p/w342/tYzFuYXmT8LOYASlFCkaPiAFAl0.jpg"}
+    ]
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "Plenty of comedies are just funny people being filmed. In Wright's, the camera is one of the funny people. He started out in Britain with Simon Pegg and Nick Frost, on the sitcom *Spaced*, and the three of them went on to zombies, village policemen and the end of the world."
+    },
+    {
+      "type": "heading",
+      "text": "How to spot one"
+    },
+    {
+      "type": "text",
+      "text": "Making a cup of tea is cut like a gunfight. Someone says a throwaway line in the first act and it comes true, word for word, in the last. The music isn't laid on top, the film moves to it: in *Baby Driver* even the gunshots keep time. They're better the second time, once you know what to look for."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*Shaun of the Dead* is the one to start with, and a good zombie film as well as a joke about them. *Hot Fuzz* may be even funnier, and is built like a Swiss watch. *Baby Driver* is for the car chases and the songs. *Scott Pilgrim vs. the World* flopped, and then everybody fell in love with it."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        747,
+        4638,
+        339403,
+        22538,
+        107985
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Who shaped him"
+    },
+    {
+      "type": "text",
+      "text": "The Coen brothers' [Raising Arizona](movie:378) is his favorite film, and he says it shaped *Shaun of the Dead*. Close behind is Sam Raimi's [Evil Dead II](movie:765), which is also horrible and hilarious at the same moment. For *Baby Driver* he went back to Walter Hill's [The Driver](movie:2153), about a getaway man who hardly speaks."
+    }
+  ]
+}

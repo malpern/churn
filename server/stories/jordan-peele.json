@@ -1,0 +1,59 @@
+{
+  "title": "Jordan Peele",
+  "kicker": "Directors",
+  "subtitle": "Scary first, funny second, and still bothering you on Tuesday",
+  "source": {
+    "name": "Background from SlashFilm",
+    "url": "https://www.slashfilm.com/572233/jordan-peele-influences/"
+  },
+  "hero": {
+    "movie": 419430
+  },
+  "director": {
+    "order": 21,
+    "portrait": "https://image.tmdb.org/t/p/h632/kFUKn5g3ebpyZ3CSZZZo2HFWRNQ.jpg",
+    "films": [
+      {"title": "Get Out", "poster": "https://image.tmdb.org/t/p/w342/tFXcEccSQMf3lfhfXKSU9iRBpa3.jpg"},
+      {"title": "Us", "poster": "https://image.tmdb.org/t/p/w342/ux2dU1jQ2ACIMShzB3yP93Udpzc.jpg"},
+      {"title": "Nope", "poster": "https://image.tmdb.org/t/p/w342/AcKVlWaNVVVFQwro3nLXqPljcYA.jpg"}
+    ]
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "Peele was famous for sketch comedy, as half of *Key & Peele*, before he frightened anybody. It turns out the skills are the same: set something up, make the room wait, and know exactly when to let go. *Get Out* won him an Oscar for the script, on his first try as a director."
+    },
+    {
+      "type": "heading",
+      "text": "How to spot one"
+    },
+    {
+      "type": "text",
+      "text": "Something is slightly wrong, and everyone is being very polite about it. The monster always stands for something you could argue about over dinner: race, class, our need to look. There are real laughs, usually from the one person who thinks everybody should leave. And small things in the first ten minutes matter later, so put the phone down."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*Get Out*, and keep people from telling you about it. *Nope* is his big-sky film, about a brother and sister, a ranch and something in the clouds; see it on the largest screen you have. *Us* is the scariest of the three and the most fun to pull apart afterwards."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        419430,
+        762504,
+        458723
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Who shaped him"
+    },
+    {
+      "type": "text",
+      "text": "For *Get Out* he had two films in mind, both from novels by Ira Levin: [Rosemary's Baby](movie:805) and [The Stepford Wives](movie:12223), where the fear is also about how people are treated. He called [Vertigo](movie:426) the greatest film about doubles when he was making *Us*. And he thinks [Jaws](movie:578) may be the best film of any kind."
+    }
+  ]
+}

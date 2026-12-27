@@ -1,0 +1,61 @@
+{
+  "title": "Chloé Zhao",
+  "kicker": "Directors",
+  "subtitle": "Wide skies, and faces you believe",
+  "source": {
+    "name": "Background from the American Society of Cinematographers",
+    "url": "https://theasc.com/articles/nomadland-new-naturalism"
+  },
+  "hero": {
+    "movie": 581734
+  },
+  "director": {
+    "order": 32,
+    "portrait": "https://image.tmdb.org/t/p/h632/r8DmTdOqHbDUydCOVb277rncPTK.jpg",
+    "films": [
+      {"title": "Nomadland", "poster": "https://image.tmdb.org/t/p/w342/8Vc5EOUEIF1EUXuX9eLFf7BvN3P.jpg"},
+      {"title": "Hamnet", "poster": "https://image.tmdb.org/t/p/w342/vbeyOZm2bvBXcbgPD3v6o94epPX.jpg"},
+      {"title": "Eternals", "poster": "https://image.tmdb.org/t/p/w342/lFByFSLV5WDJEv3KabbdAF959F2.jpg"}
+    ]
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "Zhao was born in Beijing and made her name in the American West, with films so gentle and true that people took them for documentaries. *Nomadland* made her the second woman to win the Oscar for directing. Then she made a Marvel film, because why not."
+    },
+    {
+      "type": "heading",
+      "text": "How to spot one"
+    },
+    {
+      "type": "text",
+      "text": "People often play a version of themselves, and tell stories that really happened to them. She spends a long time with them first, and rewrites around what she finds. The light is low, the land is enormous, and the weather gets a say. Everyone is grieving something, and nobody makes a speech about it."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*Nomadland*, with Frances McDormand living out of a van among people who really do. Then *The Rider*, about a young rodeo rider told he can't ride again; it's the smaller film and may be the better one. *Hamnet* is about Shakespeare's family and the loss behind a play. Bring tissues."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        581734,
+        453278,
+        858024,
+        308640,
+        524434
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Who shaped her"
+    },
+    {
+      "type": "text",
+      "text": "Wong Kar-wai's [Happy Together](movie:18329) is the film that made her want to make films. She counts Terrence Malick, Werner Herzog and Ang Lee as her mentors, and has talked at length about Malick's [The New World](movie:11400), where nature isn't the background but one of the characters. You can feel it in hers."
+    }
+  ]
+}

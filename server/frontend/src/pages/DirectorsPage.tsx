@@ -5,7 +5,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { openAtTop } from "@/features/person/CastStrip";
 import { DirectorCard, useDirectors } from "@/features/stories/Directors";
 
-/** Twenty directors, each a way into a short read about their films. */
+/** The directors, each a way into a short read about their films. */
 export function DirectorsPage() {
   const query = useDirectors();
   return (

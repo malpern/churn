@@ -1,0 +1,62 @@
+{
+  "title": "Guillermo del Toro",
+  "kicker": "Directors",
+  "subtitle": "The monster is usually the nicest person there",
+  "source": {
+    "name": "Background from BFI",
+    "url": "https://www.bfi.org.uk/sight-and-sound/features/movies-with-guillermo-del-toro"
+  },
+  "hero": {
+    "movie": 1417
+  },
+  "director": {
+    "order": 27,
+    "portrait": "https://image.tmdb.org/t/p/h632/gldeyCtKcaqnK1v4Vu9vqayhzUQ.jpg",
+    "films": [
+      {"title": "Pan's Labyrinth", "poster": "https://image.tmdb.org/t/p/w342/khBQ6nN5FLfg9XgPXIZDkABJjqo.jpg"},
+      {"title": "The Shape of Water", "poster": "https://image.tmdb.org/t/p/w342/9zfwPffUXpBrEP26yp0q1ckXDcj.jpg"},
+      {"title": "Frankenstein", "poster": "https://image.tmdb.org/t/p/w342/g4JtvGlQO7DByTI6frUobqvSL3R.jpg"}
+    ]
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "Most of us were afraid of monsters as children. Del Toro, growing up in Guadalajara in Mexico, wanted to be friends with them. He has been making the case for them ever since, and in 2018 a love story between a cleaner and a fish-man won him the Oscars for best film and best director."
+    },
+    {
+      "type": "heading",
+      "text": "How to spot one"
+    },
+    {
+      "type": "text",
+      "text": "The creature is made with love, down to the last scale, and the real villain is a man in a good suit or a uniform. Clocks, insects, keys, underground rooms. It looks like a fairy tale, and like the old ones, it doesn't promise that children are safe. Colors tell you which world you're in: warm for one, cold for the other."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*Pan's Labyrinth* is the masterpiece: a girl, a faun and a cruel stepfather in Spain in 1944. It's in Spanish, and too frightening for the young. *The Shape of Water* is the romantic one. *The Devil's Backbone* is a ghost story with a heart. For pure fun, *Hellboy*."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        1417,
+        399055,
+        1433,
+        555604,
+        1062722,
+        1487
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Who shaped him"
+    },
+    {
+      "type": "text",
+      "text": "He first saw James Whale's [Frankenstein](movie:3035) at about seven, and says it decided his future; decades later he made his own. The two directors he has studied most are Alfred Hitchcock and Luis Buñuel, and he puts Fellini third. Buñuel's [Los Olvidados](movie:800), set among poor children in Mexico City, gave him the idea that someone from his country could do this."
+    }
+  ]
+}
