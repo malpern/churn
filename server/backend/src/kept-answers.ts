@@ -71,7 +71,8 @@ export function createClaudeDesk(options: {
 /** What became of an answer: worth keeping, or only good enough to show until next time. */
 export type Finished<Kept, State extends string> =
   | { state: "ok"; value: Kept; keep: boolean }
-  | { state: State };
+  /** `useless` when finishing the same answer again would end no better. */
+  | { state: State; useless?: boolean };
 
 /**
  * Answers Claude gives about something, usually a film by its TMDB id, when
@@ -127,7 +128,10 @@ export function createKeptAnswers<Raw, Kept, State extends string, Key extends n
       if (unkept.size > MOST_KEPT) unkept.delete(unkept.keys().next().value!);
     }
     const finished = await work.finish(raw);
-    if (finished.state !== "ok") return { state: finished.state as State };
+    if (finished.state !== "ok") {
+      if ("useless" in finished && finished.useless) unkept.delete(key);
+      return { state: finished.state as State };
+    }
     const { value, keep } = finished as { value: Kept; keep: boolean };
     if (keep) {
       unkept.delete(key);

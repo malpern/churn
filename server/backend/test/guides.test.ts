@@ -240,6 +240,18 @@ describe("a guide", () => {
     expect(world.kinds()).toEqual(["research", "write", "check", "check"]);
   });
 
+  it("is written afresh, from the same research, when the last draft came out too thin", async () => {
+    const world = new FakeWorld();
+    world.wrong = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+    const { post, settled } = await start(world);
+    await post("/guides/film-noir");
+    expect((await settled()).state).toBe("unavailable");
+    world.wrong = [];
+    await post("/guides/film-noir");
+    expect((await settled()).state).toBe("ok");
+    expect(world.kinds()).toEqual(["research", "write", "check", "write", "check"]);
+  });
+
   it("shows its finished sections while the rest is written, to whoever looks", async () => {
     const world = new FakeWorld();
     let finish = () => {};
