@@ -557,7 +557,10 @@ export async function buildServer(
   registerPairingRoutes(app, config, {
     store: sessionStore,
     pairings: createPairingStore(),
-    invites: createDeviceInviteStore(),
+    invites: createDeviceInviteStore({
+      stateDir: config.stateDir,
+      onWarning: (message) => app.log.warn(message),
+    }),
     // Tell signed-in phones, without holding up the device that asked.
     onWaiting: signInAlerts ? (pairing) => void signInAlerts.deviceWaiting(pairing) : undefined,
   });

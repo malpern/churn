@@ -101,6 +101,8 @@ export interface SessionStore {
     options?: SessionCreateOptions,
   ): CreatedSession;
   get(cookieValue: string): SessionRecord | undefined;
+  /** The session of the device with this id, if it is still signed in. */
+  getByDevice(deviceId: string): SessionRecord | undefined;
   destroy(cookieValue: string): SessionRecord | undefined;
   destroyAllForUser(userId: string): number;
   destroyAllForProfile(profileId: string): number;
@@ -498,6 +500,11 @@ export function createMemorySessionStore(options: MemorySessionStoreOptions): Se
         scheduleFlush();
       }
       return record;
+    },
+
+    getByDevice(deviceId) {
+      if (removeExpired(now())) scheduleFlush();
+      return [...sessions.values()].find((record) => record.deviceId === deviceId);
     },
 
     destroy(cookieValue) {

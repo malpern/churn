@@ -54,6 +54,9 @@ export const API_FEATURES: readonly string[] = [
   "device-approval",
   // Or make a pass that signs one new device in: `POST /api/tv/invites`.
   "device-invites",
+  // Approve a device, or make a pass, for someone else in the household:
+  // `/api/tv/people`, and `personId` on both.
+  "device-people",
   // `GET /api/directors`: directors, each with a story at `/api/stories/:id`.
   "directors",
   "playback",

@@ -4,8 +4,9 @@ import { appleScreen, connectLink, parseGetChurn } from "./GetChurnPage";
 
 describe("the page that gets the app", () => {
   it("reads the pass from the address, and still works without one", () => {
-    expect(parseGetChurn("#/get?pass=a-b_c")).toEqual({ pass: "a-b_c" });
-    expect(parseGetChurn("#/get")).toEqual({ pass: "" });
+    expect(parseGetChurn("#/get?pass=a-b_c")).toEqual({ pass: "a-b_c", name: "" });
+    expect(parseGetChurn("#/get")).toEqual({ pass: "", name: "" });
+    expect(parseGetChurn("#/get?pass=x&for=Sam%20%26%20Co")).toEqual({ pass: "x", name: "Sam & Co" });
     expect(parseGetChurn("#/pair?pass=x")).toBeNull();
     expect(parseGetChurn("")).toBeNull();
   });
