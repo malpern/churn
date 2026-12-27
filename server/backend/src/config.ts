@@ -269,6 +269,7 @@ export function loadConfig(options: LoadConfigOptions = {}): AppConfig {
     timeoutMs: parseVpnTimeout(values.VPN_STATUS_TIMEOUT_MS),
   };
 
+  const appLink = parseAppLink(values.CHURN_APP_LINK);
   return {
     host: nonEmpty(values.HOST) ?? "127.0.0.1",
     port: parsePort(values.PORT),
@@ -283,7 +284,7 @@ export function loadConfig(options: LoadConfigOptions = {}): AppConfig {
     cookieSecure: parseCookieSecure(values.CHURN_COOKIE_SECURE),
     passkeyOrigin: parsePasskeyOrigin(values.CHURN_PASSKEY_ORIGIN),
     ignoreForwarded: values.CHURN_TRUST_PROXY?.trim().toLowerCase() === "off" || undefined,
-    ...(parseAppLink(values.CHURN_APP_LINK) ? { appLink: parseAppLink(values.CHURN_APP_LINK) } : {}),
+    ...(appLink ? { appLink } : {}),
     stateDir: resolveStateDir(values.CHURN_STATE_DIR, serverDir),
     fictionTimeZone: parseFictionTimeZone(values.CHURN_FICTION_TIME_ZONE),
     ...(nonEmpty(values.CHURN_MDBLIST_CLIENT_ID) ? { mdblistClientId: nonEmpty(values.CHURN_MDBLIST_CLIENT_ID) } : {}),

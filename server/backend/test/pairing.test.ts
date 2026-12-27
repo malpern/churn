@@ -547,6 +547,21 @@ describe("device invites", () => {
     expect(link("javascript:alert(1)")).toBeUndefined();
   });
 
+  it("are limited per person, dropping used ones first and never anyone else's", () => {
+    const store = createDeviceInviteStore();
+    const ada = { sessionId: "ada", madeBy: "mac" };
+    const other = store.create({ sessionId: "grace", madeBy: "phone" });
+    const first = store.create(ada);
+    const second = store.create(ada);
+    store.take(second.pass);
+    for (let made = 2; made < 21; made += 1) store.create(ada);
+    expect(store.get(second.invite.id)).toBeUndefined();
+    expect(store.get(first.invite.id)).toBeDefined();
+    store.create(ada);
+    expect(store.get(first.invite.id)).toBeUndefined();
+    expect(store.get(other.invite.id)).toBeDefined();
+  });
+
   it("expire, and work again when the device couldn't be signed in", () => {
     let now = 1_000;
     const store = createDeviceInviteStore({ now: () => now, ttlMs: 60_000 });

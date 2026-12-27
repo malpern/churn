@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 
 /** Long enough to install an app first, short enough not to lie around. */
 export const INVITE_TTL_MS = 30 * 60 * 1000;
-/** Unused invites at once; making another then drops the oldest. */
+/** Per session: making another then drops a used one, or else its oldest. */
 const MAX_INVITES = 20;
 
 /**
@@ -46,7 +46,8 @@ export function createDeviceInviteStore(options: { now?: () => number; ttlMs?: n
   return {
     create({ sessionId, madeBy }) {
       sweep();
-      while (invites.size >= MAX_INVITES) invites.delete(invites.keys().next().value!);
+      const own = [...invites.values()].filter((one) => one.sessionId === sessionId);
+      if (own.length >= MAX_INVITES) invites.delete((own.find((one) => one.used) ?? own[0]!).id);
       const pass = randomBytes(24).toString("base64url");
       const invite: DeviceInvite = {
         id: randomUUID(), passHash: hash(pass), sessionId, madeBy, expiresAt: now() + ttlMs, used: false,
