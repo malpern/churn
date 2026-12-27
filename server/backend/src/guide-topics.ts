@@ -87,7 +87,6 @@ Experimental films|Experimental film|experimental, avant-garde, avant garde
 Documentaries|Documentary film|documentary, docs
 Nature documentaries|Nature documentary|nature documentary, wildlife documentary, nature, wildlife
 Cinéma vérité||cinema verite, direct cinema
-Anthology films|Anthology film|anthology, portmanteau
 Blaxploitation
 Exploitation films|Exploitation film|exploitation, grindhouse
 Pre-Code Hollywood||pre-code, precode, pre code

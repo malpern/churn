@@ -20,7 +20,7 @@ import {
 import { articleText, wikipediaPage } from "./wikipedia-reviews.js";
 import { createWrittenOnce } from "./written-once.js";
 
-const SHORTEST_ARTICLE = 3000;
+const SHORTEST_ARTICLE = 1200;
 const LONGEST_ARTICLE = 36_000;
 /** With less than this left after checking, it isn't a guide. */
 const FEWEST_PARAGRAPHS = 3;
