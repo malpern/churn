@@ -93,6 +93,20 @@ export function GetChurnPage({ pass, name }: { pass: string; name: string }) {
         <a className="text-center text-sm text-muted-foreground underline-offset-4 hover:underline" href="#/">
           Use Churn in the browser
         </a>
+        <details className="text-sm text-muted-foreground">
+          <summary className="cursor-pointer text-center underline-offset-4 hover:underline">How to remove Churn</summary>
+          <div className="mt-4 flex flex-col gap-3">
+            <p>
+              On an iPhone, iPad or Apple TV, delete it like any other app. That changes nothing for anyone else.
+            </p>
+            <p>
+              On the Mac that shares your films, choose Uninstall Churn… from the Churn menu. Your films stay where they
+              are. Everyone's sign-ins and places in what they're watching are deleted, and other screens can't watch
+              from that Mac any more.
+            </p>
+            <p>If you only move that Mac's app to the Trash, its data stays on the Mac.</p>
+          </div>
+        </details>
       </div>
     </main>
   );
