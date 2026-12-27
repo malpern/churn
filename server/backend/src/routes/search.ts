@@ -4,6 +4,7 @@ import { Type } from "typebox";
 
 import type { AppConfig, ServiceConfig } from "../config.js";
 import { requireAuth, type AuthContext } from "../auth.js";
+import type { ConnectionStore } from "../connections.js";
 import { ApiError, UpstreamError } from "../errors.js";
 import {
   isAllowedArtworkUrl,
@@ -15,7 +16,10 @@ import {
 import { ErrorResponse, fileContent, ref } from "../schemas/common.js";
 import { SearchResponse, type SearchPerson, type SearchResult, type SearchServiceState } from "../schemas/search.js";
 import { isPersonsName, mergePeople } from "../people-search.js";
+import type { GuideService } from "../guides.js";
+import { offerGuide } from "../guide-offer.js";
 import { searchHelp } from "../search-help.js";
+import type { StoryStore } from "../stories.js";
 import { titleRank, titleWords } from "../title-match.js";
 import type { TmdbKeyStore } from "../tmdb-key.js";
 import { createJellyfinClient, mapJellyfinItem } from "../upstream/jellyfin.js";
@@ -33,7 +37,16 @@ const WELL_KNOWN_VOTES = 1000;
 /** People come from other services than the titles, which don't wait long for them. */
 const PEOPLE_TIMEOUT_MS = 3000;
 
-export function registerSearchRoutes(app: FastifyInstance, config: AppConfig, tmdbKey: TmdbKeyStore): void {
+export function registerSearchRoutes(
+  app: FastifyInstance,
+  config: AppConfig,
+  { tmdbKey, stories, guides, connections }: {
+    tmdbKey: TmdbKeyStore;
+    stories: StoryStore;
+    guides: GuideService;
+    connections: ConnectionStore;
+  },
+): void {
   const api = app.withTypeProvider<TypeBoxTypeProvider>();
 
   api.get("/api/search", {
@@ -88,15 +101,21 @@ export function registerSearchRoutes(app: FastifyInstance, config: AppConfig, tm
       people.length > 0 ||
       results.some((result) => (result.votes ?? 0) >= WELL_KNOWN_VOTES && titleRank(typed, titleWords(result.title)) !== null);
 
+    const peopleFirst = !isTitle && people.length > 0 && isPersonsName(query, people[0]!.name);
+    const guide = await offerGuide(query, peopleFirst ? people[0]!.name : undefined, {
+      stories, guides, claudeIsOn: connections.claude()?.enabled === true,
+    });
+
     const response: SearchResponse = {
       query,
       searchedAt: new Date().toISOString(),
       results,
       services: [sonarr.status, radarr.status],
       people,
-      peopleFirst: !isTitle && people.length > 0 && isPersonsName(query, people[0]!.name),
+      peopleFirst,
       ...(didYouMean && !fits ? { didYouMean } : {}),
       completions,
+      ...(guide ? { guide } : {}),
     };
     return response;
   });

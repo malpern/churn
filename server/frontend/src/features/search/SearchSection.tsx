@@ -36,7 +36,8 @@ import { useTitleRequests } from "@/features/search/use-title-requests";
 import { TmdbSuggestion } from "@/features/person/TmdbSuggestion";
 import { LearnTile } from "@/features/learn/LearnTile";
 import { DirectorsShelf } from "@/features/stories/Directors";
-import { StoryTiles } from "@/features/stories/StoryTiles";
+import { GuideOfferCard } from "@/features/stories/GuideOfferCard";
+import { GuideTiles, StoryTiles } from "@/features/stories/StoryTiles";
 
 
 export function SearchSection() {
@@ -149,6 +150,8 @@ export function SearchSection() {
 
       {!searchEnabled ? <DirectorsShelf /> : null}
 
+      {!searchEnabled ? <GuideTiles /> : null}
+
       {!searchEnabled ? <StoryTiles /> : null}
 
       {!searchEnabled ? (
@@ -212,11 +215,14 @@ export function SearchSection() {
 
       {searchEnabled && searchData && !searchData.peopleFirst ? people : null}
 
+      {searchEnabled && searchData?.guide ? <GuideOfferCard offer={searchData.guide} /> : null}
+
       {searchEnabled &&
       searchData &&
       results.length === 0 &&
       !searchData.people?.length &&
       !searchData.didYouMean &&
+      !searchData.guide &&
       searchData.services.some((service) => service.state === "ok") ? (
         <Empty className="border">
           <EmptyHeader>

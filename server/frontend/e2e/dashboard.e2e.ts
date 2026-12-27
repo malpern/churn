@@ -224,6 +224,66 @@ test.describe("directors", () => {
   });
 });
 
+test.describe("guides", () => {
+  test("a search for a subject offers one, and only pressing it has it written", async ({ page }) => {
+    let asked = 0;
+    const about = { id: "film-noir", title: "Film noir" };
+    const story = (blocks: object[], more: object = {}) => ({
+      id: "film-noir", title: "Film noir", kicker: "Guide", blocks, titles: [], mentioned: [], libraryState: "ok", ...more,
+    });
+    const first = [{ type: "heading", text: "Trouble after dark" }, { type: "text", text: "Nobody sleeps." }];
+    const second = [{ type: "heading", text: "The lamp" }, { type: "text", text: "Watch it swing." }];
+    let now: object = { state: "ready", ...about };
+    await page.route("**/api/guides/film-noir", (route) => {
+      if (route.request().method() === "POST") {
+        asked += 1;
+        now = { state: "writing", ...about };
+      }
+      return route.fulfill({ json: now });
+    });
+    await page.goto("/#/guide/film-noir");
+    await expect(page.getByRole("button", { name: "Write the guide" })).toBeVisible();
+    expect(asked).toBe(0);
+
+    await page.goto("/#/search");
+    await page.getByRole("textbox", { name: "Search movies, series and people" }).fill("film noir");
+    await page.getByRole("link", { name: /Write a guide to Film noir/ }).click();
+    await expect(page.getByText("Reading about it…")).toBeVisible();
+    now = { state: "writing", ...about, story: story([...first, ...second]) };
+    await expect(page.getByText("Nobody sleeps.")).toBeVisible();
+    await expect(page.getByText("Writing…")).toBeVisible();
+    // Films go between the sections at the end. What is already there must stay, not fade in again.
+    const reading = await page.getByText("Watch it swing.").elementHandle();
+    now = {
+      state: "ok", ...about,
+      story: story([...first, { type: "titles", titles: [] }, ...second], { byline: "Written by Claude. It can be wrong." }),
+    };
+    await expect(page.getByText("Written by Claude. It can be wrong.")).toBeVisible();
+    await expect(page.getByText("Writing…")).toBeHidden();
+    expect(await reading?.evaluate((paragraph) => paragraph.isConnected)).toBe(true);
+    expect(asked).toBe(1);
+
+    await page.reload();
+    await expect(page.getByText("Nobody sleeps.")).toBeVisible();
+    expect(asked).toBe(1);
+  });
+
+  test("an offer stands in for no results", async ({ page }) => {
+    await page.goto("/#/search");
+    await page.getByRole("textbox", { name: "Search movies, series and people" }).fill("long takes");
+    await expect(page.getByRole("link", { name: /Write a guide to Long takes/ })).toBeVisible();
+    await expect(page.getByText(/No results for/)).toBeHidden();
+  });
+
+  test("finished ones are kept beside the directors", async ({ page }) => {
+    await page.goto("/#/search");
+    await page.getByRole("region", { name: "Guides" }).getByRole("link", { name: /Lighthouse noir/ }).click();
+    await expect(page).toHaveURL(/#\/guide\/lighthouse-noir$/);
+    await expect(page.getByRole("heading", { name: "What to look for" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Why the fog matters" })).toHaveAttribute("href", "https://example.com/fog");
+  });
+});
+
 test.describe("stories", () => {
   test("opens from Find Something New, with its text, links and movies", async ({ page }) => {
     await page.goto("/#/search");
@@ -446,7 +506,7 @@ test.describe("optional connections", () => {
   });
 
   test("one quiet line leads to its setting, and can be dismissed for good", async ({ page }) => {
-    let list = [connection("mdblist", "MDBList", "Ratings and reviews"), connection("claude", "Claude", "Film notes from Claude")];
+    let list = [connection("mdblist", "MDBList", "Ratings and reviews"), connection("claude", "Claude", "Film notes and guides from Claude")];
     await page.route("**/api/settings/connections", (route) => route.fulfill({ json: { connections: list } }));
     await page.route("**/api/settings/connections/mdblist/quiet", (route) => {
       list = [{ ...list[0]!, suggest: false }, list[1]!];
@@ -460,11 +520,11 @@ test.describe("optional connections", () => {
     await page.getByRole("button", { name: /Don’t suggest this again/ }).click();
     await expect(ratings).toBeHidden();
     await recommendations.click();
-    await expect(page.getByRole("dialog", { name: "Film notes from Claude" })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "Film notes and guides from Claude" })).toBeVisible();
   });
 
   test("a refused key says so, and Claude stays off until it is switched on", async ({ page }) => {
-    let claude = connection("claude", "Claude", "Film notes from Claude");
+    let claude = connection("claude", "Claude", "Film notes and guides from Claude");
     const options: unknown[] = [];
     await page.route("**/api/settings/connections", (route) => route.fulfill({ json: { connections: [claude] } }));
     await page.route("**/api/settings/connections/claude", (route) => {
@@ -482,8 +542,8 @@ test.describe("optional connections", () => {
       return route.fulfill({ json: { connections: [claude] } });
     });
     await page.goto("/#/settings");
-    await page.getByRole("button", { name: "Film notes from Claude Off" }).click();
-    const card = page.getByRole("dialog", { name: "Film notes from Claude" });
+    await page.getByRole("button", { name: "Film notes and guides from Claude Off" }).click();
+    const card = page.getByRole("dialog", { name: "Film notes and guides from Claude" });
     await card.getByLabel("Claude key").fill("wrong");
     await card.getByRole("button", { name: "Connect" }).click();
     await expect(card.getByText("Claude did not accept that key")).toBeVisible();
@@ -497,7 +557,7 @@ test.describe("optional connections", () => {
     await page.getByRole("option", { name: "$10" }).click();
     await expect.poll(() => options).toEqual([{ enabled: true, monthlyLimitCents: 500 }, { enabled: true, monthlyLimitCents: 1000 }]);
     await card.getByRole("button", { name: "Close" }).click();
-    await expect(page.getByRole("button", { name: "Film notes from Claude On" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Film notes and guides from Claude On" })).toBeVisible();
   });
 
   test("signing in with a code finishes by itself", async ({ page }) => {

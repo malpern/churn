@@ -12,6 +12,7 @@ import { useTitleRequests } from "@/features/search/use-title-requests";
 import { paragraphs } from "@/features/stories/story-text";
 import { StoryText } from "@/features/stories/StoryText";
 import { StoryTitleCard } from "@/features/stories/StoryTitleCard";
+import { cn } from "@/lib/utils";
 
 /** A long read: text, pictures and links, with its movies ready to open or get. */
 export function StoryPage({ id }: { id: string }) {
@@ -44,7 +45,12 @@ export function StoryPage({ id }: { id: string }) {
   );
 }
 
-function Story({ story }: { story: StoryResponse }) {
+export function Story({ story, piece, isBeingWritten = false }: {
+  story: StoryResponse;
+  piece?: string;
+  /** More is coming, its picture last, so the picture's place is kept. */
+  isBeingWritten?: boolean;
+}) {
   const requests = useTitleRequests();
   const titles = new Map(story.titles.map((title) => [title.key, title]));
   const pick = (keys: string[] = []) =>
@@ -66,7 +72,7 @@ function Story({ story }: { story: StoryResponse }) {
             <MotionImage src={story.imageUrl} alt="" className="aspect-video w-full rounded-xl bg-muted object-cover" />
             {story.imageCaption ? <Caption>{story.imageCaption}</Caption> : null}
           </figure>
-        ) : null}
+        ) : isBeingWritten ? <div className="aspect-video w-full rounded-xl bg-muted" aria-hidden="true" /> : null}
         {story.kicker ? (
           <p className="text-sm font-medium tracking-wide text-primary uppercase">{story.kicker}</p>
         ) : null}
@@ -81,17 +87,17 @@ function Story({ story }: { story: StoryResponse }) {
         ) : null}
       </header>
 
-      {story.blocks.map((block, index) => {
+      {named(story.blocks).flatMap(([index, block]) => {
         switch (block.type) {
           case "heading":
             return (
-              <h2 key={index} className="mt-8 font-heading text-2xl leading-tight font-semibold tracking-tight text-balance sm:text-3xl">
+              <h2 key={index} className={cn("mt-8 font-heading text-2xl leading-tight font-semibold tracking-tight text-balance sm:text-3xl", piece)}>
                 {block.text}
               </h2>
             );
           case "text":
             return paragraphs(block.text ?? "").map((paragraph, part) => (
-              <p key={`${index}-${part}`} className="text-base leading-relaxed whitespace-pre-line text-foreground/85 text-pretty sm:text-lg sm:leading-relaxed">
+              <p key={`${index}-${part}`} className={cn("text-base leading-relaxed whitespace-pre-line text-foreground/85 text-pretty sm:text-lg sm:leading-relaxed", piece)}>
                 <StoryText text={paragraph} titles={titles} />
               </p>
             ));
@@ -105,7 +111,7 @@ function Story({ story }: { story: StoryResponse }) {
               </figure>
             ) : null;
           case "titles":
-            return <div key={index} className="flex flex-col gap-3">{pick(block.titles).map(card)}</div>;
+            return <div key={index} className={cn("flex flex-col gap-3", piece)}>{pick(block.titles).map(card)}</div>;
           default:
             // A kind of block this page doesn't know yet.
             return null;
@@ -120,6 +126,22 @@ function Story({ story }: { story: StoryResponse }) {
       ) : null}
     </article>
   );
+}
+
+/**
+ * Each block with a name taken from its section, so that it keeps it, and
+ * isn't drawn afresh, when films arrive between blocks already on the page.
+ */
+function named<Block extends { type: string; text?: string }>(blocks: Block[]): Array<[string, Block]> {
+  let section = "";
+  const seen = new Map<string, number>();
+  return blocks.map((block) => {
+    if (block.type === "heading") section = block.text ?? "";
+    const name = `${section}/${block.type}`;
+    const count = (seen.get(name) ?? 0) + 1;
+    seen.set(name, count);
+    return [`${name}/${count}`, block];
+  });
 }
 
 function SourceName({ source }: { source: NonNullable<StoryResponse["source"]> }) {

@@ -4,17 +4,13 @@ import { findAll, type FindFilm, type FoundIdea } from "./film-ideas.js";
 import { createKeptAnswers, type AskProblem, type ClaudeDesk } from "./kept-answers.js";
 import { NOTES_WORST_MICROS, writeNotes, type DraftNotes } from "./upstream/claude.js";
 import { articleText, titleLinks, wikipediaPage } from "./wikipedia-reviews.js";
+import { createWrittenOnce } from "./written-once.js";
 
 /** Less than this and there is nothing to write notes from. */
 const SHORTEST_ARTICLE = 1500;
 const LONGEST_ARTICLE = 18_000;
 const SHORTEST_EVIDENCE = 25;
 const NOTICE = 3;
-/** Long enough for every page that is waiting to hear, short enough that trying again is soon possible. */
-const LATELY_MS = 60_000;
-/** Articles grow, but not by the hour. */
-const UNSOURCED_FOR_MS = 24 * 60 * 60 * 1000;
-const MOST_LATELY = 200;
 
 export interface TitleNotes {
   why: string;
@@ -50,9 +46,14 @@ export function createTitleNotes(options: {
     filePath: path.join(options.stateDir, "title-notes.json"),
     worstMicros: NOTES_WORST_MICROS,
   });
-  const writing = new Map<number, Partial<TitleNotes>>();
-  /** What came of asking when there is nothing to keep, for everyone looking at the film just then. */
-  const lately = new Map<number, NotesNow & { until: number }>();
+  const written = createWrittenOnce<number, NotesNow>({
+    kept: (tmdbId) => {
+      const notes = answers.kept(tmdbId);
+      return notes && { state: "ok", ...notes };
+    },
+    begun: { state: "writing" },
+    failed: { state: "unavailable" },
+  });
 
   /** `unsourced` when too little is written about the film to say anything. */
   async function read(tmdbId: number): Promise<{ title: string; text: string } | "unsourced"> {
@@ -69,7 +70,7 @@ export function createTitleNotes(options: {
     const answer = await answers.ask(tmdbId, {
       call: async (apiKey) => {
         const { draft, micros } = await writeNotes(apiKey, article, (part) => {
-          writing.set(tmdbId, { ...shown(supported(part, article.text)), source });
+          written.show(tmdbId, { state: "writing", ...shown(supported(part, article.text)), source });
         });
         return { value: supported(draft, article.text), micros };
       },
@@ -90,27 +91,8 @@ export function createTitleNotes(options: {
   }
 
   return {
-    now(tmdbId) {
-      const kept = answers.kept(tmdbId);
-      if (kept) return { state: "ok", ...kept };
-      const part = writing.get(tmdbId);
-      if (part) return { state: "writing", ...part };
-      const recent = lately.get(tmdbId);
-      if (!recent || recent.until < Date.now()) return { state: "ready" };
-      const { until: _, ...now } = recent;
-      return now;
-    },
-    start(tmdbId, find) {
-      if (answers.kept(tmdbId) || writing.has(tmdbId)) return;
-      const recent = lately.get(tmdbId);
-      if (recent?.state === "unsourced" && recent.until > Date.now()) return;
-      writing.set(tmdbId, {});
-      void write(tmdbId, find).catch((): NotesNow => ({ state: "unavailable" })).then((outcome) => {
-        lately.set(tmdbId, { ...outcome, until: Date.now() + (outcome.state === "unsourced" ? UNSOURCED_FOR_MS : LATELY_MS) });
-        if (lately.size > MOST_LATELY) lately.delete(lately.keys().next().value!);
-        writing.delete(tmdbId);
-      });
-    },
+    now: (tmdbId) => written.now(tmdbId),
+    start: (tmdbId, find) => written.start(tmdbId, () => write(tmdbId, find)),
   };
 }
 
@@ -127,11 +109,7 @@ function shown({ why, notice }: DraftNotes): Pick<TitleNotes, "notice"> & Partia
  * an influence only when those words name it.
  */
 export function supported(draft: DraftNotes, article: string): DraftNotes {
-  const written = simple(article);
-  const holds = (evidence: string) => {
-    const words = simple(evidence);
-    return words.length >= SHORTEST_EVIDENCE && written.includes(words);
-  };
+  const holds = quotedFrom(article);
   return {
     why: draft.why && holds(draft.why.evidence) ? draft.why : null,
     notice: draft.notice.filter((note) => holds(note.evidence)),
@@ -139,7 +117,16 @@ export function supported(draft: DraftNotes, article: string): DraftNotes {
   };
 }
 
-function simple(text: string): string {
+/** Whether words were copied from an article, and enough of them to mean something. */
+export function quotedFrom(article: string): (evidence: string) => boolean {
+  const written = simple(article);
+  return (evidence) => {
+    const words = simple(evidence);
+    return words.length >= SHORTEST_EVIDENCE && written.includes(words);
+  };
+}
+
+export function simple(text: string): string {
   return text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
@@ -150,7 +137,7 @@ const LEAVE_OUT =
 const FIRST = /influence|inspiration|legacy|theme|style|analysis|cinematograph|direct|writing|develop|music|design/i;
 
 /** The parts of an article worth reading before the film: how it was made and what it means, never the plot. */
-export function readable(article: string): string {
+export function readable(article: string, leaveOut = LEAVE_OUT, longest = LONGEST_ARTICLE): string {
   const parts = article.split(/^(={2,6})\s*(.+?)\s*\1\s*$/m);
   const sections: Array<{ heading: string; text: string }> = [];
   let leaving = 0;
@@ -160,7 +147,7 @@ export function readable(article: string): string {
     const level = parts[index]!.length;
     const heading = parts[index + 1]!;
     if (leaving && level > leaving) continue;
-    leaving = LEAVE_OUT.test(heading) ? level : 0;
+    leaving = leaveOut.test(heading) ? level : 0;
     if (level === 2) first = FIRST.test(heading);
     const text = parts[index + 2]!.trim();
     if (leaving || !text) continue;
@@ -170,10 +157,10 @@ export function readable(article: string): string {
   }
   let result = parts[0]!.trim();
   for (const { text } of sections) {
-    const room = LONGEST_ARTICLE - result.length - 2;
+    const room = longest - result.length - 2;
     if (room < 400) break;
     // Cut at a sentence, so nothing half said is quoted as fact.
     result += `\n\n${text.length <= room ? text : text.slice(0, room).replace(/[^.!?]*$/, "")}`;
   }
-  return result.slice(0, LONGEST_ARTICLE);
+  return result.slice(0, longest);
 }

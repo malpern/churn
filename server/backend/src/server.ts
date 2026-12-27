@@ -49,6 +49,9 @@ import { createConnectionStore } from "./connections.js";
 import { createFilmIdeas } from "./film-ideas.js";
 import { createClaudeDesk } from "./kept-answers.js";
 import { createTitleNotes } from "./title-notes.js";
+import { createGuides } from "./guides.js";
+import { registerGuideRoutes } from "./routes/guides.js";
+import { createStoryStore } from "./stories.js";
 import { createRatingsService } from "./ratings.js";
 import { registerConnectionRoutes } from "./routes/connections.js";
 import { registerTrailerRoutes } from "./routes/trailers.js";
@@ -235,6 +238,16 @@ export async function buildServer(
     stateDir: config.stateDir,
     desk,
     timeoutMs: config.requestTimeoutMs * 4,
+    onWarning: (message) => app.log.warn(message),
+  });
+  const guides = createGuides({
+    stateDir: config.stateDir,
+    desk,
+    timeoutMs: config.requestTimeoutMs * 4,
+    onWarning: (message) => app.log.warn(message),
+  });
+  const stories = createStoryStore({
+    directory: config.storiesDir,
     onWarning: (message) => app.log.warn(message),
   });
   const learningInterests = createLearningInterestStore({
@@ -474,7 +487,7 @@ export async function buildServer(
   registerPlaybackRoutes(app, config, introDb);
   registerRequestedLibraryRoutes(app, config, mediaCache, releaseSearch, mediaAttribution);
   registerMovieRoutes(app, config, releaseSearch, diskShares, mediaAttribution);
-  registerSearchRoutes(app, config, tmdbKey);
+  registerSearchRoutes(app, config, { tmdbKey, stories, guides, connections });
   registerRecommendationRoutes(app, config, favorites, yourRatings);
   registerYourRatingRoutes(app, yourRatings);
   registerWatchLaterRoutes(app, config, watchLater);
@@ -494,7 +507,8 @@ export async function buildServer(
   registerAppleTvRoutes(app, config, { store: homeAssistant, ...options.appleTvs });
   registerDiscoverRoutes(app, config);
   registerFictionCalendarRoute(app, config);
-  registerStoryRoutes(app, config);
+  registerStoryRoutes(app, config, stories);
+  registerGuideRoutes(app, config, { guides, connections });
   registerRequestRoutes(app, config, mediaCache, releaseSearch, mediaAttribution);
   registerActivityRoutes(app, config, releaseEvents, activityFeed);
   registerShowRoutes(app, config, releaseSearch, introDb, diskShares, mediaAttribution);

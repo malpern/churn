@@ -5,21 +5,14 @@ import { Type } from "typebox";
 import { requireAuth } from "../auth.js";
 import type { AppConfig } from "../config.js";
 import { ApiError } from "../errors.js";
-import { metadataMovies } from "../radarr-metadata.js";
 import { ErrorResponse, ref } from "../schemas/common.js";
-import type { SearchResult } from "../schemas/search.js";
-import { DirectorsResponse, StoriesResponse, type StoryFile, StoryResponse } from "../schemas/stories.js";
-import { isMovieAvailable, mapMovieResource } from "../search.js";
-import { createStoryStore, storyBlocks, storyImage, storyMovies } from "../stories.js";
-import { createArrClient, type ServarrMovieResource } from "../upstream/servarr.js";
+import { DirectorsResponse, StoriesResponse, StoryResponse } from "../schemas/stories.js";
+import { storyImage, type StoryStore } from "../stories.js";
+import { describeStory, summarizeStories } from "../story-response.js";
 
 const Params = Type.Object({ id: Type.String() });
 
-export function registerStoryRoutes(app: FastifyInstance, config: AppConfig): void {
-  const store = createStoryStore({
-    directory: config.storiesDir,
-    onWarning: (message) => app.log.warn(message),
-  });
+export function registerStoryRoutes(app: FastifyInstance, config: AppConfig, store: StoryStore): void {
   const api = app.withTypeProvider<TypeBoxTypeProvider>();
   const tags = ["Discovery"];
 
@@ -33,23 +26,7 @@ export function registerStoryRoutes(app: FastifyInstance, config: AppConfig): vo
   }, async (request, reply) => {
     requireAuth(request);
     reply.header("cache-control", "private, no-store");
-    const stories = await store.list();
-    const { art } = await metadataMovies(
-      stories.flatMap(({ story }) => (story.hero?.movie && !story.hero.url ? [story.hero.movie] : [])),
-      config.requestTimeoutMs,
-    );
-    return {
-      stories: stories.map(({ id, story }) => {
-        const imageUrl = heroOf(story, art);
-        return {
-          id,
-          title: story.title,
-          ...(story.kicker ? { kicker: story.kicker } : {}),
-          ...(story.subtitle ? { subtitle: story.subtitle } : {}),
-          ...(imageUrl ? { imageUrl } : {}),
-        };
-      }),
-    };
+    return { stories: await summarizeStories(config, await store.list()) };
   });
 
   api.get("/api/directors", {
@@ -88,55 +65,6 @@ export function registerStoryRoutes(app: FastifyInstance, config: AppConfig): vo
     reply.header("cache-control", "private, no-store");
     const story = await store.get(request.params.id);
     if (!story) throw new ApiError(404, "story_not_found", "That story isn't here any more");
-    const { shown, linked } = storyMovies(story);
-    const pictured = [story.hero, ...story.blocks.filter((block) => block.type === "image")]
-      .flatMap((picture) => (picture?.movie && !picture.url ? [picture.movie] : []));
-    const wanted = [...new Set([...shown, ...linked])];
-    const [{ movies, art }, owned] = await Promise.all([
-      metadataMovies([...new Set([...wanted, ...pictured])], config.requestTimeoutMs),
-      ownedMovies(config),
-    ]);
-    const titles = new Map<number, SearchResult>();
-    for (const id of wanted) {
-      const mine = owned?.get(id);
-      const movie = movies.get(id) ?? mine;
-      const result = movie && mapMovieResource(
-        movie,
-        owned ? mine !== undefined : null,
-        mine ? isMovieAvailable(mine) : undefined,
-      );
-      if (result) titles.set(id, mine?.id ? { ...result, radarrId: mine.id } : result);
-    }
-    const imageUrl = heroOf(story, art);
-    return {
-      id: request.params.id,
-      title: story.title,
-      ...(story.kicker ? { kicker: story.kicker } : {}),
-      ...(story.subtitle ? { subtitle: story.subtitle } : {}),
-      ...(story.byline ? { byline: story.byline } : {}),
-      ...(story.source ? { source: story.source } : {}),
-      ...(imageUrl ? { imageUrl } : {}),
-      ...(imageUrl && story.hero?.caption ? { imageCaption: story.hero.caption } : {}),
-      ...(story.director ? { director: true } : {}),
-      blocks: storyBlocks(story, (id) => titles.has(id), (id) => art.get(id)),
-      titles: [...titles.values()],
-      mentioned: linked.filter((id) => titles.has(id) && !shown.includes(id)).map((id) => `movie:${id}`),
-      libraryState: owned ? "ok" as const : "unavailable" as const,
-    };
+    return describeStory(config, request.params.id, story);
   });
-}
-
-function heroOf(story: StoryFile, art: Map<number, string>): string | undefined {
-  return storyImage(story.hero?.url ?? (story.hero?.movie ? art.get(story.hero.movie) : undefined));
-}
-
-/** The household's movies by TMDB id, or null when Radarr can't say. */
-async function ownedMovies(config: AppConfig): Promise<Map<number, ServarrMovieResource> | null> {
-  if (!config.services.radarr.apiKey) return null;
-  try {
-    const library = await createArrClient("radarr", config.services.radarr, config.requestTimeoutMs).listMovies();
-    return new Map(library.flatMap((movie) => (movie.tmdbId ? [[movie.tmdbId, movie] as const] : [])));
-  } catch {
-    return null;
-  }
 }

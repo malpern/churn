@@ -1716,6 +1716,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/guides": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the guides somebody asked for, newest first */
+        get: operations["listGuides"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/guides/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a guide, or how far writing it has got */
+        get: operations["getGuide"];
+        put?: never;
+        /**
+         * Have a guide written
+         * @description Answers at once; the guide appears in GET as it is written, for whoever is looking. It costs the household a little, once.
+         */
+        post: operations["askForGuide"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/requests/options": {
         parameters: {
             query?: never;
@@ -2573,6 +2611,25 @@ export interface components {
             status: "grabbed";
             title: string;
         };
+        GuideOffer: {
+            /** @enum {string} */
+            state: "ok" | "ready" | "writing";
+            id: string;
+            title: string;
+            subtitle?: string;
+            /** @description It is one of Churn's own stories, which was always there. */
+            written?: boolean;
+        };
+        GuideResponse: {
+            /** @enum {string} */
+            state: "ok" | "ready" | "writing" | "unsourced" | "off" | "limit" | "refused" | "unavailable";
+            id: string;
+            title: string;
+            story?: components["schemas"]["StoryResponse"];
+        };
+        GuidesResponse: {
+            guides: components["schemas"]["StorySummary"][];
+        };
         /** @description The backend is running. */
         HealthResponse: {
             /** @enum {string} */
@@ -3280,6 +3337,7 @@ export interface components {
             didYouMean?: string;
             /** @description Well-known titles and names beginning with the query. */
             completions?: string[];
+            guide?: components["schemas"]["GuideOffer"];
         };
         SearchResult: {
             key: string;
@@ -7392,6 +7450,97 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StoryResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    listGuides: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuidesResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getGuide: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuideResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    askForGuide: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuideResponse"];
                 };
             };
             /** @description The request failed. */
