@@ -22,6 +22,7 @@ import { PersonPage } from "@/pages/PersonPage";
 import { LearnPage } from "@/pages/LearnPage";
 import { DirectorsPage } from "@/pages/DirectorsPage";
 import { GuidePage } from "@/pages/GuidePage";
+import { GuidesPage } from "@/pages/GuidesPage";
 import { StoryPage } from "@/pages/StoryPage";
 import { RecommendationsPage } from "@/pages/RecommendationsPage";
 import { PlayPage } from "@/pages/PlayPage";
@@ -160,6 +161,7 @@ function Dashboard({ onManagePasskeys, onChangePassword }: {
         {route.page === "learn" ? <LearnPage subject={route.subject} /> : null}
         {route.page === "directors" ? <DirectorsPage /> : null}
         {route.page === "story" ? <StoryPage key={route.id} id={route.id} /> : null}
+        {route.page === "guides" ? <GuidesPage /> : null}
         {route.page === "guide" ? <GuidePage key={route.id} id={route.id} /> : null}
         {route.page === "pair" ? <PairPage key={route.code ?? ""} code={route.code} /> : null}
         {route.page === "indexers" && isAdmin ? <IndexersPage /> : null}

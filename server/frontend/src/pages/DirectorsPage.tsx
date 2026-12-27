@@ -3,8 +3,7 @@ import { ChevronLeftIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { openAtTop } from "@/features/person/CastStrip";
-import { Portrait, useDirectors } from "@/features/stories/Directors";
-import { storyHash } from "@/hooks/use-hash-route";
+import { DirectorCard, useDirectors } from "@/features/stories/Directors";
 
 /** Twenty directors, each a way into a short read about their films. */
 export function DirectorsPage() {
@@ -26,23 +25,9 @@ export function DirectorsPage() {
           <Button variant="outline" size="sm" onClick={() => void query.refetch()}>Try again</Button>
         </div>
       ) : null}
-      <ul className="grid grid-cols-2 gap-x-5 gap-y-8 sm:grid-cols-3 lg:grid-cols-5">
+      <ul className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
         {query.data?.directors.map((director) => (
-          <li key={director.id}>
-            <a
-              href={storyHash(director.id)}
-              onClick={openAtTop}
-              className="group flex flex-col items-center gap-3 rounded-xl text-center outline-none"
-            >
-              <span className="w-full max-w-40">
-                <Portrait imageUrl={director.imageUrl} className="group-focus-visible:ring-2 group-focus-visible:ring-ring" />
-              </span>
-              <span className="flex flex-col gap-1">
-                <span className="font-heading text-lg leading-tight font-semibold tracking-tight">{director.title}</span>
-                {director.subtitle ? <span className="text-sm text-muted-foreground text-balance">{director.subtitle}</span> : null}
-              </span>
-            </a>
-          </li>
+          <li key={director.id}><DirectorCard director={director} showsLine /></li>
         ))}
       </ul>
     </div>

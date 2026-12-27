@@ -95,13 +95,14 @@ export function createGuides(options: {
       },
       finish: async (raw) => {
         const draft = sourced(raw, sources);
-        if (paragraphs(draft).length < FEWEST_PARAGRAPHS) return { state: "unavailable" };
+        if (paragraphs(draft).length < FEWEST_PARAGRAPHS) return { state: "unavailable", useless: true };
         const checked = await check(draft, sources);
         if (checked.state !== "ok") return { state: checked.state };
         const films = await findFilms(checked.value, find);
         // Films that couldn't be looked up belong in it, so look again next time rather than keep it without them.
-        if (films.missed || films.found.size < FEWEST_FILMS || paragraphs(checked.value).length < FEWEST_PARAGRAPHS) {
-          return { state: "unavailable" };
+        if (films.missed) return { state: "unavailable" };
+        if (films.found.size < FEWEST_FILMS || paragraphs(checked.value).length < FEWEST_PARAGRAPHS) {
+          return { state: "unavailable", useless: true };
         }
         const story = guideStory(topic, checked.value, sources, films.found);
         return story ? { state: "ok", value: story, keep: true } : { state: "unavailable" };

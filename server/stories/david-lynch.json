@@ -11,7 +11,12 @@
   },
   "director": {
     "order": 12,
-    "portrait": "https://image.tmdb.org/t/p/h632/wwBzRDoIW6Ld64h6OkQ6ImCZKsR.jpg"
+    "portrait": "https://image.tmdb.org/t/p/h632/wwBzRDoIW6Ld64h6OkQ6ImCZKsR.jpg",
+    "films": [
+      {"title": "Mulholland Drive", "poster": "https://image.tmdb.org/t/p/w342/x7A59t6ySylr1L7aubOQEA480vM.jpg"},
+      {"title": "Blue Velvet", "poster": "https://image.tmdb.org/t/p/w342/6v1zYh2FKOYVddY5pCQhd4PO9uX.jpg"},
+      {"title": "The Elephant Man", "poster": "https://image.tmdb.org/t/p/w342/u0wpPYjuSt8DIe1Y3Vapnh8jcKE.jpg"}
+    ]
   },
   "blocks": [
     {

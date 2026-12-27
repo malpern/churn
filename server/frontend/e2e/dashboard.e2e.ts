@@ -216,9 +216,9 @@ test.describe("directors", () => {
     await expect(page).toHaveURL(/#\/directors$/);
   });
 
-  test("a face in the row opens that director's story", async ({ page }) => {
+  test("are shown by their films, which open that director's story", async ({ page }) => {
     await page.goto("/#/search");
-    await page.getByRole("link", { name: "Ada Example" }).click();
+    await page.getByRole("link", { name: /^The Long Lamp 1, Fog Again 1.*Ada Example$/ }).click();
     await expect(page).toHaveURL(/#\/story\/ada-example$/);
     await expect(page.getByRole("heading", { level: 1, name: "Ada Example" })).toBeVisible();
   });
@@ -301,6 +301,27 @@ test.describe("guides", () => {
     await page.getByRole("textbox", { name: "Search movies, series and people" }).fill("long takes");
     await expect(page.getByRole("link", { name: /Write a guide to Long takes/ })).toBeVisible();
     await expect(page.getByText(/No results for/)).toBeHidden();
+  });
+
+  test("can be browsed by subject, and opening one asks for nothing", async ({ page }) => {
+    const asked: string[] = [];
+    page.on("request", (request) => { if (request.method() === "POST" && request.url().includes("/guides/")) asked.push(request.url()); });
+    await page.goto("/#/search");
+    const shelf = page.getByRole("region", { name: "Guides" });
+    await expect(shelf.getByRole("link", { name: /French New Wave/ })).toContainText("Not written yet");
+    await shelf.getByRole("link", { name: "See all guides" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Guides" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Ready to Read" }).getByRole("link")).toHaveCount(1);
+    const subjects = page.getByRole("region", { name: "Every Subject" });
+    await expect(subjects.getByRole("link", { name: /Lighthouse noir/ })).toContainText("Ready to read");
+    await page.getByRole("radio", { name: "Movements" }).click();
+    await expect(subjects.getByRole("link", { name: /Giallo/ })).toBeHidden();
+    await page.getByRole("radio", { name: "Genres" }).click();
+    await subjects.getByRole("link", { name: /Film noir/ }).click();
+    await expect(page.getByRole("button", { name: "Write the guide" })).toBeVisible();
+    expect(asked).toEqual([]);
+    await page.getByRole("link", { name: "Guides" }).click();
+    await expect(page).toHaveURL(/#\/guides$/);
   });
 
   test("finished ones are kept beside the directors", async ({ page }) => {

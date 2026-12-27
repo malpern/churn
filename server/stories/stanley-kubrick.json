@@ -11,7 +11,12 @@
   },
   "director": {
     "order": 6,
-    "portrait": "https://image.tmdb.org/t/p/h632/yFT0VyIelI9aegZrsAwOG5iVP4v.jpg"
+    "portrait": "https://image.tmdb.org/t/p/h632/yFT0VyIelI9aegZrsAwOG5iVP4v.jpg",
+    "films": [
+      {"title": "The Shining", "poster": "https://image.tmdb.org/t/p/w342/uAR0AWqhQL1hQa69UDEbb2rE5Wx.jpg"},
+      {"title": "2001: A Space Odyssey", "poster": "https://image.tmdb.org/t/p/w342/ve72VxNqjGM69Uky4WTo2bK6rfq.jpg"},
+      {"title": "A Clockwork Orange", "poster": "https://image.tmdb.org/t/p/w342/4sHeTAp65WrSSuc05nRBKddhBxO.jpg"}
+    ]
   },
   "blocks": [
     {

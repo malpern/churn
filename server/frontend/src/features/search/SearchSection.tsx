@@ -37,7 +37,8 @@ import { TmdbSuggestion } from "@/features/person/TmdbSuggestion";
 import { LearnTile } from "@/features/learn/LearnTile";
 import { DirectorsShelf } from "@/features/stories/Directors";
 import { GuideOfferCard } from "@/features/stories/GuideOfferCard";
-import { GuideTiles, StoryTiles } from "@/features/stories/StoryTiles";
+import { GuidesShelf } from "@/features/stories/Guides";
+import { StoryTiles } from "@/features/stories/StoryTiles";
 
 
 export function SearchSection() {
@@ -150,7 +151,7 @@ export function SearchSection() {
 
       {!searchEnabled ? <DirectorsShelf /> : null}
 
-      {!searchEnabled ? <GuideTiles /> : null}
+      {!searchEnabled ? <GuidesShelf /> : null}
 
       {!searchEnabled ? <StoryTiles /> : null}
 

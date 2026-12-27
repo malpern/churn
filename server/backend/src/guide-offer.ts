@@ -1,4 +1,4 @@
-import { findGuideTopic } from "./guide-topics.js";
+import { findGuideTopic, type GuideTopic } from "./guide-topics.js";
 import type { GuideService } from "./guides.js";
 import type { GuideOffer } from "./schemas/guide-offer.js";
 import type { StoryStore } from "./stories.js";
@@ -21,7 +21,11 @@ export async function offerGuide(
     return { state: "ok", id: own.id, title, ...(subtitle ? { subtitle } : {}), written: true };
   }
   const topic = claudeIsOn ? findGuideTopic(query, person) : undefined;
-  if (!topic) return undefined;
+  return topic && offerOf(topic, guides);
+}
+
+/** Nothing when too little has been written about it for a guide. */
+export function offerOf(topic: GuideTopic, guides: GuideService): GuideOffer | undefined {
   const { state, story } = guides.now(topic.id);
   if (state === "unsourced") return undefined;
   return {

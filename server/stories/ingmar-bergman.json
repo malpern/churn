@@ -11,7 +11,12 @@
   },
   "director": {
     "order": 5,
-    "portrait": "https://image.tmdb.org/t/p/h632/nkmOaXNRoioViN9OQf2n9Iu6akA.jpg"
+    "portrait": "https://image.tmdb.org/t/p/h632/nkmOaXNRoioViN9OQf2n9Iu6akA.jpg",
+    "films": [
+      {"title": "The Seventh Seal", "poster": "https://image.tmdb.org/t/p/w342/wcZ21zrOsy0b52AfAF50XpTiv75.jpg"},
+      {"title": "Persona", "poster": "https://image.tmdb.org/t/p/w342/cl0HEZT8UfzLqaMrYTvGNHOfPYj.jpg"},
+      {"title": "Wild Strawberries", "poster": "https://image.tmdb.org/t/p/w342/iyTD2QnySNMPUPE3IedZQipSWfz.jpg"}
+    ]
   },
   "blocks": [
     {

@@ -11,7 +11,12 @@
   },
   "director": {
     "order": 11,
-    "portrait": "https://image.tmdb.org/t/p/h632/ouhjt9KugzhWtdEyBPipihB3ic8.jpg"
+    "portrait": "https://image.tmdb.org/t/p/h632/ouhjt9KugzhWtdEyBPipihB3ic8.jpg",
+    "films": [
+      {"title": "Spirited Away", "poster": "https://image.tmdb.org/t/p/w342/jUo8cNmU400WtZiJss45HNXlQ2e.jpg"},
+      {"title": "My Neighbor Totoro", "poster": "https://image.tmdb.org/t/p/w342/rtGDOeG9LzoerkDGZF9dnVeLppL.jpg"},
+      {"title": "Princess Mononoke", "poster": "https://image.tmdb.org/t/p/w342/cMYCDADoLKLbB83g4WnJegaZimC.jpg"}
+    ]
   },
   "blocks": [
     {

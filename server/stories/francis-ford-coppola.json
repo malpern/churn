@@ -11,7 +11,12 @@
   },
   "director": {
     "order": 8,
-    "portrait": "https://image.tmdb.org/t/p/h632/IwGgkmW6IoJ9vuNF0T9CU3FYUX.jpg"
+    "portrait": "https://image.tmdb.org/t/p/h632/IwGgkmW6IoJ9vuNF0T9CU3FYUX.jpg",
+    "films": [
+      {"title": "The Godfather", "poster": "https://image.tmdb.org/t/p/w342/3bhkrj58Vtu7enYsRolD1fZdja1.jpg"},
+      {"title": "Apocalypse Now", "poster": "https://image.tmdb.org/t/p/w342/gQB8Y5RCMkv2zwzFHbUJX3kAhvA.jpg"},
+      {"title": "The Conversation", "poster": "https://image.tmdb.org/t/p/w342/dHqVBwcv1SGymOpUueRoKzcmdes.jpg"}
+    ]
   },
   "blocks": [
     {

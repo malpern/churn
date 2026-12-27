@@ -11,7 +11,12 @@
   },
   "director": {
     "order": 19,
-    "portrait": "https://image.tmdb.org/t/p/h632/stwnTvZAoD8gEJEDHpDQyLCyDy5.jpg"
+    "portrait": "https://image.tmdb.org/t/p/h632/stwnTvZAoD8gEJEDHpDQyLCyDy5.jpg",
+    "films": [
+      {"title": "Parasite", "poster": "https://image.tmdb.org/t/p/w342/7IiTTgloJzvGI1TAYymCfbfl3vT.jpg"},
+      {"title": "Snowpiercer", "poster": "https://image.tmdb.org/t/p/w342/kw6YQudA0TMcNmGUGy5XIw7zbnV.jpg"},
+      {"title": "Memories of Murder", "poster": "https://image.tmdb.org/t/p/w342/jcgUjx1QcupGzjntTVlnQ15lHqy.jpg"}
+    ]
   },
   "blocks": [
     {

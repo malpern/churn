@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 
 import type { AppConfig } from "../src/config.js";
 import { createConnectionStore } from "../src/connections.js";
-import { findGuideTopic, guideTopic } from "../src/guide-topics.js";
+import { findGuideTopic, guideGroups, guideIdeas, guideTopic } from "../src/guide-topics.js";
 import { clearMetadataCache } from "../src/radarr-metadata.js";
 import { buildServer } from "../src/server.js";
 import { GUIDE_CHECK_SYSTEM, GUIDE_RESEARCH_SYSTEM, readResearch } from "../src/upstream/claude.js";
@@ -169,7 +169,7 @@ describe("a guide", () => {
     const world = new FakeWorld();
     const { get, post, settled, serverDir } = await start(world);
     expect(await get("/guides/film-noir")).toEqual({ state: "ready", id: "film-noir", title: "Film noir" });
-    expect(await get("/guides")).toEqual({ guides: [] });
+    expect((await get("/guides")).guides).toEqual([]);
     expect(world.asked).toEqual([]);
 
     expect((await post("/guides/film-noir")).state).toBe("writing");
@@ -240,6 +240,18 @@ describe("a guide", () => {
     expect(world.kinds()).toEqual(["research", "write", "check", "check"]);
   });
 
+  it("is written afresh, from the same research, when the last draft came out too thin", async () => {
+    const world = new FakeWorld();
+    world.wrong = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+    const { post, settled } = await start(world);
+    await post("/guides/film-noir");
+    expect((await settled()).state).toBe("unavailable");
+    world.wrong = [];
+    await post("/guides/film-noir");
+    expect((await settled()).state).toBe("ok");
+    expect(world.kinds()).toEqual(["research", "write", "check", "write", "check"]);
+  });
+
   it("shows its finished sections while the rest is written, to whoever looks", async () => {
     const world = new FakeWorld();
     let finish = () => {};
@@ -278,6 +290,51 @@ describe("a guide", () => {
   it("isn't written for just anything", async () => {
     const { call } = await start(new FakeWorld());
     expect((await call("POST", "/guides/my-neighbour")).statusCode).toBe(404);
+  });
+});
+
+describe("browsing", () => {
+  it("lists every subject once, in groups, by name", () => {
+    const groups = guideGroups();
+    expect(groups.map(({ title }) => title)).toEqual(["Genres", "Movements", "Countries", "Filmmaking"]);
+    const all = groups.flatMap(({ topics }) => topics);
+    expect(all.length).toBeGreaterThan(190);
+    expect(new Set(all.map(({ id }) => id)).size).toBe(all.length);
+    expect(all.some(({ director }) => director)).toBe(false);
+    expect(groups[2]!.topics[0]!.name).toBe("African cinema");
+  });
+
+  it("suggests others each day, from every group within two, and never one that is taken", () => {
+    const day = (number: number, isOpen = (_: { id: string }) => true) =>
+      guideIdeas(new Date(number * 86_400_000), isOpen).map(({ id }) => id);
+    expect(day(0)).toHaveLength(6);
+    expect(new Set([0, 1, 2, 3, 4].flatMap((number) => day(number))).size).toBe(30);
+    expect(day(5)).toEqual(day(0));
+    expect(day(0, ({ id }) => id !== "film-noir")).toEqual([...day(0).slice(1), day(1)[0]]);
+    const groupOf = (id: string) => guideGroups().find(({ topics }) => topics.some((topic) => topic.id === id))!.title;
+    for (const number of [0, 1, 2, 3, 4]) {
+      expect(new Set([...day(number), ...day((number + 1) % 5)].map(groupOf)).size).toBe(4);
+    }
+  });
+
+  it("costs nothing, and marks the ones that are written", async () => {
+    const world = new FakeWorld();
+    const { get, post, settled } = await start(world);
+    const noir = async () => (await get("/guides")).groups[0].subjects.find(({ id }: { id: string }) => id === "film-noir");
+    expect(await noir()).toEqual({ state: "ready", id: "film-noir", title: "Film noir" });
+    expect((await get("/guides")).ideas).toHaveLength(6);
+    expect(world.asked).toEqual([]);
+    await post("/guides/film-noir");
+    await settled();
+    expect(await noir()).toMatchObject({ state: "ok", subtitle: "Trouble after dark" });
+    const after = await get("/guides");
+    expect(after.guides).toHaveLength(1);
+    expect(after.ideas.map(({ id }: { id: string }) => id)).not.toContain("film-noir");
+  });
+
+  it("has nothing to offer with Claude off", async () => {
+    const { get } = await start(new FakeWorld(), { off: true });
+    expect(await get("/guides")).toEqual({ guides: [], ideas: [], groups: [] });
   });
 });
 

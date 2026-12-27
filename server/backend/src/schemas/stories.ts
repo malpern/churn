@@ -1,6 +1,7 @@
 import { Type, type Static } from "typebox";
 
 import { model, ref, stringEnum } from "./common.js";
+import { GuideOffer } from "./guide-offer.js";
 import { SearchResult } from "./search.js";
 
 const TmdbId = Type.Integer({ minimum: 1 });
@@ -32,8 +33,15 @@ export const StoryFile = Type.Object({
   byline: Type.Optional(Line),
   source: Type.Optional(Source),
   hero: Type.Optional(Type.Object(Picture)),
-  /** A story about a director: their place on the Directors page, and their portrait. */
-  director: Type.Optional(Type.Object({ order: Type.Integer({ minimum: 1 }), portrait: Type.String({ maxLength: 2000 }) })),
+  /**
+   * A story about a director: their place on the Directors page, their
+   * portrait, and the films most people would know them by.
+   */
+  director: Type.Optional(Type.Object({
+    order: Type.Integer({ minimum: 1 }),
+    portrait: Type.String({ maxLength: 2000 }),
+    films: Type.Optional(Type.Array(Type.Object({ title: Line, poster: Type.String({ maxLength: 2000 }) }), { maxItems: 3 })),
+  })),
   blocks: Type.Array(Type.Union([
     Type.Object({ type: Type.Literal("heading"), text: Line }),
     Type.Object({ type: Type.Literal("text"), text: Type.String({ minLength: 1, maxLength: 20_000 }) }),
@@ -58,8 +66,19 @@ export const StoriesResponse = model("StoriesResponse", Type.Object({
 export type StoriesResponse = Static<typeof StoriesResponse>;
 
 /** Stories about directors; `title` is the name and `imageUrl` a portrait. */
+export const DirectorSummary = model("DirectorSummary", Type.Object({
+  id: Type.String(),
+  title: Type.String(),
+  subtitle: Type.Optional(Type.String()),
+  imageUrl: Type.Optional(Type.String()),
+  films: Type.Optional(Type.Array(Type.Object({
+    title: Type.String(),
+    imageUrl: Type.String(),
+  }), { description: "Three at most, the ones people are likeliest to know." })),
+}));
+
 export const DirectorsResponse = model("DirectorsResponse", Type.Object({
-  directors: Type.Array(ref(StorySummary)),
+  directors: Type.Array(ref(DirectorSummary)),
 }));
 export type DirectorsResponse = Static<typeof DirectorsResponse>;
 
@@ -92,7 +111,12 @@ export const StoryResponse = model("StoryResponse", Type.Object({
 export type StoryResponse = Static<typeof StoryResponse>;
 
 export const GuidesResponse = model("GuidesResponse", Type.Object({
-  guides: Type.Array(ref(StorySummary)),
+  guides: Type.Array(ref(StorySummary), { description: "The finished ones, newest first." }),
+  ideas: Type.Array(ref(GuideOffer), { description: "A few subjects nobody has had written yet, others each day." }),
+  groups: Type.Array(Type.Object({
+    title: Type.String(),
+    subjects: Type.Array(ref(GuideOffer)),
+  }), { description: "Every subject but directors, to browse." }),
 }));
 export type GuidesResponse = Static<typeof GuidesResponse>;
 
