@@ -14,7 +14,7 @@ export async function summarizeStories(config: AppConfig, stories: StoredStory[]
   );
   return stories.map(({ id, story }) => {
     const imageUrl = heroOf(story, art);
-    const films = knownFilms(story.guide?.films);
+    const films = knownFilms((story.guide ?? story.director)?.films);
     return {
       id,
       title: story.title,

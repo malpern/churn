@@ -1740,7 +1740,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List the finished guides that recommend a movie */
+        /** List the finished guides and the stories that recommend a movie */
         get: operations["listMovieGuides"];
         put?: never;
         post?: never;
@@ -2858,6 +2858,8 @@ export interface components {
         };
         MovieGuidesResponse: {
             guides: components["schemas"]["StorySummary"][];
+            /** @description Directors' first. They open as stories, not guides. */
+            stories: components["schemas"]["StorySummary"][];
         };
         MovieRowsResponse: {
             /** @enum {string} */

@@ -142,7 +142,7 @@ const ROUTES: Record<string, unknown> = {
   },
   "/api/guides/lighthouse-noir": { state: "ok", id: GUIDE.id, title: GUIDE.title, story: GUIDE },
   "/api/guides/heist-films": { state: "ok", id: READY_GUIDE.id, title: READY_GUIDE.title, story: { ...GUIDE, ...READY_GUIDE } },
-  "/api/guides/movie/1": { guides: [READY_GUIDE] },
+  "/api/guides/movie/1": { guides: [READY_GUIDE], stories: [{ ...DIRECTORS[0], kicker: "Directors" }] },
   "/api/guides/film-noir": { state: "ready", id: "film-noir", title: "Film noir" },
   "/api/directors": { directors: DIRECTORS },
   "/api/stories/ada-example": {

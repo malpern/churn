@@ -6,7 +6,7 @@ import type { GuideOffer } from "@/api/types";
 import { ShelfScroller } from "@/features/library/LibraryGrid";
 import { openAtTop } from "@/features/person/CastStrip";
 import { StoryCard } from "@/features/stories/StoryTiles";
-import { guideHash } from "@/hooks/use-hash-route";
+import { guideHash, storyHash } from "@/hooks/use-hash-route";
 import { cn } from "@/lib/utils";
 
 const MOST_ON_SHELF = 20;
@@ -49,17 +49,20 @@ export function GuidesShelf() {
   );
 }
 
-/** On a movie's page: the guides that recommend it. */
+/** On a movie's page: the guides, directors and stories that recommend it. */
 export function MovieGuides({ tmdbId }: { tmdbId: number }) {
   // An older server has none, and answers with an error.
   const { data } = useQuery({ queryKey: ["movie-guides", tmdbId], queryFn: () => fetchMovieGuides(tmdbId), staleTime: 10 * 60_000 });
-  if (!data || data.guides.length === 0) return null;
+  if (!data || data.guides.length + data.stories.length === 0) return null;
   return (
     <section aria-labelledby="movie-guides-heading" className="flex min-w-0 flex-col gap-4">
-      <h2 id="movie-guides-heading" className="font-heading text-xl font-semibold tracking-tight">In the Guides</h2>
-      <ShelfScroller label="Guides with this movie">
+      <h2 id="movie-guides-heading" className="font-heading text-xl font-semibold tracking-tight">Guides and Stories</h2>
+      <ShelfScroller label="Guides and stories with this movie">
         {data.guides.map((guide) => (
           <li key={guide.id} className="w-64 shrink-0 sm:w-72"><StoryCard story={guide} href={guideHash(guide.id)} /></li>
+        ))}
+        {data.stories.map((story) => (
+          <li key={story.id} className="w-64 shrink-0 sm:w-72"><StoryCard story={story} href={storyHash(story.id)} /></li>
         ))}
       </ShelfScroller>
     </section>

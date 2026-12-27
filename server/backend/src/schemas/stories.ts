@@ -130,6 +130,7 @@ export type GuidesResponse = Static<typeof GuidesResponse>;
 
 export const MovieGuidesResponse = model("MovieGuidesResponse", Type.Object({
   guides: Type.Array(ref(StorySummary)),
+  stories: Type.Array(ref(StorySummary), { description: "Directors' first. They open as stories, not guides." }),
 }));
 export type MovieGuidesResponse = Static<typeof MovieGuidesResponse>;
 

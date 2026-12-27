@@ -389,6 +389,18 @@ describe("a guide that comes with Churn", () => {
     expect((await call("GET", "/guides/movie/nought")).statusCode).toBe(400);
   });
 
+  it("is joined there by directors and stories", async () => {
+    const { guide: _, ...plain } = own("Lamps", 1, [901]);
+    const { get } = await start(new FakeWorld(), { off: true, stories: {
+      ...stories, lamps: plain, "ada-example": { ...plain, title: "Ada Example", director: { order: 1, portrait: "https://image.tmdb.org/t/p/w342/ada.jpg", films: stories["film-noir"].guide.films } },
+    } });
+    const found = await get("/guides/movie/901");
+    expect(ids(found.guides)).toEqual(["heist-films", "film-noir"]);
+    expect(ids(found.stories)).toEqual(["ada-example", "lamps"]);
+    expect(found.stories[0].films).toHaveLength(1);
+    expect((await get("/guides/movie/900")).stories).toEqual([]);
+  });
+
   it("is joined there by the household's own", async () => {
     const { get, post, settled } = await start(new FakeWorld(), { stories: { "heist-films": stories["heist-films"] } });
     await post("/guides/film-noir");

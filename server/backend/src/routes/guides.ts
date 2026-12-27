@@ -54,7 +54,7 @@ export function registerGuideRoutes(
     schema: {
       operationId: "listMovieGuides",
       tags,
-      summary: "List the finished guides that recommend a movie",
+      summary: "List the finished guides and the stories that recommend a movie",
       params: MovieParams,
       response: { 200: ref(MovieGuidesResponse), default: ref(ErrorResponse) },
     },
@@ -62,8 +62,10 @@ export function registerGuideRoutes(
     requireAuth(request);
     reply.header("cache-control", "private, no-store");
     const tmdbId = parseTmdbId(request.params.tmdbId);
-    const recommending = finishedOf(await stories.guides()).filter(({ story }) => storyMovies(story).shown.includes(tmdbId));
-    return { guides: await summarizeStories(config, recommending) };
+    const [own, directors, others] = await Promise.all([stories.guides(), stories.directors(), stories.list()]);
+    const recommending = (from: StoredStory[]) => summarizeStories(config, from.filter(({ story }) => storyMovies(story).shown.includes(tmdbId)));
+    const [found, told] = await Promise.all([recommending(finishedOf(own)), recommending([...directors, ...others])]);
+    return { guides: found, stories: told };
   });
 
   api.get("/api/guides/:id", {

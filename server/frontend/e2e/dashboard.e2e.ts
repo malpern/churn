@@ -335,11 +335,15 @@ test.describe("guides", () => {
     await expect(page.getByRole("region", { name: "Every Subject" })).toBeHidden();
   });
 
-  test("a movie's page leads to the guides it is in", async ({ page }) => {
+  test("a movie's page leads to the guides and directors it is in", async ({ page }) => {
     await page.goto("/#/library/movie/jellyfin/m0");
-    await page.getByRole("region", { name: "In the Guides" }).getByRole("link", { name: /Heist films/ }).click();
+    const shelf = page.getByRole("region", { name: "Guides and Stories" });
+    await shelf.getByRole("link", { name: /Heist films/ }).click();
     await expect(page).toHaveURL(/#\/guide\/heist-films$/);
     await expect(page.getByRole("heading", { level: 1, name: "Heist films" })).toBeVisible();
+    await page.goBack();
+    await shelf.getByRole("link", { name: /Ada Example/ }).click();
+    await expect(page).toHaveURL(/#\/story\/ada-example$/);
   });
 
   test("finished ones are kept beside the directors", async ({ page }) => {

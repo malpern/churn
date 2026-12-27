@@ -2624,7 +2624,8 @@
       "MovieGuidesResponse": {
         "type": "object",
         "required": [
-          "guides"
+          "guides",
+          "stories"
         ],
         "properties": {
           "guides": {
@@ -2632,6 +2633,13 @@
             "items": {
               "$ref": "#/components/schemas/StorySummary"
             }
+          },
+          "stories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StorySummary"
+            },
+            "description": "Directors' first. They open as stories, not guides."
           }
         }
       },
@@ -10974,7 +10982,7 @@
     "/guides/movie/{tmdbId}": {
       "get": {
         "operationId": "listMovieGuides",
-        "summary": "List the finished guides that recommend a movie",
+        "summary": "List the finished guides and the stories that recommend a movie",
         "tags": [
           "Discovery"
         ],
