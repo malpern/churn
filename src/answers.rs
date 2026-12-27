@@ -17,7 +17,7 @@ use std::fmt;
 
 use crate::ports::{self, Port};
 use crate::question::{self, Question};
-use crate::stack::{Answers, FALLBACK_VPN_LOCATION};
+use crate::stack::{Answers, FALLBACK_VPN_LOCATION, Stack};
 use crate::vpn::VpnProvider;
 
 /// Why a non-interactive install cannot proceed.
@@ -63,10 +63,12 @@ impl std::error::Error for Unresolved {}
 ///
 /// `stored` is the merged `Answers` of the installed stacks (rerun reuse);
 /// `supplied` is keyed by `.env` key so the caller can pass the `--answers`
-/// file, flags and environment through without translating them first.
+/// file, flags and environment through without translating them first. VPN
+/// credentials are only required when `stacks` includes the torrent stack.
 pub fn resolve(
     stored: &Answers,
     supplied: &HashMap<String, String>,
+    stacks: &[Stack],
 ) -> Result<Answers, Unresolved> {
     let stored_value = |question: Question| {
         stored
@@ -113,6 +115,7 @@ pub fn resolve(
                 validate_credential(question, &value).map_err(Unresolved::Invalid)?;
                 answers.insert(question, value);
             }
+            None if !stacks.contains(&Stack::Torrent) => {}
             None => missing.push(key),
         }
     }
@@ -358,7 +361,7 @@ mod tests {
             ("WIREGUARD_ADDRESSES", "10.64.0.2/32"),
         ];
         base.extend_from_slice(pairs);
-        resolve(&Answers::new(), &supplied(&base))
+        resolve(&Answers::new(), &supplied(&base), &Stack::ALL)
     }
 
     #[test]
@@ -386,6 +389,7 @@ mod tests {
         let err = resolve(
             &Answers::new(),
             &supplied(&[("VPN_SERVICE_PROVIDER", "mullvad")]),
+            &Stack::ALL,
         )
         .expect_err("no storage paths");
         // Mullvad needs both the key and the interface address.
@@ -401,6 +405,23 @@ mod tests {
         assert!(err.message().contains("DOWNLOAD_DIR"));
     }
 
+    /// Playing films already on disk uses no VPN, so an install without the
+    /// torrent stack must not stop to ask for one.
+    #[test]
+    fn no_vpn_is_needed_without_the_torrent_stack() {
+        let (root, download, media) = storage("server-only");
+        let pairs = supplied(&[("DOWNLOAD_DIR", &download), ("MEDIA_DIR", &media)]);
+        let answers = resolve(&Answers::new(), &pairs, &[Stack::Server]).expect("no VPN needed");
+        assert!(!answers.contains_key(&Question::WireguardPrivateKey));
+
+        let err = resolve(&Answers::new(), &pairs, &Stack::ALL).expect_err("torrents need one");
+        assert_eq!(
+            err.missing(),
+            &["WIREGUARD_PRIVATE_KEY", "WIREGUARD_ADDRESSES"]
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn the_provider_decides_which_credentials_are_required() {
         let (_root, download, media) = storage("pia");
@@ -414,7 +435,7 @@ mod tests {
             // A WireGuard key supplied for an OpenVPN provider is ignored.
             ("WIREGUARD_PRIVATE_KEY", "not-even-base64"),
         ]);
-        let answers = resolve(&Answers::new(), &pia).expect("PIA answers resolve");
+        let answers = resolve(&Answers::new(), &pia, &Stack::ALL).expect("PIA answers resolve");
         assert!(!answers.contains_key(&Question::WireguardPrivateKey));
         assert_eq!(answers[&Question::OpenvpnUser], "p1234567");
 
@@ -425,6 +446,7 @@ mod tests {
                 ("MEDIA_DIR", &media),
                 ("VPN_SERVICE_PROVIDER", "pia"),
             ]),
+            &Stack::ALL,
         )
         .expect_err("PIA needs OpenVPN credentials");
         assert_eq!(err.missing(), &["OPENVPN_USER", "OPENVPN_PASSWORD"]);
@@ -473,7 +495,8 @@ mod tests {
         // The paths must still exist, because a rerun re-validates them.
         let (root, download, media) = storage("rerun");
         let first = complete_with(&download, &media, &[]).expect("first run");
-        let second = resolve(&first, &HashMap::new()).expect("rerun is fully answered");
+        let second =
+            resolve(&first, &HashMap::new(), &Stack::ALL).expect("rerun is fully answered");
         assert_eq!(
             second[&Question::DownloadDir],
             first[&Question::DownloadDir]
@@ -493,11 +516,15 @@ mod tests {
         let (root, download, media) = storage("stored-port");
         let mut stored = complete_with(&download, &media, &[]).expect("first run");
         stored.insert(Question::Port(Port::Jellyfin), "9096".to_string());
-        let answers = resolve(&stored, &HashMap::new()).expect("stored port kept");
+        let answers = resolve(&stored, &HashMap::new(), &Stack::ALL).expect("stored port kept");
         assert_eq!(answers[&Question::Port(Port::Jellyfin)], "9096");
 
-        let answers =
-            resolve(&stored, &supplied(&[("JELLYFIN_PORT", "9100")])).expect("supplied port wins");
+        let answers = resolve(
+            &stored,
+            &supplied(&[("JELLYFIN_PORT", "9100")]),
+            &Stack::ALL,
+        )
+        .expect("supplied port wins");
         assert_eq!(answers[&Question::Port(Port::Jellyfin)], "9100");
         let _ = fs::remove_dir_all(&root);
     }

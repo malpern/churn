@@ -118,6 +118,9 @@ struct VirtualFolderInfo {
     library_options: Option<serde_json::Value>,
 }
 
+/// How long a first run may keep answering "starting up" after it is healthy.
+const FIRST_USER_WAIT: Duration = Duration::from_secs(120);
+
 struct HttpResponse {
     status: u16,
     body: String,
@@ -252,11 +255,26 @@ impl Jellyfin {
         })
     }
 
+    /// Ask for the first user, again while Jellyfin answers 503.
+    ///
+    /// On its first run Jellyfin can report itself healthy and then still show
+    /// its "starting up" page here for a few seconds. Asking twice is harmless.
+    fn first_user(&self, wait: Duration, pause: Duration) -> io::Result<HttpResponse> {
+        let started = Instant::now();
+        loop {
+            let response = self.send(ureq::get(&format!("{}/Startup/User", self.base_url)))?;
+            if response.status != 503 || started.elapsed() >= wait {
+                return Ok(response);
+            }
+            std::thread::sleep(pause);
+        }
+    }
+
     fn configure_startup(&self, credentials: &Credentials) -> io::Result<()> {
         // Jellyfin only creates its initial user lazily on GET /Startup/User.
         // POST /Startup/User returns 404 when that has never happened, so ask
         // for the first user before trying to rename it and set a password.
-        let first_user = self.send(ureq::get(&format!("{}/Startup/User", self.base_url)))?;
+        let first_user = self.first_user(FIRST_USER_WAIT, Duration::from_secs(1))?;
         if first_user.status != 200 {
             return Err(http_error(
                 "initialise the Jellyfin admin user",
@@ -940,6 +958,41 @@ mod tests {
         assert!(type_matches(&shows, "tvshows"));
         assert!(type_matches(&shows, "TVShows"));
         assert!(!type_matches(&shows, "movies"));
+    }
+
+    /// A server on its own free port that gives these statuses in order.
+    fn answering(statuses: &'static [u16]) -> Jellyfin {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("free port");
+        let address = listener.local_addr().expect("address");
+        std::thread::spawn(move || {
+            for status in statuses {
+                let (mut stream, _) = listener.accept().expect("request");
+                let _ = stream.read(&mut [0u8; 1024]);
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status} x\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+                );
+            }
+        });
+        Jellyfin::new(address.to_string(), Duration::from_secs(5))
+    }
+
+    #[test]
+    fn the_first_user_waits_out_the_starting_up_page() {
+        let client = answering(&[503, 503, 200]);
+        let user = client
+            .first_user(Duration::from_secs(5), Duration::from_millis(1))
+            .expect("answers");
+        assert_eq!(user.status, 200);
+    }
+
+    #[test]
+    fn the_first_user_gives_up_in_the_end_and_never_retries_a_refusal() {
+        let now = Duration::ZERO;
+        assert_eq!(answering(&[503]).first_user(now, now).unwrap().status, 503);
+        let long = Duration::from_secs(5);
+        assert_eq!(answering(&[404]).first_user(long, now).unwrap().status, 404);
     }
 
     #[test]

@@ -65,7 +65,7 @@ fn the_resolver_covers_every_question_the_wizard_asks() {
     // scripted install would silently fall back to `Stack::apply`'s defaults.
     let root = temp_dir("covers-every-question");
     let questions = stack::collect_questions(&[Stack::Server, Stack::Torrent]);
-    let answers = answers::resolve(&Answers::new(), &complete_answers(&root, &[]))
+    let answers = answers::resolve(&Answers::new(), &complete_answers(&root, &[]), &Stack::ALL)
         .expect("complete answers resolve");
 
     for question in questions {
@@ -91,7 +91,7 @@ fn every_stack_gets_the_answers_it_needs_to_apply_itself() {
     // `Stack::apply` reads ports and storage out of the same map. A missing port
     // there means the generated .env silently keeps the old default.
     let root = temp_dir("every-stack-applies");
-    let answers = answers::resolve(&Answers::new(), &complete_answers(&root, &[]))
+    let answers = answers::resolve(&Answers::new(), &complete_answers(&root, &[]), &Stack::ALL)
         .expect("complete answers resolve");
 
     for stack in Stack::ALL {
@@ -305,6 +305,7 @@ fn the_unresolved_message_names_only_the_keys_that_are_missing() {
     let err = answers::resolve(
         &Answers::new(),
         &supplied(&[("VPN_SERVICE_PROVIDER", "mullvad")]),
+        &Stack::ALL,
     )
     .expect_err("nothing supplied");
     let Unresolved::Missing(keys) = &err else {
