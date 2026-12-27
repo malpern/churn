@@ -60,6 +60,7 @@ export type AppRoute =
   | { page: "settings" }
   | { page: "learn"; subject?: string }
   | { page: "story"; id: string }
+  | { page: "guide"; id: string }
   | { page: "directors" }
   | { page: "pair"; code?: string };
 
@@ -105,6 +106,11 @@ export function personHash(id: string): string {
 /** Hash for a story. */
 export function storyHash(id: string): string {
   return `#/story/${encodeURIComponent(id)}`;
+}
+
+/** Hash for a guide, written or not. */
+export function guideHash(id: string): string {
+  return `#/guide/${encodeURIComponent(id)}`;
 }
 
 /** Hash for a movie's page. */
@@ -210,6 +216,9 @@ export function parseHash(hash: string): AppRoute {
   }
   if (parts.length === 2 && parts[0] === "story" && parts[1]) {
     return { page: "story", id: decodeURIComponent(parts[1]) };
+  }
+  if (parts.length === 2 && parts[0] === "guide" && parts[1]) {
+    return { page: "guide", id: decodeURIComponent(parts[1]) };
   }
   if (parts.length === 1 && parts[0] === "settings") {
     return { page: "settings" };

@@ -1807,6 +1807,83 @@
         },
         "description": "The release was sent to qBittorrent."
       },
+      "GuideOffer": {
+        "type": "object",
+        "required": [
+          "state",
+          "id",
+          "title"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "ready",
+              "writing"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "subtitle": {
+            "type": "string"
+          },
+          "written": {
+            "type": "boolean",
+            "description": "It is one of Churn's own stories, which was always there."
+          }
+        }
+      },
+      "GuideResponse": {
+        "type": "object",
+        "required": [
+          "state",
+          "id",
+          "title"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "ready",
+              "writing",
+              "unsourced",
+              "off",
+              "limit",
+              "refused",
+              "unavailable"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "story": {
+            "$ref": "#/components/schemas/StoryResponse"
+          }
+        }
+      },
+      "GuidesResponse": {
+        "type": "object",
+        "required": [
+          "guides"
+        ],
+        "properties": {
+          "guides": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StorySummary"
+            }
+          }
+        }
+      },
       "HealthResponse": {
         "type": "object",
         "required": [
@@ -4243,6 +4320,9 @@
               "type": "string"
             },
             "description": "Well-known titles and names beginning with the query."
+          },
+          "guide": {
+            "$ref": "#/components/schemas/GuideOffer"
           }
         },
         "description": "Matching movies and series, best match first."
@@ -10738,6 +10818,118 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/StoryResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The request failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/guides": {
+      "get": {
+        "operationId": "listGuides",
+        "summary": "List the guides somebody asked for, newest first",
+        "tags": [
+          "Discovery"
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuidesResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The request failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/guides/{id}": {
+      "get": {
+        "operationId": "getGuide",
+        "summary": "Get a guide, or how far writing it has got",
+        "tags": [
+          "Discovery"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuideResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The request failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "askForGuide",
+        "summary": "Have a guide written",
+        "tags": [
+          "Discovery"
+        ],
+        "description": "Answers at once; the guide appears in GET as it is written, for whoever is looking. It costs the household a little, once.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuideResponse"
                 }
               }
             }

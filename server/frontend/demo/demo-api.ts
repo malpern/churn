@@ -35,7 +35,7 @@ const optional = (id: string, name: string, adds: string, detail: string, note: 
 });
 const DEMO_CONNECTIONS = [
   optional("mdblist", "MDBList", "Ratings and reviews", "See what audiences thought too, with more reviews and scores for shows.", "Free. MDBList is told which titles are opened, never by whom.", { suggest: true }),
-  optional("claude", "Claude", "Film notes from Claude", "A short introduction to a movie, and what to watch after it.", "The only extra that costs money: a few cents of Claude API credit for each new movie. Claude Max plans include some each month. Claude is told the title and year, never who asked.", { suggest: true }),
+  optional("claude", "Claude", "Film notes and guides from Claude", "Short introductions to movies, what to watch after them, and guides to a director or genre.", "The only extra that costs money: a few cents of Claude API credit for each new movie, and about 50 cents for a guide, which includes searching the web. Claude Max plans include some each month. Claude is sent the title or subject and its Wikipedia article, never who asked.", { suggest: true }),
   optional("tmdb", "TMDB", "Full filmographies", "See everything an actor or director has made, not only what you have.", "Free. TMDB is told which people are looked up, never by whom.", { state: "connected", addedBy: "Sam", addedAt: NOW }),
   optional("trailers", "YouTube", "Trailers", "Play trailers inside Churn on every device. Without it, they open in YouTube.", "Free. Your server gets the trailer from YouTube, which YouTube’s terms don’t allow. It may stop working at times.", { methods: ["switch"], keyUrl: undefined }),
   optional("home-assistant", "Home Assistant", "Open Churn on Apple TV", "Start something from your phone, even when Churn isn’t open on the TV.", "Free. Nothing leaves your home network.", { methods: ["web"], keyUrl: undefined }),
@@ -102,7 +102,28 @@ const DIRECTORS = ["Ada Example", "Bo Sample", "Cleo Placeholder", "Dev Specimen
     imageUrl: poster("", index),
   }));
 
+/** A made-up guide to made-up films. */
+const GUIDE = {
+  ...STORY, id: "lighthouse-noir", title: "Lighthouse noir", kicker: "Guide", subtitle: "Trouble, fog and one bad lamp",
+  byline: "Written by Claude. It can be wrong.", source: { name: "From Wikipedia and the web", url: "https://en.wikipedia.org/" },
+  imageCaption: undefined, mentioned: [],
+  blocks: [
+    { type: "heading", text: "Trouble after dark" },
+    { type: "text", text: "People in these films want one quiet night, and never get it. Most were made quickly, on a single stretch of coast, with whatever weather turned up." },
+    { type: "heading", text: "What to look for" },
+    { type: "text", text: "Watch where the lamp is. In *The Keeper* it swings, and the room seems to swing with it. One critic calls the fog the best actor in all of them." },
+    { type: "heading", text: "Where to start" },
+    { type: "text", text: "Begin with *The Keeper*, the plainest and the best. Then try *Fog Signal* with the lights off." },
+    { type: "titles", titles: ["movie:1", "movie:4", "movie:2"] },
+    { type: "heading", text: "Read more" },
+    { type: "text", text: "[Why the fog matters](https://example.com/fog), example.com\n\n[A lamp of one’s own](https://example.org/lamp), example.org" },
+  ],
+};
+
 const ROUTES: Record<string, unknown> = {
+  "/api/guides": { guides: [{ id: GUIDE.id, title: GUIDE.title, kicker: GUIDE.kicker, subtitle: GUIDE.subtitle, imageUrl: GUIDE.imageUrl }] },
+  "/api/guides/lighthouse-noir": { state: "ok", id: GUIDE.id, title: GUIDE.title, story: GUIDE },
+  "/api/guides/film-noir": { state: "ready", id: "film-noir", title: "Film noir" },
   "/api/directors": { directors: DIRECTORS },
   "/api/stories/ada-example": {
     ...STORY, id: "ada-example", title: "Ada Example", kicker: "Directors", subtitle: DIRECTORS[0]!.subtitle,
@@ -194,6 +215,15 @@ const ROUTES: Record<string, unknown> = {
 const SERVICES = [{ id: "radarr", state: "ok", count: 0 }, { id: "sonarr", state: "ok", count: 0 }];
 /** A misspelt title and somebody's name; any other search is for Dune. */
 const SEARCHES: Record<string, unknown> = {
+  "film noir": {
+    query: "film noir", searchedAt: NOW, services: SERVICES, people: [], peopleFirst: false, completions: [],
+    results: [{ key: "k7", kind: "movie", service: "radarr", title: "Film Noir", year: 2007, inLibrary: false, rating: 6.1, votes: 900, imageUrl: poster("Film Noir", 4) }],
+    guide: { state: "ready", id: "film-noir", title: "Film noir" },
+  },
+  "long takes": {
+    query: "long takes", searchedAt: NOW, services: SERVICES, people: [], peopleFirst: false, completions: [], results: [],
+    guide: { state: "ready", id: "long-takes", title: "Long takes" },
+  },
   incepton: { query: "incepton", searchedAt: NOW, services: SERVICES, results: [], people: [], peopleFirst: false, didYouMean: "Inception", completions: [] },
   inception: {
     query: "Inception", searchedAt: NOW, services: SERVICES, people: [], peopleFirst: false, completions: [],

@@ -1,6 +1,7 @@
 import { Type, type Static } from "typebox";
 
 import { ArrServiceState, model, ref, RequestKind, stringEnum, Timestamp } from "./common.js";
+import { GuideOffer } from "./guide-offer.js";
 
 export const SearchResult = model(
   "SearchResult",
@@ -78,6 +79,7 @@ export const SearchResponse = model(
       completions: Type.Optional(
         Type.Array(Type.String(), { description: "Well-known titles and names beginning with the query." }),
       ),
+      guide: Type.Optional(ref(GuideOffer)),
     },
     { description: "Matching movies and series, best match first." },
   ),

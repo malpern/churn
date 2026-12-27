@@ -90,3 +90,23 @@ export const StoryResponse = model("StoryResponse", Type.Object({
   libraryState: stringEnum(["ok", "unavailable"]),
 }));
 export type StoryResponse = Static<typeof StoryResponse>;
+
+export const GuidesResponse = model("GuidesResponse", Type.Object({
+  guides: Type.Array(ref(StorySummary)),
+}));
+export type GuidesResponse = Static<typeof GuidesResponse>;
+
+/** A guide to a director, a kind of film, a movement or a technique. */
+export const GuideResponse = model("GuideResponse", Type.Object({
+  /**
+   * `ready`: nobody has asked for it, and asking is allowed. `writing`: ask again in a second.
+   * `unsourced`: too little is written about the subject. `off`: Claude isn't switched on. `limit`:
+   * this month's limit is spent.
+   */
+  state: stringEnum(["ok", "ready", "writing", "unsourced", "off", "limit", "refused", "unavailable"]),
+  id: Type.String(),
+  title: Type.String(),
+  /** While `writing`, only the pieces finished so far, and none of its movies. */
+  story: Type.Optional(ref(StoryResponse)),
+}));
+export type GuideResponse = Static<typeof GuideResponse>;

@@ -71,9 +71,9 @@ export function registerConnectionRoutes(app: FastifyInstance, config: AppConfig
       {
         id: "claude",
         name: "Claude",
-        adds: "Film notes from Claude",
-        detail: "A short introduction to a movie, and what to watch after it.",
-        note: "The only extra that costs money: a few cents of Claude API credit for each new movie. Claude Max plans include some each month. Claude is sent the title, year and Wikipedia article, never who asked.",
+        adds: "Film notes and guides from Claude",
+        detail: "Short introductions to movies, what to watch after them, and guides to a director or genre.",
+        note: "The only extra that costs money: a few cents of Claude API credit for each new movie, and about 50 cents for a guide, which includes searching the web. Claude Max plans include some each month. Claude is sent the title or subject and its Wikipedia article, never who asked.",
         ...status(claude, desk.refused()),
         methods: ["key"],
         keyUrl: CLAUDE_KEY_URL,

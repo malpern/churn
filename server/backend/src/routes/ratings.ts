@@ -5,6 +5,7 @@ import type { AppConfig } from "../config.js";
 import type { ConnectionStore } from "../connections.js";
 import { ApiError } from "../errors.js";
 import type { FilmIdeas, FindFilm, FoundIdea } from "../film-ideas.js";
+import { findFilm } from "../find-film.js";
 import { metadataCollection, metadataMovies } from "../radarr-metadata.js";
 import type { RatingsService } from "../ratings.js";
 import { isMovieAvailable, mapMovieResource } from "../search.js";
@@ -89,21 +90,9 @@ export function registerRatingsRoutes(
   async function outsideSeries(tmdbId: number): Promise<FindFilm> {
     const series = new Set((await metadataCollection(tmdbId, config.requestTimeoutMs))?.parts.map((part) => part.tmdbId));
     return async (idea) => {
-      const found = await find(idea);
+      const found = await findFilm(config, idea);
       return found !== null && series.has(found) ? null : found;
     };
-  }
-
-  /** The film an idea means: the same title, within a year, as release dates differ by country. */
-  async function find(idea: Parameters<FindFilm>[0]): Promise<number | null> {
-    const client = createArrClient("radarr", config.services.radarr, Math.max(config.requestTimeoutMs, config.searchTimeoutMs));
-    const results = await client.lookupMovie(`${idea.title} ${idea.year}`);
-    const wanted = simplify(idea.title);
-    const match = results
-      .filter((movie) => movie.tmdbId && Math.abs((movie.year ?? 0) - idea.year) <= 1 &&
-        movie.title !== undefined && simplify(movie.title) === wanted)
-      .sort((a, b) => Math.abs(a.year! - idea.year) - Math.abs(b.year! - idea.year))[0];
-    return match?.tmdbId ?? null;
   }
 
   async function respond(state: FilmIdeasResponse["state"], found: FoundIdea[]): Promise<FilmIdeasResponse> {
@@ -134,11 +123,6 @@ export function registerRatingsRoutes(
     }
     return shown;
   }
-}
-
-function simplify(title: string): string {
-  return title.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/&/g, "and")
-    .replace(/^(the|a|an)\s+/, "").replace(/[^\p{L}\p{N}]/gu, "");
 }
 
 function parseTmdbId(value: string): number {
