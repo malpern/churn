@@ -2454,8 +2454,19 @@ export interface components {
         };
         /** @enum {string} */
         DeviceKind: "tv" | "phone" | "computer";
+        DirectorSummary: {
+            id: string;
+            title: string;
+            subtitle?: string;
+            imageUrl?: string;
+            /** @description Three at most, the ones people are likeliest to know. */
+            films?: {
+                title: string;
+                imageUrl: string;
+            }[];
+        };
         DirectorsResponse: {
-            directors: components["schemas"]["StorySummary"][];
+            directors: components["schemas"]["DirectorSummary"][];
         };
         DiscoverResponse: {
             results: components["schemas"]["DiscoverResult"][];

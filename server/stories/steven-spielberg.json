@@ -11,7 +11,12 @@
   },
   "director": {
     "order": 10,
-    "portrait": "https://image.tmdb.org/t/p/h632/tZxcg19YQ3e8fJ0pOs7hjlnmmr6.jpg"
+    "portrait": "https://image.tmdb.org/t/p/h632/tZxcg19YQ3e8fJ0pOs7hjlnmmr6.jpg",
+    "films": [
+      {"title": "Jaws", "poster": "https://image.tmdb.org/t/p/w342/lxM6kqilAdpdhqUl2biYp5frUxE.jpg"},
+      {"title": "Jurassic Park", "poster": "https://image.tmdb.org/t/p/w342/oU7Oq2kFAAlGqbU4VoAE36g4hoI.jpg"},
+      {"title": "E.T.", "poster": "https://image.tmdb.org/t/p/w342/an0nD6uq6byfxXCfk6lQBzdL2J1.jpg"}
+    ]
   },
   "blocks": [
     {

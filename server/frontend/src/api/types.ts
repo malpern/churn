@@ -104,6 +104,7 @@ export type HomeAssistantSettingsResponse = Schemas["HomeAssistantSettingsRespon
 export type StoryResponse = Schemas["StoryResponse"];
 export type StorySummary = Schemas["StorySummary"];
 export type GuideOffer = Schemas["GuideOffer"];
+export type DirectorSummary = Schemas["DirectorSummary"];
 export type LearnInterestsResponse = Schemas["LearnInterestsResponse"];
 export type LearnState = Schemas["LearnState"];
 export type LearnResponse = Schemas["LearnResponse"];

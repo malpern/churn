@@ -146,17 +146,22 @@ describe("stories", () => {
       stories: {
         lamps: STORY,
         second: { ...STORY, title: "Bo Second", subtitle: "Quiet", director: director(2) },
-        first: { ...STORY, title: "Zed First", director: director(1) },
+        first: { ...STORY, title: "Zed First", director: { ...director(1), films: [
+          { title: "Lamp", poster: "https://image.tmdb.org/t/p/w342/lamp.jpg" }, { title: "Elsewhere", poster: "https://example.com/x.jpg" },
+        ] } },
       },
     });
     const portrait = (order: number) => `/api/search/images/radarr?url=${encodeURIComponent(director(order).portrait)}`;
     expect((await get("/directors")).json()).toEqual({
       directors: [
-        { id: "first", title: "Zed First", imageUrl: portrait(1) },
+        {
+          id: "first", title: "Zed First", imageUrl: portrait(1),
+          films: [{ title: "Lamp", imageUrl: `/api/search/images/radarr?url=${encodeURIComponent("https://image.tmdb.org/t/p/w342/lamp.jpg")}` }],
+        },
         { id: "second", title: "Bo Second", subtitle: "Quiet", imageUrl: portrait(2) },
       ],
     });
-    // The portraits are in the files, so the page asks nobody for anything.
+    // The pictures are in the files, so the page asks nobody for anything.
     expect(world.asked).toEqual([]);
     expect((await get("/stories")).json().stories.map((story: { id: string }) => story.id)).toEqual(["lamps"]);
     expect((await get("/stories/first")).json()).toMatchObject({ title: "Zed First", director: true });
@@ -192,7 +197,10 @@ describe("the stories in this repository", () => {
     const story: unknown = JSON.parse(readFileSync(path.join(shipped, name), "utf8"));
     expect(Check(StoryFile, story)).toBe(true);
     const { director, hero, blocks } = story as StoryFile;
-    if (director) expect(isAllowedArtworkUrl(director.portrait)).toBe(true);
+    if (director) {
+      expect(isAllowedArtworkUrl(director.portrait)).toBe(true);
+      expect(director.films?.map(({ poster }) => isAllowedArtworkUrl(poster))).toEqual([true, true, true]);
+    }
     for (const picture of [hero, ...blocks.filter((block) => block.type === "image")]) {
       if (picture) expect(picture.url === undefined ? picture.movie : isAllowedArtworkUrl(picture.url)).toBeTruthy();
     }

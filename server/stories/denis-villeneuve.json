@@ -11,7 +11,12 @@
   },
   "director": {
     "order": 18,
-    "portrait": "https://image.tmdb.org/t/p/h632/433lXlkdMGXzrpwnKM4Ul1sln15.jpg"
+    "portrait": "https://image.tmdb.org/t/p/h632/433lXlkdMGXzrpwnKM4Ul1sln15.jpg",
+    "films": [
+      {"title": "Dune", "poster": "https://image.tmdb.org/t/p/w342/v1tRXZ4JtD2Iv6fjkPvT4GiwslV.jpg"},
+      {"title": "Arrival", "poster": "https://image.tmdb.org/t/p/w342/pEzNVQfdzYDzVK0XqxERIw2x2se.jpg"},
+      {"title": "Blade Runner 2049", "poster": "https://image.tmdb.org/t/p/w342/gajva2L0rPYkEWjzgFlBXCAVBE5.jpg"}
+    ]
   },
   "blocks": [
     {

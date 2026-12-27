@@ -11,7 +11,12 @@
   },
   "director": {
     "order": 4,
-    "portrait": "https://image.tmdb.org/t/p/h632/nWV9BDDCbRegP7etiPjl3vYnJEq.jpg"
+    "portrait": "https://image.tmdb.org/t/p/h632/nWV9BDDCbRegP7etiPjl3vYnJEq.jpg",
+    "films": [
+      {"title": "Some Like It Hot", "poster": "https://image.tmdb.org/t/p/w342/hVIKyTK13AvOGv7ICmJjK44DTzp.jpg"},
+      {"title": "Sunset Boulevard", "poster": "https://image.tmdb.org/t/p/w342/zt8aQ6ksqK6p1AopC5zVTDS9pKT.jpg"},
+      {"title": "The Apartment", "poster": "https://image.tmdb.org/t/p/w342/hhSRt1KKfRT0yEhEtRW3qp31JFU.jpg"}
+    ]
   },
   "blocks": [
     {

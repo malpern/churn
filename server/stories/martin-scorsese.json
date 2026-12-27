@@ -11,7 +11,12 @@
   },
   "director": {
     "order": 9,
-    "portrait": "https://image.tmdb.org/t/p/h632/g3DjfKsgZQWZiw30I20hZVk1oMX.jpg"
+    "portrait": "https://image.tmdb.org/t/p/h632/g3DjfKsgZQWZiw30I20hZVk1oMX.jpg",
+    "films": [
+      {"title": "Taxi Driver", "poster": "https://image.tmdb.org/t/p/w342/ekstpH614fwDX8DUln1a2Opz0N8.jpg"},
+      {"title": "Goodfellas", "poster": "https://image.tmdb.org/t/p/w342/9OkCLM73MIU2CrKZbqiT8Ln1wY2.jpg"},
+      {"title": "The Departed", "poster": "https://image.tmdb.org/t/p/w342/aqfeqtqnuCk2zCG7QxVkvm7kf1O.jpg"}
+    ]
   },
   "blocks": [
     {

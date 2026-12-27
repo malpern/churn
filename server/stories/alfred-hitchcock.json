@@ -11,7 +11,12 @@
   },
   "director": {
     "order": 1,
-    "portrait": "https://image.tmdb.org/t/p/h632/osE39XteDT85B6sML8uTXFFv1sb.jpg"
+    "portrait": "https://image.tmdb.org/t/p/h632/osE39XteDT85B6sML8uTXFFv1sb.jpg",
+    "films": [
+      {"title": "Psycho", "poster": "https://image.tmdb.org/t/p/w342/yz4QVqPx3h1hD1DfqqQkCq3rmxW.jpg"},
+      {"title": "Rear Window", "poster": "https://image.tmdb.org/t/p/w342/ILVF0eJxHMddjxeQhswFtpMtqx.jpg"},
+      {"title": "Vertigo", "poster": "https://image.tmdb.org/t/p/w342/15uOEfqBNTVtDUT7hGBVCka0rZz.jpg"}
+    ]
   },
   "blocks": [
     {

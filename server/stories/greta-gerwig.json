@@ -11,7 +11,12 @@
   },
   "director": {
     "order": 20,
-    "portrait": "https://image.tmdb.org/t/p/h632/dxKAhpkz4XNwmRzMG5QOpXjPZ1N.jpg"
+    "portrait": "https://image.tmdb.org/t/p/h632/dxKAhpkz4XNwmRzMG5QOpXjPZ1N.jpg",
+    "films": [
+      {"title": "Barbie", "poster": "https://image.tmdb.org/t/p/w342/iuFNMS8U5cb6xfzi51Dbkovj7vM.jpg"},
+      {"title": "Lady Bird", "poster": "https://image.tmdb.org/t/p/w342/gl66K7zRdtNYGrxyS2YDUP5ASZd.jpg"},
+      {"title": "Little Women", "poster": "https://image.tmdb.org/t/p/w342/yn5ihODtZ7ofn8pDYfxCmxh8AXI.jpg"}
+    ]
   },
   "blocks": [
     {

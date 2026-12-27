@@ -216,9 +216,9 @@ test.describe("directors", () => {
     await expect(page).toHaveURL(/#\/directors$/);
   });
 
-  test("a face in the row opens that director's story", async ({ page }) => {
+  test("are shown by their films, which open that director's story", async ({ page }) => {
     await page.goto("/#/search");
-    await page.getByRole("link", { name: "Ada Example" }).click();
+    await page.getByRole("link", { name: /^The Long Lamp 1, Fog Again 1.*Ada Example$/ }).click();
     await expect(page).toHaveURL(/#\/story\/ada-example$/);
     await expect(page.getByRole("heading", { level: 1, name: "Ada Example" })).toBeVisible();
   });

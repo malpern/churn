@@ -11,7 +11,12 @@
   },
   "director": {
     "order": 3,
-    "portrait": "https://image.tmdb.org/t/p/h632/ca8fRqLDfTJTCamLKHp70up23ET.jpg"
+    "portrait": "https://image.tmdb.org/t/p/h632/ca8fRqLDfTJTCamLKHp70up23ET.jpg",
+    "films": [
+      {"title": "Seven Samurai", "poster": "https://image.tmdb.org/t/p/w342/lOMGc8bnSwQhS4XyE1S99uH8NXf.jpg"},
+      {"title": "Rashomon", "poster": "https://image.tmdb.org/t/p/w342/vL7Xw04nFMHwnvXRFCmYYAzMUvY.jpg"},
+      {"title": "Yojimbo", "poster": "https://image.tmdb.org/t/p/w342/tN7kYPjRhDolpui9sc9Eq9n5b2O.jpg"}
+    ]
   },
   "blocks": [
     {

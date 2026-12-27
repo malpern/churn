@@ -102,6 +102,7 @@ const DIRECTORS = ["Ada Example", "Bo Sample", "Cleo Placeholder", "Dev Specimen
     id: title.toLowerCase().replace(" ", "-"), title,
     subtitle: ["Lighthouses, and the people who mind them", "Long takes and short tempers", "Every colour but green"][index % 3]!,
     imageUrl: poster("", index),
+    films: ["The Long Lamp", "Fog Again", "Nobody's Harbour"].map((film, place) => ({ title: `${film} ${index + 1}`, imageUrl: poster("", index + place) })),
   }));
 
 /** A made-up guide to made-up films. */

@@ -11,7 +11,12 @@
   },
   "director": {
     "order": 17,
-    "portrait": "https://image.tmdb.org/t/p/h632/s03CeUeC5yAXyB1acqP0zGNo2SC.jpg"
+    "portrait": "https://image.tmdb.org/t/p/h632/s03CeUeC5yAXyB1acqP0zGNo2SC.jpg",
+    "films": [
+      {"title": "The Grand Budapest Hotel", "poster": "https://image.tmdb.org/t/p/w342/eWdyYQreja6JGCzqHWXpWHDrrPo.jpg"},
+      {"title": "The Royal Tenenbaums", "poster": "https://image.tmdb.org/t/p/w342/nG7hZJn7wQTSDCQT39Gy3s3tbrp.jpg"},
+      {"title": "Fantastic Mr. Fox", "poster": "https://image.tmdb.org/t/p/w342/bOVr292mwn3jxr1e0NmUPM1rcjo.jpg"}
+    ]
   },
   "blocks": [
     {

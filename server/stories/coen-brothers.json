@@ -11,7 +11,12 @@
   },
   "director": {
     "order": 13,
-    "portrait": "https://image.tmdb.org/t/p/h632/rgVaJNkZCgMarUcZuUAsVfXMWk3.jpg"
+    "portrait": "https://image.tmdb.org/t/p/h632/rgVaJNkZCgMarUcZuUAsVfXMWk3.jpg",
+    "films": [
+      {"title": "Fargo", "poster": "https://image.tmdb.org/t/p/w342/rt7cpEr1uP6RTZykBFhBTcRaKvG.jpg"},
+      {"title": "The Big Lebowski", "poster": "https://image.tmdb.org/t/p/w342/3bv6WAp6BSxxYvB5ozKFUYuRA8C.jpg"},
+      {"title": "No Country for Old Men", "poster": "https://image.tmdb.org/t/p/w342/6d5XOczc226jECq0LIX0siKtgHR.jpg"}
+    ]
   },
   "blocks": [
     {

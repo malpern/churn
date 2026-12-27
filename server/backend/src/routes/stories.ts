@@ -42,11 +42,16 @@ export function registerStoryRoutes(app: FastifyInstance, config: AppConfig, sto
     return {
       directors: (await store.directors()).map(({ id, story }) => {
         const imageUrl = storyImage(story.director?.portrait);
+        const films = (story.director?.films ?? []).flatMap(({ title, poster }) => {
+          const imageUrl = storyImage(poster);
+          return imageUrl ? [{ title, imageUrl }] : [];
+        });
         return {
           id,
           title: story.title,
           ...(story.subtitle ? { subtitle: story.subtitle } : {}),
           ...(imageUrl ? { imageUrl } : {}),
+          ...(films.length ? { films } : {}),
         };
       }),
     };

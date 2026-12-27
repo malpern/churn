@@ -1176,6 +1176,46 @@
           "computer"
         ]
       },
+      "DirectorSummary": {
+        "type": "object",
+        "required": [
+          "id",
+          "title"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "subtitle": {
+            "type": "string"
+          },
+          "imageUrl": {
+            "type": "string"
+          },
+          "films": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "title",
+                "imageUrl"
+              ],
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "imageUrl": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Three at most, the ones people are likeliest to know."
+          }
+        }
+      },
       "DirectorsResponse": {
         "type": "object",
         "required": [
@@ -1185,7 +1225,7 @@
           "directors": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/StorySummary"
+              "$ref": "#/components/schemas/DirectorSummary"
             }
           }
         }
