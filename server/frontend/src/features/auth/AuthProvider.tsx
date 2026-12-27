@@ -75,6 +75,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         kind: data.kind,
         profileId: data.profileId,
         expiresAt: data.expiresAt,
+        downloads: data.downloads,
       });
     },
     [replaceSession],

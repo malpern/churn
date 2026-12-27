@@ -26,6 +26,9 @@ export const Session = model(
       kind: AuthSessionKind,
       profileId: Type.Optional(Type.String()),
       expiresAt: Timestamp,
+      downloads: Type.Boolean({
+        description: "Churn can get new titles here. Without a download client, apps don't offer it.",
+      }),
     },
     { description: "Signed in. The session is kept in a cookie." },
   ),
