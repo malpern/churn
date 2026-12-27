@@ -21,12 +21,12 @@ afterEach(() => {
   for (const dir of temporaryDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-async function buildTestServer() {
+async function buildTestServer(env: NodeJS.ProcessEnv = {}) {
   const dir = temporaryDir();
   return buildServer(loadConfig({
     serverDir: dir,
     readDotEnv: false,
-    env: { CHURN_STATE_DIR: dir, CHURN_PASSKEY_ORIGIN: origin },
+    env: { CHURN_STATE_DIR: dir, CHURN_PASSKEY_ORIGIN: origin, ...env },
   }));
 }
 
@@ -53,6 +53,22 @@ describe("funnel hardening", () => {
       headers: { "x-forwarded-for": "203.0.113.5" },
     });
     expect(seen).toBe("192.0.2.9");
+    await app.close();
+  });
+
+  it("believes no forwarded address behind the Mac app's relay", async () => {
+    const app = await buildTestServer({ CHURN_TRUST_PROXY: "off" });
+    let seen: string | undefined;
+    app.addHook("onRequest", async (request) => {
+      seen = request.ip;
+    });
+    await app.inject({
+      method: "GET",
+      url: "/api/health",
+      remoteAddress: "127.0.0.1",
+      headers: { "x-forwarded-for": "203.0.113.5" },
+    });
+    expect(seen).toBe("127.0.0.1");
     await app.close();
   });
 

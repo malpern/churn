@@ -631,9 +631,10 @@ fn supplied_answers(args: &Args) -> io::Result<HashMap<String, String>> {
 fn resolve_answers(
     existing_ports: &HashMap<Port, u16>,
     supplied: &HashMap<String, String>,
+    stacks: &[Stack],
 ) -> Result<Answers, churn::answers::Unresolved> {
     let stored = stored_answers(existing_ports);
-    churn::answers::resolve(&stored, supplied)
+    churn::answers::resolve(&stored, supplied, stacks)
 }
 
 /// A Jellyfin admin value for a scripted install, in precedence order: the
@@ -3162,7 +3163,8 @@ fn run(args: Args) -> io::Result<bool> {
     } else {
         HashMap::new()
     };
-    if non_interactive && let Err(err) = resolve_answers(&HashMap::new(), &supplied) {
+    let requested = args.stacks.as_deref().unwrap_or(&Stack::ALL);
+    if non_interactive && let Err(err) = resolve_answers(&HashMap::new(), &supplied, requested) {
         eprintln!("churn: {err}");
         std::process::exit(2);
     }
@@ -3185,7 +3187,7 @@ fn run(args: Args) -> io::Result<bool> {
     // src/answers.rs. `supplied` stays in scope because the Jellyfin admin pair is
     // not a stack question but still comes from the same answers file.
     let answers = if non_interactive {
-        match resolve_answers(&existing_ports, &supplied) {
+        match resolve_answers(&existing_ports, &supplied, &chosen) {
             Ok(answers) => answers,
             Err(err) => {
                 eprintln!("churn: {err}");
