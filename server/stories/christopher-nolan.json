@@ -11,6 +11,7 @@
   },
   "director": {
     "order": 4,
+    "people": [525],
     "portrait": "https://image.tmdb.org/t/p/h632/xuAIuYSmsUzKlUMBFGVZaWsY3DZ.jpg",
     "films": [
       {"title": "The Dark Knight", "poster": "https://image.tmdb.org/t/p/w342/qJ2tW6WMUDux911r6m7haRef0WH.jpg"},

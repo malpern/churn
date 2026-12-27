@@ -3351,6 +3351,9 @@
               }
             }
           },
+          "story": {
+            "$ref": "#/components/schemas/StorySummary"
+          },
           "library": {
             "type": "array",
             "items": {
@@ -5283,7 +5286,7 @@
           },
           "text": {
             "type": "string",
-            "description": "Markdown: bold, italic and links. `movie:<TMDB id>` links are result keys."
+            "description": "Markdown: bold, italic and links. `movie:<TMDB id>` links are result keys, and `story:<id>` ones are in `stories`."
           },
           "imageUrl": {
             "type": "string"
@@ -5311,6 +5314,8 @@
           "blocks",
           "titles",
           "mentioned",
+          "stories",
+          "watched",
           "libraryState"
         ],
         "properties": {
@@ -5380,6 +5385,20 @@
               "type": "string"
             },
             "description": "Keys of movies linked in the text but shown nowhere in it."
+          },
+          "stories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StorySummary"
+            },
+            "description": "The stories its text links to."
+          },
+          "watched": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Keys of the movies the signed-in person has watched."
           },
           "libraryState": {
             "type": "string",

@@ -63,10 +63,10 @@ export function registerStoryRoutes(app: FastifyInstance, config: AppConfig, sto
       response: { 200: ref(StoryResponse), default: ref(ErrorResponse) },
     },
   }, async (request, reply) => {
-    requireAuth(request);
+    const auth = requireAuth(request);
     reply.header("cache-control", "private, no-store");
     const story = await store.get(request.params.id);
     if (!story) throw new ApiError(404, "story_not_found", "That story isn't here any more");
-    return describeStory(config, request.params.id, story);
+    return describeStory(config, auth, request.params.id, story, await store.directors());
   });
 }

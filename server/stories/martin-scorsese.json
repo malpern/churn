@@ -11,6 +11,7 @@
   },
   "director": {
     "order": 23,
+    "people": [1032],
     "portrait": "https://image.tmdb.org/t/p/h632/g3DjfKsgZQWZiw30I20hZVk1oMX.jpg",
     "films": [
       {"title": "Taxi Driver", "poster": "https://image.tmdb.org/t/p/w342/ekstpH614fwDX8DUln1a2Opz0N8.jpg"},

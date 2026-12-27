@@ -11,6 +11,7 @@
   },
   "director": {
     "order": 28,
+    "people": [5602],
     "portrait": "https://image.tmdb.org/t/p/h632/wwBzRDoIW6Ld64h6OkQ6ImCZKsR.jpg",
     "films": [
       {"title": "Mulholland Drive", "poster": "https://image.tmdb.org/t/p/w342/x7A59t6ySylr1L7aubOQEA480vM.jpg"},

@@ -11,6 +11,7 @@
   },
   "director": {
     "order": 2,
+    "people": [137427],
     "portrait": "https://image.tmdb.org/t/p/h632/433lXlkdMGXzrpwnKM4Ul1sln15.jpg",
     "films": [
       {"title": "Dune", "poster": "https://image.tmdb.org/t/p/w342/v1tRXZ4JtD2Iv6fjkPvT4GiwslV.jpg"},

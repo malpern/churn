@@ -11,6 +11,7 @@
   },
   "director": {
     "order": 15,
+    "people": [4762],
     "portrait": "https://image.tmdb.org/t/p/h632/wKAs2LtLYSUzt3ZZ8pnxMwuEWuR.jpg",
     "films": [
       {"title": "There Will Be Blood", "poster": "https://image.tmdb.org/t/p/w342/fa0RDkAlCec0STeMNAhPaF89q6U.jpg"},

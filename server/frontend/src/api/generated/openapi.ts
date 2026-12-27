@@ -3059,6 +3059,7 @@ export interface components {
                 imageUrl?: string;
                 tmdbId?: number;
             };
+            story?: components["schemas"]["StorySummary"];
             library: components["schemas"]["LibraryItem"][];
             more: {
                 state: components["schemas"]["PersonMoreState"];
@@ -3640,7 +3641,7 @@ export interface components {
         StoryBlock: {
             /** @description `heading`, `text`, `image` or `titles`. More may be added. */
             type: string;
-            /** @description Markdown: bold, italic and links. `movie:<TMDB id>` links are result keys. */
+            /** @description Markdown: bold, italic and links. `movie:<TMDB id>` links are result keys, and `story:<id>` ones are in `stories`. */
             text?: string;
             imageUrl?: string;
             caption?: string;
@@ -3669,6 +3670,10 @@ export interface components {
             director?: boolean;
             /** @description Keys of movies linked in the text but shown nowhere in it. */
             mentioned: string[];
+            /** @description The stories its text links to. */
+            stories: components["schemas"]["StorySummary"][];
+            /** @description Keys of the movies the signed-in person has watched. */
+            watched: string[];
             /** @enum {string} */
             libraryState: "ok" | "unavailable";
         };

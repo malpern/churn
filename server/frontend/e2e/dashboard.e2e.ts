@@ -346,6 +346,21 @@ test.describe("guides", () => {
     await expect(page).toHaveURL(/#\/story\/ada-example$/);
   });
 
+  test("a page says how many of its films are here, and names lead to their story", async ({ page }) => {
+    await page.goto("/#/guide/heist-films");
+    await expect(page.getByText("You have 1 of these 3 films")).toBeVisible();
+    await expect(page.getByRole("article", { name: "The Keeper" })).toContainText("Watched");
+    await page.getByRole("link", { name: "Ada Example" }).click();
+    await expect(page).toHaveURL(/#\/story\/ada-example$/);
+    await expect(page.getByRole("heading", { level: 1, name: "Ada Example" })).toBeVisible();
+  });
+
+  test("a director's page leads to their story", async ({ page }) => {
+    await page.goto("/#/person/p1");
+    await page.getByRole("link", { name: /Lighthouses, and the people/ }).click();
+    await expect(page).toHaveURL(/#\/story\/ada-example$/);
+  });
+
   test("finished ones are kept beside the directors", async ({ page }) => {
     await page.goto("/#/search");
     await page.getByRole("region", { name: "Guides" }).getByRole("link", { name: /Lighthouse noir/ }).click();

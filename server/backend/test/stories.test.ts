@@ -41,8 +41,8 @@ const STORY = {
   ],
 };
 
-async function start(options: { radarr?: "ok" | "down" | "off"; stories?: Record<string, object> } = {}) {
-  const world = { metadata: true, radarr: options.radarr ?? "ok", asked: [] as string[] };
+async function start(options: { radarr?: "ok" | "down" | "off"; stories?: Record<string, object>; jellyfin?: boolean } = {}) {
+  const world = { metadata: true, radarr: options.radarr ?? "ok", jellyfin: options.jellyfin ?? false, asked: [] as string[] };
   vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
     const url = new URL(String(input));
     if (url.origin === "https://api.radarr.video") {
@@ -56,6 +56,15 @@ async function start(options: { radarr?: "ok" | "down" | "off"; stories?: Record
     }
     if (url.origin === "http://radarr.test:7878" && url.pathname === "/api/v3/movie" && world.radarr === "ok") {
       return Response.json([{ id: 70, tmdbId: 1, title: "The Lamp", year: 1991, hasFile: true }, { id: 71, tmdbId: 2, title: "Oil", year: 1992 }]);
+    }
+    if (url.origin === "http://jellyfin.test:8096" && world.jellyfin) {
+      if (url.pathname.endsWith("/Views")) return Response.json({ Items: [{ Id: "lib" }] });
+      if (url.pathname === "/Items/p1") return Response.json({ Id: "p1", Name: "Ada Example", Type: "Person", ProviderIds: { Tmdb: "77" } });
+      if (url.pathname === "/Items/p2") return Response.json({ Id: "p2", Name: "Ada Example", Type: "Person", ProviderIds: { Tmdb: "78" } });
+      if (url.searchParams.has("PersonIds")) return Response.json({ Items: [] });
+      if (url.pathname === "/Users/ada/Items") {
+        return Response.json({ Items: [1, 3].map((id) => ({ Id: `m${id}`, Name: `Film ${id}`, Type: "Movie", ProviderIds: { Tmdb: String(id) }, UserData: { Played: id === 1 } })) });
+      }
     }
     throw new TypeError("fetch failed");
   }));
@@ -106,6 +115,43 @@ describe("stories", () => {
     expect(story.titles.map((title: Record<string, unknown>) => [title.key, title.inLibrary, title.available, title.radarrId])).toEqual([
       ["movie:1", true, true, 70], ["movie:2", true, false, 71], ["movie:3", false, undefined, undefined],
     ]);
+  });
+
+  it("links the first mention of a director who has a story, but not in a title, a link or their own", async () => {
+    const about = (title: string, people: number[]) => ({
+      title, director: { order: people[0], people, portrait: image(title[0]!) }, blocks: [{ type: "text", text: `${title} again.` }],
+    });
+    const { get } = await start({ stories: {
+      "ada-example": about("Ada Example", [77]),
+      "bo-brothers": about("The Bo Brothers", [80, 81]),
+      lamps: { ...STORY, blocks: [
+        { type: "text", text: "*Ada Example: A Life* and [Ada Example](https://example.com/ada) and Ada Examples." },
+        { type: "text", text: "After Ada Example’s lamps, the Bo Brothers. Ada Example again." },
+      ] },
+    } });
+    const story = (await get("/stories/lamps")).json();
+    expect(story.blocks.map(({ text }: { text: string }) => text)).toEqual([
+      "*Ada Example: A Life* and [Ada Example](https://example.com/ada) and Ada Examples.",
+      "After [Ada Example](story:ada-example)’s lamps, the [Bo Brothers](story:bo-brothers). Ada Example again.",
+    ]);
+    expect(story.stories.map(({ id }: { id: string }) => id)).toEqual(["ada-example", "bo-brothers"]);
+    expect((await get("/stories/ada-example")).json()).toMatchObject({ blocks: [{ text: "Ada Example again." }], stories: [] });
+  });
+
+  it("says which movies this person has watched, and nothing when Jellyfin can't", async () => {
+    const { get, world } = await start({ jellyfin: true });
+    expect((await get("/stories/lamps")).json().watched).toEqual(["movie:1"]);
+    world.jellyfin = false;
+    expect((await get("/stories/lamps")).json().watched).toEqual([]);
+  });
+
+  it("is on its director's page, not on that of someone with the same name", async () => {
+    const director = { order: 1, people: [77], portrait: image("ada") };
+    const { get } = await start({ jellyfin: true, stories: { "ada-example": { ...STORY, title: "Ada Example", director } } });
+    expect((await get("/person/p1")).json()).toMatchObject({ story: { id: "ada-example", title: "Ada Example" } });
+    const namesake = (await get("/person/p2")).json();
+    expect(namesake.person.name).toBe("Ada Example");
+    expect(namesake).not.toHaveProperty("story");
   });
 
   it("only shows them to people who signed in, and looks nowhere outside its folder", async () => {
@@ -215,6 +261,7 @@ describe("the stories in this repository", () => {
     const { director, guide, hero, blocks } = story as StoryFile;
     if (director) {
       expect(isAllowedArtworkUrl(director.portrait)).toBe(true);
+      expect(director.people?.length).toBeGreaterThan(0);
       expect(director.films?.map(({ poster }) => isAllowedArtworkUrl(poster))).toEqual([true, true, true]);
     }
     if (guide) expect(guide.films.map(({ poster }) => isAllowedArtworkUrl(poster))).toEqual([true, true, true]);

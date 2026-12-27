@@ -11,6 +11,7 @@
   },
   "director": {
     "order": 31,
+    "people": [3146],
     "portrait": "https://image.tmdb.org/t/p/h632/nWV9BDDCbRegP7etiPjl3vYnJEq.jpg",
     "films": [
       {"title": "Some Like It Hot", "poster": "https://image.tmdb.org/t/p/w342/hVIKyTK13AvOGv7ICmJjK44DTzp.jpg"},

@@ -13,7 +13,9 @@ import { useTmdbSettings } from "@/features/person/use-tmdb-settings";
 import { DiscoverRowSection } from "@/features/search/DiscoverRows";
 import { useRecommendationPreferences } from "@/features/search/use-recommendation-preferences";
 import { useTitleRequests } from "@/features/search/use-title-requests";
+import { StoryCard } from "@/features/stories/StoryTiles";
 import { Synopsis } from "@/features/title/Synopsis";
+import { storyHash } from "@/hooks/use-hash-route";
 
 /**
  * Someone from a title's cast or crew: who they are (from Jellyfin), what of
@@ -48,6 +50,11 @@ export function PersonPage({ id }: { id: string }) {
   return (
     <div className="flex flex-col gap-10">
       <PersonHeader person={data.person} />
+      {data.story ? (
+        <div className="w-full max-w-sm">
+          <StoryCard story={data.story} href={storyHash(data.story.id)} />
+        </div>
+      ) : null}
       <LibrarySection items={data.library} name={data.person.name} />
       <MoreFilms data={data} />
     </div>

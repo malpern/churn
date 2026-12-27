@@ -491,7 +491,7 @@ export async function buildServer(
   registerRecommendationRoutes(app, config, favorites, yourRatings);
   registerYourRatingRoutes(app, yourRatings);
   registerWatchLaterRoutes(app, config, watchLater);
-  registerPersonRoutes(app, config, tmdbKey);
+  registerPersonRoutes(app, config, tmdbKey, stories);
   registerRatingsRoutes(app, config, { ratings, ideas, notes, connections });
   registerTrailerRoutes(app, config, {
     connections,

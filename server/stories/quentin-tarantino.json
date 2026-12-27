@@ -11,6 +11,7 @@
   },
   "director": {
     "order": 1,
+    "people": [138],
     "portrait": "https://image.tmdb.org/t/p/h632/1gjcpAa99FAOWGnrUvHEXXsRs7o.jpg",
     "films": [
       {"title": "Pulp Fiction", "poster": "https://image.tmdb.org/t/p/w342/vQWk5YBFWF4bZaofAbv0tShwBvQ.jpg"},

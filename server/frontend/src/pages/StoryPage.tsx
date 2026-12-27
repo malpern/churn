@@ -56,11 +56,12 @@ export function Story({ story, piece, isBeingWritten = false }: {
   const pick = (keys: string[] = []) =>
     keys.map((key) => titles.get(key)).filter((title): title is SearchResult => title !== undefined);
   const mentioned = pick(story.mentioned);
+  const owned = isBeingWritten ? undefined : ownedLine(story);
   const anchored = new Set<string>();
   const card = (title: SearchResult) => {
     const anchor = !anchored.has(title.key);
     anchored.add(title.key);
-    return <StoryTitleCard key={title.key} result={title} requests={requests} anchor={anchor} />;
+    return <StoryTitleCard key={title.key} result={title} requests={requests} anchor={anchor} watched={story.watched.includes(title.key)} />;
   };
   const credit = [story.byline, story.source ? storyDate(story.source.date) : undefined].filter(Boolean).join(" · ");
 
@@ -78,6 +79,7 @@ export function Story({ story, piece, isBeingWritten = false }: {
         ) : null}
         <h1 className="font-heading text-3xl leading-tight font-semibold tracking-tight text-balance sm:text-5xl">{story.title}</h1>
         {story.subtitle ? <p className="text-lg text-muted-foreground text-pretty sm:text-xl">{story.subtitle}</p> : null}
+        {owned ? <p className="text-sm font-medium">{owned}</p> : null}
         {credit || story.source ? (
           <p className="border-b pb-4 text-sm text-muted-foreground">
             {credit}
@@ -126,6 +128,16 @@ export function Story({ story, piece, isBeingWritten = false }: {
       ) : null}
     </article>
   );
+}
+
+/** How many of the films it recommends are here to watch; nothing when none are, or nobody can say. */
+function ownedLine(story: StoryResponse): string | undefined {
+  if (story.libraryState !== "ok") return undefined;
+  const shown = new Set(story.blocks.flatMap((block) => (block.type === "titles" ? block.titles ?? [] : [])));
+  const films = story.titles.filter((title) => shown.has(title.key));
+  const here = films.filter((title) => title.available).length;
+  if (here === 0 || films.length < 2) return undefined;
+  return here === films.length ? `You have all ${here} films` : `You have ${here} of these ${films.length} films`;
 }
 
 /**

@@ -11,6 +11,7 @@
   },
   "director": {
     "order": 3,
+    "people": [15277],
     "portrait": "https://image.tmdb.org/t/p/h632/8MtRRnEHaBSw8Ztdl8saXiw1egP.jpg",
     "films": [
       {"title": "Iron Man", "poster": "https://image.tmdb.org/t/p/w342/78lPtwv72eTNqFW9COBYI0dWDJa.jpg"},

@@ -2,7 +2,7 @@ import type { TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
 import type { FastifyInstance } from "fastify";
 import { Type } from "typebox";
 
-import { requireAuth } from "../auth.js";
+import { requireAuth, type AuthContext } from "../auth.js";
 import type { AppConfig } from "../config.js";
 import type { ConnectionStore } from "../connections.js";
 import { ApiError } from "../errors.js";
@@ -77,9 +77,9 @@ export function registerGuideRoutes(
       response: { 200: ref(GuideResponse), default: ref(ErrorResponse) },
     },
   }, async (request, reply) => {
-    requireAuth(request);
+    const auth = requireAuth(request);
     reply.header("cache-control", "private, no-store");
-    return guideNow(topicOf(request.params.id));
+    return guideNow(auth, topicOf(request.params.id));
   });
 
   api.post("/api/guides/:id", {
@@ -92,12 +92,12 @@ export function registerGuideRoutes(
       response: { 200: ref(GuideResponse), default: ref(ErrorResponse) },
     },
   }, async (request, reply) => {
-    requireAuth(request);
+    const auth = requireAuth(request);
     reply.header("cache-control", "private, no-store");
     const topic = topicOf(request.params.id);
     const written = (await stories.guides()).some(({ id }) => id === topic.id);
     if (isOn() && !written) guides.start(topic, (film) => findFilm(config, film));
-    return guideNow(topic);
+    return guideNow(auth, topic);
   });
 
   /** Churn's own, then the household's while Claude is on, without any it had written before churn had its own. */
@@ -106,12 +106,12 @@ export function registerGuideRoutes(
     return [...own, ...theirs.filter(({ id }) => !own.some((guide) => guide.id === id))];
   }
 
-  async function guideNow(topic: GuideTopic): Promise<GuideResponse> {
+  async function guideNow(auth: AuthContext, topic: GuideTopic): Promise<GuideResponse> {
     const about = { id: topic.id, title: topic.name };
     const all = await guidesNow(stories, guides);
     if (!isOn() && !all.own.some(({ id }) => id === topic.id)) return { state: "off", ...about };
     const { state, story } = all.now(topic.id);
-    return { state, ...about, ...(story ? { story: await describeStory(config, topic.id, story) } : {}) };
+    return { state, ...about, ...(story ? { story: await describeStory(config, auth, topic.id, story, await stories.directors()) } : {}) };
   }
 }
 

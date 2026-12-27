@@ -93,7 +93,7 @@ const STORY = {
     { key: "movie:3", tmdbId: 3, title: "Low Water", year: 2007, runtimeMinutes: 118, inLibrary: true, available: false, radarrId: 13, imageUrl: poster("Low Water", 3) },
     { key: "movie:4", tmdbId: 4, title: "Fog Signal", year: 1971, runtimeMinutes: 96, rating: 6.8, inLibrary: false, imageUrl: poster("Fog Signal", 6) },
   ].map((title) => ({ kind: "movie", service: "radarr", ...title })),
-  mentioned: ["movie:4"], libraryState: "ok",
+  mentioned: ["movie:4"], libraryState: "ok", stories: [], watched: ["movie:1"],
 };
 
 /** Made-up directors, enough to fill the row and wrap the page. */
@@ -114,7 +114,7 @@ const GUIDE = {
     { type: "heading", text: "Trouble after dark" },
     { type: "text", text: "People in these films want one quiet night, and never get it. Most were made quickly, on a single stretch of coast, with whatever weather turned up." },
     { type: "heading", text: "What to look for" },
-    { type: "text", text: "Watch where the lamp is. In *The Keeper* it swings, and the room seems to swing with it. One critic calls the fog the best actor in all of them." },
+    { type: "text", text: "Watch where the lamp is. In *The Keeper* it swings, and the room seems to swing with it, a trick learned from [Ada Example](story:ada-example). One critic calls the fog the best actor in all of them." },
     { type: "heading", text: "Where to start" },
     { type: "text", text: "Begin with *The Keeper*, the plainest and the best. Then try *Fog Signal* with the lights off." },
     { type: "titles", titles: ["movie:1", "movie:4", "movie:2"] },
@@ -202,6 +202,7 @@ const ROUTES: Record<string, unknown> = {
   },
   "/api/person/p1": {
     person: { id: "p1", name: "Denis Villeneuve", born: "1967-10-03", birthplace: "Gentilly, Québec, Canada" },
+    story: { ...DIRECTORS[0], title: "Denis Villeneuve", kicker: "Directors" },
     library: [
       { id: "m2", name: "Dune: Part Two", type: "Movie", year: 2024, imageUrl: poster("Dune: Part Two", 1) },
       { id: "m0", name: "Arrival", type: "Movie", year: 2016, imageUrl: poster("Arrival", 0) },
