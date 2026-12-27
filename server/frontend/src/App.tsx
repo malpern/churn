@@ -17,6 +17,7 @@ import { LoginPage } from "@/pages/LoginPage";
 import { MoviePage } from "@/pages/MoviePage";
 import { PairPage } from "@/pages/PairPage";
 import { DeviceSignInPage, useDeviceSignIn } from "@/pages/DeviceSignInPage";
+import { GetChurnPage, useGetChurn } from "@/pages/GetChurnPage";
 import { PeoplePage } from "@/pages/PeoplePage";
 import { PersonPage } from "@/pages/PersonPage";
 import { LearnPage } from "@/pages/LearnPage";
@@ -52,6 +53,7 @@ function AppShell() {
   const [showPassword, setShowPassword] = useState(false);
   const authenticated = session?.authenticated === true && !!session.user;
   const deviceSignIn = useDeviceSignIn();
+  const getChurn = useGetChurn();
 
   useEffect(() => {
     if (!isLoading) dismissSplash();
@@ -70,6 +72,10 @@ function AppShell() {
   // An app's own sign-in sheet: shown signed in or not, without the dashboard.
   if (deviceSignIn) {
     return <DeviceSignInPage {...deviceSignIn} />;
+  }
+  // From the QR code on Churn's Mac app, before anyone signs in here.
+  if (getChurn) {
+    return <GetChurnPage {...getChurn} />;
   }
   if (!authenticated) {
     return <LoginPage />;

@@ -78,6 +78,7 @@ import { registerStatusRoutes } from "./routes/status.js";
 import { registerVpnRoutes } from "./routes/vpn.js";
 import { API_VERSIONS, routeUrlFor, unsupportedVersion } from "./api-version.js";
 import { createPairingStore } from "./device-pairing.js";
+import { createDeviceInviteStore } from "./device-invites.js";
 import { registerPairingRoutes } from "./routes/pairing.js";
 import { registerSignInAlertRoutes } from "./routes/sign-in-alerts.js";
 import { createSignInAlertSender, createSignInAlertStore } from "./sign-in-alerts.js";
@@ -423,6 +424,10 @@ export async function buildServer(
     if (method === "GET" && /^\/api\/tv\/pair\/[^/]+(\/preview)?$/.test(pathname)) {
       return true;
     }
+    // Or signs itself in with a pass someone signed in gave it.
+    if (method === "POST" && /^\/api\/tv\/pair\/[^/]+\/use-invite$/.test(pathname)) {
+      return true;
+    }
     if (method === "POST" && pathname === "/api/auth/login") {
       return true;
     }
@@ -505,6 +510,7 @@ export async function buildServer(
   registerHealthRoutes(app, {
     liveActivityPush: liveActivityPusher !== undefined,
     signInAlerts: signInAlerts !== undefined,
+    appLink: config.appLink,
   });
   registerAuthRoutes(app, config, { store: sessionStore, throttle: loginThrottle });
   const passkeys = registerPasskeyRoutes(app, config, passkeyStore, passkeyOriginStore, sessionStore, loginThrottle);
@@ -551,6 +557,7 @@ export async function buildServer(
   registerPairingRoutes(app, config, {
     store: sessionStore,
     pairings: createPairingStore(),
+    invites: createDeviceInviteStore(),
     // Tell signed-in phones, without holding up the device that asked.
     onWaiting: signInAlerts ? (pairing) => void signInAlerts.deviceWaiting(pairing) : undefined,
   });

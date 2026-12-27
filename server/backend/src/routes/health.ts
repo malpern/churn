@@ -16,7 +16,7 @@ export const READY_ALERTS_FEATURE = "ready-alerts";
 
 export function registerHealthRoutes(
   app: FastifyInstance,
-  options: { liveActivityPush?: boolean; signInAlerts?: boolean } = {},
+  options: { liveActivityPush?: boolean; signInAlerts?: boolean; appLink?: string | undefined } = {},
 ): void {
   const features = [
     ...API_FEATURES,
@@ -42,6 +42,7 @@ export function registerHealthRoutes(
     return {
       api: { versions: [...API_VERSIONS], current: CURRENT_API_VERSION },
       features: [...features],
+      ...(options.appLink ? { appLink: options.appLink } : {}),
     };
   });
 }
