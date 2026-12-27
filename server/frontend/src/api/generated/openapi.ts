@@ -2143,6 +2143,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ready-alerts/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["claimReadyTitles"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/live-activity": {
         parameters: {
             query?: never;
@@ -2867,6 +2883,13 @@ export interface components {
                 /** @description Pass as `audio` to `GET /api/playback/items/{itemId}`. */
                 index: number;
                 /** @description The track's own name, e.g. "Commentary 1". */
+                name: string;
+            }[];
+            /** @description Extra audio tracks the file doesn't name. Absent when there are none. */
+            unnamedAudio?: {
+                /** @description Pass as `audio` to `GET /api/playback/items/{itemId}`. */
+                index: number;
+                /** @description What is known of the track, e.g. "Track 2: English, stereo". */
                 name: string;
             }[];
             /** @description Radarr movie id, when the movie is tracked in Radarr. */
@@ -8354,6 +8377,7 @@ export interface operations {
                     /** @enum {string} */
                     environment: "development" | "production";
                     bundleId: string;
+                    ready?: boolean;
                 };
             };
         };
@@ -8391,6 +8415,43 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    claimReadyTitles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    keys: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        keys: string[];
+                    };
+                };
             };
             /** @description The request failed. */
             default: {

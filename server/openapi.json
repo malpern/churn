@@ -2608,6 +2608,27 @@
             },
             "description": "Audio commentaries in the movie's file. Absent when there are none."
           },
+          "unnamedAudio": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "index",
+                "name"
+              ],
+              "properties": {
+                "index": {
+                  "type": "integer",
+                  "description": "Pass as `audio` to `GET /api/playback/items/{itemId}`."
+                },
+                "name": {
+                  "type": "string",
+                  "description": "What is known of the track, e.g. \"Track 2: English, stereo\"."
+                }
+              }
+            },
+            "description": "Extra audio tracks the file doesn't name. Absent when there are none."
+          },
           "radarrId": {
             "type": "integer",
             "description": "Radarr movie id, when the movie is tracked in Radarr."
@@ -12169,6 +12190,9 @@
                   },
                   "bundleId": {
                     "type": "string"
+                  },
+                  "ready": {
+                    "type": "boolean"
                   }
                 }
               }
@@ -12199,6 +12223,68 @@
         "responses": {
           "204": {
             "description": "Done"
+          },
+          "default": {
+            "description": "The request failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ready-alerts/claim": {
+      "post": {
+        "operationId": "claimReadyTitles",
+        "tags": [
+          "Churn Home"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "keys"
+                ],
+                "properties": {
+                  "keys": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "keys"
+                  ],
+                  "properties": {
+                    "keys": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
           },
           "default": {
             "description": "The request failed.",

@@ -35,6 +35,17 @@ export const MovieDetailResponse = model(
           { description: "Audio commentaries in the movie's file. Absent when there are none." },
         ),
       ),
+      unnamedAudio: Type.Optional(
+        Type.Array(
+          Type.Object({
+            index: Type.Integer({
+              description: "Pass as `audio` to `GET /api/playback/items/{itemId}`.",
+            }),
+            name: Type.String({ description: 'What is known of the track, e.g. "Track 2: English, stereo".' }),
+          }),
+          { description: "Extra audio tracks the file doesn't name. Absent when there are none." },
+        ),
+      ),
       radarrId: Type.Optional(
         Type.Integer({ description: "Radarr movie id, when the movie is tracked in Radarr." }),
       ),
