@@ -7,6 +7,7 @@ import { Check } from "typebox/value";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import type { AppConfig } from "../src/config.js";
+import { guideTopic } from "../src/guide-topics.js";
 import { clearMetadataCache } from "../src/radarr-metadata.js";
 import { StoryFile } from "../src/schemas/stories.js";
 import { buildServer } from "../src/server.js";
@@ -169,6 +170,11 @@ describe("stories", () => {
     expect((await get("/directors", false)).statusCode).toBe(401);
   });
 
+  it("keeps guides out of the stories", async () => {
+    const { get } = await start({ stories: { lamps: STORY, "film-noir": { ...STORY, title: "Film noir", guide: { order: 1, films: [] } } } });
+    expect((await get("/stories")).json().stories.map((story: { id: string }) => story.id)).toEqual(["lamps"]);
+  });
+
   it("skips a damaged file and lists the newest first", async () => {
     const { get, storiesDir } = await start({
       stories: {
@@ -192,15 +198,26 @@ describe("the stories in this repository", () => {
     expect(places.sort((a, b) => a - b)).toEqual(Array.from({ length: 33 }, (_, index) => index + 1));
   });
 
+  it("have ten guides, each to a subject and in a place of its own", () => {
+    const guides = readdirSync(shipped).flatMap((name) => {
+      const { guide, title } = JSON.parse(readFileSync(path.join(shipped, name), "utf8")) as StoryFile;
+      return guide ? [{ order: guide.order, title, id: name.slice(0, -".json".length) }] : [];
+    });
+    expect(guides.map(({ order }) => order).sort((a, b) => a - b)).toEqual(Array.from({ length: 10 }, (_, index) => index + 1));
+    // By any other name, nobody could open it.
+    for (const { id, title } of guides) expect(guideTopic(id)?.name).toBe(title);
+  });
+
   it.each(readdirSync(shipped))("%s can be shown", (name) => {
     expect(name.endsWith(".json") && isStoryId(name.slice(0, -".json".length))).toBe(true);
     const story: unknown = JSON.parse(readFileSync(path.join(shipped, name), "utf8"));
     expect(Check(StoryFile, story)).toBe(true);
-    const { director, hero, blocks } = story as StoryFile;
+    const { director, guide, hero, blocks } = story as StoryFile;
     if (director) {
       expect(isAllowedArtworkUrl(director.portrait)).toBe(true);
       expect(director.films?.map(({ poster }) => isAllowedArtworkUrl(poster))).toEqual([true, true, true]);
     }
+    if (guide) expect(guide.films.map(({ poster }) => isAllowedArtworkUrl(poster))).toEqual([true, true, true]);
     for (const picture of [hero, ...blocks.filter((block) => block.type === "image")]) {
       if (picture) expect(picture.url === undefined ? picture.movie : isAllowedArtworkUrl(picture.url)).toBeTruthy();
     }

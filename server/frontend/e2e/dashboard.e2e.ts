@@ -311,7 +311,7 @@ test.describe("guides", () => {
     await expect(shelf.getByRole("link", { name: /French New Wave/ })).toContainText("Not written yet");
     await shelf.getByRole("link", { name: "See all guides" }).click();
     await expect(page.getByRole("heading", { level: 1, name: "Guides" })).toBeVisible();
-    await expect(page.getByRole("region", { name: "Ready to Read" }).getByRole("link")).toHaveCount(1);
+    await expect(page.getByRole("region", { name: "Ready to Read" }).getByRole("link")).toHaveCount(2);
     const subjects = page.getByRole("region", { name: "Every Subject" });
     await expect(subjects.getByRole("link", { name: /Lighthouse noir/ })).toContainText("Ready to read");
     await page.getByRole("radio", { name: "Movements" }).click();
@@ -322,6 +322,24 @@ test.describe("guides", () => {
     expect(asked).toEqual([]);
     await page.getByRole("link", { name: "Guides" }).click();
     await expect(page).toHaveURL(/#\/guides$/);
+  });
+
+  test("the ones that come with Churn need no Claude", async ({ page }) => {
+    await page.route("**/api/guides", async (route) => {
+      const { guides } = await (await route.fetch()).json();
+      return route.fulfill({ json: { guides: guides.slice(0, 1), ideas: [], groups: [] } });
+    });
+    await page.goto("/#/guides");
+    await expect(page.getByRole("region", { name: "Ready to Read" }).getByRole("link", { name: /Heist films/ })).toBeVisible();
+    await expect(page.getByText(/Guides need Claude/)).toBeHidden();
+    await expect(page.getByRole("region", { name: "Every Subject" })).toBeHidden();
+  });
+
+  test("a movie's page leads to the guides it is in", async ({ page }) => {
+    await page.goto("/#/library/movie/jellyfin/m0");
+    await page.getByRole("region", { name: "In the Guides" }).getByRole("link", { name: /Heist films/ }).click();
+    await expect(page).toHaveURL(/#\/guide\/heist-films$/);
+    await expect(page.getByRole("heading", { level: 1, name: "Heist films" })).toBeVisible();
   });
 
   test("finished ones are kept beside the directors", async ({ page }) => {

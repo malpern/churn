@@ -488,6 +488,8 @@ export const fetchStories = () => unwrap(api.GET("/stories"));
 export const fetchDirectors = () => unwrap(api.GET("/directors"));
 export const fetchStory = (id: string) => unwrap(api.GET("/stories/{id}", { params: { path: { id } } }));
 export const fetchGuides = () => unwrap(api.GET("/guides"));
+export const fetchMovieGuides = (tmdbId: number) =>
+  unwrap(api.GET("/guides/movie/{tmdbId}", { params: { path: { tmdbId: String(tmdbId) } } }));
 export const fetchGuide = (id: string) => unwrap(api.GET("/guides/{id}", { params: { path: { id } } }));
 /** Has a guide written, which costs the household a little. */
 export const askForGuide = (id: string) => unwrap(api.POST("/guides/{id}", { params: { path: { id } } }));

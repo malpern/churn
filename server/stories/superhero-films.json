@@ -1,0 +1,71 @@
+{
+  "title": "Superhero films",
+  "kicker": "Guide",
+  "subtitle": "Who are you when the mask comes off?",
+  "byline": "Written by Claude. It can be wrong.",
+  "source": {
+    "name": "Background from Rotten Tomatoes",
+    "url": "https://editorial.rottentomatoes.com/article/five-ways-superman-the-movie-defined-the-superhero-genre"
+  },
+  "hero": {
+    "movie": 155
+  },
+  "guide": {
+    "order": 3,
+    "films": [
+      {"title": "The Dark Knight", "poster": "https://image.tmdb.org/t/p/w342/qJ2tW6WMUDux911r6m7haRef0WH.jpg"},
+      {"title": "Iron Man", "poster": "https://image.tmdb.org/t/p/w342/78lPtwv72eTNqFW9COBYI0dWDJa.jpg"},
+      {"title": "Spider-Man: Into the Spider-Verse", "poster": "https://image.tmdb.org/t/p/w342/iiZZdoQBEYBv6id8su7ImL0oCbD.jpg"}
+    ]
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "There are a great many of them, and you're allowed to be tired. But the good ones have hardly anything in common except the costume. One is a crime film, one is a comedy, one is a western, and one looks like a comic that has started to move."
+    },
+    {
+      "type": "heading",
+      "text": "What to look for"
+    },
+    {
+      "type": "text",
+      "text": "Look for how long they keep you waiting. The first *Superman* takes its time before anyone flies, and most of the others learned from it. Then look at the villain, who usually wants something reasonable and goes about it badly. And notice whether you like the person as much out of the suit. If you don't, no amount of flying will help."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*The Dark Knight*, which is really about a city losing its nerve. *Iron Man*, for Robert Downey Jr. talking as though nobody had given him a script. *Spider-Man: Into the Spider-Verse* is the best looking of the lot, and funny, and works if you've never seen another. *Black Panther* has a villain with a point. *The Incredibles* is a family row with superpowers."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        155,
+        1726,
+        324857,
+        284054,
+        9806,
+        558
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Go further"
+    },
+    {
+      "type": "text",
+      "text": "It starts with [Superman](movie:1924) in 1978. Its director, Richard Donner, had one word for what he wanted, verisimilitude: play it straight, and people will believe the rest. *Batman* added the shadows. *Unbreakable* came before the flood and is the quietest one ever made. *Logan* is the western, about being old. And before *The Dark Knight*, Christopher Nolan sat his department heads down to watch [Heat](movie:949), which isn't a superhero film at all. You can tell."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        1924,
+        268,
+        9741,
+        263115
+      ]
+    }
+  ]
+}

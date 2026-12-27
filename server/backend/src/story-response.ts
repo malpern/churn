@@ -3,7 +3,7 @@ import { metadataMovies } from "./radarr-metadata.js";
 import type { SearchResult } from "./schemas/search.js";
 import type { StoryFile, StoryResponse, StorySummary } from "./schemas/stories.js";
 import { isMovieAvailable, mapMovieResource } from "./search.js";
-import { storyBlocks, storyImage, storyMovies, type StoredStory } from "./stories.js";
+import { knownFilms, storyBlocks, storyImage, storyMovies, type StoredStory } from "./stories.js";
 import { createArrClient, type ServarrMovieResource } from "./upstream/servarr.js";
 
 /** What a card for each story shows. */
@@ -14,12 +14,14 @@ export async function summarizeStories(config: AppConfig, stories: StoredStory[]
   );
   return stories.map(({ id, story }) => {
     const imageUrl = heroOf(story, art);
+    const films = knownFilms(story.guide?.films);
     return {
       id,
       title: story.title,
       ...(story.kicker ? { kicker: story.kicker } : {}),
       ...(story.subtitle ? { subtitle: story.subtitle } : {}),
       ...(imageUrl ? { imageUrl } : {}),
+      ...(films.length ? { films } : {}),
     };
   });
 }

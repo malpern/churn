@@ -1,0 +1,73 @@
+{
+  "title": "Film noir",
+  "kicker": "Guide",
+  "subtitle": "Bad luck, good lighting",
+  "byline": "Written by Claude. It can be wrong.",
+  "source": {
+    "name": "Background from JSTOR Daily",
+    "url": "https://daily.jstor.org/how-fritz-langs-flight-from-nazi-germany-shaped-hollywood"
+  },
+  "hero": {
+    "movie": 996
+  },
+  "guide": {
+    "order": 9,
+    "films": [
+      {"title": "Double Indemnity", "poster": "https://image.tmdb.org/t/p/w342/rVNYZZgfhwqVMMWlBmxOfWqnwCj.jpg"},
+      {"title": "The Maltese Falcon", "poster": "https://image.tmdb.org/t/p/w342/bf4o6Uzw5wqLjdKwRuiDrN1xyvl.jpg"},
+      {"title": "The Big Sleep", "poster": "https://image.tmdb.org/t/p/w342/lraHo9D8c0YWfxsKqT5P5sVqMKN.jpg"}
+    ]
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "It's night, it has been raining, and a man who should know better is about to do something for a woman he has just met. He'll tell you about it himself, in the past tense, which ought to worry you."
+    },
+    {
+      "type": "heading",
+      "text": "What to look for"
+    },
+    {
+      "type": "text",
+      "text": "Look at the shadows first: blinds across a face, a lamp too low, half the room missing. Many of the people who lit and directed these films had left Germany or Austria for their lives, and brought that way of seeing with them. Then listen. Nobody ever says what they mean, and it's a pleasure to hear them not say it. And don't take the women at the men's word."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*Double Indemnity*, if you see only one. An insurance man, a wife, a policy; you know from the first scene how it ends, and it doesn't help. *The Maltese Falcon* is Humphrey Bogart enjoying himself. *The Big Sleep* has a plot nobody can follow and Bogart and Bacall to make up for it. *Laura* is about a detective falling for a portrait. *Sunset Boulevard* is noir in broad daylight, with a swimming pool."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        996,
+        963,
+        910,
+        1939,
+        599,
+        1092
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Go further"
+    },
+    {
+      "type": "text",
+      "text": "It was French critics, catching up after the war on the American films they'd missed, who gave it the name in 1946. *Out of the Past* is the one the others get measured by. *Detour* was made for pennies and feels like a bad dream. *In a Lonely Place* has Bogart being frightening. *Touch of Evil* is Orson Welles closing the door on the whole thing. Behind them all is Fritz Lang's [M](movie:832), made in Berlin, and long after them came *Chinatown* and *Blade Runner*, still raining."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        678,
+        20367,
+        17057,
+        1480,
+        829,
+        78
+      ]
+    }
+  ]
+}

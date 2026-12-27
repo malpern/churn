@@ -12,6 +12,7 @@ import { isMovieAvailable, mapMovieResource } from "../search.js";
 import type { TitleNotesService } from "../title-notes.js";
 import type { FilmIdeasResponse, TitleNotesResponse } from "../types.js";
 import { createArrClient } from "../upstream/servarr.js";
+import { parseTmdbId } from "../tmdb-id.js";
 
 /** Scores and reviews for a title, and films to watch after it. */
 export function registerRatingsRoutes(
@@ -123,12 +124,4 @@ export function registerRatingsRoutes(
     }
     return shown;
   }
-}
-
-function parseTmdbId(value: string): number {
-  const id = Number(value);
-  if (!Number.isSafeInteger(id) || id <= 0) {
-    throw new ApiError(400, "invalid_tmdb_id", "tmdbId must be a positive integer");
-  }
-  return id;
 }

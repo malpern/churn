@@ -123,8 +123,15 @@ const GUIDE = {
   ],
 };
 
+/** One that comes with Churn, so it goes by its films. */
+const READY_GUIDE = {
+  id: "heist-films", title: "Heist films", kicker: "Guide", subtitle: "A plan, a crew, and the one thing nobody thought of",
+  imageUrl: poster("The Keeper", 1),
+  films: ["The Keeper", "Fog Signal", "The Long Lamp"].map((title, index) => ({ title, imageUrl: poster(title, index + 1) })),
+};
+
 const ROUTES: Record<string, unknown> = {
-  "/api/guides": { guides: [{ id: GUIDE.id, title: GUIDE.title, kicker: GUIDE.kicker, subtitle: GUIDE.subtitle, imageUrl: GUIDE.imageUrl }],
+  "/api/guides": { guides: [READY_GUIDE, { id: GUIDE.id, title: GUIDE.title, kicker: GUIDE.kicker, subtitle: GUIDE.subtitle, imageUrl: GUIDE.imageUrl }],
     ideas: ["Film noir", "Long takes", "French New Wave", "Japanese cinema", "Heist films", "Unreliable narrator"].map(subject),
     groups: [
       { title: "Genres", subjects: [...["Film noir", "Giallo", "Heist films"].map(subject), { state: "ok", id: GUIDE.id, title: GUIDE.title, subtitle: GUIDE.subtitle }, ...["Road movies", "Sword-and-sandal", "Westerns"].map(subject)] },
@@ -134,6 +141,8 @@ const ROUTES: Record<string, unknown> = {
     ],
   },
   "/api/guides/lighthouse-noir": { state: "ok", id: GUIDE.id, title: GUIDE.title, story: GUIDE },
+  "/api/guides/heist-films": { state: "ok", id: READY_GUIDE.id, title: READY_GUIDE.title, story: { ...GUIDE, ...READY_GUIDE } },
+  "/api/guides/movie/1": { guides: [READY_GUIDE] },
   "/api/guides/film-noir": { state: "ready", id: "film-noir", title: "Film noir" },
   "/api/directors": { directors: DIRECTORS },
   "/api/stories/ada-example": {

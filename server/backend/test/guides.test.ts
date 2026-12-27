@@ -338,6 +338,65 @@ describe("browsing", () => {
   });
 });
 
+describe("a guide that comes with Churn", () => {
+  const own = (title: string, order: number, movies: number[]) => ({
+    title, subtitle: "Always here", kicker: "Guide",
+    guide: { order, films: [{ title: "The Keeper", poster: "https://image.tmdb.org/t/p/w342/keeper.jpg" }] },
+    blocks: [{ type: "text", text: "Words, and [Fog Signal](movie:903)." }, { type: "titles", movies }],
+  });
+  const stories = { "film-noir": own("Film noir", 2, [900, 901]), "heist-films": own("Heist films", 1, [901]) };
+  const ids = (guides: Array<{ id: string }>) => guides.map(({ id }) => id);
+
+  it("is there with Claude off, by its films", async () => {
+    const { get } = await start(new FakeWorld(), { off: true, stories });
+    const { guides, ideas, groups } = await get("/guides");
+    expect(ids(guides)).toEqual(["heist-films", "film-noir"]);
+    expect(guides[0].films).toEqual([{ title: "The Keeper", imageUrl: expect.stringContaining("keeper.jpg") }]);
+    expect([ideas, groups]).toEqual([[], []]);
+    expect(await get("/guides/film-noir")).toMatchObject({ state: "ok", title: "Film noir", story: { kicker: "Guide" } });
+    expect((await get("/search?q=heist")).guide).toMatchObject({ state: "ok", id: "heist-films", subtitle: "Always here" });
+    expect((await get("/guides/giallo")).state).toBe("off");
+    expect((await get("/search?q=giallo")).guide).toBeUndefined();
+  });
+
+  it("is never written again, nor offered as something to write", async () => {
+    const world = new FakeWorld();
+    const { get, post } = await start(world, { stories });
+    expect((await post("/guides/film-noir")).state).toBe("ok");
+    expect(world.asked).toEqual([]);
+    const { ideas, groups } = await get("/guides");
+    expect(ids(ideas)).not.toContain("film-noir");
+    expect(groups[0].subjects.find(({ id }: { id: string }) => id === "film-noir").state).toBe("ok");
+  });
+
+  it("takes the place of one the household had written before", async () => {
+    const world = new FakeWorld();
+    const first = await start(world);
+    await first.post("/guides/film-noir");
+    await first.settled();
+    const { get } = await start(world, { dir: first.serverDir, stories });
+    const { guides } = await get("/guides");
+    expect(ids(guides)).toEqual(["heist-films", "film-noir"]);
+    expect(guides[1].subtitle).toBe("Always here");
+  });
+
+  it("is named on the pages of the movies it recommends", async () => {
+    const { get, call } = await start(new FakeWorld(), { off: true, stories });
+    expect(ids((await get("/guides/movie/901")).guides)).toEqual(["heist-films", "film-noir"]);
+    expect(ids((await get("/guides/movie/900")).guides)).toEqual(["film-noir"]);
+    // Only mentioned in passing.
+    expect((await get("/guides/movie/903")).guides).toEqual([]);
+    expect((await call("GET", "/guides/movie/nought")).statusCode).toBe(400);
+  });
+
+  it("is joined there by the household's own", async () => {
+    const { get, post, settled } = await start(new FakeWorld(), { stories: { "heist-films": stories["heist-films"] } });
+    await post("/guides/film-noir");
+    await settled();
+    expect(ids((await get("/guides/movie/901")).guides)).toEqual(["heist-films", "film-noir"]);
+  });
+});
+
 describe("searching", () => {
   it("offers a guide without asking anybody, and the finished one after that", async () => {
     const world = new FakeWorld();

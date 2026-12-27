@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { BookOpenIcon } from "lucide-react";
 
-import { fetchGuides } from "@/api/client";
+import { fetchGuides, fetchMovieGuides } from "@/api/client";
 import type { GuideOffer } from "@/api/types";
 import { ShelfScroller } from "@/features/library/LibraryGrid";
 import { openAtTop } from "@/features/person/CastStrip";
@@ -9,14 +9,14 @@ import { StoryCard } from "@/features/stories/StoryTiles";
 import { guideHash } from "@/hooks/use-hash-route";
 import { cn } from "@/lib/utils";
 
-const MOST_ON_SHELF = 10;
+const MOST_ON_SHELF = 20;
 
 /** An older server has none, and answers with an error. */
 export function useGuides() {
   return useQuery({ queryKey: ["guides"], queryFn: fetchGuides, staleTime: 60_000 });
 }
 
-/** On Find Something New: the guides the house has, then a few subjects to try. Nothing with Claude off. */
+/** On Find Something New: the guides the house has, then, with Claude on, a few subjects to try. */
 export function GuidesShelf() {
   const { data } = useGuides();
   if (!data || data.guides.length + data.ideas.length === 0) return null;
@@ -43,6 +43,23 @@ export function GuidesShelf() {
           <li key={idea.id} className="w-44 shrink-0">
             <SubjectCard subject={idea} />
           </li>
+        ))}
+      </ShelfScroller>
+    </section>
+  );
+}
+
+/** On a movie's page: the guides that recommend it. */
+export function MovieGuides({ tmdbId }: { tmdbId: number }) {
+  // An older server has none, and answers with an error.
+  const { data } = useQuery({ queryKey: ["movie-guides", tmdbId], queryFn: () => fetchMovieGuides(tmdbId), staleTime: 10 * 60_000 });
+  if (!data || data.guides.length === 0) return null;
+  return (
+    <section aria-labelledby="movie-guides-heading" className="flex min-w-0 flex-col gap-4">
+      <h2 id="movie-guides-heading" className="font-heading text-xl font-semibold tracking-tight">In the Guides</h2>
+      <ShelfScroller label="Guides with this movie">
+        {data.guides.map((guide) => (
+          <li key={guide.id} className="w-64 shrink-0 sm:w-72"><StoryCard story={guide} href={guideHash(guide.id)} /></li>
         ))}
       </ShelfScroller>
     </section>

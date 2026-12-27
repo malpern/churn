@@ -7,6 +7,7 @@ import { ConnectionHint } from "@/features/connections/ConnectionHint";
 import { FilmIdeas } from "@/features/movie/FilmIdeas";
 import { TitleNotes } from "@/features/movie/TitleNotes";
 import { CriticsShelf } from "@/features/ratings/CriticsShelf";
+import { MovieGuides } from "@/features/stories/Guides";
 import { YourRating } from "@/features/your-rating/YourRating";
 import { MoreLikeThis } from "@/features/movie/MoreLikeThis";
 import { CastStrip } from "@/features/person/CastStrip";
@@ -272,6 +273,7 @@ export function MoviePage({
 
           {movie.tmdbId !== undefined ? <CriticsShelf kind="movie" tmdbId={movie.tmdbId} /> : null}
           {movie.tmdbId !== undefined ? <TitleNotes key={movie.tmdbId} tmdbId={movie.tmdbId} /> : null}
+          {movie.tmdbId !== undefined ? <MovieGuides tmdbId={movie.tmdbId} /> : null}
           {jellyfinId !== undefined ? <CastStrip itemId={jellyfinId} /> : null}
           {movie.tmdbId !== undefined ? <PartOfSeries tmdbId={movie.tmdbId} /> : null}
           {movie.tmdbId !== undefined ? <MoreLikeThis tmdbId={movie.tmdbId} /> : null}

@@ -1923,7 +1923,7 @@
             "items": {
               "$ref": "#/components/schemas/StorySummary"
             },
-            "description": "The finished ones, newest first."
+            "description": "The finished ones: Churn's own, then the household's, newest first."
           },
           "ideas": {
             "type": "array",
@@ -2620,6 +2620,20 @@
           }
         },
         "description": "Live download progress for the movie."
+      },
+      "MovieGuidesResponse": {
+        "type": "object",
+        "required": [
+          "guides"
+        ],
+        "properties": {
+          "guides": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StorySummary"
+            }
+          }
+        }
       },
       "MovieRowsResponse": {
         "type": "object",
@@ -5389,6 +5403,25 @@
           },
           "imageUrl": {
             "type": "string"
+          },
+          "films": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "title",
+                "imageUrl"
+              ],
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "imageUrl": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Three at most, the ones people are likeliest to know."
           }
         }
       },
@@ -10921,6 +10954,47 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/GuidesResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The request failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/guides/movie/{tmdbId}": {
+      "get": {
+        "operationId": "listMovieGuides",
+        "summary": "List the finished guides that recommend a movie",
+        "tags": [
+          "Discovery"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "tmdbId",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MovieGuidesResponse"
                 }
               }
             }

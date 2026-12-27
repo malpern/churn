@@ -1,0 +1,72 @@
+{
+  "title": "Studio Ghibli",
+  "kicker": "Guide",
+  "subtitle": "Room to breathe",
+  "byline": "Written by Claude. It can be wrong.",
+  "source": {
+    "name": "Hayao Miyazaki, talking to Roger Ebert",
+    "url": "https://www.rogerebert.com/interviews/hayao-miyazaki-interview"
+  },
+  "hero": {
+    "movie": 129
+  },
+  "guide": {
+    "order": 8,
+    "films": [
+      {"title": "Spirited Away", "poster": "https://image.tmdb.org/t/p/w342/jUo8cNmU400WtZiJss45HNXlQ2e.jpg"},
+      {"title": "My Neighbor Totoro", "poster": "https://image.tmdb.org/t/p/w342/rtGDOeG9LzoerkDGZF9dnVeLppL.jpg"},
+      {"title": "Princess Mononoke", "poster": "https://image.tmdb.org/t/p/w342/cMYCDADoLKLbB83g4WnJegaZimC.jpg"}
+    ]
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "Nobody's in a hurry. A girl puts on her shoes, taps the toes, and goes out. A pot boils. Then a cat the size of a bus arrives, and that's treated as quite normal too. If you've only seen American cartoons it can feel as if someone has opened a window."
+    },
+    {
+      "type": "heading",
+      "text": "What to look for"
+    },
+    {
+      "type": "text",
+      "text": "Look for the bits where nothing happens. Hayao Miyazaki has a word for them, *ma*, the space between two claps, and says that without it a film is just busy. Then look at the villains, who usually turn out to be tired, or lonely, or partly right. And the food. Everyone wants the food."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*My Neighbor Totoro* with small children, or without. *Spirited Away* if you want the big one: a girl gets a job in a bathhouse for gods. *Kiki's Delivery Service* is about leaving home and having a bad week. *Castle in the Sky* is the adventure. *Princess Mononoke* is the angry one, with wolves and severed arms, so not for the little ones. *Howl's Moving Castle* is a muddle, and people love it best of all."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        8392,
+        129,
+        16859,
+        10515,
+        128,
+        4935
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Go further"
+    },
+    {
+      "type": "text",
+      "text": "Miyazaki had a partner, Isao Takahata, and he's the other half of the story. His *Grave of the Fireflies* came out on the same bill as *Totoro* in 1988. It's about two children in the war, and it's magnificent, and you may only want to see it once. *Only Yesterday* is a woman on holiday remembering being ten. *The Tale of the Princess Kaguya* looks like a brush drawing still being made. *Porco Rosso* is a pilot who happens to be a pig, and *The Boy and the Heron* is Miyazaki in his eighties, saying goodbye, possibly."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        12477,
+        15080,
+        149871,
+        11621,
+        508883
+      ]
+    }
+  ]
+}
