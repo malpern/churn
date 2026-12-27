@@ -10,7 +10,7 @@
     "movie": 581734
   },
   "director": {
-    "order": 32,
+    "order": 33,
     "portrait": "https://image.tmdb.org/t/p/h632/r8DmTdOqHbDUydCOVb277rncPTK.jpg",
     "films": [
       {"title": "Nomadland", "poster": "https://image.tmdb.org/t/p/w342/8Vc5EOUEIF1EUXuX9eLFf7BvN3P.jpg"},

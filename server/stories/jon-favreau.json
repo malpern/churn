@@ -1,0 +1,62 @@
+{
+  "title": "Jon Favreau",
+  "kicker": "Directors",
+  "subtitle": "Big toys, a light touch, and a good heart",
+  "source": {
+    "name": "Background from NPR",
+    "url": "https://www.npr.org/2012/09/08/160761439/the-movie-jon-favreau-has-seen-a-million-times"
+  },
+  "hero": {
+    "movie": 1726
+  },
+  "director": {
+    "order": 3,
+    "portrait": "https://image.tmdb.org/t/p/h632/8MtRRnEHaBSw8Ztdl8saXiw1egP.jpg",
+    "films": [
+      {"title": "Iron Man", "poster": "https://image.tmdb.org/t/p/w342/78lPtwv72eTNqFW9COBYI0dWDJa.jpg"},
+      {"title": "Elf", "poster": "https://image.tmdb.org/t/p/w342/oOleziEempUPu96jkGs0Pj6tKxj.jpg"},
+      {"title": "The Jungle Book", "poster": "https://image.tmdb.org/t/p/w342/2Epx7F9X7DrFptn4seqn4mzBVks.jpg"}
+    ]
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "You may know the face: he's Happy Hogan, Tony Stark's long-suffering driver. He also directed the film. *Iron Man* started the whole Marvel run, and it did it with Robert Downey Jr., whom the studio needed talking into. Before that he made *Elf*, which now belongs to Christmas. He later created *The Mandalorian*."
+    },
+    {
+      "type": "heading",
+      "text": "How to spot one"
+    },
+    {
+      "type": "text",
+      "text": "However big the machine, the people in it sound as if they're making it up as they go, and on *Iron Man* they often were. The jokes are kind. A grown-up with a gift has to grow up a bit more, and there's usually a parent, or somebody standing in for one. He loves new technology, and hides it behind something you can touch."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*Iron Man*, even if you've had enough of superheroes; it's quicker and funnier than most of what followed. *Elf* works in any month. *Chef* is the little one he made for himself, about a cook, his son and a food truck. Don't watch it hungry. *The Jungle Book* has one real boy in it, and almost nothing else that was really there."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        1726,
+        10719,
+        212778,
+        278927,
+        10138,
+        6795
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Who shaped him"
+    },
+    {
+      "type": "text",
+      "text": "The film he says he has seen a million times is Scorsese's [Mean Streets](movie:203), which he first saw when he was young, he thinks with his father. When he's stuck for a shot on set, he tries to remember what one of his favorite directors would do. *Elf* borrows the look of the old stop-motion Christmas specials. And he has a soft spot for [Kung Fu Panda](movie:9502)."
+    }
+  ]
+}

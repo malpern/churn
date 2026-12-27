@@ -186,10 +186,10 @@ describe("stories", () => {
 
 const shipped = fileURLToPath(new URL("../../stories", import.meta.url));
 describe("the stories in this repository", () => {
-  it("have thirty-two directors, each in a place of their own", () => {
+  it("have thirty-three directors, each in a place of their own", () => {
     const places = readdirSync(shipped)
       .flatMap((name) => (JSON.parse(readFileSync(path.join(shipped, name), "utf8")) as StoryFile).director?.order ?? []);
-    expect(places.sort((a, b) => a - b)).toEqual(Array.from({ length: 32 }, (_, index) => index + 1));
+    expect(places.sort((a, b) => a - b)).toEqual(Array.from({ length: 33 }, (_, index) => index + 1));
   });
 
   it.each(readdirSync(shipped))("%s can be shown", (name) => {

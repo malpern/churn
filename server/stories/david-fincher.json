@@ -10,7 +10,7 @@
     "movie": 807
   },
   "director": {
-    "order": 15,
+    "order": 17,
     "portrait": "https://image.tmdb.org/t/p/h632/tpEczFclQZeKAiCeKZZ0adRvtfz.jpg",
     "films": [
       {"title": "Fight Club", "poster": "https://image.tmdb.org/t/p/w342/jSziioSwPVrOy9Yow3XhWIBDjq1.jpg"},

@@ -10,7 +10,7 @@
     "movie": 391713
   },
   "director": {
-    "order": 20,
+    "order": 21,
     "portrait": "https://image.tmdb.org/t/p/h632/dxKAhpkz4XNwmRzMG5QOpXjPZ1N.jpg",
     "films": [
       {"title": "Barbie", "poster": "https://image.tmdb.org/t/p/w342/iuFNMS8U5cb6xfzi51Dbkovj7vM.jpg"},

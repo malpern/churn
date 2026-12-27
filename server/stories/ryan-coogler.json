@@ -10,7 +10,7 @@
     "movie": 312221
   },
   "director": {
-    "order": 22,
+    "order": 23,
     "portrait": "https://image.tmdb.org/t/p/h632/dux4DCDaL6c639DTXGiV7nm1wcN.jpg",
     "films": [
       {"title": "Black Panther", "poster": "https://image.tmdb.org/t/p/w342/uxzzxijgPIY7slzFvMotPv8wjKA.jpg"},
