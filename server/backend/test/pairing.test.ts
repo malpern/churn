@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -697,8 +698,10 @@ describe("devices for the rest of the household", () => {
     const second = (await invite(app, { cookie }, sam.id)).json();
     const phone = await startPairing(app, "iPhone", "phone");
     expect((await use(app, phone, first.pass)).statusCode).toBe(404);
-    const kept = readFileSync(path.join(config.stateDir, "device-invites.json"), "utf8");
-    expect(kept).not.toContain(second.pass);
+    // Only the newer one is kept, and not the pass itself.
+    const kept = JSON.parse(readFileSync(path.join(config.stateDir, "device-invites.json"), "utf8")) as { id: string; passHash: string }[];
+    expect(kept.map((one) => one.id)).toEqual([second.id]);
+    expect(kept[0]!.passHash).toBe(createHash("sha256").update(second.pass).digest("hex"));
     app.sessionStore.deleteProfile(sam.id);
     expect((await use(app, phone, second.pass)).statusCode).toBe(404);
     await app.close();
