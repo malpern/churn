@@ -1,0 +1,60 @@
+{
+  "title": "Damien Chazelle",
+  "kicker": "Directors",
+  "subtitle": "How much would you give up to be great?",
+  "source": {
+    "name": "Background from BFI",
+    "url": "https://www.bfi.org.uk/lists/la-la-land-damien-chazelle-influences"
+  },
+  "hero": {
+    "movie": 244786
+  },
+  "director": {
+    "order": 11,
+    "portrait": "https://image.tmdb.org/t/p/h632/14kRZ3XxNMyBv717YQSXr3wCucy.jpg",
+    "films": [
+      {"title": "La La Land", "poster": "https://image.tmdb.org/t/p/w342/uDO8zWDhfWwoFdKS4fzkUJt0Rf0.jpg"},
+      {"title": "Whiplash", "poster": "https://image.tmdb.org/t/p/w342/7fn624j5lj3xTme2SgiLCeuedmO.jpg"},
+      {"title": "First Man", "poster": "https://image.tmdb.org/t/p/w342/i91mfvFcPPlaegcbOyjGgiWfZzh.jpg"}
+    ]
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "Chazelle played drums in a very competitive high school jazz band, under a teacher who terrified him. He became good at it, and never quite got over it. Out of that came *Whiplash*, and nearly every film since has asked the same thing: was it worth it?"
+    },
+    {
+      "type": "heading",
+      "text": "How to spot one"
+    },
+    {
+      "type": "text",
+      "text": "Somebody wants one thing so badly that the people around them get hurt. The cutting follows the music, so a drum solo can feel like a car chase and a traffic jam can turn into a dance. His friend Justin Hurwitz writes the scores. And he knows how to finish: his last ten minutes are often the best part of the film."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*Whiplash* is short, sweaty and almost unbearably tense, for a film about band practice. *La La Land* is the lovely one, with a sting in it. *First Man* is quieter than you'd expect of a film about the Moon, and better for it. *Babylon* is far too much, on purpose."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        244786,
+        313369,
+        369972,
+        615777
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Who shaped him"
+    },
+    {
+      "type": "text",
+      "text": "One person above all: the French director Jacques Demy, whose [The Umbrellas of Cherbourg](movie:5967) is sung from start to finish and is his favorite film. He has said Demy is probably the biggest influence on everything he has done or wanted to do. After that come the great Hollywood musicals, [Singin' in the Rain](movie:872) first among them."
+    }
+  ]
+}

@@ -1,0 +1,61 @@
+{
+  "title": "Alfonso Cuarón",
+  "kicker": "Directors",
+  "subtitle": "He doesn't cut away, so you can't either",
+  "source": {
+    "name": "Background from the Academy",
+    "url": "https://pstlala.oscars.org/interview/alfonso-cuaron/"
+  },
+  "hero": {
+    "movie": 9693
+  },
+  "director": {
+    "order": 13,
+    "portrait": "https://image.tmdb.org/t/p/h632/gaHhrzPfxfc3cbQLkDt54gtP3n1.jpg",
+    "films": [
+      {"title": "Gravity", "poster": "https://image.tmdb.org/t/p/w342/kZ2nZw8D681aphje8NJi8EfbL1U.jpg"},
+      {"title": "Children of Men", "poster": "https://image.tmdb.org/t/p/w342/k9IAS4TehZFcKi4HVByxZNPfqex.jpg"},
+      {"title": "Harry Potter and the Prisoner of Azkaban", "poster": "https://image.tmdb.org/t/p/w342/aWxwnYoe8p2d2fcxOqtvAtJ72Rw.jpg"}
+    ]
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "A road trip, a boy wizard, the end of the world, an astronaut adrift, a maid in Mexico City. Cuarón never makes the same film twice. What they share is a camera that behaves like a person in the room: it looks around, it follows, and it doesn't blink when you wish it would."
+    },
+    {
+      "type": "heading",
+      "text": "How to spot one"
+    },
+    {
+      "type": "text",
+      "text": "Long shots, sometimes many minutes without a cut, so that you forget to breathe. Keep an eye on the background, where the world is going on without the heroes: soldiers, protests, a dog, a plane crossing the sky. For years his partner behind the camera was Emmanuel Lubezki. On *Roma* he did the job himself."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*Children of Men* first. It was barely noticed in 2006 and now seems like one of the best films of its time. *Gravity* is 91 minutes of holding on to the furniture. *Roma* is slow, black and white and overwhelming. And many fans will tell you *Azkaban* is the best *Harry Potter*."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        9693,
+        426426,
+        49047,
+        1391,
+        673
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Who shaped him"
+    },
+    {
+      "type": "text",
+      "text": "He gives his mother and grandmother the credit, his mother above all for encouraging his love of films. *Roma* is his own childhood, and is dedicated to Libo Rodríguez, who worked for the family and helped raise him; she has small parts in some of his other films too. His taste is wide: he loves the disaster film [The Poseidon Adventure](movie:551), and Tarkovsky just as much."
+    }
+  ]
+}

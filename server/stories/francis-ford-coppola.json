@@ -10,7 +10,7 @@
     "movie": 238
   },
   "director": {
-    "order": 8,
+    "order": 24,
     "portrait": "https://image.tmdb.org/t/p/h632/IwGgkmW6IoJ9vuNF0T9CU3FYUX.jpg",
     "films": [
       {"title": "The Godfather", "poster": "https://image.tmdb.org/t/p/w342/3bhkrj58Vtu7enYsRolD1fZdja1.jpg"},

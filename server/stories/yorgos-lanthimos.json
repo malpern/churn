@@ -1,0 +1,61 @@
+{
+  "title": "Yorgos Lanthimos",
+  "kicker": "Directors",
+  "subtitle": "Strange rules, and everybody following them",
+  "source": {
+    "name": "Background from the American Society of Cinematographers",
+    "url": "https://theasc.com/articles/royal-trappings-the-favourite"
+  },
+  "hero": {
+    "movie": 375262
+  },
+  "director": {
+    "order": 17,
+    "portrait": "https://image.tmdb.org/t/p/h632/dvtv8eV1O8Fl385ctOu3sqO2PbD.jpg",
+    "films": [
+      {"title": "Poor Things", "poster": "https://image.tmdb.org/t/p/w342/kCGlIMHnOm8JPXq3rXM6c5wMxcT.jpg"},
+      {"title": "The Favourite", "poster": "https://image.tmdb.org/t/p/w342/cwBq0onfmeilU5xgqNNjJAMPfpw.jpg"},
+      {"title": "The Lobster", "poster": "https://image.tmdb.org/t/p/w342/7Y9ILV1unpW9mLpGcqyGQU72LUy.jpg"}
+    ]
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "In a Lanthimos film, the world has one odd rule and nobody finds it odd. Single people must find a partner in 45 days or be turned into an animal. Fine, they say, and which animal? He started in Greece with almost no money, and now does the same thing with palaces and film stars."
+    },
+    {
+      "type": "heading",
+      "text": "How to spot one"
+    },
+    {
+      "type": "text",
+      "text": "People say terrible things in a flat, helpful voice, as if reading out a bus timetable. The lens is often so wide that the rooms bend at the edges and the people look like specimens. In *The Favourite* he used daylight and candles wherever he could. You'll laugh, and then wonder whether you should have."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*The Favourite* is the friendliest: three women, one throne, and a lot of rabbits. *Poor Things* is the big, colorful one, with Emma Stone meeting the world for the first time. *The Lobster* is the purest joke. *Dogtooth* is where it began, and it is not for everyone, or for family night."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        375262,
+        792307,
+        254320,
+        38810,
+        399057
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Who shaped him"
+    },
+    {
+      "type": "text",
+      "text": "Two directors you wouldn't put in the same room: John Cassavetes, all raw nerves, and Robert Bresson, who took the acting out of actors. He discovered both at an open-air cinema in Greece, and reads Bresson's little book on filmmaking each time he makes a film. He adds Stanley Kubrick and Luis Buñuel, whose [Viridiana](movie:4497) is among his favorites."
+    }
+  ]
+}

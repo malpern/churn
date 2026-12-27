@@ -1,0 +1,60 @@
+{
+  "title": "Robert Eggers",
+  "kicker": "Directors",
+  "subtitle": "The past, as frightening as people then believed it was",
+  "source": {
+    "name": "Background from BFI",
+    "url": "https://www.bfi.org.uk/interviews/robert-eggers-lighthouse-influences"
+  },
+  "hero": {
+    "movie": 310131
+  },
+  "director": {
+    "order": 19,
+    "portrait": "https://image.tmdb.org/t/p/h632/v9ukVIUGT1vQ3KuPVLSua7FfS9s.jpg",
+    "films": [
+      {"title": "Nosferatu", "poster": "https://image.tmdb.org/t/p/w342/d0B8xDdqBZlzlPEzES8lu5LlNQn.jpg"},
+      {"title": "The Lighthouse", "poster": "https://image.tmdb.org/t/p/w342/dwXmOYJVM1VIkkSXHY5zYSaLJLC.jpg"},
+      {"title": "The Witch", "poster": "https://image.tmdb.org/t/p/w342/zap5hpFCWSvdWSuPGAQyjUv2wAC.jpg"}
+    ]
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "Eggers put on *Nosferatu* as a play in high school, and never recovered. He worked as a designer before he directed, and it shows: every candle, plank and collar in his films has been argued over. The point isn't to be tidy. It's that if you believe in the house, you'll believe in what is outside it."
+    },
+    {
+      "type": "heading",
+      "text": "How to spot one"
+    },
+    {
+      "type": "text",
+      "text": "Mud, wool, firelight, wind. People speak in the English of their own time, much of it borrowed from old books and records, and after ten minutes your ear adjusts. Nobody knows better than their century does: if they think there's a witch in the woods, the film thinks so too. There's often a badly behaved animal."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*The Witch* is lean and properly eerie: one family, one farm, one goat. *The Lighthouse* shuts Willem Dafoe and Robert Pattinson in a small square picture and lets them go mad; it's funnier than it sounds. *Nosferatu* is the grand one. *The Northman* is a Viking revenge story at full volume."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        310131,
+        503919,
+        426063,
+        639933
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Who shaped him"
+    },
+    {
+      "type": "text",
+      "text": "F. W. Murnau's silent [Nosferatu](movie:653), from 1922, came first and stayed. Asked for a favorite director, he puts Murnau and Ingmar Bergman neck and neck, and he had the ghostly, blood-red [Cries and Whispers](movie:10238) in mind for his own vampire film. For *The Lighthouse* he studied Herman Melville and Robert Louis Stevenson to learn how the men should talk."
+    }
+  ]
+}

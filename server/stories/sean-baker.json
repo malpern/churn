@@ -1,0 +1,60 @@
+{
+  "title": "Sean Baker",
+  "kicker": "Directors",
+  "subtitle": "People one bad day away from losing the room",
+  "source": {
+    "name": "Background from Variety",
+    "url": "https://variety.com/2017/film/features/director-sean-baker-1202579539"
+  },
+  "hero": {
+    "movie": 394117
+  },
+  "director": {
+    "order": 20,
+    "portrait": "https://image.tmdb.org/t/p/h632/4AxE5n80tlTBS7ePWZtZJgBoH1y.jpg",
+    "films": [
+      {"title": "Anora", "poster": "https://image.tmdb.org/t/p/w342/cgXk2tNYhJZLXdBDO5DidAVzQ82.jpg"},
+      {"title": "The Florida Project", "poster": "https://image.tmdb.org/t/p/w342/5QnDxdJg1fi6uMSkSi4x8tHsltm.jpg"},
+      {"title": "Tangerine", "poster": "https://image.tmdb.org/t/p/w342/EKLR5c61XQzBTeMokFrmS3kdt8.jpg"}
+    ]
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "Baker made small films about people other films look past, for years, with hardly any money. Then *Anora* won him four Oscars in one night: for best film, for directing, for the script and for the editing. He does most of the jobs himself, and he didn't change what he makes films about."
+    },
+    {
+      "type": "heading",
+      "text": "How to spot one"
+    },
+    {
+      "type": "text",
+      "text": "Donut shops, motels, strip malls, all in colors as bright as sweets. People are hustling, often selling sex, and he neither scolds nor pities them. First-time actors stand next to famous ones, and you can't always tell which is which. It's loud and very funny, until suddenly it isn't."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*The Florida Project* is the one to love: a six-year-old's glorious summer in a cheap motel down the road from Disney World, with Willem Dafoe as the manager. *Anora* is a Cinderella story that keeps going after the wedding. It's very much for adults, and so is *Tangerine*, which was filmed on iPhones and looks terrific."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        394117,
+        1064213,
+        308084,
+        763329
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Who shaped him"
+    },
+    {
+      "type": "text",
+      "text": "He had two of Mike Leigh's films in his head while building *Tangerine*, one of them [Secrets & Lies](movie:11159). *Anora* owes something to Fellini's [Nights of Cabiria](movie:19426), another film that stays close to one hopeful woman and never looks down on her. He also admires Cassavetes, Éric Rohmer and Hal Ashby, and wanted *Anora* to look as though it was made in 1974."
+    }
+  ]
+}

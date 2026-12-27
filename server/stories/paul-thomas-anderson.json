@@ -1,0 +1,62 @@
+{
+  "title": "Paul Thomas Anderson",
+  "kicker": "Directors",
+  "subtitle": "Lost people, looking for a family in the wrong places",
+  "source": {
+    "name": "Background from No Film School",
+    "url": "https://nofilmschool.com/paul-thomas-anderson-robert-altman"
+  },
+  "hero": {
+    "movie": 4995
+  },
+  "director": {
+    "order": 15,
+    "portrait": "https://image.tmdb.org/t/p/h632/wKAs2LtLYSUzt3ZZ8pnxMwuEWuR.jpg",
+    "films": [
+      {"title": "There Will Be Blood", "poster": "https://image.tmdb.org/t/p/w342/fa0RDkAlCec0STeMNAhPaF89q6U.jpg"},
+      {"title": "Boogie Nights", "poster": "https://image.tmdb.org/t/p/w342/wnE24UPCPQsQnbBOu4zVE2qaDNm.jpg"},
+      {"title": "One Battle After Another", "poster": "https://image.tmdb.org/t/p/w342/lbBWwxBht4JFP5PsuJ5onpMqugW.jpg"}
+    ]
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "Ask other directors who they envy and this name comes up a lot. Anderson grew up in the San Fernando Valley, the unglamorous side of Los Angeles, and keeps going back there. He made *Boogie Nights* in his twenties and has hardly put a foot wrong since."
+    },
+    {
+      "type": "heading",
+      "text": "How to spot one"
+    },
+    {
+      "type": "text",
+      "text": "Someone lonely meets someone powerful, and it goes well for a while. The camera likes to glide through a crowded room, picking people up and dropping them. The great performances are often from actors you thought you knew: Adam Sandler, Tom Cruise, Burt Reynolds. Scenes run a little longer than is comfortable, and that is where the good part is."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*Boogie Nights* is a big, funny, sad party. *There Will Be Blood* is the monument, with Daniel Day-Lewis as an oilman you can't look away from. *Punch-Drunk Love* is a sweet, jittery romance and only 95 minutes. *Phantom Thread* looks like a costume drama and is much odder than that."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        4995,
+        7345,
+        8051,
+        400617,
+        1054867,
+        334
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Who shaped him"
+    },
+    {
+      "type": "text",
+      "text": "He once put his top three in alphabetical order: Robert Altman, Martin Scorsese and François Truffaut. Then he named Jonathan Demme as his real hero, for being all three at once; seeing Demme's [Something Wild](movie:11300) was a turning point. You can see Altman's [Nashville](movie:3121), with its crowd of lives crossing, behind both *Boogie Nights* and *Magnolia*."
+    }
+  ]
+}

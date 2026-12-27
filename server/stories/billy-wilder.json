@@ -10,7 +10,7 @@
     "movie": 284
   },
   "director": {
-    "order": 4,
+    "order": 31,
     "portrait": "https://image.tmdb.org/t/p/h632/nWV9BDDCbRegP7etiPjl3vYnJEq.jpg",
     "films": [
       {"title": "Some Like It Hot", "poster": "https://image.tmdb.org/t/p/w342/hVIKyTK13AvOGv7ICmJjK44DTzp.jpg"},

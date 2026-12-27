@@ -1,0 +1,62 @@
+{
+  "title": "Sofia Coppola",
+  "kicker": "Directors",
+  "subtitle": "Beautiful rooms, and nobody to talk to in them",
+  "source": {
+    "name": "Background from Empire",
+    "url": "https://www.empireonline.com/movies/features/sofia-coppola/"
+  },
+  "hero": {
+    "movie": 153
+  },
+  "director": {
+    "order": 18,
+    "portrait": "https://image.tmdb.org/t/p/h632/dzHC2LxmarkBxWLhjp2DRa5oCev.jpg",
+    "films": [
+      {"title": "Lost in Translation", "poster": "https://image.tmdb.org/t/p/w342/3jCLmYDIIiSMPujbwygNpqdpM8N.jpg"},
+      {"title": "Marie Antoinette", "poster": "https://image.tmdb.org/t/p/w342/cybXGmv8Rjd5Os8Xml6YxMBQ0Zt.jpg"},
+      {"title": "The Virgin Suicides", "poster": "https://image.tmdb.org/t/p/w342/1NCQtXPQnaHRjOZVmktA9BSM35F.jpg"}
+    ]
+  },
+  "blocks": [
+    {
+      "type": "text",
+      "text": "She grew up on film sets, as Francis Ford Coppola's daughter, and knows better than most what it's like to be looked at and not asked. That is her subject. Her films are often about young women in lovely places that are slowly closing in."
+    },
+    {
+      "type": "heading",
+      "text": "How to spot one"
+    },
+    {
+      "type": "text",
+      "text": "Soft light, pale colors, a face at a car window. Not much happens, and it stays with you for days. Hotels, palaces and big quiet houses all work the same way: comfortable, and hard to leave. The songs are the ones you'd want on a long drive, even in eighteenth-century France."
+    },
+    {
+      "type": "heading",
+      "text": "Where to start"
+    },
+    {
+      "type": "text",
+      "text": "*Lost in Translation*, late, with the lights low: Bill Murray and Scarlett Johansson, awake in a Tokyo hotel. It won her the Oscar for best original screenplay. Then *The Virgin Suicides*, dreamy and very sad. *Marie Antoinette* annoyed plenty of people when it came out and looks better every year. *Priscilla* tells the Elvis story from the other side of the bedroom door."
+    },
+    {
+      "type": "titles",
+      "movies": [
+        153,
+        1443,
+        1887,
+        1020006,
+        399019,
+        39210
+      ]
+    },
+    {
+      "type": "heading",
+      "text": "Who shaped her"
+    },
+    {
+      "type": "text",
+      "text": "When she won for *Lost in Translation*, she named the directors who had inspired her as she wrote it, among them Michelangelo Antonioni and Wong Kar-wai, both experts in longing. If you like her films, his [In the Mood for Love](movie:843) is an easy next step. She also loves Godard's [Breathless](movie:269), from her years of watching the French New Wave."
+    }
+  ]
+}

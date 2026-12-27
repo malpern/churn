@@ -10,7 +10,7 @@
     "movie": 426
   },
   "director": {
-    "order": 1,
+    "order": 26,
     "portrait": "https://image.tmdb.org/t/p/h632/osE39XteDT85B6sML8uTXFFv1sb.jpg",
     "films": [
       {"title": "Psycho", "poster": "https://image.tmdb.org/t/p/w342/yz4QVqPx3h1hD1DfqqQkCq3rmxW.jpg"},
