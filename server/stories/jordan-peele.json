@@ -10,7 +10,7 @@
     "movie": 419430
   },
   "director": {
-    "order": 22,
+    "order": 5,
     "portrait": "https://image.tmdb.org/t/p/h632/kFUKn5g3ebpyZ3CSZZZo2HFWRNQ.jpg",
     "films": [
       {"title": "Get Out", "poster": "https://image.tmdb.org/t/p/w342/tFXcEccSQMf3lfhfXKSU9iRBpa3.jpg"},

@@ -10,7 +10,7 @@
     "movie": 601
   },
   "director": {
-    "order": 13,
+    "order": 22,
     "portrait": "https://image.tmdb.org/t/p/h632/tZxcg19YQ3e8fJ0pOs7hjlnmmr6.jpg",
     "films": [
       {"title": "Jaws", "poster": "https://image.tmdb.org/t/p/w342/lxM6kqilAdpdhqUl2biYp5frUxE.jpg"},

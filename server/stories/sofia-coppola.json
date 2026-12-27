@@ -10,7 +10,7 @@
     "movie": 153
   },
   "director": {
-    "order": 27,
+    "order": 18,
     "portrait": "https://image.tmdb.org/t/p/h632/dzHC2LxmarkBxWLhjp2DRa5oCev.jpg",
     "films": [
       {"title": "Lost in Translation", "poster": "https://image.tmdb.org/t/p/w342/3jCLmYDIIiSMPujbwygNpqdpM8N.jpg"},

@@ -10,7 +10,7 @@
     "movie": 346
   },
   "director": {
-    "order": 6,
+    "order": 30,
     "portrait": "https://image.tmdb.org/t/p/h632/ca8fRqLDfTJTCamLKHp70up23ET.jpg",
     "films": [
       {"title": "Seven Samurai", "poster": "https://image.tmdb.org/t/p/w342/lOMGc8bnSwQhS4XyE1S99uH8NXf.jpg"},

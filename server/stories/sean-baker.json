@@ -10,7 +10,7 @@
     "movie": 394117
   },
   "director": {
-    "order": 31,
+    "order": 20,
     "portrait": "https://image.tmdb.org/t/p/h632/4AxE5n80tlTBS7ePWZtZJgBoH1y.jpg",
     "films": [
       {"title": "Anora", "poster": "https://image.tmdb.org/t/p/w342/cgXk2tNYhJZLXdBDO5DidAVzQ82.jpg"},

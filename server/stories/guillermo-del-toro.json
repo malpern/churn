@@ -10,7 +10,7 @@
     "movie": 1417
   },
   "director": {
-    "order": 28,
+    "order": 12,
     "portrait": "https://image.tmdb.org/t/p/h632/gldeyCtKcaqnK1v4Vu9vqayhzUQ.jpg",
     "films": [
       {"title": "Pan's Labyrinth", "poster": "https://image.tmdb.org/t/p/w342/khBQ6nN5FLfg9XgPXIZDkABJjqo.jpg"},

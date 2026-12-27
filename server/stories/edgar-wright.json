@@ -10,7 +10,7 @@
     "movie": 747
   },
   "director": {
-    "order": 30,
+    "order": 14,
     "portrait": "https://image.tmdb.org/t/p/h632/3BqgbeAkNnDcIVtrDvG6LJnEkZK.jpg",
     "films": [
       {"title": "Shaun of the Dead", "poster": "https://image.tmdb.org/t/p/w342/dgXPhzNJH8HFTBjXPB177yNx6RI.jpg"},

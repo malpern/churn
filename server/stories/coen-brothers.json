@@ -10,7 +10,7 @@
     "movie": 275
   },
   "director": {
-    "order": 16,
+    "order": 10,
     "portrait": "https://image.tmdb.org/t/p/h632/rgVaJNkZCgMarUcZuUAsVfXMWk3.jpg",
     "films": [
       {"title": "Fargo", "poster": "https://image.tmdb.org/t/p/w342/rt7cpEr1uP6RTZykBFhBTcRaKvG.jpg"},
