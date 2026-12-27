@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
-import { BookOpenIcon } from "lucide-react";
 
 import { fetchGuides, fetchMovieGuides } from "@/api/client";
 import type { GuideOffer } from "@/api/types";
+import { MotionImage } from "@/components/MotionImage";
 import { ShelfScroller } from "@/features/library/LibraryGrid";
 import { openAtTop } from "@/features/person/CastStrip";
 import { StoryCard } from "@/features/stories/StoryTiles";
@@ -16,7 +16,7 @@ export function useGuides() {
   return useQuery({ queryKey: ["guides"], queryFn: fetchGuides, staleTime: 60_000 });
 }
 
-/** On Find Something New: the guides the house has, then, with Claude on, a few subjects to try. */
+/** On Find Something New: the guides the house has, then a few subjects to try. */
 export function GuidesShelf() {
   const { data } = useGuides();
   if (!data || data.guides.length + data.ideas.length === 0) return null;
@@ -35,12 +35,12 @@ export function GuidesShelf() {
       </div>
       <ShelfScroller label="Guides">
         {data.guides.slice(0, MOST_ON_SHELF).map((guide) => (
-          <li key={guide.id} className="w-64 shrink-0 sm:w-72">
-            <StoryCard story={guide} href={guideHash(guide.id)} />
+          <li key={guide.id} className="w-56 shrink-0 sm:w-64">
+            <SubjectCard subject={guide} />
           </li>
         ))}
         {data.ideas.map((idea) => (
-          <li key={idea.id} className="w-44 shrink-0">
+          <li key={idea.id} className="w-56 shrink-0 sm:w-64">
             <SubjectCard subject={idea} />
           </li>
         ))}
@@ -69,20 +69,41 @@ export function MovieGuides({ tmdbId }: { tmdbId: number }) {
   );
 }
 
-/** A subject there could be a guide to. Opening it has nothing written; the button on its page does. */
-export function SubjectCard({ subject }: { subject: GuideOffer }) {
-  const note = subject.state === "ok" ? "Ready to read" : subject.state === "writing" ? "Being written now" : "Not written yet";
+/** A subject, by a still from one of its films. Opening it asks Claude for nothing. */
+export function SubjectCard({ subject, isLarge = false }: { subject: Subject; isLarge?: boolean }) {
   return (
     <a
       href={guideHash(subject.id)}
       onClick={openAtTop}
-      className="flex h-full flex-col justify-between gap-3 rounded-xl border bg-card p-4 outline-none transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring active:opacity-70"
+      className={cn(
+        "motion-poster-card relative flex w-full items-end overflow-hidden rounded-xl bg-muted outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+        isLarge ? "aspect-4/3 sm:aspect-21/9" : "aspect-3/2",
+      )}
     >
-      <span className="font-medium leading-snug text-balance">{subject.title}</span>
-      <span className={cn("flex items-center gap-1.5 text-sm", subject.state === "ok" ? "text-primary" : "text-muted-foreground")}>
-        {subject.state === "ok" ? <BookOpenIcon className="size-4" aria-hidden="true" /> : null}
-        {note}
+      {subject.imageUrl ? (
+        <MotionImage src={subject.imageUrl} alt="" loading="lazy" className="absolute inset-0 size-full object-cover" />
+      ) : null}
+      <span className={cn("relative flex w-full flex-col gap-1 bg-linear-to-t from-black/80 via-black/45 to-transparent text-white", isLarge ? "p-5 pt-20 sm:p-7 sm:pt-24" : "p-3 pt-10")}>
+        <span className={cn("font-heading leading-tight font-semibold tracking-tight text-balance", isLarge ? "text-2xl sm:text-4xl" : "text-base")}>
+          {subject.title}
+        </span>
+        {isLarge && subject.subtitle ? <span className="text-base text-white/85 text-pretty sm:text-lg">{subject.subtitle}</span> : null}
       </span>
     </a>
+  );
+}
+
+type Subject = Pick<GuideOffer, "id" | "title" | "subtitle" | "imageUrl">;
+
+/** At the end of every guide, so that there is always somewhere to go next. */
+export function KeepExploring({ subjects }: { subjects: GuideOffer[] }) {
+  if (subjects.length === 0) return null;
+  return (
+    <section aria-labelledby="keep-exploring" className="mt-8 flex flex-col gap-4">
+      <h2 id="keep-exploring" className="font-heading text-2xl font-semibold tracking-tight">Keep Exploring</h2>
+      <ul className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+        {subjects.map((subject) => <li key={subject.id}><SubjectCard subject={subject} /></li>)}
+      </ul>
+    </section>
   );
 }

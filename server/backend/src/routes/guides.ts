@@ -11,19 +11,25 @@ import { guideGroups, guideIdeas, guideTopic, type GuideTopic } from "../guide-t
 import { guidesNow, offerOf } from "../guide-offer.js";
 import type { GuideService } from "../guides.js";
 import { ErrorResponse, ref } from "../schemas/common.js";
-import { GuideResponse, GuidesResponse, MovieGuidesResponse } from "../schemas/stories.js";
+import { GuideFilmsResponse, GuideResponse, GuidesResponse, MovieGuidesResponse } from "../schemas/stories.js";
 import { storyMovies, type StoredStory, type StoryStore } from "../stories.js";
 import { describeStory, summarizeStories } from "../story-response.js";
+import { filmsPage, subjectImage, type Subjects } from "../subjects.js";
 import { parseTmdbId } from "../tmdb-id.js";
 
 const Params = Type.Object({ id: Type.String() });
 const MovieParams = Type.Object({ tmdbId: Type.String() });
 
-/** The guides that come with churn, and those Claude writes when someone asks and keeps for the whole household. */
+/**
+ * Subjects to explore: the films churn has for each, the guides that come with
+ * churn, and those Claude writes when someone asks and keeps for the household.
+ */
 export function registerGuideRoutes(
   app: FastifyInstance,
   config: AppConfig,
-  { guides, connections, stories }: { guides: GuideService; connections: ConnectionStore; stories: StoryStore },
+  { guides, connections, stories, subjects }: {
+    guides: GuideService; connections: ConnectionStore; stories: StoryStore; subjects: () => Promise<Subjects>;
+  },
 ): void {
   const api = app.withTypeProvider<TypeBoxTypeProvider>();
   const tags = ["Discovery"];
@@ -33,20 +39,18 @@ export function registerGuideRoutes(
     schema: {
       operationId: "listGuides",
       tags,
-      summary: "List the guides somebody asked for, and the subjects there could be one to",
+      summary: "List the finished guides, and every subject to browse",
       response: { 200: ref(GuidesResponse), default: ref(ErrorResponse) },
     },
   }, async (request, reply) => {
     requireAuth(request);
     reply.header("cache-control", "private, no-store");
-    const all = await guidesNow(stories, guides);
-    const finished = await summarizeStories(config, finishedOf(all.own));
-    if (!isOn()) return { guides: finished, ideas: [], groups: [] };
-    const offers = (topics: GuideTopic[]) => topics.flatMap((topic) => offerOf(topic, all) ?? []);
+    const [all, films] = await Promise.all([guidesNow(stories, guides, isOn()), subjects()]);
+    const offers = (topics: GuideTopic[]) => topics.flatMap((topic) => offerOf(topic, all, films) ?? []);
     return {
-      guides: finished,
-      ideas: offers(guideIdeas(new Date(), ({ id }) => !["ok", "unsourced"].includes(all.now(id).state))),
-      groups: guideGroups().map(({ title, topics }) => ({ title, subjects: offers(topics) })),
+      guides: await summarizeGuides(finishedOf(all.own)),
+      ideas: offers(ideasNow(all, films)),
+      groups: guideGroups().map(({ title, topics }) => ({ title, subjects: offers(topics) })).filter((group) => group.subjects.length > 0),
     };
   });
 
@@ -63,8 +67,11 @@ export function registerGuideRoutes(
     reply.header("cache-control", "private, no-store");
     const tmdbId = parseTmdbId(request.params.tmdbId);
     const [own, directors, others] = await Promise.all([stories.guides(), stories.directors(), stories.list()]);
-    const recommending = (from: StoredStory[]) => summarizeStories(config, from.filter(({ story }) => storyMovies(story).shown.includes(tmdbId)));
-    const [found, told] = await Promise.all([recommending(finishedOf(own)), recommending([...directors, ...others])]);
+    const recommending = (from: StoredStory[]) => from.filter(({ story }) => storyMovies(story).shown.includes(tmdbId));
+    const [found, told] = await Promise.all([
+      summarizeGuides(recommending(finishedOf(own))),
+      summarizeStories(config, recommending([...directors, ...others])),
+    ]);
     return { guides: found, stories: told };
   });
 
@@ -80,6 +87,30 @@ export function registerGuideRoutes(
     const auth = requireAuth(request);
     reply.header("cache-control", "private, no-store");
     return guideNow(auth, topicOf(request.params.id));
+  });
+
+  api.get("/api/guides/:id/films", {
+    schema: {
+      operationId: "getGuideFilms",
+      tags,
+      summary: "Get a subject's films, and subjects to go on to",
+      description: "Apart from the guide, which is asked for every second while it is written.",
+      params: Params,
+      response: { 200: ref(GuideFilmsResponse), default: ref(ErrorResponse) },
+    },
+  }, async (request, reply) => {
+    const auth = requireAuth(request);
+    reply.header("cache-control", "private, no-store");
+    const topic = topicOf(request.params.id);
+    const [all, films] = await Promise.all([guidesNow(stories, guides, isOn()), subjects()]);
+    const subject = films.get(topic.id);
+    const { state, story } = all.now(topic.id);
+    const page = subject && filmsPage(topic.id, subject, state === "ok" ? story : undefined);
+    const next = subject ? subject.related.flatMap((id) => guideTopic(id) ?? []) : ideasNow(all, films);
+    return {
+      ...(page ? { films: await describeStory(config, auth, topic.id, page, []) } : {}),
+      related: next.flatMap((topic) => offerOf(topic, all, films) ?? []),
+    };
   });
 
   api.post("/api/guides/:id", {
@@ -100,6 +131,20 @@ export function registerGuideRoutes(
     return guideNow(auth, topic);
   });
 
+  /** A few subjects that have no guide, and can be opened. */
+  function ideasNow(all: Awaited<ReturnType<typeof guidesNow>>, films: Subjects): GuideTopic[] {
+    return guideIdeas(new Date(), (topic) => all.now(topic.id).state !== "ok" && offerOf(topic, all, films) !== undefined);
+  }
+
+  /** With the subject's own picture, the same wherever it appears. */
+  async function summarizeGuides(finished: StoredStory[]) {
+    const [summaries, films] = await Promise.all([summarizeStories(config, finished), subjects()]);
+    return summaries.map((summary) => {
+      const imageUrl = subjectImage(films.get(summary.id));
+      return imageUrl ? { ...summary, imageUrl } : summary;
+    });
+  }
+
   /** Churn's own, then the household's while Claude is on, without any it had written before churn had its own. */
   function finishedOf(own: StoredStory[]): StoredStory[] {
     const theirs = isOn() ? guides.list().map(({ topic, story }) => ({ id: topic.id, story })) : [];
@@ -108,8 +153,7 @@ export function registerGuideRoutes(
 
   async function guideNow(auth: AuthContext, topic: GuideTopic): Promise<GuideResponse> {
     const about = { id: topic.id, title: topic.name };
-    const all = await guidesNow(stories, guides);
-    if (!isOn() && !all.own.some(({ id }) => id === topic.id)) return { state: "off", ...about };
+    const all = await guidesNow(stories, guides, isOn());
     const { state, story } = all.now(topic.id);
     return { state, ...about, ...(story ? { story: await describeStory(config, auth, topic.id, story, await stories.directors()) } : {}) };
   }

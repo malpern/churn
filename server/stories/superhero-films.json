@@ -10,14 +10,7 @@
   "hero": {
     "movie": 155
   },
-  "guide": {
-    "order": 3,
-    "films": [
-      {"title": "The Dark Knight", "poster": "https://image.tmdb.org/t/p/w342/qJ2tW6WMUDux911r6m7haRef0WH.jpg"},
-      {"title": "Iron Man", "poster": "https://image.tmdb.org/t/p/w342/78lPtwv72eTNqFW9COBYI0dWDJa.jpg"},
-      {"title": "Spider-Man: Into the Spider-Verse", "poster": "https://image.tmdb.org/t/p/w342/iiZZdoQBEYBv6id8su7ImL0oCbD.jpg"}
-    ]
-  },
+  "guide": {"order": 3},
   "blocks": [
     {
       "type": "text",

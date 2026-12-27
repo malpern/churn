@@ -10,14 +10,7 @@
   "hero": {
     "movie": 238
   },
-  "guide": {
-    "order": 4,
-    "films": [
-      {"title": "The Godfather", "poster": "https://image.tmdb.org/t/p/w342/3bhkrj58Vtu7enYsRolD1fZdja1.jpg"},
-      {"title": "GoodFellas", "poster": "https://image.tmdb.org/t/p/w342/9OkCLM73MIU2CrKZbqiT8Ln1wY2.jpg"},
-      {"title": "Scarface", "poster": "https://image.tmdb.org/t/p/w342/iQ5ztdjvteGeboxtmRdXEChJOHh.jpg"}
-    ]
-  },
+  "guide": {"order": 4},
   "blocks": [
     {
       "type": "text",

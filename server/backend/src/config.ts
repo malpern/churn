@@ -60,6 +60,8 @@ export interface AppConfig {
   frontendDist: string;
   /** Where the stories are, one JSON file each. */
   storiesDir?: string;
+  /** The films chosen for each guide subject. */
+  subjectsFile?: string;
   requestTimeoutMs: number;
   /**
    * Timeout for media search and request-option lookups. Sonarr can take
@@ -265,6 +267,7 @@ export function loadConfig(options: LoadConfigOptions = {}): AppConfig {
     serverDir,
     frontendDist: path.join(serverDir, "frontend", "dist"),
     storiesDir: path.join(serverDir, "stories"),
+    subjectsFile: path.join(serverDir, "subjects.json"),
     requestTimeoutMs: parseTimeout(values.REQUEST_TIMEOUT_MS),
     searchTimeoutMs: parseSearchTimeout(values.SEARCH_TIMEOUT_MS),
     releaseTimeoutMs: parseReleaseTimeout(values.RELEASE_TIMEOUT_MS),

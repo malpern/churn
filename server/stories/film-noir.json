@@ -10,14 +10,7 @@
   "hero": {
     "movie": 996
   },
-  "guide": {
-    "order": 9,
-    "films": [
-      {"title": "Double Indemnity", "poster": "https://image.tmdb.org/t/p/w342/rVNYZZgfhwqVMMWlBmxOfWqnwCj.jpg"},
-      {"title": "The Maltese Falcon", "poster": "https://image.tmdb.org/t/p/w342/bf4o6Uzw5wqLjdKwRuiDrN1xyvl.jpg"},
-      {"title": "The Big Sleep", "poster": "https://image.tmdb.org/t/p/w342/lraHo9D8c0YWfxsKqT5P5sVqMKN.jpg"}
-    ]
-  },
+  "guide": {"order": 9},
   "blocks": [
     {
       "type": "text",

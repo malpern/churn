@@ -52,6 +52,7 @@ import { createTitleNotes } from "./title-notes.js";
 import { createGuides } from "./guides.js";
 import { registerGuideRoutes } from "./routes/guides.js";
 import { createStoryStore } from "./stories.js";
+import { createSubjects } from "./subjects.js";
 import { createRatingsService } from "./ratings.js";
 import { registerConnectionRoutes } from "./routes/connections.js";
 import { registerTrailerRoutes } from "./routes/trailers.js";
@@ -250,6 +251,7 @@ export async function buildServer(
     directory: config.storiesDir,
     onWarning: (message) => app.log.warn(message),
   });
+  const subjects = createSubjects({ file: config.subjectsFile, onWarning: (message) => app.log.warn(message) });
   const learningInterests = createLearningInterestStore({
     stateDir: config.stateDir,
     onWarning: (message) => app.log.warn(message),
@@ -487,7 +489,7 @@ export async function buildServer(
   registerPlaybackRoutes(app, config, introDb);
   registerRequestedLibraryRoutes(app, config, mediaCache, releaseSearch, mediaAttribution);
   registerMovieRoutes(app, config, releaseSearch, diskShares, mediaAttribution);
-  registerSearchRoutes(app, config, { tmdbKey, stories, guides, connections });
+  registerSearchRoutes(app, config, { tmdbKey, stories, guides, connections, subjects });
   registerRecommendationRoutes(app, config, favorites, yourRatings);
   registerYourRatingRoutes(app, yourRatings);
   registerWatchLaterRoutes(app, config, watchLater);
@@ -508,7 +510,7 @@ export async function buildServer(
   registerDiscoverRoutes(app, config);
   registerFictionCalendarRoute(app, config);
   registerStoryRoutes(app, config, stories);
-  registerGuideRoutes(app, config, { guides, connections, stories });
+  registerGuideRoutes(app, config, { guides, connections, stories, subjects });
   registerRequestRoutes(app, config, mediaCache, releaseSearch, mediaAttribution);
   registerActivityRoutes(app, config, releaseEvents, activityFeed);
   registerShowRoutes(app, config, releaseSearch, introDb, diskShares, mediaAttribution);

@@ -1723,7 +1723,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List the guides somebody asked for, and the subjects there could be one to */
+        /** List the finished guides, and every subject to browse */
         get: operations["listGuides"];
         put?: never;
         post?: never;
@@ -1765,6 +1765,26 @@ export interface paths {
          * @description Answers at once; the guide appears in GET as it is written, for whoever is looking. It costs the household a little, once.
          */
         post: operations["askForGuide"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/guides/{id}/films": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a subject's films, and subjects to go on to
+         * @description Apart from the guide, which is asked for every second while it is written.
+         */
+        get: operations["getGuideFilms"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2639,12 +2659,19 @@ export interface components {
             status: "grabbed";
             title: string;
         };
+        GuideFilmsResponse: {
+            films?: components["schemas"]["StoryResponse"];
+            /** @description Subjects to go on to. */
+            related: components["schemas"]["GuideOffer"][];
+        };
         GuideOffer: {
             /** @enum {string} */
             state: "ok" | "ready" | "writing";
             id: string;
             title: string;
             subtitle?: string;
+            /** @description A still. Only a subject with films to see has one, and opening it asks Claude for nothing. */
+            imageUrl?: string;
             /** @description It is one of Churn's own stories, which was always there. */
             written?: boolean;
         };
@@ -2658,7 +2685,7 @@ export interface components {
         GuidesResponse: {
             /** @description The finished ones: Churn's own, then the household's, newest first. */
             guides: components["schemas"]["StorySummary"][];
-            /** @description A few subjects nobody has had written yet, others each day. */
+            /** @description A few subjects without a guide yet, others each day. */
             ideas: components["schemas"]["GuideOffer"][];
             /** @description Every subject but directors, to browse. */
             groups: {
@@ -7623,6 +7650,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GuideResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getGuideFilms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuideFilmsResponse"];
                 };
             };
             /** @description The request failed. */

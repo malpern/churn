@@ -41,7 +41,9 @@ const DEMO_CONNECTIONS = [
   optional("home-assistant", "Home Assistant", "Open Churn on Apple TV", "Start something from your phone, even when Churn isn’t open on the TV.", "Free. Nothing leaves your home network.", { methods: ["web"], keyUrl: undefined }),
 ];
 
-const subject = (title: string) => ({ state: "ready", id: title.toLowerCase().replaceAll(" ", "-"), title });
+const subject = (title: string) => ({
+  state: "ready", id: title.toLowerCase().replaceAll(" ", "-"), title, subtitle: "Everybody has a plan, and it is always raining.", imageUrl: poster("", title.length),
+});
 
 const activity = [
   { key: "a1", kind: "movie", title: "Perfect Days", year: 2023, progress: 42, status: "downloading", downloadClients: ["qbittorrent"], protocols: ["torrent"], queueCount: 1, service: "radarr", movieId: 41, downloadSpeedBytes: 4_200_000, sizeBytes: 3e9, sizeLeftBytes: 1.7e9, timeLeft: "00:07:10", imageUrl: poster("Perfect Days", 5) },
@@ -123,18 +125,41 @@ const GUIDE = {
   ],
 };
 
-/** One that comes with Churn, so it goes by its films. */
+/** One that comes with Churn. */
 const READY_GUIDE = {
   id: "heist-films", title: "Heist films", kicker: "Guide", subtitle: "A plan, a crew, and the one thing nobody thought of",
-  imageUrl: poster("The Keeper", 1),
-  films: ["The Keeper", "Fog Signal", "The Long Lamp"].map((title, index) => ({ title, imageUrl: poster(title, index + 1) })),
+  imageUrl: poster("", 1),
+};
+
+/** A made-up subject's page: films in rows, whether or not there is a guide. */
+const SUBJECT_FILMS = [["The Long Lamp", 1944], ["Night Harbour", 1950], ["The Second Lamp", 1947], ["Nobody’s Ferry", 1955], ["Fog Again", 1958], ["Salt Street", 1946]]
+  .map(([title, year], index) => ({ key: `movie:${20 + index}`, kind: "movie", service: "radarr", tmdbId: 20 + index, title, year, inLibrary: false, imageUrl: poster(String(title), index) }));
+const filmsOf = (id: string, title: string, related: string[]) => ({
+  films: {
+    id, title, subtitle: "Everybody has a plan, and it is always raining.", imageUrl: poster("", 2), mentioned: [], stories: [], libraryState: "ok", watched: ["movie:1"],
+    titles: [STORY.titles[0], ...SUBJECT_FILMS],
+    blocks: [
+      { type: "heading", text: "Start Here" }, { type: "titles", titles: ["movie:1", "movie:20", "movie:21"] },
+      { type: "heading", text: "Darker Still" }, { type: "titles", titles: ["movie:22", "movie:23", "movie:24", "movie:25"] },
+    ],
+  },
+  related: related.map(subject),
+});
+/** After a finished guide, only what it doesn't show. */
+const moreAfter = (id: string, title: string, related: string[]) => {
+  const { films, ...rest } = filmsOf(id, title, related);
+  return { ...rest, films: { ...films, subtitle: undefined, imageUrl: undefined, blocks: [{ type: "heading", text: "More to Watch" }, { type: "titles", titles: ["movie:20", "movie:21", "movie:22"] }] } };
 };
 
 const ROUTES: Record<string, unknown> = {
+  "/api/guides/film-noir/films": filmsOf("film-noir", "Film noir", ["Giallo", "French New Wave", "Long takes", "Heist films"]),
+  "/api/guides/long-takes/films": filmsOf("long-takes", "Long takes", ["Film noir"]),
+  "/api/guides/heist-films/films": moreAfter("heist-films", "Heist films", ["Film noir", "Westerns", "Road movies", "Match cuts"]),
+  "/api/guides/lighthouse-noir/films": moreAfter("lighthouse-noir", GUIDE.title, ["Film noir"]),
   "/api/guides": { guides: [READY_GUIDE, { id: GUIDE.id, title: GUIDE.title, kicker: GUIDE.kicker, subtitle: GUIDE.subtitle, imageUrl: GUIDE.imageUrl }],
     ideas: ["Film noir", "Long takes", "French New Wave", "Japanese cinema", "Heist films", "Unreliable narrator"].map(subject),
     groups: [
-      { title: "Genres", subjects: [...["Film noir", "Giallo", "Heist films"].map(subject), { state: "ok", id: GUIDE.id, title: GUIDE.title, subtitle: GUIDE.subtitle }, ...["Road movies", "Sword-and-sandal", "Westerns"].map(subject)] },
+      { title: "Genres", subjects: [...["Film noir", "Giallo", "Heist films"].map(subject), { state: "ok", id: GUIDE.id, title: GUIDE.title, subtitle: GUIDE.subtitle, imageUrl: GUIDE.imageUrl }, ...["Road movies", "Sword-and-sandal", "Westerns"].map(subject)] },
       { title: "Movements", subjects: ["Dogme 95", "French New Wave", "Italian neorealism"].map(subject) },
       { title: "Countries", subjects: ["Japanese cinema", "Korean cinema", "Senegalese cinema"].map(subject) },
       { title: "Filmmaking", subjects: ["Long takes", "Match cuts", "Unreliable narrator"].map(subject) },
@@ -239,11 +264,11 @@ const SEARCHES: Record<string, unknown> = {
   "film noir": {
     query: "film noir", searchedAt: NOW, services: SERVICES, people: [], peopleFirst: false, completions: [],
     results: [{ key: "k7", kind: "movie", service: "radarr", title: "Film Noir", year: 2007, inLibrary: false, rating: 6.1, votes: 900, imageUrl: poster("Film Noir", 4) }],
-    guide: { state: "ready", id: "film-noir", title: "Film noir" },
+    guide: subject("Film noir"),
   },
   "long takes": {
     query: "long takes", searchedAt: NOW, services: SERVICES, people: [], peopleFirst: false, completions: [], results: [],
-    guide: { state: "ready", id: "long-takes", title: "Long takes" },
+    guide: subject("Long takes"),
   },
   incepton: { query: "incepton", searchedAt: NOW, services: SERVICES, results: [], people: [], peopleFirst: false, didYouMean: "Inception", completions: [] },
   inception: {

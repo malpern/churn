@@ -18,6 +18,7 @@ import { SearchResponse, type SearchPerson, type SearchResult, type SearchServic
 import { isPersonsName, mergePeople } from "../people-search.js";
 import type { GuideService } from "../guides.js";
 import { offerGuide } from "../guide-offer.js";
+import type { Subjects } from "../subjects.js";
 import { searchHelp } from "../search-help.js";
 import type { StoryStore } from "../stories.js";
 import { titleRank, titleWords } from "../title-match.js";
@@ -40,11 +41,12 @@ const PEOPLE_TIMEOUT_MS = 3000;
 export function registerSearchRoutes(
   app: FastifyInstance,
   config: AppConfig,
-  { tmdbKey, stories, guides, connections }: {
+  { tmdbKey, stories, guides, connections, subjects }: {
     tmdbKey: TmdbKeyStore;
     stories: StoryStore;
     guides: GuideService;
     connections: ConnectionStore;
+    subjects: () => Promise<Subjects>;
   },
 ): void {
   const api = app.withTypeProvider<TypeBoxTypeProvider>();
@@ -103,7 +105,7 @@ export function registerSearchRoutes(
 
     const peopleFirst = !isTitle && people.length > 0 && isPersonsName(query, people[0]!.name);
     const guide = await offerGuide(query, peopleFirst ? people[0]!.name : undefined, {
-      stories, guides, claudeIsOn: connections.claude()?.enabled === true,
+      stories, guides, subjects: await subjects(), claudeIsOn: connections.claude()?.enabled === true,
     });
 
     const response: SearchResponse = {

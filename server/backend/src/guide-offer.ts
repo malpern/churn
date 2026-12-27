@@ -2,17 +2,18 @@ import { findGuideTopic, type GuideTopic } from "./guide-topics.js";
 import type { GuideService } from "./guides.js";
 import type { GuideOffer } from "./schemas/guide-offer.js";
 import type { StoredStory, StoryStore } from "./stories.js";
+import { subjectImage, type Subjects } from "./subjects.js";
 import { titleKey, titleWords } from "./title-match.js";
 
 /**
- * The guide to offer somebody searching: the story Churn already has about a
- * director or a subject, one the household had written, or one Claude could write. Asks
- * nobody anything.
+ * What to offer somebody searching for a subject: the story Churn already has
+ * about a director, the subject's guide or its films, or a guide Claude could
+ * write. Asks nobody anything.
  */
 export async function offerGuide(
   query: string,
   person: string | undefined,
-  { stories, guides, claudeIsOn }: { stories: StoryStore; guides: GuideService; claudeIsOn: boolean },
+  { stories, guides, subjects, claudeIsOn }: { stories: StoryStore; guides: GuideService; subjects: Subjects; claudeIsOn: boolean },
 ): Promise<GuideOffer | undefined> {
   const names = [query, ...(person ? [person] : [])].map((name) => titleKey(titleWords(name)));
   const own = (await stories.directors()).find(({ story }) => names.includes(titleKey(titleWords(story.title))));
@@ -21,34 +22,40 @@ export async function offerGuide(
     return { state: "ok", id: own.id, title, ...(subtitle ? { subtitle } : {}), written: true };
   }
   const topic = findGuideTopic(query, person);
-  if (!topic) return undefined;
-  const all = await guidesNow(stories, guides);
-  return claudeIsOn || all.own.some(({ id }) => id === topic.id) ? offerOf(topic, all) : undefined;
+  return topic && offerOf(topic, await guidesNow(stories, guides, claudeIsOn), subjects);
 }
 
-type GuidesNow = Pick<GuideService, "now">;
+interface GuidesNow {
+  /** `off`: there could be one if Claude were on. */
+  now(id: string): ReturnType<GuideService["now"]> | { state: "off"; story?: undefined };
+}
 
-/** The guides that come with churn, and then the ones Claude wrote here. */
-export async function guidesNow(stories: StoryStore, guides: GuideService): Promise<GuidesNow & { own: StoredStory[] }> {
+/** The guides that come with churn, and then, with Claude on, the ones it wrote here. */
+export async function guidesNow(stories: StoryStore, guides: GuideService, claudeIsOn: boolean): Promise<GuidesNow & { own: StoredStory[] }> {
   const own = await stories.guides();
   return {
     own,
     now(id) {
       const mine = own.find((guide) => guide.id === id);
-      return mine ? { state: "ok", story: mine.story } : guides.now(id);
+      if (mine) return { state: "ok", story: mine.story };
+      return claudeIsOn ? guides.now(id) : { state: "off" };
     },
   };
 }
 
-/** Nothing when too little has been written about it for a guide. */
-export function offerOf(topic: GuideTopic, guides: GuidesNow): GuideOffer | undefined {
+/** Nothing when a subject has neither films nor any way to have a guide. */
+export function offerOf(topic: GuideTopic, guides: GuidesNow, subjects: Subjects): GuideOffer | undefined {
   const { state, story } = guides.now(topic.id);
-  if (state === "unsourced") return undefined;
+  const subject = subjects.get(topic.id);
+  if (!subject && (state === "unsourced" || state === "off")) return undefined;
+  const subtitle = (state === "ok" ? story?.subtitle : undefined) ?? subject?.line;
+  const imageUrl = subjectImage(subject);
   return {
     // Something that went wrong a moment ago can be tried again.
     state: state === "ok" || state === "writing" ? state : "ready",
     id: topic.id,
     title: topic.name,
-    ...(state === "ok" && story?.subtitle ? { subtitle: story.subtitle } : {}),
+    ...(subtitle ? { subtitle } : {}),
+    ...(imageUrl ? { imageUrl } : {}),
   };
 }

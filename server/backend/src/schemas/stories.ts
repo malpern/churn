@@ -21,7 +21,7 @@ const Picture = {
   credit: Type.Optional(Type.String({ maxLength: 300 })),
 };
 
-/** The films most people would know a subject by. */
+/** The films most people would know a director by. */
 const Films = Type.Array(Type.Object({ title: Line, poster: Type.String({ maxLength: 2000 }) }), { maxItems: 3 });
 
 /**
@@ -48,7 +48,7 @@ export const StoryFile = Type.Object({
     films: Type.Optional(Films),
   })),
   /** A guide that is always there. The file is named for its subject in `guide-topics.ts`. */
-  guide: Type.Optional(Type.Object({ order: Type.Integer({ minimum: 1 }), films: Films })),
+  guide: Type.Optional(Type.Object({ order: Type.Integer({ minimum: 1 }) })),
   blocks: Type.Array(Type.Union([
     Type.Object({ type: Type.Literal("heading"), text: Line }),
     Type.Object({ type: Type.Literal("text"), text: Type.String({ minLength: 1, maxLength: 20_000 }) }),
@@ -124,7 +124,7 @@ export type StoryResponse = Static<typeof StoryResponse>;
 
 export const GuidesResponse = model("GuidesResponse", Type.Object({
   guides: Type.Array(ref(StorySummary), { description: "The finished ones: Churn's own, then the household's, newest first." }),
-  ideas: Type.Array(ref(GuideOffer), { description: "A few subjects nobody has had written yet, others each day." }),
+  ideas: Type.Array(ref(GuideOffer), { description: "A few subjects without a guide yet, others each day." }),
   groups: Type.Array(Type.Object({
     title: Type.String(),
     subjects: Type.Array(ref(GuideOffer)),
@@ -152,3 +152,14 @@ export const GuideResponse = model("GuideResponse", Type.Object({
   story: Type.Optional(ref(StoryResponse)),
 }));
 export type GuideResponse = Static<typeof GuideResponse>;
+
+/** What there is to watch and where to go next, whether or not a subject has a guide. */
+export const GuideFilmsResponse = model("GuideFilmsResponse", Type.Object({
+  /**
+   * The subject's films in rows, with its picture and a line about it. Once its
+   * guide is finished, only the films the guide doesn't show, under one heading.
+   */
+  films: Type.Optional(ref(StoryResponse)),
+  related: Type.Array(ref(GuideOffer), { description: "Subjects to go on to." }),
+}));
+export type GuideFilmsResponse = Static<typeof GuideFilmsResponse>;

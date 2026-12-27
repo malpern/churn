@@ -10,14 +10,7 @@
   "hero": {
     "movie": 105
   },
-  "guide": {
-    "order": 2,
-    "films": [
-      {"title": "Back to the Future", "poster": "https://image.tmdb.org/t/p/w342/vN5B5WgYscRGcQpVhHl6p9DDTP0.jpg"},
-      {"title": "Groundhog Day", "poster": "https://image.tmdb.org/t/p/w342/gCgt1WARPZaXnq523ySQEUKinCs.jpg"},
-      {"title": "Looper", "poster": "https://image.tmdb.org/t/p/w342/sNjL6SqErDBE8OUZlrDLkexfsCj.jpg"}
-    ]
-  },
+  "guide": {"order": 2},
   "blocks": [
     {
       "type": "text",

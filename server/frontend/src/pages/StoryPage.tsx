@@ -45,11 +45,13 @@ export function StoryPage({ id }: { id: string }) {
   );
 }
 
-export function Story({ story, piece, isBeingWritten = false }: {
+export function Story({ story, piece, isBeingWritten = false, hasHeader = true }: {
   story: StoryResponse;
   piece?: string;
   /** More is coming, its picture last, so the picture's place is kept. */
   isBeingWritten?: boolean;
+  /** Not below something that has introduced it. */
+  hasHeader?: boolean;
 }) {
   const requests = useTitleRequests();
   const titles = new Map(story.titles.map((title) => [title.key, title]));
@@ -64,10 +66,17 @@ export function Story({ story, piece, isBeingWritten = false }: {
     return <StoryTitleCard key={title.key} result={title} requests={requests} anchor={anchor} watched={story.watched.includes(title.key)} />;
   };
   const credit = [story.byline, story.source ? storyDate(story.source.date) : undefined].filter(Boolean).join(" · ");
+  const credits = credit || story.source ? (
+    <>
+      {credit}
+      {credit && story.source ? " · " : null}
+      {story.source ? <SourceName source={story.source} /> : null}
+    </>
+  ) : null;
 
   return (
     <article className="flex flex-col gap-6">
-      <header className="flex flex-col gap-4">
+      {hasHeader ? <header className="flex flex-col gap-4">
         {story.imageUrl ? (
           <figure className="flex flex-col gap-2">
             <MotionImage src={story.imageUrl} alt="" className="aspect-video w-full rounded-xl bg-muted object-cover" />
@@ -80,14 +89,8 @@ export function Story({ story, piece, isBeingWritten = false }: {
         <h1 className="font-heading text-3xl leading-tight font-semibold tracking-tight text-balance sm:text-5xl">{story.title}</h1>
         {story.subtitle ? <p className="text-lg text-muted-foreground text-pretty sm:text-xl">{story.subtitle}</p> : null}
         {owned ? <p className="text-sm font-medium">{owned}</p> : null}
-        {credit || story.source ? (
-          <p className="border-b pb-4 text-sm text-muted-foreground">
-            {credit}
-            {credit && story.source ? " · " : null}
-            {story.source ? <SourceName source={story.source} /> : null}
-          </p>
-        ) : null}
-      </header>
+        {credits ? <p className="border-b pb-4 text-sm text-muted-foreground">{credits}</p> : null}
+      </header> : null}
 
       {named(story.blocks).flatMap(([index, block]) => {
         switch (block.type) {
@@ -120,6 +123,9 @@ export function Story({ story, piece, isBeingWritten = false }: {
         }
       })}
 
+      {/* At the end, where it moves nothing somebody is reading. */}
+      {!hasHeader && credits ? <p className="text-sm text-muted-foreground">{credits}</p> : null}
+
       {mentioned.length > 0 ? (
         <section aria-labelledby="story-mentioned" className="mt-8 flex flex-col gap-4">
           <h2 id="story-mentioned" className="font-heading text-2xl font-semibold tracking-tight">Also mentioned</h2>
@@ -131,7 +137,7 @@ export function Story({ story, piece, isBeingWritten = false }: {
 }
 
 /** How many of the films it recommends are here to watch; nothing when none are, or nobody can say. */
-function ownedLine(story: StoryResponse): string | undefined {
+export function ownedLine(story: StoryResponse): string | undefined {
   if (story.libraryState !== "ok") return undefined;
   const shown = new Set(story.blocks.flatMap((block) => (block.type === "titles" ? block.titles ?? [] : [])));
   const films = story.titles.filter((title) => shown.has(title.key));

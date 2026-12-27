@@ -108,7 +108,7 @@ class FakeWorld {
   kinds() { return this.asked.map(({ kind }) => kind); }
 }
 
-async function start(world: FakeWorld, options: { dir?: string; off?: boolean; monthlyLimitCents?: number; stories?: Record<string, object> } = {}) {
+async function start(world: FakeWorld, options: { dir?: string; off?: boolean; monthlyLimitCents?: number; stories?: Record<string, object>; subjects?: Record<string, object> } = {}) {
   vi.stubGlobal("fetch", vi.fn((input: string | URL | Request, init?: RequestInit) => world.fetch(input, init)));
   const serverDir = options.dir ?? mkdtempSync(path.join(tmpdir(), "churn-guides-"));
   if (!options.dir) onTestFinished(() => rmSync(serverDir, { recursive: true, force: true }));
@@ -116,11 +116,13 @@ async function start(world: FakeWorld, options: { dir?: string; off?: boolean; m
   const storiesDir = path.join(serverDir, "stories");
   mkdirSync(storiesDir, { recursive: true });
   for (const [id, story] of Object.entries(options.stories ?? {})) writeFileSync(path.join(storiesDir, `${id}.json`), JSON.stringify(story));
+  const subjectsFile = path.join(serverDir, "subjects.json");
+  if (options.subjects) writeFileSync(subjectsFile, JSON.stringify(options.subjects));
   const store = createConnectionStore({ stateDir });
   await store.connectClaude("claude-secret-key", "Ada");
   await store.setClaudeOptions({ enabled: !options.off, monthlyLimitCents: options.monthlyLimitCents ?? 500 });
   const app = await buildServer({
-    host: "127.0.0.1", port: 4000, serverDir, storiesDir, frontendDist: path.join(serverDir, "no-frontend"),
+    host: "127.0.0.1", port: 4000, serverDir, storiesDir, subjectsFile, frontendDist: path.join(serverDir, "no-frontend"),
     requestTimeoutMs: 500, releaseTimeoutMs: 500, searchTimeoutMs: 500, sessionTtlMs: 3_600_000, stateDir, cookieSecure: "auto",
     services: {
       jellyfin: { id: "jellyfin", name: "Jellyfin", url: "http://jellyfin.test:8096", apiKey: "key" },
@@ -341,18 +343,18 @@ describe("browsing", () => {
 describe("a guide that comes with Churn", () => {
   const own = (title: string, order: number, movies: number[]) => ({
     title, subtitle: "Always here", kicker: "Guide",
-    guide: { order, films: [{ title: "The Keeper", poster: "https://image.tmdb.org/t/p/w342/keeper.jpg" }] },
+    guide: { order },
     blocks: [{ type: "text", text: "Words, and [Fog Signal](movie:903)." }, { type: "titles", movies }],
   });
   const stories = { "film-noir": own("Film noir", 2, [900, 901]), "heist-films": own("Heist films", 1, [901]) };
   const ids = (guides: Array<{ id: string }>) => guides.map(({ id }) => id);
 
-  it("is there with Claude off, by its films", async () => {
+  it("is there with Claude off", async () => {
     const { get } = await start(new FakeWorld(), { off: true, stories });
     const { guides, ideas, groups } = await get("/guides");
     expect(ids(guides)).toEqual(["heist-films", "film-noir"]);
-    expect(guides[0].films).toEqual([{ title: "The Keeper", imageUrl: expect.stringContaining("keeper.jpg") }]);
-    expect([ideas, groups]).toEqual([[], []]);
+    expect(ideas).toEqual([]);
+    expect(groups.map(({ subjects }: { subjects: Array<{ id: string }> }) => ids(subjects))).toEqual([["film-noir", "heist-films"]]);
     expect(await get("/guides/film-noir")).toMatchObject({ state: "ok", title: "Film noir", story: { kicker: "Guide" } });
     expect((await get("/search?q=heist")).guide).toMatchObject({ state: "ok", id: "heist-films", subtitle: "Always here" });
     expect((await get("/guides/giallo")).state).toBe("off");
@@ -392,7 +394,7 @@ describe("a guide that comes with Churn", () => {
   it("is joined there by directors and stories", async () => {
     const { guide: _, ...plain } = own("Lamps", 1, [901]);
     const { get } = await start(new FakeWorld(), { off: true, stories: {
-      ...stories, lamps: plain, "ada-example": { ...plain, title: "Ada Example", director: { order: 1, portrait: "https://image.tmdb.org/t/p/w342/ada.jpg", films: stories["film-noir"].guide.films } },
+      ...stories, lamps: plain, "ada-example": { ...plain, title: "Ada Example", director: { order: 1, portrait: "https://image.tmdb.org/t/p/w342/ada.jpg", films: [{ title: "The Keeper", poster: "https://image.tmdb.org/t/p/w342/keeper.jpg" }] } },
     } });
     const found = await get("/guides/movie/901");
     expect(ids(found.guides)).toEqual(["heist-films", "film-noir"]);
@@ -406,6 +408,71 @@ describe("a guide that comes with Churn", () => {
     await post("/guides/film-noir");
     await settled();
     expect(ids((await get("/guides/movie/901")).guides)).toEqual(["heist-films", "film-noir"]);
+  });
+});
+
+describe("a subject's films", () => {
+  const subject = (picture: string, related: string[], ...rows: number[][]) => ({
+    line: `About ${picture}`, picture: `https://image.tmdb.org/t/p/original/${picture}.jpg`, related,
+    rows: rows.map((films, index) => ({ title: `Row ${index + 1}`, films: films.map((id) => ({ title: "A film", id })) })),
+  });
+  const subjects = {
+    "film-noir": subject("lamp", ["heist-films", "giallo"], [900, 901], [902, 999]),
+    "heist-films": subject("safe", ["film-noir"], [903]),
+  };
+  const own = {
+    title: "Film noir", subtitle: "Always here", kicker: "Guide", guide: { order: 1 }, hero: { movie: 902 },
+    blocks: [{ type: "text", text: "Words, and [Night Harbour](movie:901)." }, { type: "titles", movies: [900] }],
+  };
+  const ids = (guides: Array<{ id: string }>) => guides.map(({ id }) => id);
+
+  it("are there with Claude off, with a picture and somewhere to go next", async () => {
+    const { get } = await start(new FakeWorld(), { off: true, subjects });
+    const { films, related } = await get("/guides/film-noir/films");
+    expect(films).toMatchObject({ title: "Film noir", subtitle: "About lamp", imageUrl: expect.stringContaining("w1280%2Flamp.jpg"), libraryState: "ok" });
+    // One that can't be found is left out.
+    expect(films.blocks).toEqual([
+      { type: "heading", text: "Row 1" }, { type: "titles", titles: ["movie:900", "movie:901"] },
+      { type: "heading", text: "Row 2" }, { type: "titles", titles: ["movie:902"] },
+    ]);
+    expect(films.titles[0]).toMatchObject({ title: "The Keeper", available: true, radarrId: 1 });
+    // Giallo has neither films here nor, without Claude, a guide.
+    expect(related).toEqual([{ state: "ready", id: "heist-films", title: "Heist films", subtitle: "About safe", imageUrl: expect.stringContaining("w780%2Fsafe.jpg") }]);
+    const { groups, ideas } = await get("/guides");
+    expect(groups.map(({ title, subjects }: any) => [title, ids(subjects)])).toEqual([["Genres", ["film-noir", "heist-films"]]]);
+    expect(ids(ideas).every((id) => id in subjects)).toBe(true);
+    expect((await get("/search?q=heist")).guide).toMatchObject({ id: "heist-films", imageUrl: expect.any(String) });
+    expect((await get("/guides/heist-films")).state).toBe("off");
+  });
+
+  it("follow a finished guide with only what it doesn't show", async () => {
+    const world = new FakeWorld();
+    const { get } = await start(world, { subjects, stories: { "film-noir": own } });
+    const { films } = await get("/guides/film-noir/films");
+    expect(films.blocks).toEqual([{ type: "heading", text: "More to Watch" }, { type: "titles", titles: ["movie:901", "movie:902"] }]);
+    expect(films.imageUrl).toBeUndefined();
+    expect((await get("/guides")).guides[0].imageUrl).toContain("w780%2Flamp.jpg");
+    expect(world.asked).toEqual([]);
+  });
+
+  it("are left out when a guide shows them all, or there are none", async () => {
+    const { get, call } = await start(new FakeWorld(), { subjects, stories: { "heist-films": { ...own, title: "Heist films", blocks: [{ type: "titles", movies: [903] }] } } });
+    expect(await get("/guides/heist-films/films")).toEqual({ related: [expect.objectContaining({ id: "film-noir" })] });
+    const giallo = await get("/guides/giallo/films");
+    expect(giallo.films).toBeUndefined();
+    expect(giallo.related).toHaveLength(6);
+    expect((await call("GET", "/guides/nothing/films")).statusCode).toBe(404);
+  });
+
+  it("stay when too little is written for a guide", async () => {
+    const world = new FakeWorld();
+    world.article = "Short.";
+    world.pages = [];
+    const { get, post, settled } = await start(world, { subjects });
+    await post("/guides/film-noir");
+    expect((await settled()).state).toBe("unsourced");
+    expect(ids((await get("/guides")).groups[0].subjects)).toContain("film-noir");
+    expect((await get("/guides/film-noir/films")).films.blocks).toHaveLength(4);
   });
 });
 

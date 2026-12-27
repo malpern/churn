@@ -10,14 +10,7 @@
   "hero": {
     "movie": 429
   },
-  "guide": {
-    "order": 10,
-    "films": [
-      {"title": "The Good, the Bad and the Ugly", "poster": "https://image.tmdb.org/t/p/w342/bX2xnavhMYjWDoZp1VM6VnU1xwe.jpg"},
-      {"title": "A Fistful of Dollars", "poster": "https://image.tmdb.org/t/p/w342/lBwOEpwVeUAmrmglcstnaGcJq3Y.jpg"},
-      {"title": "Once Upon a Time in the West", "poster": "https://image.tmdb.org/t/p/w342/qbYgqOczabWNn2XKwgMtVrntD6P.jpg"}
-    ]
-  },
+  "guide": {"order": 10},
   "blocks": [
     {
       "type": "text",

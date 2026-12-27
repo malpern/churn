@@ -225,7 +225,7 @@ test.describe("directors", () => {
 });
 
 test.describe("guides", () => {
-  test("a search for a subject offers one, and only pressing it has it written", async ({ page }) => {
+  test("a search for a subject opens its films, and only the button has a guide written", async ({ page }) => {
     let asked = 0;
     const about = { id: "film-noir", title: "Film noir" };
     const story = (blocks: object[], more: object = {}) => ({
@@ -241,27 +241,29 @@ test.describe("guides", () => {
       }
       return route.fulfill({ json: now });
     });
-    await page.goto("/#/guide/film-noir");
-    await expect(page.getByRole("button", { name: "Write the guide" })).toBeVisible();
-    expect(asked).toBe(0);
-
     await page.goto("/#/search");
     await page.getByRole("textbox", { name: "Search movies, series and people" }).fill("film noir");
-    await page.getByRole("link", { name: /Write a guide to Film noir/ }).click();
+    await page.getByRole("link", { name: /Film noir Everybody has a plan/ }).click();
+    const films = page.getByRole("region", { name: "Start Here" });
+    await expect(films.getByRole("link", { name: /The Keeper/ })).toContainText("Watched");
+    await page.getByRole("button", { name: "Write the guide" }).click();
     await expect(page.getByText("Reading about it…")).toBeVisible();
     // It says so before the request has arrived, which sets `now` itself.
     await expect.poll(() => asked).toBe(1);
     now = { state: "writing", ...about, story: story([...first, ...second]) };
     await expect(page.getByText("Nobody sleeps.")).toBeVisible();
     await expect(page.getByText("Writing…")).toBeVisible();
+    // The films stay where they were, and the page isn't introduced twice.
+    await expect(films).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
     // Films go between the sections at the end. What is already there must stay, not fade in again.
     const reading = await page.getByText("Watch it swing.").elementHandle();
     now = {
       state: "ok", ...about,
       story: story([...first, { type: "titles", titles: [] }, ...second], { byline: "Written by Claude. It can be wrong." }),
     };
-    await expect(page.getByText("Written by Claude. It can be wrong.")).toBeVisible();
     await expect(page.getByText("Writing…")).toBeHidden();
+    await expect(page.getByText("Written by Claude. It can be wrong.")).toBeVisible();
     expect(await reading?.evaluate((paragraph) => paragraph.isConnected)).toBe(true);
     expect(asked).toBe(1);
 
@@ -285,6 +287,12 @@ test.describe("guides", () => {
       }
       return route.fulfill({ json: { state: writing ? "writing" : "ready", ...about } });
     });
+    // Somebody Churn has no films for: the search itself offers to have it written.
+    await page.route("**/api/guides/film-noir/films", (route) => route.fulfill({ json: { related: [] } }));
+    await page.route("**/api/search?**", async (route) => {
+      const answer = await (await route.fetch()).json();
+      return route.fulfill({ json: { ...answer, guide: { state: "ready", ...about } } });
+    });
     await page.goto("/#/search");
     await page.getByRole("textbox", { name: "Search movies, series and people" }).fill("film noir");
     await page.getByRole("link", { name: /Write a guide to Film noir/ }).click();
@@ -299,7 +307,7 @@ test.describe("guides", () => {
   test("an offer stands in for no results", async ({ page }) => {
     await page.goto("/#/search");
     await page.getByRole("textbox", { name: "Search movies, series and people" }).fill("long takes");
-    await expect(page.getByRole("link", { name: /Write a guide to Long takes/ })).toBeVisible();
+    await expect(page.getByRole("link", { name: /Long takes/ })).toBeVisible();
     await expect(page.getByText(/No results for/)).toBeHidden();
   });
 
@@ -308,31 +316,42 @@ test.describe("guides", () => {
     page.on("request", (request) => { if (request.method() === "POST" && request.url().includes("/guides/")) asked.push(request.url()); });
     await page.goto("/#/search");
     const shelf = page.getByRole("region", { name: "Guides" });
-    await expect(shelf.getByRole("link", { name: /French New Wave/ })).toContainText("Not written yet");
+    await expect(shelf.getByRole("link", { name: /French New Wave/ })).toBeAttached();
     await shelf.getByRole("link", { name: "See all guides" }).click();
     await expect(page.getByRole("heading", { level: 1, name: "Guides" })).toBeVisible();
-    await expect(page.getByRole("region", { name: "Ready to Read" }).getByRole("link")).toHaveCount(2);
+    await expect(page.getByRole("region", { name: "Today’s guide" }).getByRole("link")).toHaveCount(1);
     const subjects = page.getByRole("region", { name: "Every Subject" });
-    await expect(subjects.getByRole("link", { name: /Lighthouse noir/ })).toContainText("Ready to read");
+    await expect(subjects.getByRole("link", { name: /Lighthouse noir/ })).toBeVisible();
     await page.getByRole("radio", { name: "Movements" }).click();
     await expect(subjects.getByRole("link", { name: /Giallo/ })).toBeHidden();
     await page.getByRole("radio", { name: "Genres" }).click();
     await subjects.getByRole("link", { name: /Film noir/ }).click();
+    await expect(page.getByRole("region", { name: "Darker Still" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Write the guide" })).toBeVisible();
+    // Never a dead end.
+    await page.getByRole("region", { name: "Keep Exploring" }).getByRole("link", { name: /Long takes/ }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Long takes" })).toBeVisible();
     expect(asked).toEqual([]);
-    await page.getByRole("link", { name: "Guides" }).click();
+    await page.getByRole("link", { name: "Guides", exact: true }).click();
     await expect(page).toHaveURL(/#\/guides$/);
   });
 
-  test("the ones that come with Churn need no Claude", async ({ page }) => {
-    await page.route("**/api/guides", async (route) => {
-      const { guides } = await (await route.fetch()).json();
-      return route.fulfill({ json: { guides: guides.slice(0, 1), ideas: [], groups: [] } });
-    });
-    await page.goto("/#/guides");
-    await expect(page.getByRole("region", { name: "Ready to Read" }).getByRole("link", { name: /Heist films/ })).toBeVisible();
-    await expect(page.getByText(/Guides need Claude/)).toBeHidden();
-    await expect(page.getByRole("region", { name: "Every Subject" })).toBeHidden();
+  test("without Claude there are films, and nothing about a guide", async ({ page }) => {
+    await page.route("**/api/guides/film-noir", (route) => route.fulfill({ json: { state: "off", id: "film-noir", title: "Film noir" } }));
+    await page.goto("/#/guide/film-noir");
+    await expect(page.getByText("Everybody has a plan, and it is always raining.").first()).toBeVisible();
+    await expect(page.getByRole("region", { name: "Keep Exploring" })).toBeVisible();
+    await expect(page.getByText(/Claude/)).toBeHidden();
+    await page.getByRole("region", { name: "Start Here" }).getByRole("button", { name: /The Long Lamp/ }).click();
+    await expect(page.getByRole("dialog", { name: "The Long Lamp" })).toBeVisible();
+  });
+
+  test("a finished guide goes on to more films and other subjects", async ({ page }) => {
+    await page.goto("/#/guide/heist-films");
+    await expect(page.getByRole("heading", { name: "What to look for" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "More to Watch" }).getByRole("button")).not.toHaveCount(0);
+    await page.getByRole("region", { name: "Keep Exploring" }).getByRole("link", { name: /Film noir/ }).click();
+    await expect(page).toHaveURL(/#\/guide\/film-noir$/);
   });
 
   test("a movie's page leads to the guides and directors it is in", async ({ page }) => {

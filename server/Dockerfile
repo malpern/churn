@@ -46,6 +46,7 @@ COPY --from=build /app/backend/package.json ./backend/package.json
 COPY --from=build /app/backend/dist ./backend/dist
 COPY --from=build /app/frontend/dist ./frontend/dist
 COPY stories ./stories
+COPY subjects.json ./subjects.json
 
 # ffmpeg for the optional media worker (backend/dist/media-worker.js), which
 # repackages library files so Apple devices play them directly. This is the
