@@ -67,7 +67,8 @@ export function GuidePage({ id }: { id: string }) {
     : state === "unsourced" ? "Too little has been written about this to make a guide."
     : state === "off" ? "Guides need Claude, which an administrator can turn on in Settings."
     : state && PROBLEMS[state];
-  const waiting = !films.data && !films.error;
+  // A finished guide is there to read while its films are found.
+  const waiting = !films.data && !films.error && state !== "ok";
   const words = data?.story ? (
     <Story
       story={data.story}
@@ -129,7 +130,7 @@ export function GuidePage({ id }: { id: string }) {
               {button}
             </div>
           ) : null}
-          {page && state === "ok" ? <SubjectFilms films={page} /> : null}
+          {page && state === "ok" ? <div className="mt-8 flex flex-col gap-6"><SubjectFilms films={page} /></div> : null}
         </>
       )}
       <KeepExploring subjects={films.data?.related ?? []} />
