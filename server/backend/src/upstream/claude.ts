@@ -314,7 +314,7 @@ export function readResearch(content: Anthropic.Beta.BetaContentBlock[]): GuideR
     if (block.type !== "text") continue;
     notes += block.text;
     for (const citation of block.citations ?? []) {
-      if (citation.type !== "web_search_result_location" || !/^https?:\/\//i.test(citation.url)) continue;
+      if (citation.type !== "web_search_result_location" || !/^https?:\/\//i.test(citation.url) || !URL.canParse(citation.url)) continue;
       const { url, cited_text: quoted } = citation;
       passages.set(`${url}\n${quoted}`, { url, title: citation.title?.trim() || new URL(url).hostname, text: quoted });
     }

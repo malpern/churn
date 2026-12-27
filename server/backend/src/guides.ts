@@ -120,7 +120,8 @@ export function createGuides(options: {
     });
     if (answer.state !== "ok") return answer;
     const sites = new Set(answer.value.passages.map(({ url }) => siteOf(url)));
-    if (sites.size < FEWEST_SITES) return { state: "unavailable" as const };
+    // As final as a short article: searching again would cost as much and find the same.
+    if (sites.size < FEWEST_SITES) return { state: "unsourced" as const };
     researched.set(topic.id, { value: answer.value, until: Date.now() + RESEARCH_FOR_MS });
     if (researched.size > MOST_RESEARCH) researched.delete(researched.keys().next().value!);
     return answer;

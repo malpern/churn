@@ -216,12 +216,14 @@ describe("a guide", () => {
     expect(text).not.toContain("Begin with");
   });
 
-  it("isn't kept when the web gave too little, and doesn't pay for writing", async () => {
+  it("pays for one search, and nothing else, when the web gives too little", async () => {
     const world = new FakeWorld();
-    world.pages = [PAGES[0]!, { ...PAGES[0]!, url: "https://lampmagazine.test/other" }];
+    world.pages = [PAGES[0]!, { ...PAGES[0]!, url: "https://lampmagazine.test/other" }, { ...PAGES[0]!, url: "https://not a host/" }];
     const { get, post, settled } = await start(world);
     await post("/guides/film-noir");
-    expect((await settled()).state).toBe("unavailable");
+    expect((await settled()).state).toBe("unsourced");
+    await post("/guides/film-noir");
+    expect((await settled()).state).toBe("unsourced");
     expect(world.kinds()).toEqual(["research"]);
     expect((await get("/guides")).guides).toEqual([]);
   });
