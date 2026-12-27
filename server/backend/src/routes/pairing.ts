@@ -246,7 +246,12 @@ export function registerPairingRoutes(
     }
 
     // Approving twice at once: the first one wins.
-    if (pairing.status !== "pending") throw alreadyDecided();
+    const gone = person !== undefined && !deps.store.getProfile(person.id);
+    if (gone || pairing.status !== "pending") {
+      await createJellyfinClient(jellyfin, config.requestTimeoutMs, accessToken, { deviceId: pairing.deviceId })
+        .logout(accessToken).catch(() => {});
+      throw gone ? personGone() : alreadyDecided();
+    }
     const session = deps.store.create(user, accessToken, {
       kind: "device",
       deviceId: pairing.deviceId,

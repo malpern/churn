@@ -111,7 +111,10 @@ export function createDeviceInviteStore(
       return invite;
     },
     giveBack(invite) {
-      invite.used = false;
+      const replaced = invite.personId !== undefined &&
+        [...invites.values()].some((one) => one !== invite && one.personId === invite.personId && !one.used);
+      if (replaced) invites.delete(invite.id);
+      else invite.used = false;
       if (invite.personId !== undefined) save();
     },
     finish(invite, deviceName) {
@@ -125,7 +128,8 @@ function load(file: string | undefined): DeviceInvite[] {
   if (!file) return [];
   try {
     const kept: unknown = JSON.parse(readFileSync(file, "utf8"));
-    return Array.isArray(kept) ? kept.filter(isInvite) : [];
+    // One cut short by the restart can't be used again, so it is gone.
+    return Array.isArray(kept) ? kept.filter(isInvite).filter((one) => !one.used || one.deviceName !== undefined) : [];
   } catch {
     return [];
   }

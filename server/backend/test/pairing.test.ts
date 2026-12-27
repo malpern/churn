@@ -116,6 +116,8 @@ function installJellyfin(): FakeJellyfin {
       if (url.pathname === "/Users") return jsonResponse([...fake.users.values()]);
       if (url.pathname === "/Users/New") {
         const { Name } = JSON.parse(String(init?.body)) as { Name: string };
+        // As Jellyfin 10.11 answers: a bare 400 for the curly apostrophe, "&", "," and the like.
+        if (/[^\p{L}\p{M}\p{N}\p{Pc} \-'.@+]/u.test(Name)) return jsonResponse("Error processing request.", 400);
         const user = { Id: `user-${fake.users.size + 1}`, Name };
         fake.users.set(user.Id, user);
         return jsonResponse(user);
@@ -669,16 +671,16 @@ describe("devices for the rest of the household", () => {
     const config = makeConfig();
     let app = await buildServer(config);
     const head = await mac(app);
-    const sam = (await add(app, head, "Sam & Co")).json();
+    const sam = (await add(app, head, "Zoë O\u2019Neil")).json();
     const made = (await invite(app, head, sam.id)).json();
-    expect(made.path).toBe(`/#/get?pass=${made.pass}&for=Sam%20%26%20Co`);
+    expect(made.path).toBe(`/#/get?pass=${made.pass}&for=Zo%C3%AB%20O'Neil`);
     expect(Date.parse(made.expiresAt) - Date.now()).toBeGreaterThan(2 * 24 * 60 * 60 * 1000);
     await app.close();
 
     app = await buildServer(config);
     const phone = await startPairing(app, "iPhone", "phone");
     expect((await use(app, phone, made.pass)).statusCode).toBe(204);
-    expect((await collect(app, phone)).user.name).toBe("Sam & Co");
+    expect((await collect(app, phone)).user.name).toBe("Zoë O'Neil");
     const status = await app.inject({ method: "GET", url: `/api/v1/tv/invites/${made.id}`, headers: head });
     expect(status.json()).toEqual({ status: "used", deviceName: "iPhone" });
     await app.close();
@@ -705,6 +707,65 @@ describe("devices for the rest of the household", () => {
     app.sessionStore.deleteProfile(sam.id);
     expect((await use(app, phone, second.pass)).statusCode).toBe(404);
     await app.close();
+  });
+
+  it("says a name can't be used, rather than that somebody has it", async () => {
+    installJellyfin();
+    const app = await buildServer(makeConfig());
+    const head = await mac(app);
+    for (const name of ["Sam & Co", "Sam/Alex", "Sam \u{1F600}"]) {
+      const refused = await add(app, head, name);
+      expect([refused.statusCode, refused.json().error.code]).toEqual([400, "invalid_name"]);
+    }
+    await app.close();
+  });
+
+  it("signs nobody in when the person is removed while Jellyfin is answering", async () => {
+    const fake = installJellyfin();
+    const app = await buildServer(makeConfig());
+    const head = await mac(app);
+    const sam = (await add(app, head, "Sam")).json();
+    const phone = await startPairing(app, "iPhone", "phone");
+    const answer = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+      const response = await answer(input, init);
+      if (String(input).endsWith("/Users/AuthenticateWithQuickConnect")) app.sessionStore.deleteProfile(sam.id);
+      return response;
+    });
+    const refused = await approve(app, head, phone.code, sam.id);
+    expect([refused.statusCode, refused.json().error.code]).toEqual([404, "person_not_found"]);
+    expect(await collect(app, phone)).toEqual({ status: "pending" });
+    expect(fake.loggedOut).toHaveLength(1);
+    await app.close();
+  });
+});
+
+describe("links to other people", () => {
+  it("never brings back a link that was replaced while it was being used", () => {
+    const store = createDeviceInviteStore();
+    const old = store.create({ madeBy: "mac", personId: "sam" });
+    const using = store.take(old.pass)!;
+    const fresh = store.create({ madeBy: "mac", personId: "sam" });
+    store.giveBack(using);
+    expect(store.take(old.pass)).toBeUndefined();
+    // On its own, a link that came to nothing works again.
+    store.giveBack(store.take(fresh.pass)!);
+    expect(store.take(fresh.pass)).toBeDefined();
+  });
+
+  it("run out after three days, and are gone if a restart cut them short", () => {
+    let now = 0;
+    const stateDir = mkdtempSync(path.join(tmpdir(), "churn-invites-"));
+    const store = createDeviceInviteStore({ now: () => now, stateDir });
+    const late = store.create({ madeBy: "mac", personId: "sam" });
+    const cut = store.create({ madeBy: "mac", personId: "alex" });
+    store.take(cut.pass);
+    const restarted = createDeviceInviteStore({ now: () => now, stateDir });
+    expect(restarted.get(cut.invite.id)).toBeUndefined();
+    now = 3 * 24 * 60 * 60 * 1000 - 1;
+    expect(restarted.get(late.invite.id)).toBeDefined();
+    now += 1;
+    expect(restarted.take(late.pass)).toBeUndefined();
   });
 });
 

@@ -43,13 +43,20 @@ export async function addPerson(
   return store.createProfile({ name, jellyfinUserId, initialPin: input.initialPin });
 }
 
+/** What Jellyfin takes in a name: letters, digits, spaces and these marks. */
+const NAME = /^[\p{L}\p{M}\p{N}\p{Pc} \-'.@+]+$/u;
+
 function parsePersonName(name: string): string {
-  const trimmed = name.trim();
+  // Phones and Macs type the curly one.
+  const trimmed = name.trim().replaceAll("\u2019", "'");
   if (!trimmed) {
     throw new ApiError(400, "invalid_request", "A name is required");
   }
   if (trimmed.length > 32) {
     throw new ApiError(400, "invalid_request", "Name is too long");
+  }
+  if (!NAME.test(trimmed)) {
+    throw new ApiError(400, "invalid_name", "Use letters, numbers and spaces in the name");
   }
   return trimmed;
 }
