@@ -4701,7 +4701,8 @@
           "authenticated",
           "user",
           "kind",
-          "expiresAt"
+          "expiresAt",
+          "downloads"
         ],
         "properties": {
           "authenticated": {
@@ -4728,6 +4729,10 @@
           "expiresAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "downloads": {
+            "type": "boolean",
+            "description": "Churn can get new titles here. Without a download client, apps don't offer it."
           }
         },
         "description": "Signed in. The session is kept in a cookie."

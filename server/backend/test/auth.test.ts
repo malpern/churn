@@ -347,6 +347,21 @@ describe("login throttle", () => {
 });
 
 describe("auth routes", () => {
+  it("says whether this Churn can get new titles", async () => {
+    installFetch(() => {
+      throw new Error("unexpected upstream call");
+    });
+    const base = makeConfig();
+    for (const [apiKey, downloads] of [["key", true], [undefined, false]] as const) {
+      const app = await buildServer({ ...base, qbittorrent: { ...base.qbittorrent, apiKey } });
+      const { response, cookie } = await login(app);
+      expect(response.json()).toMatchObject({ downloads });
+      const session = await injectWithCookie(app, cookie as string, { method: "GET", url: "/api/auth/session" });
+      expect(session.json()).toMatchObject({ downloads });
+      await app.close();
+    }
+  });
+
   it("logs in, sets a hardened cookie and reports the session", async () => {
     installFetch(() => {
       throw new Error("unexpected upstream call");

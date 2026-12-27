@@ -3551,6 +3551,8 @@ export interface components {
             profileId?: string;
             /** Format: date-time */
             expiresAt: string;
+            /** @description Churn can get new titles here. Without a download client, apps don't offer it. */
+            downloads: boolean;
         };
         SetDiskShareLimitRequest: {
             /** @description Null returns the person to an equal share. */

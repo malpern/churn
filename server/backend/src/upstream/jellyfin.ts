@@ -234,6 +234,20 @@ const DETAIL_FIELDS =
 const RESUME_FIELDS =
   "RunTimeTicks,SeriesId,ParentIndexNumber,IndexNumber,ImageTags,BackdropImageTags,SeriesPrimaryImageTag";
 
+/**
+ * A name as a header can carry it: fetch refuses anything past Latin-1, and
+ * Macs are called "Alex\u2019s MacBook Air". Accents and quotes become plain, the
+ * rest is left out. Churn's own list of devices keeps the name as it is.
+ */
+function headerText(name: string): string {
+  return name
+    .replace(/[\u2018\u2019]/g, "'")
+    .normalize("NFKD")
+    .replace(/[^\x20-\x7e]|["\\]/g, "")
+    .replace(/ +/g, " ")
+    .trim();
+}
+
 export function createJellyfinClient(
   config: ServiceConfig,
   timeoutMs: number,
@@ -241,7 +255,7 @@ export function createJellyfinClient(
   options: JellyfinClientOptions = {},
 ) {
   const deviceId = options.deviceId ?? DEFAULT_DEVICE_ID;
-  const deviceName = options.deviceName ?? DEVICE_NAME;
+  const deviceName = headerText(options.deviceName ?? DEVICE_NAME) || DEVICE_NAME;
   const authorizationHeader = `MediaBrowser Client="${CLIENT_NAME}", Device="${deviceName}", DeviceId="${deviceId}", Version="${CLIENT_VERSION}"`;
 
   const deviceHeaders = (): Record<string, string> => ({

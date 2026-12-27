@@ -296,3 +296,24 @@ describe("Jellyfin device ids and user management", () => {
     });
   });
 });
+
+describe("the device's name", () => {
+  // Macs are called "Alex’s MacBook Air", with an apostrophe no header can carry.
+  it.each([
+    ["Alex’s MacBook Air", "Alex's MacBook Air"],
+    ["Zoë’s “Den” TV", "Zoe's Den TV"],
+    ["客厅 Mac", "Mac"],
+    ["客厅", "Churn Web"],
+  ])("reaches Jellyfin from %s", async (deviceName, sent) => {
+    let device: string | null = null;
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      // As the real fetch does, and throws on what a header can't hold.
+      const headers = new Headers(init.headers);
+      device = headers.get("x-emby-device-name");
+      return Response.json(true);
+    });
+    const client = createJellyfinClient({ url: "http://jellyfin.test", apiKey: "key" } as never, 500, undefined, { deviceName });
+    expect(await client.isQuickConnectEnabled()).toBe(true);
+    expect(device).toBe(sent);
+  });
+});

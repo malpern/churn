@@ -494,6 +494,7 @@ export function sessionPayload(
     expiresAt: new Date(
       sessionExpiresAt(record, record.kind === "device" ? DEVICE_SESSION_TTL_MS : config.sessionTtlMs),
     ).toISOString(),
+    downloads: Boolean(config.qbittorrent.apiKey),
   };
 }
 
