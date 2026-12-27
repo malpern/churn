@@ -45,7 +45,12 @@ export function StoryPage({ id }: { id: string }) {
   );
 }
 
-export function Story({ story, piece }: { story: StoryResponse; piece?: string }) {
+export function Story({ story, piece, isBeingWritten = false }: {
+  story: StoryResponse;
+  piece?: string;
+  /** More is coming, its picture last, so the picture's place is kept. */
+  isBeingWritten?: boolean;
+}) {
   const requests = useTitleRequests();
   const titles = new Map(story.titles.map((title) => [title.key, title]));
   const pick = (keys: string[] = []) =>
@@ -67,7 +72,7 @@ export function Story({ story, piece }: { story: StoryResponse; piece?: string }
             <MotionImage src={story.imageUrl} alt="" className="aspect-video w-full rounded-xl bg-muted object-cover" />
             {story.imageCaption ? <Caption>{story.imageCaption}</Caption> : null}
           </figure>
-        ) : null}
+        ) : isBeingWritten ? <div className="aspect-video w-full rounded-xl bg-muted" aria-hidden="true" /> : null}
         {story.kicker ? (
           <p className="text-sm font-medium tracking-wide text-primary uppercase">{story.kicker}</p>
         ) : null}
@@ -82,7 +87,7 @@ export function Story({ story, piece }: { story: StoryResponse; piece?: string }
         ) : null}
       </header>
 
-      {story.blocks.map((block, index) => {
+      {named(story.blocks).flatMap(([index, block]) => {
         switch (block.type) {
           case "heading":
             return (
@@ -121,6 +126,22 @@ export function Story({ story, piece }: { story: StoryResponse; piece?: string }
       ) : null}
     </article>
   );
+}
+
+/**
+ * Each block with a name taken from its section, so that it keeps it, and
+ * isn't drawn afresh, when films arrive between blocks already on the page.
+ */
+function named<Block extends { type: string; text?: string }>(blocks: Block[]): Array<[string, Block]> {
+  let section = "";
+  const seen = new Map<string, number>();
+  return blocks.map((block) => {
+    if (block.type === "heading") section = block.text ?? "";
+    const name = `${section}/${block.type}`;
+    const count = (seen.get(name) ?? 0) + 1;
+    seen.set(name, count);
+    return [`${name}/${count}`, block];
+  });
 }
 
 function SourceName({ source }: { source: NonNullable<StoryResponse["source"]> }) {

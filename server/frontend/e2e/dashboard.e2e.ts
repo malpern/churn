@@ -232,6 +232,7 @@ test.describe("guides", () => {
       id: "film-noir", title: "Film noir", kicker: "Guide", blocks, titles: [], mentioned: [], libraryState: "ok", ...more,
     });
     const first = [{ type: "heading", text: "Trouble after dark" }, { type: "text", text: "Nobody sleeps." }];
+    const second = [{ type: "heading", text: "The lamp" }, { type: "text", text: "Watch it swing." }];
     let now: object = { state: "ready", ...about };
     await page.route("**/api/guides/film-noir", (route) => {
       if (route.request().method() === "POST") {
@@ -248,12 +249,18 @@ test.describe("guides", () => {
     await page.getByRole("textbox", { name: "Search movies, series and people" }).fill("film noir");
     await page.getByRole("link", { name: /Write a guide to Film noir/ }).click();
     await expect(page.getByText("Reading about it…")).toBeVisible();
-    now = { state: "writing", ...about, story: story(first) };
+    now = { state: "writing", ...about, story: story([...first, ...second]) };
     await expect(page.getByText("Nobody sleeps.")).toBeVisible();
     await expect(page.getByText("Writing…")).toBeVisible();
-    now = { state: "ok", ...about, story: story([...first, { type: "heading", text: "Read more" }], { byline: "Written by Claude. It can be wrong." }) };
+    // Films go between the sections at the end. What is already there must stay, not fade in again.
+    const reading = await page.getByText("Watch it swing.").elementHandle();
+    now = {
+      state: "ok", ...about,
+      story: story([...first, { type: "titles", titles: [] }, ...second], { byline: "Written by Claude. It can be wrong." }),
+    };
     await expect(page.getByText("Written by Claude. It can be wrong.")).toBeVisible();
     await expect(page.getByText("Writing…")).toBeHidden();
+    expect(await reading?.evaluate((paragraph) => paragraph.isConnected)).toBe(true);
     expect(asked).toBe(1);
 
     await page.reload();

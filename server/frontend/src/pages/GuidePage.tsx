@@ -63,7 +63,7 @@ export function GuidePage({ id }: { id: string }) {
         </div>
       ) : null}
       {data?.story ? (
-        <Story story={data.story} piece={writing || watched.current ? "animate-in fade-in duration-500 motion-reduce:animate-none" : undefined} />
+        <Story story={data.story} isBeingWritten={writing} piece={writing || watched.current ? "animate-in fade-in duration-500 motion-reduce:animate-none" : undefined} />
       ) : data ? (
         <header className="flex flex-col gap-2">
           <p className="text-sm font-medium tracking-wide text-primary uppercase">Guide</p>
