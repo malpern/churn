@@ -1847,6 +1847,24 @@
         },
         "description": "The release was sent to qBittorrent."
       },
+      "GuideFilmsResponse": {
+        "type": "object",
+        "required": [
+          "related"
+        ],
+        "properties": {
+          "films": {
+            "$ref": "#/components/schemas/StoryResponse"
+          },
+          "related": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GuideOffer"
+            },
+            "description": "Subjects to go on to."
+          }
+        }
+      },
       "GuideOffer": {
         "type": "object",
         "required": [
@@ -1871,6 +1889,10 @@
           },
           "subtitle": {
             "type": "string"
+          },
+          "imageUrl": {
+            "type": "string",
+            "description": "A still. Only a subject with films to see has one, and opening it asks Claude for nothing."
           },
           "written": {
             "type": "boolean",
@@ -1930,7 +1952,7 @@
             "items": {
               "$ref": "#/components/schemas/GuideOffer"
             },
-            "description": "A few subjects nobody has had written yet, others each day."
+            "description": "A few subjects without a guide yet, others each day."
           },
           "groups": {
             "type": "array",
@@ -10970,7 +10992,7 @@
     "/guides": {
       "get": {
         "operationId": "listGuides",
-        "summary": "List the guides somebody asked for, and the subjects there could be one to",
+        "summary": "List the finished guides, and every subject to browse",
         "tags": [
           "Discovery"
         ],
@@ -11103,6 +11125,48 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/GuideResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The request failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/guides/{id}/films": {
+      "get": {
+        "operationId": "getGuideFilms",
+        "summary": "Get a subject's films, and subjects to go on to",
+        "tags": [
+          "Discovery"
+        ],
+        "description": "Apart from the guide, which is asked for every second while it is written.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuideFilmsResponse"
                 }
               }
             }

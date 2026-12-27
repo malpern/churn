@@ -10,14 +10,7 @@
   "hero": {
     "movie": 161
   },
-  "guide": {
-    "order": 1,
-    "films": [
-      {"title": "Ocean's Eleven", "poster": "https://image.tmdb.org/t/p/w342/hQQCdZrsHtZyR6NbKH2YyCqd2fR.jpg"},
-      {"title": "Heat", "poster": "https://image.tmdb.org/t/p/w342/umSVjVdbVwtx5ryCA2QXL44Durm.jpg"},
-      {"title": "Inside Man", "poster": "https://image.tmdb.org/t/p/w342/ffMUgkDZICNiyaws1Jkv8qG8uFW.jpg"}
-    ]
-  },
+  "guide": {"order": 1},
   "blocks": [
     {
       "type": "text",

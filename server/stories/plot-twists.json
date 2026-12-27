@@ -10,14 +10,7 @@
   "hero": {
     "movie": 745
   },
-  "guide": {
-    "order": 5,
-    "films": [
-      {"title": "The Sixth Sense", "poster": "https://image.tmdb.org/t/p/w342/vOyfUXNFSnaTk7Vk5AjpsKTUWsu.jpg"},
-      {"title": "The Usual Suspects", "poster": "https://image.tmdb.org/t/p/w342/99X2SgyFunJFXGAYnDv3sb9pnUD.jpg"},
-      {"title": "Parasite", "poster": "https://image.tmdb.org/t/p/w342/7IiTTgloJzvGI1TAYymCfbfl3vT.jpg"}
-    ]
-  },
+  "guide": {"order": 5},
   "blocks": [
     {
       "type": "text",

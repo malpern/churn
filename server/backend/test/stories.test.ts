@@ -217,7 +217,7 @@ describe("stories", () => {
   });
 
   it("keeps guides out of the stories", async () => {
-    const { get } = await start({ stories: { lamps: STORY, "film-noir": { ...STORY, title: "Film noir", guide: { order: 1, films: [] } } } });
+    const { get } = await start({ stories: { lamps: STORY, "film-noir": { ...STORY, title: "Film noir", guide: { order: 1 } } } });
     expect((await get("/stories")).json().stories.map((story: { id: string }) => story.id)).toEqual(["lamps"]);
   });
 
@@ -258,13 +258,12 @@ describe("the stories in this repository", () => {
     expect(name.endsWith(".json") && isStoryId(name.slice(0, -".json".length))).toBe(true);
     const story: unknown = JSON.parse(readFileSync(path.join(shipped, name), "utf8"));
     expect(Check(StoryFile, story)).toBe(true);
-    const { director, guide, hero, blocks } = story as StoryFile;
+    const { director, hero, blocks } = story as StoryFile;
     if (director) {
       expect(isAllowedArtworkUrl(director.portrait)).toBe(true);
       expect(director.people?.length).toBeGreaterThan(0);
       expect(director.films?.map(({ poster }) => isAllowedArtworkUrl(poster))).toEqual([true, true, true]);
     }
-    if (guide) expect(guide.films.map(({ poster }) => isAllowedArtworkUrl(poster))).toEqual([true, true, true]);
     for (const picture of [hero, ...blocks.filter((block) => block.type === "image")]) {
       if (picture) expect(picture.url === undefined ? picture.movie : isAllowedArtworkUrl(picture.url)).toBeTruthy();
     }

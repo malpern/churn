@@ -10,14 +10,7 @@
   "hero": {
     "movie": 862
   },
-  "guide": {
-    "order": 7,
-    "films": [
-      {"title": "Toy Story", "poster": "https://image.tmdb.org/t/p/w342/uXDfjJbdP4ijW5hWSBrPrlKpxab.jpg"},
-      {"title": "Up", "poster": "https://image.tmdb.org/t/p/w342/mFvoEwSfLqbcWwFsDjQebn9bzFe.jpg"},
-      {"title": "Inside Out", "poster": "https://image.tmdb.org/t/p/w342/2H1TmgdfNtsKlU9jKdeNyYL5y8T.jpg"}
-    ]
-  },
+  "guide": {"order": 7},
   "blocks": [
     {
       "type": "text",

@@ -10,14 +10,7 @@
   "hero": {
     "movie": 916
   },
-  "guide": {
-    "order": 6,
-    "films": [
-      {"title": "Bullitt", "poster": "https://image.tmdb.org/t/p/w342/2ffzF1WmeXtH420fSUoCrecFvDA.jpg"},
-      {"title": "Mad Max: Fury Road", "poster": "https://image.tmdb.org/t/p/w342/ulcAi4dKpAjHwYGS08vNyx9H6I9.jpg"},
-      {"title": "Baby Driver", "poster": "https://image.tmdb.org/t/p/w342/tYzFuYXmT8LOYASlFCkaPiAFAl0.jpg"}
-    ]
-  },
+  "guide": {"order": 6},
   "blocks": [
     {
       "type": "text",
