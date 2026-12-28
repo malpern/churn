@@ -181,6 +181,7 @@ interface Snapshot {
 }
 
 export interface ReleaseSearchOptions {
+  downloadQuality?: () => import("./download-quality.js").DownloadQuality;
   /** Directory for persisted release-search snapshots. */
   cacheDir: string;
   now?: () => Date;
@@ -753,6 +754,7 @@ export function createReleaseSearchService(
       state,
       refreshing: job.completedAt === undefined,
       ...(detail ? { detail } : {}),
+      ...(options.downloadQuality ? { downloadQuality: options.downloadQuality() } : {}),
       ...(job.completedAt ? { fetchedAt: job.completedAt } : { fetchedAt: job.startedAt }),
       releaseCount: groups.reduce((total, group) => total + group.releases.length, 0),
       groups,

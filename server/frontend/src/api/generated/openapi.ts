@@ -1199,6 +1199,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/settings/download-quality": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the household download preference */
+        get: operations["getDownloadQuality"];
+        /** Set the household download preference */
+        put: operations["setDownloadQuality"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/watch-later": {
         parameters: {
             query?: never;
@@ -2347,6 +2365,8 @@ export interface components {
         };
         /** @description Releases found so far. Poll while `state` is `searching`. */
         CachedReleasesResponse: {
+            /** @enum {string} */
+            downloadQuality?: "automatic" | "saveSpace" | "bestQuality";
             /** @enum {string} */
             kind: "movie" | "series-season";
             /** @enum {string} */
@@ -6289,6 +6309,77 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["YourRatingsResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getDownloadQuality: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        downloadQuality: "automatic" | "saveSpace" | "bestQuality";
+                    };
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    setDownloadQuality: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    downloadQuality: "automatic" | "saveSpace" | "bestQuality";
+                };
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        downloadQuality: "automatic" | "saveSpace" | "bestQuality";
+                    };
                 };
             };
             /** @description The request failed. */

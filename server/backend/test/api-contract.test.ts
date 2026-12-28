@@ -121,3 +121,51 @@ function operations() {
     })),
   );
 }
+
+describe("household download quality", () => {
+  it("shares the choice across devices and restarts, without changing another household", async () => {
+    const config = testConfig();
+    config.qbittorrent.apiKey = "test";
+    const url = "/api/v1/settings/download-quality";
+    const open = async (settings: AppConfig) => {
+      const server = await buildServer(settings);
+      const device = (id: string) => ({
+        authorization: `Bearer ${server.sessionStore.create({ id, name: id, isAdmin: false }, "fake", {
+          kind: "device", deviceId: id, deviceKind: id === "first" ? "tv" : "phone",
+        }).cookieValue}`,
+      });
+      return { server, one: device("first"), two: device("second") };
+    };
+    const { server, one, two } = await open(config);
+    try {
+      expect((await server.inject({ method: "GET", url })).statusCode).toBe(401);
+      const read = () => server.inject({ method: "GET", url, headers: two });
+      expect((await read()).json()).toEqual({ downloadQuality: "automatic" });
+      const write = (downloadQuality: string) => server.inject({
+        method: "PUT", url, headers: one, payload: { downloadQuality },
+      });
+      for (const value of ["saveSpace", "automatic", "bestQuality"]) {
+        expect((await write(value)).statusCode).toBe(200);
+        expect((await read()).json()).toEqual({ downloadQuality: value });
+      }
+      expect((await write("other")).statusCode).toBe(400);
+    } finally {
+      await server.close();
+    }
+    for (const settings of [config, testConfig()]) {
+      const again = await open(settings);
+      try {
+        const result = await again.server.inject({ method: "GET", url, headers: again.one });
+        expect(result.json().downloadQuality).toBe(settings === config ? "bestQuality" : "automatic");
+        if (settings !== config) {
+          const denied = await again.server.inject({
+            method: "PUT", url, headers: again.two, payload: { downloadQuality: "saveSpace" },
+          });
+          expect(denied.statusCode).toBe(403);
+        }
+      } finally {
+        await again.server.close();
+      }
+    }
+  });
+});
