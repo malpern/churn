@@ -15,8 +15,11 @@ import { tmdbTrailer } from "../upstream/tmdb.js";
 interface Title {
   Params: { kind: string; tmdbId: string };
   /** The library's own id, which is another way to find a show's trailer. */
-  Querystring: { itemId?: string };
+  Querystring: { itemId?: string; early?: string; wait?: string };
 }
+
+/** Shorter than any app waits for an answer. */
+const WAIT_MS = 8_000;
 
 /**
  * A title's trailer. When an administrator has turned that on, churn fetches
@@ -34,11 +37,19 @@ export function registerTrailerRoutes(app: FastifyInstance, config: AppConfig, {
     return id ? respond(id, connections.trailers() ? await files.state(id) : "off") : NONE;
   });
 
-  /** Answers at once; GET says when it is ready. */
+  /**
+   * Answers at once, or with `wait` as soon as the trailer is ready, so nobody
+   * has to keep asking. `early` is for a page that is open, before anyone has
+   * asked to watch: churn may leave it at `available`.
+   */
   app.post<Title>("/api/trailers/:kind/:tmdbId", async (request, reply) => {
     reply.header("cache-control", "no-store");
     const id = await find(request);
-    return id ? respond(id, connections.trailers() ? await files.start(id) : "off") : NONE;
+    if (!id) return NONE;
+    if (!connections.trailers()) return respond(id, "off");
+    const { early, wait } = request.query;
+    const file = early === "1" ? await files.startEarly(id) : await files.start(id);
+    return respond(id, file === "fetching" && wait === "1" ? await files.settled(id, WAIT_MS) : file);
   });
 
   app.get<{ Params: { id: string } }>("/api/trailers/file/:id", async (request, reply) => {

@@ -97,6 +97,22 @@ describe("a title's trailer", () => {
     expect(answer.headers["content-range"]).toBe(contentRange);
   });
 
+  it("answers as soon as it's ready, when asked to wait", async () => {
+    let finish = () => {};
+    const { call, turnOn } = await start(async (id, file) => {
+      await new Promise<void>((resolve) => { finish = resolve; });
+      await writes(id, file);
+    });
+    await turnOn();
+    expect((await call("POST", `/trailers/movie/${FILM}?early=1`)).json()).toMatchObject({ file: "fetching" });
+    let answered = false;
+    const asked = call("POST", `/trailers/movie/${FILM}?wait=1`).then((answer) => { answered = true; return answer; });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(answered).toBe(false);
+    finish();
+    expect((await asked).json()).toMatchObject({ file: "ready", fileUrl: `/api/trailers/file/${ID}` });
+  });
+
   it("finds a show's in the library", async () => {
     const { call } = await start();
     expect((await call("GET", "/trailers/show/136315?itemId=show-1")).json()).toMatchObject({ youtubeId: SHOW_ID });
@@ -182,6 +198,53 @@ describe("the trailers kept", () => {
     await Promise.all(ids.map((id) => files.start(id)));
     await vi.waitFor(async () => expect(await Promise.all(ids.map((id) => files.state(id)))).toEqual(ids.map(() => "ready")));
     expect(most).toBe(2);
+  });
+
+  const id = (n: number) => `film${String(n).padStart(7, "0")}`;
+
+  it("fetched early never hold up one asked for", async () => {
+    const started: string[] = [];
+    const files = createTrailerFiles({ dir: folder(), fetch: (name) => { started.push(name); return new Promise(() => {}); } });
+    expect(await files.startEarly(id(1))).toBe("fetching");
+    expect(await files.startEarly(id(2))).toBe("fetching");
+    expect(await files.startEarly(id(3))).toBe("none");
+    expect(await files.start(id(4))).toBe("fetching");
+    await vi.waitFor(() => expect([...started].sort()).toEqual([id(1), id(2), id(4)]));
+    // Pressed while it is on its way: the same one, not another.
+    expect(await files.start(id(1))).toBe("fetching");
+    expect(await files.settled(id(1), 5)).toBe("fetching");
+    expect(started).toHaveLength(3);
+  });
+
+  it("are fetched early only so often, and still whenever asked for", async () => {
+    let time = 1_000_000;
+    const files = createTrailerFiles({ dir: folder(), fetch: writes, now: () => time });
+    for (let n = 0; n < 30; n += 1) {
+      expect(await files.startEarly(id(n))).toBe("fetching");
+      expect(await files.settled(id(n), 5_000)).toBe("ready");
+    }
+    expect(await files.startEarly(id(30))).toBe("none");
+    expect(await files.start(id(30))).toBe("fetching");
+    time += 61 * 60_000;
+    expect(await files.startEarly(id(31))).toBe("fetching");
+    await files.settled(id(30), 5_000);
+    await files.settled(id(31), 5_000);
+  });
+
+  it("aren't fetched early for a while once YouTube refuses one", async () => {
+    let time = 1_000_000;
+    let refuses = true;
+    const files = createTrailerFiles({ dir: folder(), now: () => time, fetch: (name, file) =>
+      refuses ? Promise.reject(new Error("Sign in to confirm")) : writes(name, file) });
+    await files.startEarly(id(1));
+    expect(await files.settled(id(1), 5_000)).toBe("failed");
+    refuses = false;
+    expect(await files.startEarly(id(2))).toBe("none");
+    expect(await files.start(id(2))).toBe("fetching");
+    expect(await files.settled(id(2), 5_000)).toBe("ready");
+    time += 11 * 60_000;
+    expect(await files.startEarly(id(3))).toBe("fetching");
+    await files.settled(id(3), 5_000);
   });
 
   it("never take a name that isn't a YouTube id", async () => {

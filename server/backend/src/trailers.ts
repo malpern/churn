@@ -8,6 +8,10 @@ export const YOUTUBE_ID = /^[A-Za-z0-9_-]{11}$/;
 /** About a gigabyte at 25 MB each. */
 const MOST_KEPT = 40;
 const AT_ONCE = 2;
+/** Fetched before anyone asked, for a page that is open: beside the ones asked for, never ahead of them. */
+const EARLY_AT_ONCE = 2;
+const EARLY_AN_HOUR = 30;
+const HOUR_MS = 60 * 60_000;
 const FETCH_TIMEOUT_MS = 90_000;
 /** A trailer that couldn't be had isn't asked for again at once: YouTube is quick to block. */
 const FAILED_FOR_MS = 10 * 60_000;
@@ -25,6 +29,13 @@ export interface TrailerFiles {
   state(id: string): Promise<TrailerFileState>;
   /** Starts fetching unless that is done, under way or has just failed. `state` says how it goes. */
   start(id: string): Promise<TrailerFileState>;
+  /**
+   * The same for one that may never be watched. It stays `none` when enough
+   * have been fetched this way lately, or YouTube has just refused one.
+   */
+  startEarly(id: string): Promise<TrailerFileState>;
+  /** How it stands once it's no longer being fetched, or after `ms`. */
+  settled(id: string, ms: number): Promise<TrailerFileState>;
   /** Where a ready one is. */
   file(id: string): Promise<{ path: string; size: number } | null>;
 }
@@ -38,10 +49,13 @@ export function createTrailerFiles(options: {
   const { dir } = options;
   const fetchTrailer = options.fetch ?? fetchWithYtDlp;
   const now = options.now ?? Date.now;
-  const fetching = new Set<string>();
+  const fetching = new Map<string, Promise<void>>();
   const failed = new Map<string, number>();
   const waiting: Array<() => void> = [];
   let running = 0;
+  let earlyRunning = 0;
+  let earlyStarts: number[] = [];
+  let noneEarlyUntil = 0;
 
   const place = (id: string) => path.join(dir, `${id}.mp4`);
 
@@ -60,6 +74,25 @@ export function createTrailerFiles(options: {
   async function run(id: string): Promise<void> {
     if (running >= AT_ONCE) await new Promise<void>((resolve) => waiting.push(resolve));
     else running += 1;
+    await get(id);
+    const next = waiting.shift();
+    if (next) next();
+    else running -= 1;
+  }
+
+  async function runEarly(id: string): Promise<void> {
+    earlyRunning += 1;
+    await get(id);
+    earlyRunning -= 1;
+  }
+
+  function mayStartEarly(): boolean {
+    earlyStarts = earlyStarts.filter((at) => at > now() - HOUR_MS);
+    return earlyRunning < EARLY_AT_ONCE && earlyStarts.length < EARLY_AN_HOUR && noneEarlyUntil <= now();
+  }
+
+  /** Never throws: `failed` remembers. */
+  async function get(id: string): Promise<void> {
     const work = path.join(dir, `${id}.part`);
     try {
       await rm(work, { recursive: true, force: true });
@@ -74,13 +107,11 @@ export function createTrailerFiles(options: {
       await prune();
     } catch (error) {
       failed.set(id, now() + FAILED_FOR_MS);
+      noneEarlyUntil = now() + FAILED_FOR_MS;
       options.onWarning?.(`Could not fetch the trailer ${id}: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
       await rm(work, { recursive: true, force: true }).catch(() => {});
       fetching.delete(id);
-      const next = waiting.shift();
-      if (next) next();
-      else running -= 1;
     }
   }
 
@@ -103,9 +134,27 @@ export function createTrailerFiles(options: {
       }
       // Two may have asked while the disk was looked at.
       if (before !== "none" || fetching.has(id)) return before === "none" ? "fetching" : before;
-      fetching.add(id);
-      void run(id);
+      fetching.set(id, run(id));
       return "fetching";
+    },
+    async startEarly(id) {
+      if (!YOUTUBE_ID.test(id)) return "failed";
+      const before = await state(id);
+      if (before !== "none") return before;
+      if (fetching.has(id)) return "fetching";
+      if (!mayStartEarly()) return "none";
+      earlyStarts.push(now());
+      fetching.set(id, runEarly(id));
+      return "fetching";
+    },
+    async settled(id, ms) {
+      const job = fetching.get(id);
+      if (job) {
+        let timer: NodeJS.Timeout | undefined;
+        await Promise.race([job, new Promise<void>((resolve) => { timer = setTimeout(resolve, ms); })]);
+        clearTimeout(timer);
+      }
+      return state(id);
     },
     file,
   };

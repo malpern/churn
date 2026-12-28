@@ -9931,6 +9931,24 @@
             "schema": {
               "type": "string"
             },
+            "in": "query",
+            "name": "early",
+            "required": false,
+            "description": "`1` for a page that is open, before anyone asks to watch. It may stay `available`."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "wait",
+            "required": false,
+            "description": "`1` to be answered once it is ready, or after a few seconds."
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
             "in": "path",
             "name": "kind",
             "required": true
