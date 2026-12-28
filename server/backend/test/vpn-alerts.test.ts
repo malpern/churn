@@ -110,7 +110,7 @@ it.concurrent("the Mac VPN registration does not add a TV pairing prompt", async
   const {store} = fixture(ctx);
   const sent:string[] = [];
   const alerts = createSignInAlertSender({
-    store, canApprove: id => id === "computer" || id === "phone", now: () => 1000,
+    store, approver: id => (id === "computer" || id === "phone" ? { name: "Ada", isAdmin: false } : undefined), now: () => 1000,
     sender:{ close:()=>{}, send: async r => { sent.push(r.token); return {status:200}; }},
   });
   await alerts.deviceWaiting({code:"123", deviceName:"Test", deviceKind:"tv", expiresAt:5000});

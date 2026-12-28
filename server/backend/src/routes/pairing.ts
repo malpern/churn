@@ -31,9 +31,12 @@ import type {
   PairingStatusResponse,
   WaitingPairingsResponse,
 } from "../types.js";
+import { isStillAdmin } from "../still-admin.js";
 import { createJellyfinClient } from "../upstream/jellyfin.js";
 
 const POLL_INTERVAL_SECONDS = 3;
+/** A device whose answer was lost on the way may collect its sign-in again. */
+const COLLECT_AGAIN_MS = 60 * 1000;
 /** Pairing starts per address in the throttle window, approved or not. */
 const MAX_STARTS = 20;
 
@@ -140,8 +143,11 @@ export function registerPairingRoutes(
         typeof pollToken === "string" ? deps.pairings.getForDevice(request.params.code, pollToken) : undefined;
       if (!pairing) throw notFound();
       if (pairing.status === "pending") return { status: "pending" };
-      deps.pairings.delete(pairing.code);
-      if (pairing.status === "denied" || !pairing.issued) return { status: "denied" };
+      if (pairing.status === "denied" || !pairing.issued) {
+        deps.pairings.delete(pairing.code);
+        return { status: "denied" };
+      }
+      deps.pairings.collected(pairing, COLLECT_AGAIN_MS);
       return {
         status: "approved",
         token: pairing.issued.token,
@@ -200,11 +206,11 @@ export function registerPairingRoutes(
   });
 
   /** Who the device is for, when that isn't the person approving. */
-  function personFor(auth: Pick<Approver, "user">, body: unknown): ProfileRecord | undefined {
+  async function personFor(auth: AuthContext, body: unknown): Promise<ProfileRecord | undefined> {
     const personId = (body as { personId?: unknown } | null | undefined)?.personId;
     if (personId === undefined) return undefined;
     if (typeof personId !== "string") throw new ApiError(400, "invalid_request", "personId is a person's id");
-    requireHead(auth);
+    await requireHead(auth);
     const person = deps.store.getProfile(personId);
     if (!person) throw personGone();
     return person;
@@ -270,10 +276,17 @@ export function registerPairingRoutes(
     return session.record;
   }
 
+  /** Only whoever runs this Churn signs devices in as somebody else. */
+  async function requireHead(auth: AuthContext): Promise<void> {
+    if (!auth.user.isAdmin || (auth.kind === "device" && !(await isStillAdmin(config, auth.user.id)))) {
+      throw new ApiError(403, "forbidden", "Only the person who set Churn up can sign in other people");
+    }
+  }
+
   // The rest of the household, for whoever set Churn up to sign devices in for.
   app.get("/api/tv/people", async (request, reply): Promise<DevicePeopleResponse> => {
     reply.header("cache-control", "no-store");
-    requireHead(requireApprover(request));
+    await requireHead(requireApprover(request));
     return { people: deps.store.listProfiles().map(devicePerson) };
   });
 
@@ -281,7 +294,7 @@ export function registerPairingRoutes(
   // administrator can give them a PIN, should they want to use a browser.
   app.post<{ Body: unknown }>("/api/tv/people", async (request, reply): Promise<DevicePerson> => {
     reply.header("cache-control", "no-store");
-    requireHead(requireApprover(request));
+    await requireHead(requireApprover(request));
     const name = (request.body as { name?: unknown } | null)?.name;
     if (typeof name !== "string") throw new ApiError(400, "invalid_request", "A name is required");
     const person = await addPerson(config, deps.store, {
@@ -296,7 +309,7 @@ export function registerPairingRoutes(
       reply.header("cache-control", "no-store");
       // A person in the dashboard, or a paired phone or Mac signing in a TV.
       const auth = requireApprover(request);
-      const person = personFor(auth, request.body);
+      const person = await personFor(auth, request.body);
       const record = await approve(auth, findPairing(deps.pairings, request.params.code), person);
       return { status: "approved", device: deviceSummary(record) };
     },
@@ -306,7 +319,7 @@ export function registerPairingRoutes(
   app.post<{ Body: unknown }>("/api/tv/invites", async (request, reply): Promise<DeviceInviteResponse> => {
     reply.header("cache-control", "no-store");
     const auth = requireApprover(request);
-    const person = personFor(auth, request.body);
+    const person = await personFor(auth, request.body);
     const { invite, pass } = deps.invites.create({
       madeBy: auth.deviceId,
       ...(person ? { personId: person.id } : {}),
@@ -348,6 +361,8 @@ export function registerPairingRoutes(
         if (!inviter) throw inviteGone();
         const person = invite.personId === undefined ? undefined : deps.store.getProfile(invite.personId);
         if (invite.personId !== undefined && !person) throw inviteGone();
+        // It waited days, perhaps: they may not run this Churn any more.
+        if (person && !(await isStillAdmin(config, inviter.user.id))) throw inviteGone();
         await approve(inviter, pairing, person);
       } catch (error) {
         deps.invites.giveBack(invite);
@@ -419,13 +434,6 @@ function requireApprover(request: FastifyRequest): AuthContext {
     throw new ApiError(403, "forbidden", "Sign in other devices from a phone, a computer or the dashboard");
   }
   return auth;
-}
-
-/** Only whoever runs this Churn signs devices in as somebody else. */
-function requireHead(auth: Pick<AuthContext, "user">): void {
-  if (!auth.user.isAdmin) {
-    throw new ApiError(403, "forbidden", "Only the person who set Churn up can sign in other people");
-  }
 }
 
 function devicePerson(person: ProfileRecord): DevicePerson {

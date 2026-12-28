@@ -33,7 +33,7 @@ export interface Pairing {
   createdAt: number;
   expiresAt: number;
   status: PairingStatus;
-  /** Set on approval; handed to the device once, then the pairing is gone. */
+  /** Set on approval, for the device to collect. */
   issued?: { token: string; user: AuthUser; expiresAt: number };
 }
 
@@ -52,6 +52,8 @@ export interface PairingStore {
   getForDevice(code: string, pollToken: string): Pairing | undefined;
   /** Pairings still waiting for someone to approve them, oldest first. */
   listPending(): Pairing[];
+  /** The device has its sign-in: the pairing goes within `ms`. */
+  collected(pairing: Pairing, ms: number): void;
   delete(code: string): void;
 }
 
@@ -105,6 +107,9 @@ export function createPairingStore(options: { now?: () => number; ttlMs?: number
         .filter((pairing) => pairing.status === "pending")
         .sort((a, b) => a.createdAt - b.createdAt);
     },
+    collected(pairing, ms) {
+      pairing.expiresAt = Math.min(pairing.expiresAt, now() + ms);
+    },
     delete(code) {
       pairings.delete(normalizeCode(code));
     },
@@ -130,13 +135,15 @@ export function isPairingCode(code: string): boolean {
 
 /**
  * A device's name, made safe to show and to pass to Jellyfin (it goes inside a
- * quoted header): printable characters only, no quotes, at most 60.
+ * quoted header): printable characters only, no quotes, at most 60. Nor any
+ * that can't be seen or that turn the text around, which could make the
+ * question on somebody's phone read as another device's.
  */
 export function cleanDeviceName(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const cleaned = value
     .replace(/[\u0000-\u001f\u007f]/g, " ")
-    .replace(/["\\]/g, "")
+    .replace(/["\\\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, "")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 60)

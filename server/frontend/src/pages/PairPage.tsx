@@ -130,8 +130,9 @@ function ApproveCard({ code }: { code: string }) {
         <CardTitle>{kind ? `Pair this ${noun}` : "Pair a device"}</CardTitle>
         {details && !outcome ? (
           <CardDescription>
-            It will be signed in as you, on its own, until you revoke it below. It can watch
-            and get new things, but can't change settings or people.
+            It will be signed in as you, on its own, until you revoke it below. Only allow a
+            device that is yours: if you run this Churn, your phone or computer can let other
+            people in.
           </CardDescription>
         ) : null}
       </CardHeader>

@@ -12,6 +12,7 @@ import {
 } from "../auth.js";
 import type { AppConfig } from "../config.js";
 import type { DiskShareService } from "../disk-shares.js";
+import type { DeviceInviteStore } from "../device-invites.js";
 import { ApiError, UpstreamError } from "../errors.js";
 import { addPerson, personRouteError } from "../new-person.js";
 import { CreateProfileRequest, ManagedProfile, ProfilePinResponse } from "../schemas/auth.js";
@@ -20,6 +21,8 @@ import { createJellyfinClient } from "../upstream/jellyfin.js";
 
 export interface ProfileDependencies {
   store: SessionStore;
+  /** Links that sign somebody's device in, which a new PIN stops too. */
+  invites: Pick<DeviceInviteStore, "revokeForPerson">;
   revokePasskeys: (userId: string) => Promise<void>;
   diskShares: Pick<DiskShareService, "removeOverride">;
 }
@@ -105,6 +108,7 @@ export function registerProfileRoutes(
       }
 
       deps.store.setProfilePin(profile.id, pin);
+      deps.invites.revokeForPerson(profile.id);
       deps.store.destroyAllForUser(profile.jellyfinUserId);
       await deps.revokePasskeys(profile.jellyfinUserId);
       return { profile: managedProfile(profile), pin };

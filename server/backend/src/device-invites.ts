@@ -40,6 +40,8 @@ export interface DeviceInviteStore {
   giveBack(invite: DeviceInvite): void;
   /** It signed this device in. */
   finish(invite: DeviceInvite, deviceName: string): void;
+  /** Links sent to this person stop working. */
+  revokeForPerson(personId: string): void;
 }
 
 export function createDeviceInviteStore(
@@ -113,6 +115,7 @@ export function createDeviceInviteStore(
     giveBack(invite) {
       const replaced = invite.personId !== undefined &&
         [...invites.values()].some((one) => one !== invite && one.personId === invite.personId && !one.used);
+      if (!invites.has(invite.id)) return;
       if (replaced) invites.delete(invite.id);
       else invite.used = false;
       if (invite.personId !== undefined) save();
@@ -120,6 +123,10 @@ export function createDeviceInviteStore(
     finish(invite, deviceName) {
       invite.deviceName = deviceName;
       if (invite.personId !== undefined) save();
+    },
+    revokeForPerson(personId) {
+      for (const [id, one] of invites) if (one.personId === personId) invites.delete(id);
+      save();
     },
   };
 }

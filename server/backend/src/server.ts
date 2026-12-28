@@ -311,10 +311,11 @@ export async function buildServer(
     ? createSignInAlertSender({
         store: signInAlertStore,
         sender: apns.sender,
-        canApprove: (deviceId) =>
+        approver: (deviceId) =>
           sessionStore
             .listDevices()
-            .some((device) => device.deviceId === deviceId && (device.deviceKind === "phone" || device.deviceKind === "computer")),
+            .find((device) => device.deviceId === deviceId && (device.deviceKind === "phone" || device.deviceKind === "computer"))
+            ?.user,
         onProviderTokenRejected: () => apns.signer.reset(),
         log: { info: (message) => app.log.info(message), warn: (message) => app.log.warn(message) },
       })
@@ -514,8 +515,13 @@ export async function buildServer(
   });
   registerAuthRoutes(app, config, { store: sessionStore, throttle: loginThrottle });
   const passkeys = registerPasskeyRoutes(app, config, passkeyStore, passkeyOriginStore, sessionStore, loginThrottle);
+  const deviceInvites = createDeviceInviteStore({
+    stateDir: config.stateDir,
+    onWarning: (message) => app.log.warn(message),
+  });
   registerProfileRoutes(app, config, {
     store: sessionStore,
+    invites: deviceInvites,
     revokePasskeys: passkeys.revokeForUser,
     diskShares,
   });
@@ -557,10 +563,7 @@ export async function buildServer(
   registerPairingRoutes(app, config, {
     store: sessionStore,
     pairings: createPairingStore(),
-    invites: createDeviceInviteStore({
-      stateDir: config.stateDir,
-      onWarning: (message) => app.log.warn(message),
-    }),
+    invites: deviceInvites,
     // Tell signed-in phones, without holding up the device that asked.
     onWaiting: signInAlerts ? (pairing) => void signInAlerts.deviceWaiting(pairing) : undefined,
   });

@@ -12,7 +12,7 @@ import type { RatingsService } from "../ratings.js";
 import type { TmdbKeyStore } from "../tmdb-key.js";
 import type { Connection, ConnectionCodeResponse, ConnectionCodeStatus, ConnectionsResponse } from "../types.js";
 import { checkClaudeKey, CLAUDE_KEY_URL, ClaudeError } from "../upstream/claude.js";
-import { createJellyfinClient } from "../upstream/jellyfin.js";
+import { isStillAdmin } from "../still-admin.js";
 import {
   checkMdblist,
   MDBLIST_KEY_URL,
@@ -273,8 +273,7 @@ function unknownConnection(): ApiError {
 
 /**
  * An administrator, in the dashboard or on their own paired phone or computer.
- * A paired device stays signed in for good and remembers who was an
- * administrator when it was paired, so that is asked again of Jellyfin.
+ * For a paired device that is asked again of Jellyfin.
  */
 async function requireConnectionAdmin(request: FastifyRequest, config: AppConfig): Promise<AuthContext> {
   const auth = requireAuth(request);
@@ -282,13 +281,6 @@ async function requireConnectionAdmin(request: FastifyRequest, config: AppConfig
   if (!auth.user.isAdmin) throw forbidden();
   if (auth.kind !== "device") return auth;
   if (auth.deviceKind !== "phone" && auth.deviceKind !== "computer") throw forbidden();
-  let users;
-  try {
-    users = await createJellyfinClient(config.services.jellyfin, config.requestTimeoutMs).listUsers();
-  } catch {
-    throw new ApiError(503, "jellyfin_unreachable", "Could not check with Jellyfin that you are an administrator. Try again.");
-  }
-  const policy = users.find((user) => user.Id === auth.user.id)?.Policy;
-  if (policy?.IsAdministrator !== true || policy.IsDisabled === true) throw forbidden();
+  if (!(await isStillAdmin(config, auth.user.id))) throw forbidden();
   return auth;
 }
