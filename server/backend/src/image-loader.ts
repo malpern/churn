@@ -100,7 +100,6 @@ export async function loadLibraryImage(
   const key = [
     "jellyfin",
     auth.user.id,
-    auth.deviceId,
     itemId,
     query.type ?? "Primary",
     query.tag ?? "",
