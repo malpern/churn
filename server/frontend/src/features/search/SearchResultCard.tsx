@@ -13,6 +13,8 @@ import {
   XIcon,
 } from "lucide-react";
 
+import { posterImageProps } from "@/lib/poster-image";
+import { trackTitleCardGlow } from "@/lib/title-card-glow";
 import { MotionImage } from "@/components/MotionImage";
 import type { SearchResult } from "@/api/types";
 import { TrailerDialog } from "@/features/title/TrailerButton";
@@ -77,7 +79,8 @@ export function SearchResultCard({
 
   return (
     <Card
-      className={`group/result relative motion-lift-card gap-0 py-0 ${current ? "ring-2 ring-primary" : ""}`}
+      onPointerMove={trackTitleCardGlow}
+      className={`title-card-shine group/result relative motion-lift-card gap-0 py-0 ${current ? "ring-2 ring-primary" : ""}`}
       aria-current={current ? "page" : undefined}
     >
       <div className="aspect-[2/3] bg-muted">
@@ -120,6 +123,7 @@ export function SearchResultCard({
         {result.imageUrl ? (
           <MotionImage
             src={result.imageUrl}
+            {...posterImageProps(result.imageUrl, "(max-width: 639px) 45vw, (max-width: 1023px) 28vw, 18vw")}
             alt={`${result.title} poster`}
             loading="lazy"
             className="size-full object-cover"

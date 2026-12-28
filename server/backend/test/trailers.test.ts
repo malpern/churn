@@ -98,16 +98,18 @@ describe("a title's trailer", () => {
   });
 
   it("answers as soon as it's ready, when asked to wait", async () => {
-    let finish = () => {};
-    const { call, turnOn } = await start(async (id, file) => {
-      await new Promise<void>((resolve) => { finish = resolve; });
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => { finish = resolve; });
+    const fetchTrailer = vi.fn<FetchTrailer>(async (id, file) => {
+      await gate;
       await writes(id, file);
     });
+    const { call, turnOn } = await start(fetchTrailer);
     await turnOn();
     expect((await call("POST", `/trailers/movie/${FILM}?early=1`)).json()).toMatchObject({ file: "fetching" });
     let answered = false;
     const asked = call("POST", `/trailers/movie/${FILM}?wait=1`).then((answer) => { answered = true; return answer; });
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await vi.waitFor(() => expect(fetchTrailer).toHaveBeenCalledTimes(1));
     expect(answered).toBe(false);
     finish();
     expect((await asked).json()).toMatchObject({ file: "ready", fileUrl: `/api/trailers/file/${ID}` });

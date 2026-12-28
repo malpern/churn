@@ -153,9 +153,7 @@ export function LibraryPage({ jellyfinUrl, view = "home" }: { jellyfinUrl?: stri
     [filter, inGenre],
   );
   const searching = query.trim().length > 0;
-  const loading =
-    (libraryQuery.isLoading || requestedQuery.isLoading || activityQuery.isLoading) &&
-    displayEntries.length === 0;
+  const loading = libraryQuery.isLoading && displayEntries.length === 0;
 
   useEffect(() => {
     if (!libraryQuery.isSuccess || !requestedQuery.isSuccess || !activityQuery.isSuccess) return;
@@ -291,7 +289,7 @@ export function LibraryPage({ jellyfinUrl, view = "home" }: { jellyfinUrl?: stri
               value={filter}
               onValueChange={setLibraryFilter}
               aria-label="Filter the library"
-              className="gap-1 bg-card p-1"
+              className="gap-1 rounded-lg border border-border bg-control p-1"
             >
               {FILTERS.map((option) => (
                 <ToggleGroupItem
@@ -319,7 +317,7 @@ export function LibraryPage({ jellyfinUrl, view = "home" }: { jellyfinUrl?: stri
             ) : null}
 
             {browseable.length > 0 ? (
-              <InputGroup className="library-search w-full bg-card sm:w-65">
+              <InputGroup className="library-search w-full sm:w-65">
                 <InputGroupAddon>
                   <SearchIcon />
                 </InputGroupAddon>

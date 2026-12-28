@@ -1,5 +1,7 @@
 import {
   ActivityIcon,
+  CheckIcon,
+  MenuIcon,
   ChevronDownIcon,
   FingerprintIcon,
   HouseIcon,
@@ -46,10 +48,10 @@ interface AppHeaderProps {
 type NavPage = "home" | "on-its-way" | "search";
 
 /** The apps' tabs: Home, On Its Way, and Find Something New. */
-const NAV_ITEMS: readonly { page: NavPage; label: string; short: string; href: string; icon: LucideIcon }[] = [
-  { page: "home", label: "Home", short: "Home", href: libraryHash(), icon: HouseIcon },
-  { page: "on-its-way", label: "On Its Way", short: "On Its Way", href: libraryHash("on-its-way"), icon: PackageIcon },
-  { page: "search", label: "Find Something New", short: "Find", href: "#/search", icon: SearchIcon },
+const NAV_ITEMS: readonly { page: NavPage; label: string; href: string; icon: LucideIcon }[] = [
+  { page: "home", label: "Home", href: libraryHash(), icon: HouseIcon },
+  { page: "on-its-way", label: "On Its Way", href: libraryHash("on-its-way"), icon: PackageIcon },
+  { page: "search", label: "Find Something New", href: "#/search", icon: SearchIcon },
 ];
 
 /** Which tab a page belongs to; none for pages reached from the account menu. */
@@ -99,20 +101,53 @@ export function AppHeader({ route, onManagePasskeys, onChangePassword }: AppHead
   const { available: passkeysAvailable } = usePasskeyAvailability();
   const activePage = navPage(route);
   const onItsWay = useOnItsWayCount();
-  const { track, indicator, onClick } = useSelectionUnderline<HTMLElement>(activePage ?? "none");
+  const { track, indicator, onClick, onMouseOver, onMouseLeave } = useSelectionUnderline<HTMLElement>(activePage ?? "none");
   const user = session?.authenticated ? session.user : undefined;
   const isAdmin = user?.isAdmin === true;
 
   return (
-    <header className="border-b">
+    <header className="sticky top-0 z-40 border-b border-border bg-popover backdrop-blur-md backdrop-saturate-150">
       <div
-        className="app-header-row mx-auto flex w-full max-w-content flex-wrap items-center gap-x-6 px-4 sm:px-6 lg:px-10"
+        className="app-header-row mx-auto flex w-full max-w-content flex-nowrap items-center gap-x-2 px-3 lg:gap-x-6 sm:px-6 lg:px-10"
         data-dpad-row=""
       >
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Navigation menu"
+              className="size-11 shrink-0 sm:hidden"
+            >
+              <MenuIcon className="size-5" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-52">
+            {NAV_ITEMS.map((item) => {
+              const active = activePage === item.page;
+              const Icon = item.icon;
+              return (
+                <DropdownMenuItem key={item.page} asChild>
+                  <a
+                    href={item.href}
+                    aria-current={active ? "page" : undefined}
+                    className={cn("py-2", active && "font-medium text-foreground")}
+                  >
+                    <Icon className="text-muted-foreground" />
+                    {item.label}
+                    {item.page === "on-its-way" ? <CountBadge count={onItsWay} /> : null}
+                    {active ? <CheckIcon className="ml-auto text-primary" /> : null}
+                  </a>
+                </DropdownMenuItem>
+              );
+            })}
+          </DropdownMenuContent>
+        </DropdownMenu>
+
         <a
           href={libraryHash()}
           aria-label="Churn, Home"
-          className="fire-header-link churn-wordmark-link flex h-17 items-center"
+          className="fire-header-link churn-wordmark-link flex h-14 items-center sm:h-17"
         >
           <Wordmark className="text-[1.75rem] fire:text-xl" />
         </a>
@@ -120,7 +155,9 @@ export function AppHeader({ route, onManagePasskeys, onChangePassword }: AppHead
         <nav
           ref={track}
           aria-label="Primary"
-          className="relative hidden flex-wrap items-stretch gap-6 self-stretch sm:flex"
+          className="relative hidden flex-nowrap items-stretch gap-3 self-stretch sm:flex lg:gap-6"
+          onMouseOver={onMouseOver}
+          onMouseLeave={onMouseLeave}
         >
           {NAV_ITEMS.map((item) => {
             const active = activePage === item.page;
@@ -130,6 +167,7 @@ export function AppHeader({ route, onManagePasskeys, onChangePassword }: AppHead
                 href={item.href}
                 aria-current={active ? "page" : undefined}
                 data-underline-active={active ? "" : undefined}
+                data-underline-tab
                 data-dpad-library={item.page === "home" ? "" : undefined}
                 onClick={(event) => onClick(event, !active)}
                 className={cn(
@@ -148,7 +186,7 @@ export function AppHeader({ route, onManagePasskeys, onChangePassword }: AppHead
         </nav>
 
         {user ? (
-          <div className="ml-auto flex items-center gap-2 py-2 fire:gap-2 fire:py-0">
+          <div className="ml-auto flex items-center gap-2 py-1.5 sm:py-2 fire:gap-2 fire:py-0">
             <div className="fire-compact-hide contents">
               <ShareMeter />
             </div>
@@ -158,7 +196,7 @@ export function AppHeader({ route, onManagePasskeys, onChangePassword }: AppHead
                   <Avatar size="sm">
                     <AvatarFallback>{initial(user.name)}</AvatarFallback>
                   </Avatar>
-                  <span className="max-w-40 truncate">{user.name}</span>
+                  <span className="hidden max-w-40 truncate md:inline">{user.name}</span>
                   <ChevronDownIcon className="text-muted-foreground" />
                 </Button>
               </DropdownMenuTrigger>
@@ -235,52 +273,6 @@ export function AppHeader({ route, onManagePasskeys, onChangePassword }: AppHead
         ) : null}
       </div>
     </header>
-  );
-}
-
-/**
- * On a phone-width window the tabs move to the bottom of the screen, as in the
- * iPhone app, where a thumb reaches them. Hidden from the sm breakpoint up,
- * where the header has room for them.
- */
-export function BottomTabBar({ route }: { route: AppRoute }) {
-  const activePage = navPage(route);
-  const onItsWay = useOnItsWayCount();
-  // The player has its own controls along the bottom.
-  if (route.page === "play") return null;
-  return (
-    <nav
-      aria-label="Tabs"
-      className="churn-tab-bar fixed inset-x-0 bottom-0 z-40 border-t pb-[env(safe-area-inset-bottom)] sm:hidden"
-    >
-      <ul className="mx-auto grid max-w-md grid-cols-3">
-        {NAV_ITEMS.map((item) => {
-          const active = activePage === item.page;
-          const Icon = item.icon;
-          return (
-            <li key={item.page}>
-              <a
-                href={item.href}
-                aria-current={active ? "page" : undefined}
-                aria-label={item.label}
-                className={cn(
-                  "flex h-14 flex-col items-center justify-center gap-0.5 text-[0.6875rem] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset",
-                  active ? "text-primary" : "text-muted-foreground active:text-foreground",
-                )}
-              >
-                <span className="relative">
-                  <Icon aria-hidden className="size-5.5" />
-                  {item.page === "on-its-way" ? (
-                    <CountBadge count={onItsWay} className="absolute -top-1.5 left-3.5" />
-                  ) : null}
-                </span>
-                {item.short}
-              </a>
-            </li>
-          );
-        })}
-      </ul>
-    </nav>
   );
 }
 

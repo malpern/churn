@@ -8,20 +8,21 @@ import { expect, test, type Page } from "@playwright/test";
 const desktop = (page: Page) => (page.viewportSize()?.width ?? 0) >= 1024;
 
 test.describe("navigation", () => {
-  test("desktop has its tabs in the header, the phone at the bottom", async ({ page }) => {
+  test("desktop has its tabs in the header, the phone in a menu", async ({ page }) => {
     await page.goto("/#/library");
     const header = page.getByRole("navigation", { name: "Primary" });
-    const tabBar = page.getByRole("navigation", { name: "Tabs" });
+    const menu = page.getByRole("button", { name: "Navigation menu" });
     if (desktop(page)) {
       await expect(header.getByRole("link", { name: "Home" })).toBeVisible();
       await expect(header.getByRole("link", { name: /On Its Way/ })).toBeVisible();
       await expect(header.getByRole("link", { name: "Find Something New" })).toBeVisible();
-      await expect(tabBar).toBeHidden();
+      await expect(menu).toBeHidden();
     } else {
       await expect(header).toBeHidden();
-      await expect(tabBar.getByRole("link", { name: "Home" })).toHaveAttribute("aria-current", "page");
-      await expect(tabBar.getByRole("link", { name: "On Its Way" })).toBeVisible();
-      await expect(tabBar.getByRole("link", { name: "Find Something New" })).toBeVisible();
+      await menu.click();
+      await expect(page.getByRole("menuitem", { name: "Home" })).toHaveAttribute("aria-current", "page");
+      await expect(page.getByRole("menuitem", { name: /On Its Way/ })).toBeVisible();
+      await expect(page.getByRole("menuitem", { name: "Find Something New" })).toBeVisible();
     }
   });
 
@@ -44,21 +45,20 @@ test.describe("navigation", () => {
 
   test("On Its Way shows how many are downloading", async ({ page }) => {
     await page.goto("/#/library");
+    if (!desktop(page)) await page.getByRole("button", { name: "Navigation menu" }).click();
     await expect(page.getByLabel("2 downloading").filter({ visible: true })).toHaveCount(1);
   });
 
-  test("the end of a page stays clear of the phone's tab bar", async ({ page }) => {
+  test("the last episode is reachable on a phone", async ({ page }) => {
     test.skip(desktop(page), "phone only");
     await page.goto("/#/library/show/jellyfin/s0");
     await expect(page.getByRole("heading", { name: "Severance" })).toBeVisible();
     const last = page.locator("main li").last();
-    const bar = page.getByRole("navigation", { name: "Tabs" });
     // Parts of the page arrive after the title and make it longer, so go to its end until it stays there.
     await expect.poll(async () => {
       await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
       const lastBox = await last.boundingBox();
-      const barBox = await bar.boundingBox();
-      return lastBox !== null && barBox !== null && lastBox.y + lastBox.height <= barBox.y;
+      return lastBox !== null && lastBox.y + lastBox.height <= page.viewportSize()!.height + 1;
     }).toBe(true);
   });
 });
@@ -563,10 +563,11 @@ test.describe("trailers", () => {
 
   test("plays here once churn has it", async ({ page }) => {
     let asked = 0;
+    let ready = false;
     await page.route("**/api/trailers/movie/1**", (route) => {
       if (route.request().method() === "GET") return route.fulfill(trailer("available"));
       asked += 1;
-      return route.fulfill(asked < 2 ? trailer("fetching") : trailer("ready", { fileUrl: "/api/trailers/file/7W1m5ER3I1Y" }));
+      return route.fulfill(!ready ? trailer("fetching") : trailer("ready", { fileUrl: "/api/trailers/file/7W1m5ER3I1Y" }));
     });
     await page.route("**/api/trailers/file/**", (route) => route.fulfill({ contentType: "video/webm", body: CLIP }));
     await page.goto("/#/library/movie/jellyfin/m0");
@@ -574,6 +575,8 @@ test.describe("trailers", () => {
     await page.getByRole("button", { name: "Trailer" }).click();
     const dialog = page.getByRole("dialog", { name: /trailer$/ });
     await expect(dialog.getByRole("status", { name: "Getting the trailer" })).toBeVisible();
+    // An early fetch can arrive before the click. Keep the fixture pending until we see it.
+    ready = true;
     const video = dialog.locator("video");
     await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime)).toBeGreaterThan(0);
     await page.keyboard.press("Escape");
@@ -875,4 +878,25 @@ test.describe("your rating", () => {
     await expect(page.getByText("Could not save your rating")).toBeVisible();
     await expect(yours.getByRole("button", { name: "I loved it" })).toHaveAttribute("aria-pressed", "true");
   });
+});
+
+test("a movie's quick actions offer the original without starting a download", async ({ page }) => {
+  await page.route("**/api/playback/items/m0**", route => route.fulfill({ json: {
+    state: "ok", item: {
+      id: "m0", type: "Movie", name: "Arrival", downloadUrl: "/demo/original",
+      streamUrl: "/demo/preview", quality: "max", playbackMethod: "direct",
+    },
+  } }));
+  await page.goto("/#/library");
+  const actions = page.getByRole("button", { name: "Actions for Arrival" }).first();
+  if (desktop(page)) await actions.locator("..").locator("..").hover();
+  await expect(actions).toHaveCSS("pointer-events", "auto");
+  if (desktop(page)) await actions.click();
+  else await actions.tap();
+  const save = page.getByRole("menuitem", { name: "Save to device" });
+  await expect(save).toHaveAttribute("href", "/demo/original");
+  await expect(save).toHaveAttribute("download", "");
+  await page.keyboard.press("Escape");
+  await expect(save).toBeHidden();
+  await expect(page).toHaveURL(/#\/library$/);
 });

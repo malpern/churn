@@ -1945,6 +1945,55 @@ describe("cancel requested title", () => {
 });
 
 describe("library images", () => {
+  it("reuses tagged posters across logins only for the same user", async () => {
+    const config = makeConfig();
+    config.services.jellyfin.apiKey = "test";
+    const images = installFetch(() => new Response(new Uint8Array([42]), {
+      headers: { "content-type": "image/png" },
+    }));
+    const app = await buildServer(config);
+    try {
+      const posterRequests = () => images.mock.calls.filter(([url]) => String(url).includes("/Images/Primary"));
+      const get = (id: string) => {
+        const session = app.sessionStore.create({ id, name: id, isAdmin: false }, "fake");
+        return app.inject({
+          method: "GET",
+          url: "/api/v1/library/images/movie-1?tag=poster-tag",
+          headers: { cookie: "churn_session=" + session.cookieValue },
+        });
+      };
+      expect((await get("first")).statusCode).toBe(200);
+      expect((await get("first")).statusCode).toBe(200);
+      expect(posterRequests()).toHaveLength(1);
+      expect((await get("second")).statusCode).toBe(200);
+      expect(posterRequests()).toHaveLength(2);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("shares resized search artwork and validates the cached image", async () => {
+    const images = installFetch(() => new Response(new Uint8Array([42]), {
+      headers: { "content-type": "image/jpeg" },
+    }));
+    const app = await buildAuthedServer(makeConfig());
+    try {
+      const url = "/api/search/images/radarr?url=" + encodeURIComponent("https://image.tmdb.org/t/p/original/art.jpg");
+      const first = await app.inject({ method: "GET", url: url + "&maxWidth=360" });
+      expect(first.statusCode).toBe(200);
+      expect(images.mock.calls[0]?.[0]).toBe("https://image.tmdb.org/t/p/w500/art.jpg");
+      const second = await app.inject({
+        method: "GET", url: url + "&maxWidth=480",
+        headers: { "if-none-match": String(first.headers.etag) },
+      });
+      expect(second.statusCode).toBe(304);
+      expect((await app.inject({ method: "GET", url: url + "&maxWidth=0" })).statusCode).toBe(400);
+      expect(images).toHaveBeenCalledOnce();
+    } finally {
+      await app.close();
+    }
+  });
+
   it("proxies the image with cache headers", async () => {
     const config = makeConfig({
       jellyfin: {
@@ -1974,6 +2023,15 @@ describe("library images", () => {
     expect(response.headers["content-type"]).toBe("image/png");
     expect(response.headers["cache-control"]).toContain("max-age=86400");
     expect(response.rawPayload).toEqual(Buffer.from([1, 2, 3]));
+    expect(response.headers["cache-control"]).toContain("private");
+    const etag = response.headers.etag;
+    expect(etag).toBeTruthy();
+    const unchanged = await app.inject({
+      method: "GET",
+      url: "/api/library/images/movie-1?tag=poster-tag&maxWidth=400",
+      headers: { "if-none-match": String(etag) },
+    });
+    expect(unchanged.statusCode).toBe(304);
     expect(mock).toHaveBeenCalledOnce();
     await app.close();
   });
