@@ -64,6 +64,7 @@ import { registerPersonRoutes } from "./routes/person.js";
 import { registerRecommendationRoutes } from "./routes/recommendations.js";
 import { createFavoriteStore } from "./recommendation-favorites.js";
 import { createYourRatingStore } from "./your-ratings.js";
+import { householdQuality, registerDownloadQuality } from "./download-quality.js";
 import { registerYourRatingRoutes } from "./routes/your-ratings.js";
 import { registerWatchLaterRoutes } from "./routes/watch-later.js";
 import { createWatchLaterStore } from "./watch-later.js";
@@ -260,7 +261,9 @@ export async function buildServer(
     stateDir: config.stateDir,
     onWarning: (message) => app.log.warn(message),
   });
+  const quality = householdQuality(config.stateDir, (message) => app.log.warn(message));
   const releaseSearch = createReleaseSearchService(config, mediaCache, {
+    downloadQuality: quality.read,
     cacheDir: path.join(cacheDir, "prowlarr"),
   });
   const indexers = createIndexerService(config, {
@@ -537,6 +540,7 @@ export async function buildServer(
   registerSearchRoutes(app, config, { tmdbKey, stories, guides, connections, subjects });
   registerRecommendationRoutes(app, config, favorites, yourRatings);
   registerYourRatingRoutes(app, yourRatings);
+  registerDownloadQuality(app, config, quality);
   registerWatchLaterRoutes(app, config, watchLater);
   registerPersonRoutes(app, config, tmdbKey, stories);
   registerRatingsRoutes(app, config, { ratings, ideas, notes, connections });
