@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { describe, expect, it, onTestFinished } from "vitest";
 
+import { householdQuality } from "../src/download-quality.js";
 import { buildServer } from "../src/server.js";
 import { buildOpenApi, OPENAPI_PATH } from "../scripts/openapi.js";
 import { createContractChecker } from "./support/api-contract-check.js";
@@ -123,6 +124,23 @@ function operations() {
 }
 
 describe("household download quality", () => {
+  it("can make the first write before other stores have started", () => {
+    const { stateDir } = testConfig();
+    const store = householdQuality(stateDir);
+    store.write("saveSpace");
+    expect(householdQuality(stateDir).read()).toBe("saveSpace");
+  });
+
+  it("keeps the server available when the preference cannot be read", () => {
+    const warnings: string[] = [];
+    const { stateDir } = testConfig();
+    const store = householdQuality(stateDir, (message) => warnings.push(message));
+    store.write("automatic");
+    const bad = householdQuality(path.join(stateDir, "download-quality"), (message) => warnings.push(message));
+    expect(bad.read()).toBe("automatic");
+    expect(warnings).toHaveLength(1);
+  });
+
   it("shares the choice across devices and restarts, without changing another household", async () => {
     const config = testConfig();
     config.qbittorrent.apiKey = "test";

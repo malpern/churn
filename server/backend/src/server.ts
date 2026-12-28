@@ -261,7 +261,7 @@ export async function buildServer(
     stateDir: config.stateDir,
     onWarning: (message) => app.log.warn(message),
   });
-  const quality = householdQuality(config.stateDir);
+  const quality = householdQuality(config.stateDir, (message) => app.log.warn(message));
   const releaseSearch = createReleaseSearchService(config, mediaCache, {
     downloadQuality: quality.read,
     cacheDir: path.join(cacheDir, "prowlarr"),
