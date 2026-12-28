@@ -12183,11 +12183,18 @@
           "Churn Home"
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/DeviceForRequest"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/DeviceForRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           }
@@ -12233,11 +12240,18 @@
           "Churn Home"
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/DeviceForRequest"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/DeviceForRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           }
