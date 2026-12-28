@@ -1974,6 +1974,15 @@ describe("library images", () => {
     expect(response.headers["content-type"]).toBe("image/png");
     expect(response.headers["cache-control"]).toContain("max-age=86400");
     expect(response.rawPayload).toEqual(Buffer.from([1, 2, 3]));
+    expect(response.headers["cache-control"]).toContain("private");
+    const etag = response.headers.etag;
+    expect(etag).toBeTruthy();
+    const unchanged = await app.inject({
+      method: "GET",
+      url: "/api/library/images/movie-1?tag=poster-tag&maxWidth=400",
+      headers: { "if-none-match": String(etag) },
+    });
+    expect(unchanged.statusCode).toBe(304);
     expect(mock).toHaveBeenCalledOnce();
     await app.close();
   });

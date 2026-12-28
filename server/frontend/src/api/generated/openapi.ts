@@ -5140,6 +5140,13 @@ export interface operations {
                     "image/*": string;
                 };
             };
+            /** @description Not modified. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description The request failed. */
             default: {
                 headers: {
@@ -5859,6 +5866,8 @@ export interface operations {
             query: {
                 /** @description Artwork address on a host churn allows. */
                 url: string;
+                /** @description Pixels, 1–2000. */
+                maxWidth?: string;
             };
             header?: never;
             path: {
@@ -5877,6 +5886,13 @@ export interface operations {
                 content: {
                     "image/*": string;
                 };
+            };
+            /** @description Not modified. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description The request failed. */
             default: {

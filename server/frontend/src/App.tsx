@@ -1,24 +1,21 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { fetchStatus } from "@/api/client";
 import { installFireTvDpadFocus } from "@/lib/fire-tv-dpad";
 import { Toaster } from "@/components/ui/sonner";
 import { Wordmark } from "@/components/Wordmark";
-import { AppHeader, BottomTabBar } from "@/components/AppHeader";
+import { Skeleton } from "@/components/ui/skeleton";
+import { AppHeader } from "@/components/AppHeader";
 import { AuthProvider, useAuth } from "@/features/auth/AuthProvider";
 import { PasskeySettings } from "@/features/auth/PasskeySettings";
 import { PasswordSettings } from "@/features/auth/PasswordSettings";
 import { useLibraryPosterNavigation } from "@/features/library/use-library-poster-navigation";
-import { DiscoverPage } from "@/pages/DiscoverPage";
-import { IndexersPage } from "@/pages/IndexersPage";
+import type { AppRoute } from "@/hooks/use-hash-route";
 import { LibraryPage } from "@/pages/LibraryPage";
 import { LoginPage } from "@/pages/LoginPage";
-import { MoviePage } from "@/pages/MoviePage";
-import { PairPage } from "@/pages/PairPage";
 import { DeviceSignInPage, useDeviceSignIn } from "@/pages/DeviceSignInPage";
 import { GetChurnPage, useGetChurn } from "@/pages/GetChurnPage";
-import { PeoplePage } from "@/pages/PeoplePage";
 import { PersonPage } from "@/pages/PersonPage";
 import { LearnPage } from "@/pages/LearnPage";
 import { DirectorsPage } from "@/pages/DirectorsPage";
@@ -26,14 +23,20 @@ import { GuidePage } from "@/pages/GuidePage";
 import { GuidesPage } from "@/pages/GuidesPage";
 import { StoryPage } from "@/pages/StoryPage";
 import { RecommendationsPage } from "@/pages/RecommendationsPage";
-import { PlayPage } from "@/pages/PlayPage";
 import { SearchPage } from "@/pages/SearchPage";
-import { ServicesPage } from "@/pages/ServicesPage";
 import { SettingsPage } from "@/pages/SettingsPage";
-import { ShowPage } from "@/pages/ShowPage";
 import { dismissSplash } from "@/lib/splash";
 import { useAppShortcuts } from "@/hooks/use-app-shortcuts";
 import { rememberLibraryView, type LibraryView } from "@/hooks/use-hash-route";
+
+const DiscoverPage = lazy(() => import("@/pages/DiscoverPage").then((m) => ({ default: m.DiscoverPage })));
+const IndexersPage = lazy(() => import("@/pages/IndexersPage").then((m) => ({ default: m.IndexersPage })));
+const MoviePage = lazy(() => import("@/pages/MoviePage").then((m) => ({ default: m.MoviePage })));
+const PairPage = lazy(() => import("@/pages/PairPage").then((m) => ({ default: m.PairPage })));
+const PeoplePage = lazy(() => import("@/pages/PeoplePage").then((m) => ({ default: m.PeoplePage })));
+const PlayPage = lazy(() => import("@/pages/PlayPage").then((m) => ({ default: m.PlayPage })));
+const ServicesPage = lazy(() => import("@/pages/ServicesPage").then((m) => ({ default: m.ServicesPage })));
+const ShowPage = lazy(() => import("@/pages/ShowPage").then((m) => ({ default: m.ShowPage })));
 
 export default function App() {
   useEffect(() => installFireTvDpadFocus(), []);
@@ -42,7 +45,7 @@ export default function App() {
       <AuthProvider>
         <AppShell />
       </AuthProvider>
-      <Toaster theme="dark" richColors />
+      <Toaster theme="dark" />
     </>
   );
 }
@@ -107,6 +110,20 @@ function Dashboard({ onManagePasskeys, onChangePassword }: {
     libraryView.current = route.view ?? "home";
     rememberLibraryView(libraryView.current);
   }
+  const previousPage = useRef(route.page);
+
+  useLayoutEffect(() => {
+    const previous = previousPage.current;
+    previousPage.current = route.page;
+    if (!isTabPage(previous) || !isTabPage(route.page) || previous === route.page) return;
+    const element = main.current;
+    if (!element) return;
+    element.dataset.tabDirection =
+      TAB_ORDER.indexOf(route.page) > TAB_ORDER.indexOf(previous) ? "forward" : "back";
+    element.classList.remove("motion-tab-enter");
+    void element.offsetWidth;
+    element.classList.add("motion-tab-enter");
+  }, [main, route.page]);
 
   useEffect(() => {
     if ((route.page === "people" || route.page === "settings" || route.page === "indexers") && !isAdmin) {
@@ -133,56 +150,65 @@ function Dashboard({ onManagePasskeys, onChangePassword }: {
         onManagePasskeys={onManagePasskeys}
         onChangePassword={onChangePassword}
       />
-      <main ref={main} tabIndex={-1} data-title-from-library={poster ? "" : undefined} className={`app-main mx-auto flex w-full max-w-content flex-1 flex-col gap-8 px-4 py-6 sm:px-6 sm:pb-6 lg:px-10${route.page === "play" ? "" : " pb-[calc(5rem+env(safe-area-inset-bottom))]"}`}>
-        {route.page === "services" ? (
-          <ServicesPage
-            status={statusQuery.data}
-            loading={statusQuery.isLoading}
-            error={statusQuery.error}
-          />
-        ) : null}
-        {keepLibrary ? (
-          <div hidden={route.page !== "library"} onClick={onLibraryClick}>
-            <LibraryPage jellyfinUrl={jellyfinUrl} view={libraryView.current} />
-          </div>
-        ) : null}
-        {route.page === "show" ? (
-          <ShowPage
-            key={`${route.source}:${route.id}`}
-            source={route.source}
-            id={route.id}
-            season={route.season}
-            pendingPosterUrl={poster?.imageUrl}
-          />
-        ) : null}
-        {route.page === "movie" ? (
-          <MoviePage key={`${route.source}:${route.id}`} source={route.source} id={route.id} pendingPosterUrl={poster?.imageUrl} />
-        ) : null}
-        {route.page === "search" ? <SearchPage /> : null}
-        {route.page === "discover" ? <DiscoverPage /> : null}
-        {route.page === "people" && isAdmin ? <PeoplePage /> : null}
-        {route.page === "recommendations" ? <RecommendationsPage /> : null}
-        {route.page === "settings" && isAdmin ? <SettingsPage /> : null}
-        {route.page === "person" ? <PersonPage key={route.id} id={route.id} /> : null}
-        {route.page === "learn" ? <LearnPage subject={route.subject} /> : null}
-        {route.page === "directors" ? <DirectorsPage /> : null}
-        {route.page === "story" ? <StoryPage key={route.id} id={route.id} /> : null}
-        {route.page === "guides" ? <GuidesPage /> : null}
-        {route.page === "guide" ? <GuidePage key={route.id} id={route.id} /> : null}
-        {route.page === "pair" ? <PairPage key={route.code ?? ""} code={route.code} /> : null}
-        {route.page === "indexers" && isAdmin ? <IndexersPage /> : null}
-        {route.page === "play" ? (
-          <PlayPage
-            key={route.id}
-            id={route.id}
-            from={route.from}
-            restart={route.restart}
-          />
-        ) : null}
+      <main ref={main} tabIndex={-1} data-title-from-library={poster ? "" : undefined} className="app-main mx-auto flex w-full max-w-content flex-1 flex-col gap-8 px-4 py-6 sm:px-6 lg:px-10">
+        <Suspense fallback={<Skeleton className="h-64 w-full rounded-xl" />}>
+          {route.page === "services" ? (
+            <ServicesPage
+              status={statusQuery.data}
+              loading={statusQuery.isLoading}
+              error={statusQuery.error}
+            />
+          ) : null}
+          {keepLibrary ? (
+            <div hidden={route.page !== "library"} onClick={onLibraryClick}>
+              <LibraryPage jellyfinUrl={jellyfinUrl} view={libraryView.current} />
+            </div>
+          ) : null}
+          {route.page === "show" ? (
+            <ShowPage
+              key={`${route.source}:${route.id}`}
+              source={route.source}
+              id={route.id}
+              season={route.season}
+              pendingPosterUrl={poster?.imageUrl}
+            />
+          ) : null}
+          {route.page === "movie" ? (
+            <MoviePage key={`${route.source}:${route.id}`} source={route.source} id={route.id} pendingPosterUrl={poster?.imageUrl} />
+          ) : null}
+          {route.page === "search" ? <SearchPage /> : null}
+          {route.page === "discover" ? <DiscoverPage /> : null}
+          {route.page === "people" && isAdmin ? <PeoplePage /> : null}
+          {route.page === "recommendations" ? <RecommendationsPage /> : null}
+          {route.page === "settings" && isAdmin ? <SettingsPage /> : null}
+          {route.page === "person" ? <PersonPage key={route.id} id={route.id} /> : null}
+          {route.page === "learn" ? <LearnPage subject={route.subject} /> : null}
+          {route.page === "directors" ? <DirectorsPage /> : null}
+          {route.page === "story" ? <StoryPage key={route.id} id={route.id} /> : null}
+          {route.page === "guides" ? <GuidesPage /> : null}
+          {route.page === "guide" ? <GuidePage key={route.id} id={route.id} /> : null}
+          {route.page === "pair" ? <PairPage key={route.code ?? ""} code={route.code} /> : null}
+          {route.page === "indexers" && isAdmin ? <IndexersPage /> : null}
+          {route.page === "play" ? (
+            <PlayPage
+              key={route.id}
+              id={route.id}
+              from={route.from}
+              restart={route.restart}
+            />
+          ) : null}
+        </Suspense>
       </main>
-      <BottomTabBar route={route} />
     </div>
   );
+}
+
+const TAB_ORDER = ["library", "search", "discover", "services"] as const;
+
+type TabPage = (typeof TAB_ORDER)[number];
+
+function isTabPage(page: AppRoute["page"]): page is TabPage {
+  return (TAB_ORDER as readonly string[]).includes(page);
 }
 
 /**

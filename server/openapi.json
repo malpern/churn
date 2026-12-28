@@ -7481,6 +7481,9 @@
               }
             }
           },
+          "304": {
+            "description": "Not modified."
+          },
           "default": {
             "description": "The request failed.",
             "content": {
@@ -8668,6 +8671,16 @@
           },
           {
             "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,4}$"
+            },
+            "in": "query",
+            "name": "maxWidth",
+            "required": false,
+            "description": "Pixels, 1–2000."
+          },
+          {
+            "schema": {
               "type": "string"
             },
             "in": "path",
@@ -8687,6 +8700,9 @@
                 }
               }
             }
+          },
+          "304": {
+            "description": "Not modified."
           },
           "default": {
             "description": "The request failed.",
