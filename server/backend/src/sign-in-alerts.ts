@@ -112,8 +112,8 @@ export type SignInAlertStore = ReturnType<typeof createSignInAlertStore>;
 export interface SignInAlertSenderOptions {
   store: SignInAlertStore;
   sender: ApnsSender;
-  /** Whether a device is still signed in and may approve; others are skipped and forgotten. */
-  canApprove: (deviceId: string) => boolean;
+  /** Whose device this is, if it is still signed in and may approve; others are skipped and forgotten. */
+  approver: (deviceId: string) => { name: string; isAdmin: boolean } | undefined;
   /** Called when APNs rejects the provider token, so it is signed again. */
   onProviderTokenRejected?: () => void;
   log?: { info: (message: string) => void; warn: (message: string) => void };
@@ -147,10 +147,16 @@ export function createSignInAlertSender(options: SignInAlertSenderOptions) {
       sentAt.push(at);
       await Promise.all(
         records.map(async (record) => {
-          if (!options.canApprove(record.deviceId)) {
+          const approver = options.approver(record.deviceId);
+          if (!approver) {
             store.remove(record.deviceId);
             return;
           }
+          // The alert's own Sign In button signs it in as whoever taps. Whoever
+          // runs Churn says who a phone or computer is for, in the app: as
+          // theirs, it could sign in others and change connections.
+          const chooses = approver.isAdmin && pairing.deviceKind !== "tv";
+          const screen = pairing.deviceKind === "tv" ? "TV" : "screen";
           try {
             const result = await sender.send({
               environment: record.environment,
@@ -168,12 +174,14 @@ export function createSignInAlertSender(options: SignInAlertSenderOptions) {
                   alert: {
                     title: `Sign in ${pairing.deviceName}?`,
                     // The name is whatever the device says; the code on the screen is what counts.
-                    body: `Allow it only if your ${pairing.deviceKind === "tv" ? "TV" : "screen"} shows the code ${pairing.code}.`,
+                    body: chooses
+                      ? `If its screen shows the code ${pairing.code}, open Churn to say who it's for.`
+                      : `Allow it only if your ${screen} shows the code ${pairing.code}. It will sign in as ${approver.name}.`,
                   },
                   sound: "default",
                   "thread-id": "churn-sign-in",
                   // The app's Sign In and Don't Allow buttons, which need the phone unlocked.
-                  category: "CHURN_SIGN_IN",
+                  ...(chooses ? {} : { category: "CHURN_SIGN_IN" }),
                 },
                 churnSignIn: { code: pairing.code, deviceName: pairing.deviceName },
               },

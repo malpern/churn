@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 
 import type { FastifyInstance, FastifyRequest } from "fastify";
 
@@ -8,6 +8,7 @@ import {
   requireAuth,
   sessionExpiresAt,
   type AuthContext,
+  type ProfileRecord,
   type SessionRecord,
   type SessionStore,
 } from "../auth.js";
@@ -15,9 +16,12 @@ import type { AppConfig } from "../config.js";
 import { cleanDeviceName, isPairingCode, type Pairing, type PairingStore } from "../device-pairing.js";
 import type { DeviceInviteStore } from "../device-invites.js";
 import { ApiError, UpstreamError } from "../errors.js";
+import { addPerson } from "../new-person.js";
 import type {
   DeviceInviteResponse,
   DeviceInviteStatusResponse,
+  DevicePeopleResponse,
+  DevicePerson,
   PairedDevice,
   PairedDevicesResponse,
   PairingApproveResponse,
@@ -27,9 +31,12 @@ import type {
   PairingStatusResponse,
   WaitingPairingsResponse,
 } from "../types.js";
+import { isStillAdmin } from "../still-admin.js";
 import { createJellyfinClient } from "../upstream/jellyfin.js";
 
 const POLL_INTERVAL_SECONDS = 3;
+/** A device whose answer was lost on the way may collect its sign-in again. */
+const COLLECT_AGAIN_MS = 60 * 1000;
 /** Pairing starts per address in the throttle window, approved or not. */
 const MAX_STARTS = 20;
 
@@ -47,6 +54,9 @@ type Approver = Pick<SessionRecord, "user" | "accessToken" | "deviceId" | "kind"
  * The TV's Jellyfin session comes from Jellyfin's Quick Connect, authorized
  * as the person approving, so it is separate from theirs: signing out on the
  * phone leaves the TV signed in, and revoking the TV leaves the phone alone.
+ *
+ * An administrator may sign a device in as somebody else instead: the rest of
+ * the household needs no password, only a name. Never as another administrator.
  */
 export function registerPairingRoutes(
   app: FastifyInstance,
@@ -133,8 +143,11 @@ export function registerPairingRoutes(
         typeof pollToken === "string" ? deps.pairings.getForDevice(request.params.code, pollToken) : undefined;
       if (!pairing) throw notFound();
       if (pairing.status === "pending") return { status: "pending" };
-      deps.pairings.delete(pairing.code);
-      if (pairing.status === "denied" || !pairing.issued) return { status: "denied" };
+      if (pairing.status === "denied" || !pairing.issued) {
+        deps.pairings.delete(pairing.code);
+        return { status: "denied" };
+      }
+      deps.pairings.collected(pairing, COLLECT_AGAIN_MS);
       return {
         status: "approved",
         token: pairing.issued.token,
@@ -192,15 +205,29 @@ export function registerPairingRoutes(
     };
   });
 
-  /** Signs the waiting device in as `auth`'s person. */
-  async function approve(auth: Approver, pairing: Pairing): Promise<SessionRecord> {
+  /** Who the device is for, when that isn't the person approving. */
+  async function personFor(auth: AuthContext, body: unknown): Promise<ProfileRecord | undefined> {
+    const personId = (body as { personId?: unknown } | null | undefined)?.personId;
+    if (personId === undefined) return undefined;
+    if (typeof personId !== "string") throw new ApiError(400, "invalid_request", "personId is a person's id");
+    await requireHead(auth);
+    const person = deps.store.getProfile(personId);
+    if (!person) throw personGone();
+    return person;
+  }
+
+  /** Signs the waiting device in as `person`, or else as `auth`'s person. */
+  async function approve(auth: Approver, pairing: Pairing, person?: ProfileRecord): Promise<SessionRecord> {
     if (pairing.status !== "pending") throw alreadyDecided();
+    const userId = person?.jellyfinUserId ?? auth.user.id;
     let accessToken: string;
+    let user = auth.user;
     try {
-      const asApprover = createJellyfinClient(jellyfin, config.requestTimeoutMs, auth.accessToken, {
-        deviceId: auth.deviceId,
-      });
-      if (!(await asApprover.authorizeQuickConnect(pairing.quickConnectCode, auth.user.id))) {
+      // Only the server's own key may authorize a code for somebody else.
+      const authorizer = person
+        ? createJellyfinClient(jellyfin, config.requestTimeoutMs)
+        : createJellyfinClient(jellyfin, config.requestTimeoutMs, auth.accessToken, { deviceId: auth.deviceId });
+      if (!(await authorizer.authorizeQuickConnect(pairing.quickConnectCode, userId))) {
         throw new ApiError(502, "pairing_failed", "Jellyfin didn't accept the pairing. Start again on the TV.");
       }
       const asDevice = createJellyfinClient(jellyfin, config.requestTimeoutMs, undefined, {
@@ -208,8 +235,16 @@ export function registerPairingRoutes(
         deviceName: pairing.deviceName,
       });
       const result = await asDevice.authenticateWithQuickConnect(pairing.quickConnectSecret);
-      if (!result.AccessToken || result.User?.Id !== auth.user.id) {
+      if (!result.AccessToken || result.User?.Id !== userId) {
         throw new ApiError(502, "pairing_failed", "Jellyfin didn't sign the device in. Start again on the TV.");
+      }
+      if (person) {
+        // Made an administrator in Jellyfin since: they sign in themselves.
+        if (result.User.Policy?.IsAdministrator) {
+          await asDevice.logout(result.AccessToken).catch(() => {});
+          throw new ApiError(403, "forbidden", "Administrators sign in their own devices");
+        }
+        user = { id: userId, name: person.name, isAdmin: false };
       }
       accessToken = result.AccessToken;
     } catch (error) {
@@ -217,46 +252,83 @@ export function registerPairingRoutes(
     }
 
     // Approving twice at once: the first one wins.
-    if (pairing.status !== "pending") throw alreadyDecided();
-    const session = deps.store.create(auth.user, accessToken, {
+    const gone = person !== undefined && !deps.store.getProfile(person.id);
+    if (gone || pairing.status !== "pending") {
+      await createJellyfinClient(jellyfin, config.requestTimeoutMs, accessToken, { deviceId: pairing.deviceId })
+        .logout(accessToken).catch(() => {});
+      throw gone ? personGone() : alreadyDecided();
+    }
+    const session = deps.store.create(user, accessToken, {
       kind: "device",
       deviceId: pairing.deviceId,
       deviceName: pairing.deviceName,
       deviceKind: pairing.deviceKind,
       // Revoking the approving device revokes this one too.
       ...(auth.kind === "device" ? { approvedBy: auth.deviceId } : {}),
-      ...(auth.profileId ? { profileId: auth.profileId } : {}),
+      ...(person ? { profileId: person.id } : auth.profileId ? { profileId: auth.profileId } : {}),
     });
     pairing.status = "approved";
     pairing.issued = {
       token: session.cookieValue,
-      user: auth.user,
+      user,
       expiresAt: sessionExpiresAt(session.record, deps.store.ttlFor(session.record)),
     };
     return session.record;
   }
 
-  app.post<{ Params: { code: string } }>(
+  /** Only whoever runs this Churn signs devices in as somebody else. */
+  async function requireHead(auth: AuthContext): Promise<void> {
+    if (!auth.user.isAdmin || (auth.kind === "device" && !(await isStillAdmin(config, auth.user.id)))) {
+      throw new ApiError(403, "forbidden", "Only the person who set Churn up can sign in other people");
+    }
+  }
+
+  // The rest of the household, for whoever set Churn up to sign devices in for.
+  app.get("/api/tv/people", async (request, reply): Promise<DevicePeopleResponse> => {
+    reply.header("cache-control", "no-store");
+    await requireHead(requireApprover(request));
+    return { people: deps.store.listProfiles().map(devicePerson) };
+  });
+
+  // Someone new, with only a name. They get a password nobody knows; an
+  // administrator can give them a PIN, should they want to use a browser.
+  app.post<{ Body: unknown }>("/api/tv/people", async (request, reply): Promise<DevicePerson> => {
+    reply.header("cache-control", "no-store");
+    await requireHead(requireApprover(request));
+    const name = (request.body as { name?: unknown } | null)?.name;
+    if (typeof name !== "string") throw new ApiError(400, "invalid_request", "A name is required");
+    const person = await addPerson(config, deps.store, {
+      name, password: randomBytes(24).toString("base64url"), initialPin: null,
+    });
+    return devicePerson(person);
+  });
+
+  app.post<{ Params: { code: string }; Body: unknown }>(
     "/api/tv/pair/:code/approve",
     async (request, reply): Promise<PairingApproveResponse> => {
       reply.header("cache-control", "no-store");
       // A person in the dashboard, or a paired phone or Mac signing in a TV.
       const auth = requireApprover(request);
-      const record = await approve(auth, findPairing(deps.pairings, request.params.code));
+      const person = await personFor(auth, request.body);
+      const record = await approve(auth, findPairing(deps.pairings, request.params.code), person);
       return { status: "approved", device: deviceSummary(record) };
     },
   );
 
   // An invite is an approval given ahead of time, for one device.
-  app.post("/api/tv/invites", async (request, reply): Promise<DeviceInviteResponse> => {
+  app.post<{ Body: unknown }>("/api/tv/invites", async (request, reply): Promise<DeviceInviteResponse> => {
     reply.header("cache-control", "no-store");
     const auth = requireApprover(request);
-    const { invite, pass } = deps.invites.create({ sessionId: auth.sessionId, madeBy: auth.deviceId });
+    const person = await personFor(auth, request.body);
+    const { invite, pass } = deps.invites.create({
+      madeBy: auth.deviceId,
+      ...(person ? { personId: person.id } : {}),
+    });
     return {
       id: invite.id,
       pass,
       // In the fragment, which browsers never send anywhere.
-      path: `/#/get?pass=${pass}`,
+      path: `/#/get?pass=${pass}${person ? `&for=${encodeURIComponent(person.name)}` : ""}`,
       expiresAt: new Date(invite.expiresAt).toISOString(),
     };
   });
@@ -285,14 +357,18 @@ export function registerPairingRoutes(
       const invite = typeof pass === "string" ? deps.invites.take(pass) : undefined;
       if (!invite) throw inviteGone();
       try {
-        const inviter = deps.store.get(invite.sessionId);
+        const inviter = deps.store.getByDevice(invite.madeBy);
         if (!inviter) throw inviteGone();
-        await approve(inviter, pairing);
+        const person = invite.personId === undefined ? undefined : deps.store.getProfile(invite.personId);
+        if (invite.personId !== undefined && !person) throw inviteGone();
+        // It waited days, perhaps: they may not run this Churn any more.
+        if (person && !(await isStillAdmin(config, inviter.user.id))) throw inviteGone();
+        await approve(inviter, pairing, person);
       } catch (error) {
         deps.invites.giveBack(invite);
         throw error;
       }
-      invite.deviceName = pairing.deviceName;
+      deps.invites.finish(invite, pairing.deviceName);
       return reply.code(204).send();
     },
   );
@@ -360,6 +436,10 @@ function requireApprover(request: FastifyRequest): AuthContext {
   return auth;
 }
 
+function devicePerson(person: ProfileRecord): DevicePerson {
+  return { id: person.id, name: person.name };
+}
+
 /** Paired devices are listed and revoked by people, never by a paired device. */
 function requirePerson(request: FastifyRequest): AuthContext {
   const auth = requireAuth(request);
@@ -383,6 +463,10 @@ function deviceSummary(record: SessionRecord): PairedDevice {
     pairedAt: new Date(record.createdAt).toISOString(),
     lastSeenAt: new Date(record.lastSeenAt).toISOString(),
   };
+}
+
+function personGone(): ApiError {
+  return new ApiError(404, "person_not_found", "That person isn't in this Churn any more.");
 }
 
 function inviteGone(): ApiError {

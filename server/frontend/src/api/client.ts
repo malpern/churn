@@ -508,7 +508,7 @@ export const fetchMeta = () => unwrap(api.GET("/meta"));
 export const previewPairing = (code: string, token: string) =>
   unwrap(api.GET("/tv/pair/{code}/preview", { params: { path: { code }, header: { "x-churn-pair-token": token } } }));
 export const approvePairing = (code: string) =>
-  unwrap(api.POST("/tv/pair/{code}/approve", { params: { path: { code } } }));
+  unwrap(api.POST("/tv/pair/{code}/approve", { params: { path: { code } }, body: {} }));
 export const denyPairing = (code: string) =>
   unwrapEmpty(api.POST("/tv/pair/{code}/deny", { params: { path: { code } } }));
 export const fetchPairedDevices = () => unwrap(api.GET("/tv/devices"));

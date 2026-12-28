@@ -7,12 +7,14 @@ import { Wordmark } from "@/components/Wordmark";
 
 /**
  * `#/get?pass=…`: where the QR code on Churn's Mac app leads. The pass stays in
- * the fragment, which browsers never send to the server.
+ * the fragment, which browsers never send to the server. A link sent to
+ * somebody says who it is `for`.
  */
-export function parseGetChurn(hash: string): { pass: string } | null {
+export function parseGetChurn(hash: string): { pass: string; name: string } | null {
   const [path, search = ""] = hash.replace(/^#\/?/, "").split("?");
   if (path !== "get") return null;
-  return { pass: new URLSearchParams(search).get("pass")?.trim() ?? "" };
+  const query = new URLSearchParams(search);
+  return { pass: query.get("pass")?.trim() ?? "", name: query.get("for")?.trim().slice(0, 32) ?? "" };
 }
 
 /** Opens the app at this Churn, signed in with the pass. */
@@ -34,12 +36,12 @@ function subscribeToHash(onChange: () => void) {
   return () => window.removeEventListener("hashchange", onChange);
 }
 
-export function useGetChurn(): { pass: string } | null {
+export function useGetChurn(): { pass: string; name: string } | null {
   return parseGetChurn(useSyncExternalStore(subscribeToHash, () => window.location.hash));
 }
 
 /** Two taps: get the app, then open it, signed in. */
-export function GetChurnPage({ pass }: { pass: string }) {
+export function GetChurnPage({ pass, name }: { pass: string; name: string }) {
   const screen = appleScreen(navigator.userAgent, navigator.maxTouchPoints);
   const meta = useQuery({ queryKey: ["meta"], queryFn: fetchMeta, staleTime: Infinity });
   const appLink = meta.data?.appLink;
@@ -50,6 +52,13 @@ export function GetChurnPage({ pass }: { pass: string }) {
         <h1 className="text-center">
           <Wordmark className="text-5xl" />
         </h1>
+        {name ? (
+          <p className="text-center text-lg">
+            {screen
+              ? `${name}, there's a cinema at home for you.`
+              : `${name}, open this link on your iPhone or iPad while you're at home.`}
+          </p>
+        ) : null}
         {screen ? (
           <ol className="flex flex-col gap-7">
             {appLink ? (
@@ -84,6 +93,20 @@ export function GetChurnPage({ pass }: { pass: string }) {
         <a className="text-center text-sm text-muted-foreground underline-offset-4 hover:underline" href="#/">
           Use Churn in the browser
         </a>
+        <details className="text-sm text-muted-foreground">
+          <summary className="cursor-pointer text-center underline-offset-4 hover:underline">How to remove Churn</summary>
+          <div className="mt-4 flex flex-col gap-3">
+            <p>
+              On an iPhone, iPad or Apple TV, delete it like any other app. That changes nothing for anyone else.
+            </p>
+            <p>
+              On the Mac that shares your films, choose Uninstall Churn… from the Churn menu. Your films stay where they
+              are. Everyone's sign-ins and places in what they're watching are deleted, and other screens can't watch
+              from that Mac any more.
+            </p>
+            <p>If you only move that Mac's app to the Trash, its data stays on the Mac.</p>
+          </div>
+        </details>
       </div>
     </main>
   );

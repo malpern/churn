@@ -1,4 +1,5 @@
-import { mkdtempSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -66,11 +67,14 @@ interface FakeJellyfin {
   loggedOut: string[];
   /** Device names Jellyfin saw on Quick Connect requests. */
   deviceHeaders: string[];
+  /** Everyone with an account, by id. */
+  users: Map<string, { Id: string; Name: string; Policy?: { IsAdministrator: boolean } }>;
 }
 
 /** A Jellyfin that does password sign-in and Quick Connect, and records sign-outs. */
 function installJellyfin(): FakeJellyfin {
-  const fake: FakeJellyfin = { quickConnectEnabled: true, authorized: new Set(), loggedOut: [], deviceHeaders: [] };
+  const fake: FakeJellyfin = { quickConnectEnabled: true, authorized: new Set(), loggedOut: [], deviceHeaders: [], users: new Map([[admin.Id, admin]]) };
+  const signsIn = new Map<string, string>();
   let next = 0;
   const secrets = new Map<string, string>();
   vi.stubGlobal(
@@ -94,9 +98,12 @@ function installJellyfin(): FakeJellyfin {
         // browser's, or a paired app's own device session.
         const token = headers.get("x-emby-token") ?? "";
         const approver = token === "browser-token" || token.startsWith("device-token-for-");
-        if (!approver || url.searchParams.get("userId") !== admin.Id) {
+        // As in Jellyfin, the server's own key may name anybody; a person, only themselves.
+        const userId = url.searchParams.get("userId") ?? "";
+        if (token === "jellyfin-key" ? !fake.users.has(userId) : !approver || userId !== admin.Id) {
           return jsonResponse({}, 401);
         }
+        signsIn.set(url.searchParams.get("code") ?? "", userId);
         fake.authorized.add(url.searchParams.get("code") ?? "");
         return jsonResponse(true);
       }
@@ -104,8 +111,18 @@ function installJellyfin(): FakeJellyfin {
         const secret = (JSON.parse(String(init?.body)) as { Secret: string }).Secret;
         const code = [...secrets].find(([, value]) => value === secret)?.[0];
         if (!code || !fake.authorized.has(code)) return jsonResponse({}, 401);
-        return jsonResponse({ AccessToken: `device-token-for-${code}`, User: admin });
+        return jsonResponse({ AccessToken: `device-token-for-${code}`, User: fake.users.get(signsIn.get(code) ?? "") });
       }
+      if (url.pathname === "/Users") return jsonResponse([...fake.users.values()]);
+      if (url.pathname === "/Users/New") {
+        const { Name } = JSON.parse(String(init?.body)) as { Name: string };
+        // As Jellyfin 10.11 answers: a bare 400 for the curly apostrophe, "&", "," and the like.
+        if (/[^\p{L}\p{M}\p{N}\p{Pc} \-'.@+]/u.test(Name)) return jsonResponse("Error processing request.", 400);
+        const user = { Id: `user-${fake.users.size + 1}`, Name };
+        fake.users.set(user.Id, user);
+        return jsonResponse(user);
+      }
+      if (/^\/Users\/[^/]+\/Password$/.test(url.pathname) || url.pathname === "/Users/Password") return new Response(null, { status: 204 });
       if (url.pathname === "/Sessions/Logout") {
         fake.loggedOut.push(headers.get("x-emby-token") ?? "");
         return new Response(null, { status: 204 });
@@ -163,6 +180,21 @@ describe("pairing codes", () => {
 });
 
 describe("device names", () => {
+  it("are over a minute after the device first collects its sign-in", () => {
+    let clock = 0;
+    const store = createPairingStore({ now: () => clock });
+    const { pairing, pollToken } = store.create({
+      deviceName: "TV", deviceKind: "tv", deviceId: "tv", quickConnectCode: "QC", quickConnectSecret: "secret",
+    })!;
+    store.collected(pairing, 60_000);
+    clock = 59_000;
+    expect(store.getForDevice(pairing.code, pollToken)).toBe(pairing);
+    // Asking again doesn't buy more time.
+    store.collected(pairing, 60_000);
+    clock = 60_000;
+    expect(store.getForDevice(pairing.code, pollToken)).toBeUndefined();
+  });
+
   it("drop quotes and control characters, so they are safe inside Jellyfin's header", () => {
     expect(cleanDeviceName('Living "Room"\r\nTV\\')).toBe("Living Room TV");
     expect(cleanDeviceName("  Bedroom   Apple TV ")).toBe("Bedroom Apple TV");
@@ -188,6 +220,13 @@ async function pairFromDashboard(
   });
   return delivered.json().token as string;
 }
+
+describe("device names", () => {
+  it("lose what can't be seen or turns the text around", () => {
+    expect(cleanDeviceName("\u202eVT\u202c Living\u200b Room\u2066")).toBe("VT Living Room");
+    expect(cleanDeviceName("\u200b\u2060")).toBeUndefined();
+  });
+});
 
 describe("device pairing", () => {
   it("pairs a TV approved from the dashboard, and the TV signs in with its own token", async () => {
@@ -220,11 +259,11 @@ describe("device pairing", () => {
     expect(approved.statusCode).toBe(200);
     expect(approved.json().device).toMatchObject({ name: "Living Room TV", user: { id: "user-1", name: "Ada" } });
 
-    // The token comes once.
+    // The token comes again only while its answer may have been lost.
     const delivered = (await poll()).json();
     expect(delivered).toMatchObject({ status: "approved", user: { id: "user-1" } });
     expect(typeof delivered.token).toBe("string");
-    expect((await poll()).statusCode).toBe(404);
+    expect((await poll()).json()).toEqual(delivered);
 
     // The TV is signed in as a device, on its own Jellyfin session.
     const bearer = { authorization: `Bearer ${delivered.token}` };
@@ -549,8 +588,8 @@ describe("device invites", () => {
 
   it("are limited per person, dropping used ones first and never anyone else's", () => {
     const store = createDeviceInviteStore();
-    const ada = { sessionId: "ada", madeBy: "mac" };
-    const other = store.create({ sessionId: "grace", madeBy: "phone" });
+    const ada = { madeBy: "mac" };
+    const other = store.create({ madeBy: "phone" });
     const first = store.create(ada);
     const second = store.create(ada);
     store.take(second.pass);
@@ -565,7 +604,7 @@ describe("device invites", () => {
   it("expire, and work again when the device couldn't be signed in", () => {
     let now = 1_000;
     const store = createDeviceInviteStore({ now: () => now, ttlMs: 60_000 });
-    const { invite: made, pass } = store.create({ sessionId: "s", madeBy: "mac" });
+    const { invite: made, pass } = store.create({ madeBy: "mac" });
     expect(store.take(pass)).toBe(made);
     expect(store.take(pass)).toBeUndefined();
     store.giveBack(made);
@@ -573,6 +612,221 @@ describe("device invites", () => {
     store.giveBack(made);
     now += 60_000;
     expect(store.take(pass)).toBeUndefined();
+  });
+});
+
+describe("devices for the rest of the household", () => {
+  type App = Awaited<ReturnType<typeof buildServer>>;
+  const mac = async (app: App) => ({
+    authorization: `Bearer ${await pairFromDashboard(app, await signIn(app), "Ada's Mac", "computer")}`,
+  });
+  const add = (app: App, headers: Record<string, string>, name: string) =>
+    app.inject({ method: "POST", url: "/api/v1/tv/people", headers, payload: { name } });
+  const approve = (app: App, headers: Record<string, string>, code: string, personId: string) =>
+    app.inject({ method: "POST", url: `/api/v1/tv/pair/${code}/approve`, headers, payload: { personId } });
+  const invite = (app: App, headers: Record<string, string>, personId: string) =>
+    app.inject({ method: "POST", url: "/api/v1/tv/invites", headers, payload: { personId } });
+  const use = (app: App, started: { code: string; pollToken: string }, pass: string) =>
+    app.inject({
+      method: "POST",
+      url: `/api/v1/tv/pair/${started.code}/use-invite`,
+      headers: { "x-churn-pair-token": started.pollToken },
+      payload: { pass },
+    });
+  const collect = async (app: App, started: { code: string; pollToken: string }) =>
+    (await app.inject({
+      method: "GET",
+      url: `/api/v1/tv/pair/${started.code}`,
+      headers: { "x-churn-pair-token": started.pollToken },
+    })).json();
+
+  it("are signed in as someone new, who only needed a name", async () => {
+    installJellyfin();
+    const app = await buildServer(makeConfig());
+    const head = await mac(app);
+    const people = () => app.inject({ method: "GET", url: "/api/v1/tv/people", headers: head });
+    expect((await people()).json()).toEqual({ people: [] });
+    const sam = (await add(app, head, " Sam ")).json();
+    expect(sam.name).toBe("Sam");
+    expect((await people()).json()).toEqual({ people: [sam] });
+    expect((await add(app, head, "sam")).statusCode).toBe(409);
+    expect((await add(app, head, "Ada")).statusCode).toBe(409);
+    expect((await add(app, head, "  ")).statusCode).toBe(400);
+
+    const phone = await startPairing(app, "Sam's iPhone", "phone");
+    expect((await approve(app, head, phone.code, sam.id)).json()).toMatchObject({ device: { user: { name: "Sam" } } });
+    const delivered = await collect(app, phone);
+    expect(delivered.user).toMatchObject({ name: "Sam", isAdmin: false });
+    const session = await app.inject({
+      method: "GET", url: "/api/auth/session", headers: { authorization: `Bearer ${delivered.token}` },
+    });
+    expect(session.json()).toMatchObject({ authenticated: true, user: { name: "Sam", isAdmin: false } });
+    await app.close();
+  });
+
+  it("are only for whoever set Churn up to sign in, and never as another administrator", async () => {
+    const fake = installJellyfin();
+    const app = await buildServer(makeConfig());
+    const head = await mac(app);
+    const sam = (await add(app, head, "Sam")).json();
+    const grace = (await add(app, head, "Grace")).json();
+    const phone = await startPairing(app, "Sam's iPhone", "phone");
+    await approve(app, head, phone.code, sam.id);
+    const samsPhone = { authorization: `Bearer ${(await collect(app, phone)).token}` };
+
+    const waiting = await startPairing(app, "iPad", "phone");
+    expect((await app.inject({ method: "GET", url: "/api/v1/tv/people", headers: samsPhone })).statusCode).toBe(403);
+    expect((await add(app, samsPhone, "Mallory")).statusCode).toBe(403);
+    expect((await approve(app, samsPhone, waiting.code, grace.id)).statusCode).toBe(403);
+    expect((await invite(app, samsPhone, grace.id)).statusCode).toBe(403);
+    expect((await approve(app, head, waiting.code, "nobody")).statusCode).toBe(404);
+
+    const inJellyfin = [...fake.users.values()].find((user) => user.Name === "Grace")!;
+    inJellyfin.Policy = { IsAdministrator: true };
+    expect((await approve(app, head, waiting.code, grace.id)).statusCode).toBe(403);
+    expect(await collect(app, waiting)).toEqual({ status: "pending" });
+    expect(fake.loggedOut).toHaveLength(1);
+    await app.close();
+  });
+
+  it("can no longer be signed in by someone who stopped running Churn", async () => {
+    const fake = installJellyfin();
+    const app = await buildServer(makeConfig());
+    const head = await mac(app);
+    const sam = (await add(app, head, "Sam")).json();
+    const made = (await invite(app, head, sam.id)).json();
+    // Their paired Mac still remembers them as an administrator.
+    fake.users.set(admin.Id, { ...admin, Policy: { IsAdministrator: false } });
+    const phone = await startPairing(app, "iPhone", "phone");
+    expect((await app.inject({ method: "GET", url: "/api/v1/tv/people", headers: head })).statusCode).toBe(403);
+    expect((await add(app, head, "Robin")).statusCode).toBe(403);
+    expect((await approve(app, head, phone.code, sam.id)).statusCode).toBe(403);
+    expect((await invite(app, head, sam.id)).statusCode).toBe(403);
+    expect((await use(app, phone, made.pass)).statusCode).toBe(404);
+    expect(await collect(app, phone)).toEqual({ status: "pending" });
+    await app.close();
+  });
+
+  it("stop being invited by a link made before their PIN was reset", async () => {
+    installJellyfin();
+    const app = await buildServer(makeConfig());
+    const cookie = await signIn(app);
+    const sam = (await add(app, { cookie }, "Sam")).json();
+    const made = (await invite(app, { cookie }, sam.id)).json();
+    expect((await app.inject({ method: "POST", url: `/api/v1/profiles/${sam.id}/pin`, headers: { cookie } })).statusCode).toBe(200);
+    expect((await use(app, await startPairing(app, "iPhone", "phone"), made.pass)).statusCode).toBe(404);
+    await app.close();
+  });
+
+  it("can be invited by a link that greets them, works once and survives a restart", async () => {
+    installJellyfin();
+    const config = makeConfig();
+    let app = await buildServer(config);
+    const head = await mac(app);
+    const sam = (await add(app, head, "Zoë O\u2019Neil")).json();
+    const made = (await invite(app, head, sam.id)).json();
+    expect(made.path).toBe(`/#/get?pass=${made.pass}&for=Zo%C3%AB%20O'Neil`);
+    expect(Date.parse(made.expiresAt) - Date.now()).toBeGreaterThan(2 * 24 * 60 * 60 * 1000);
+    await app.close();
+
+    app = await buildServer(config);
+    const phone = await startPairing(app, "iPhone", "phone");
+    expect((await use(app, phone, made.pass)).statusCode).toBe(204);
+    expect((await collect(app, phone)).user.name).toBe("Zoë O'Neil");
+    const status = await app.inject({ method: "GET", url: `/api/v1/tv/invites/${made.id}`, headers: head });
+    expect(status.json()).toEqual({ status: "used", deviceName: "iPhone" });
+    await app.close();
+
+    app = await buildServer(config);
+    expect((await use(app, await startPairing(app, "Another", "phone"), made.pass)).statusCode).toBe(404);
+    await app.close();
+  });
+
+  it("stop being invited by an older link, or once the person is gone", async () => {
+    installJellyfin();
+    const config = makeConfig();
+    const app = await buildServer(config);
+    const cookie = await signIn(app);
+    const sam = (await add(app, { cookie }, "Sam")).json();
+    const first = (await invite(app, { cookie }, sam.id)).json();
+    const second = (await invite(app, { cookie }, sam.id)).json();
+    const phone = await startPairing(app, "iPhone", "phone");
+    expect((await use(app, phone, first.pass)).statusCode).toBe(404);
+    // Only the newer one is kept, and not the pass itself.
+    const kept = JSON.parse(readFileSync(path.join(config.stateDir, "device-invites.json"), "utf8")) as { id: string; passHash: string }[];
+    expect(kept.map((one) => one.id)).toEqual([second.id]);
+    expect(kept[0]!.passHash).toBe(createHash("sha256").update(second.pass).digest("hex"));
+    app.sessionStore.deleteProfile(sam.id);
+    expect((await use(app, phone, second.pass)).statusCode).toBe(404);
+    await app.close();
+  });
+
+  it("says a name can't be used, rather than that somebody has it", async () => {
+    installJellyfin();
+    const app = await buildServer(makeConfig());
+    const head = await mac(app);
+    for (const name of ["Sam & Co", "Sam/Alex", "Sam \u{1F600}"]) {
+      const refused = await add(app, head, name);
+      expect([refused.statusCode, refused.json().error.code]).toEqual([400, "invalid_name"]);
+    }
+    await app.close();
+  });
+
+  it("signs nobody in when the person is removed while Jellyfin is answering", async () => {
+    const fake = installJellyfin();
+    const app = await buildServer(makeConfig());
+    const head = await mac(app);
+    const sam = (await add(app, head, "Sam")).json();
+    const phone = await startPairing(app, "iPhone", "phone");
+    const answer = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+      const response = await answer(input, init);
+      if (String(input).endsWith("/Users/AuthenticateWithQuickConnect")) app.sessionStore.deleteProfile(sam.id);
+      return response;
+    });
+    const refused = await approve(app, head, phone.code, sam.id);
+    expect([refused.statusCode, refused.json().error.code]).toEqual([404, "person_not_found"]);
+    expect(await collect(app, phone)).toEqual({ status: "pending" });
+    expect(fake.loggedOut).toHaveLength(1);
+    await app.close();
+  });
+});
+
+describe("links to other people", () => {
+  it("never brings back a link that was stopped while it was being used", () => {
+    const store = createDeviceInviteStore();
+    const { pass } = store.create({ madeBy: "mac", personId: "sam" });
+    const taken = store.take(pass)!;
+    store.revokeForPerson("sam");
+    store.giveBack(taken);
+    expect(store.take(pass)).toBeUndefined();
+  });
+
+  it("never brings back a link that was replaced while it was being used", () => {
+    const store = createDeviceInviteStore();
+    const old = store.create({ madeBy: "mac", personId: "sam" });
+    const using = store.take(old.pass)!;
+    const fresh = store.create({ madeBy: "mac", personId: "sam" });
+    store.giveBack(using);
+    expect(store.take(old.pass)).toBeUndefined();
+    // On its own, a link that came to nothing works again.
+    store.giveBack(store.take(fresh.pass)!);
+    expect(store.take(fresh.pass)).toBeDefined();
+  });
+
+  it("run out after three days, and are gone if a restart cut them short", () => {
+    let now = 0;
+    const stateDir = mkdtempSync(path.join(tmpdir(), "churn-invites-"));
+    const store = createDeviceInviteStore({ now: () => now, stateDir });
+    const late = store.create({ madeBy: "mac", personId: "sam" });
+    const cut = store.create({ madeBy: "mac", personId: "alex" });
+    store.take(cut.pass);
+    const restarted = createDeviceInviteStore({ now: () => now, stateDir });
+    expect(restarted.get(cut.invite.id)).toBeUndefined();
+    now = 3 * 24 * 60 * 60 * 1000 - 1;
+    expect(restarted.get(late.invite.id)).toBeDefined();
+    now += 1;
+    expect(restarted.take(late.pass)).toBeUndefined();
   });
 });
 

@@ -164,7 +164,7 @@ describe("sign-in alerts", () => {
     await app.inject({ method: "POST", url: "/api/v1/tv/pair/start", payload: { deviceName: "Sam's iPhone", deviceKind: "phone" } });
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(apns.requests).toHaveLength(1);
-    expect(push.payload).toMatchObject({ aps: { alert: { body: `Allow it only if your TV shows the code ${code}.` } } });
+    expect(push.payload).toMatchObject({ aps: { alert: { body: `Allow it only if your TV shows the code ${code}. It will sign in as Ada.` } } });
 
     // A Mac whose person chose to sign it in from their iPhone asks too.
     const mac = await app.inject({
@@ -175,7 +175,7 @@ describe("sign-in alerts", () => {
     const macCode = mac.json().code as string;
     await vi.waitFor(() => expect(apns.requests).toHaveLength(2));
     expect(apns.requests[1]!.payload).toMatchObject({
-      aps: { alert: { title: "Sign in Churn on Sam's Mac?", body: `Allow it only if your screen shows the code ${macCode}.` } },
+      aps: { alert: { title: "Sign in Churn on Sam's Mac?", body: `Allow it only if your screen shows the code ${macCode}. It will sign in as Ada.` } },
       churnSignIn: { code: macCode, deviceName: "Churn on Sam's Mac" },
     });
     await app.close();
@@ -236,6 +236,21 @@ describe("the sign-in alert sender", () => {
     registeredAt: 1,
   });
 
+  it("leave who a phone or computer is for to the app, when it's whoever runs Churn who is asked", async () => {
+    const store = createSignInAlertStore({ stateDir: tempDir() });
+    store.put(record("phone-1"));
+    const apns = new FakeApns();
+    const sender = createSignInAlertSender({ store, sender: apns, approver: () => ({ name: "Ada", isAdmin: true }) });
+    await sender.deviceWaiting({ ...waiting, code: "PHN234", deviceKind: "phone" });
+    const { aps } = apns.requests[0]!.payload as { aps: { alert: { body: string }; category?: string } };
+    // No button that would sign it in as Ada, unasked.
+    expect(aps.category).toBeUndefined();
+    expect(aps.alert.body).toBe("If its screen shows the code PHN234, open Churn to say who it's for.");
+    // A TV can't let anyone else in, so that stays one tap.
+    await sender.deviceWaiting({ ...waiting, code: "TVV234", deviceKind: "tv" });
+    expect(apns.requests[1]!.payload).toMatchObject({ aps: { category: "CHURN_SIGN_IN" } });
+  });
+
   it("forgets tokens APNs says are gone, and devices that can no longer approve", async () => {
     const dir = tempDir();
     const store = createSignInAlertStore({ stateDir: dir });
@@ -244,7 +259,7 @@ describe("the sign-in alert sender", () => {
     store.put(record("revoked"));
     const apns = new FakeApns();
     apns.answers = [{ status: 410, reason: "Unregistered" }, { status: 200 }];
-    const sender = createSignInAlertSender({ store, sender: apns, canApprove: (deviceId) => deviceId !== "revoked" });
+    const sender = createSignInAlertSender({ store, sender: apns, approver: (deviceId) => (deviceId === "revoked" ? undefined : { name: "Ada", isAdmin: false }) });
     await sender.deviceWaiting(waiting);
     expect(apns.requests.map((request) => request.token)).toEqual([TOKEN, OTHER_TOKEN]);
     expect(apns.requests[0]!.headers["apns-expiration"]).toBe(String(Math.floor(waiting.expiresAt / 1000)));
@@ -267,7 +282,7 @@ describe("the sign-in alert sender", () => {
     const sender = createSignInAlertSender({
       store,
       sender: apns,
-      canApprove: () => true,
+      approver: () => ({ name: "Ada", isAdmin: false }),
       onProviderTokenRejected: reset,
       log: { info: () => {}, warn },
     });
@@ -286,7 +301,7 @@ describe("the sign-in alert sender", () => {
     const sender = createSignInAlertSender({
       store,
       sender: apns,
-      canApprove: () => true,
+      approver: () => ({ name: "Ada", isAdmin: false }),
       limit: { alerts: 2, perMs: 60_000 },
       now: () => clock,
     });

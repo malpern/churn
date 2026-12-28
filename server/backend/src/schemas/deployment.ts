@@ -427,9 +427,29 @@ export const WaitingPairingsResponse = model("WaitingPairingsResponse", Type.Obj
 }));
 export type WaitingPairingsResponse = Static<typeof WaitingPairingsResponse>;
 
+/** Someone in the household whose devices an administrator may sign in. */
+export const DevicePerson = model("DevicePerson", Type.Object({
+  id: Type.String(),
+  name: Type.String(),
+}));
+export type DevicePerson = Static<typeof DevicePerson>;
+
+/** `GET /api/tv/people`: everyone but administrators, who sign in their own. */
+export const DevicePeopleResponse = model("DevicePeopleResponse", Type.Object({
+  people: Type.Array(ref(DevicePerson)),
+}));
+export type DevicePeopleResponse = Static<typeof DevicePeopleResponse>;
+
+/** Who a device or pass is for; the person asking, if left out. */
+export const DeviceForRequest = model("DeviceForRequest", Type.Object({
+  personId: Type.Optional(Type.String()),
+}));
+export type DeviceForRequest = Static<typeof DeviceForRequest>;
+
 /**
- * `POST /api/tv/invites`: a pass that signs in one new device as the person
- * asking, within half an hour. Show it as a QR code of `path`.
+ * `POST /api/tv/invites`: a pass that signs in one new device, as the person
+ * asking within half an hour, or as `personId` within three days. Show it as
+ * a QR code of `path`, or send it as a link.
  */
 export const DeviceInviteResponse = model("DeviceInviteResponse", Type.Object({
   id: Type.String(),

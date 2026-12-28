@@ -2063,6 +2063,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/tv/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listDevicePeople"];
+        put?: never;
+        post: operations["addDevicePerson"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/tv/pair/{code}/approve": {
         parameters: {
             query?: never;
@@ -2553,6 +2569,9 @@ export interface components {
             detail?: string;
             items: components["schemas"]["DeleteSuggestion"][];
         };
+        DeviceForRequest: {
+            personId?: string;
+        };
         DeviceInviteResponse: {
             id: string;
             pass: string;
@@ -2566,6 +2585,13 @@ export interface components {
         };
         /** @enum {string} */
         DeviceKind: "tv" | "phone" | "computer";
+        DevicePeopleResponse: {
+            people: components["schemas"]["DevicePerson"][];
+        };
+        DevicePerson: {
+            id: string;
+            name: string;
+        };
         DirectorSummary: {
             id: string;
             title: string;
@@ -8307,6 +8333,70 @@ export interface operations {
             };
         };
     };
+    listDevicePeople: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevicePeopleResponse"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    addDevicePerson: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevicePerson"];
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     approvePairing: {
         parameters: {
             query?: never;
@@ -8316,7 +8406,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["DeviceForRequest"] | null;
+            };
+        };
         responses: {
             /** @description Default Response */
             200: {
@@ -8345,7 +8439,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["DeviceForRequest"] | null;
+            };
+        };
         responses: {
             /** @description Default Response */
             200: {
