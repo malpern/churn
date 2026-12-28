@@ -6754,6 +6754,10 @@ export interface operations {
         parameters: {
             query?: {
                 itemId?: string;
+                /** @description `1` for a page that is open, before anyone asks to watch. It may stay `available`. */
+                early?: string;
+                /** @description `1` to be answered once it is ready, or after a few seconds. */
+                wait?: string;
             };
             header?: never;
             path: {

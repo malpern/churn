@@ -21,6 +21,11 @@ const ratedTitle = {
   title: Type.String(), year: Type.Optional(Type.Number()), genres: Type.Optional(Type.Array(Type.String())),
 };
 const trailerQuery = Type.Object({ itemId: Type.Optional(Type.String()) });
+const askForTrailerQuery = Type.Object({
+  itemId: Type.Optional(Type.String()),
+  early: Type.Optional(Type.String({ description: "`1` for a page that is open, before anyone asks to watch. It may stay `available`." })),
+  wait: Type.Optional(Type.String({ description: "`1` to be answered once it is ready, or after a few seconds." })),
+});
 const poll = Type.Object({ "x-churn-pair-token": Type.String() });
 
 interface Route {
@@ -90,7 +95,7 @@ const routes: Record<string, Route> = {
   "GET /api/title-notes/:tmdbId": { id: "getTitleNotes", result: ref(models.TitleNotesResponse) },
   "POST /api/title-notes/:tmdbId": { id: "askForTitleNotes", result: ref(models.TitleNotesResponse) },
   "GET /api/trailers/:kind/:tmdbId": { id: "getTrailer", result: ref(models.TrailerResponse), query: trailerQuery },
-  "POST /api/trailers/:kind/:tmdbId": { id: "fetchTrailer", result: ref(models.TrailerResponse), query: trailerQuery },
+  "POST /api/trailers/:kind/:tmdbId": { id: "fetchTrailer", result: ref(models.TrailerResponse), query: askForTrailerQuery },
   "GET /api/trailers/file/:id": { id: "streamTrailer", file: "video/mp4" },
   "GET /api/settings/connections": { id: "listConnections", result: ref(models.ConnectionsResponse) },
   "PUT /api/settings/connections/:id": { id: "connectWithKey", body: Type.Object({ apiKey: Type.String() }), result: ref(models.ConnectionsResponse) },

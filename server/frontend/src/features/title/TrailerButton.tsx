@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ClapperboardIcon, ExternalLinkIcon, Loader2Icon } from "lucide-react";
 
@@ -29,6 +29,16 @@ export function TrailerButton({ of }: { of: TrailerOf }) {
     staleTime: 60 * 60_000,
     retry: false,
   });
+  // Fetched while the page is read, so it is here when it's wanted. Not for a page only passed through.
+  const { kind, tmdbId, itemId } = of;
+  const canFetch = data?.file === "available";
+  useEffect(() => {
+    if (!canFetch) return;
+    const timer = setTimeout(() => {
+      askForTrailer({ kind, tmdbId, itemId }, "early").catch(() => {});
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [canFetch, kind, tmdbId, itemId]);
   if (!data?.youtubeId) return null;
   const label = <><ClapperboardIcon data-icon="inline-start" />Trailer</>;
   if (data.file === "off") {
@@ -61,6 +71,11 @@ export function TrailerDialog({ of, open, onOpenChange }: { of: TrailerOf; open:
 
 function Trailer({ of }: { of: TrailerOf }) {
   const [broken, setBroken] = useState(false);
+  const [isSlow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), 1000);
+    return () => clearTimeout(timer);
+  }, []);
   const { data, isError } = useQuery({
     queryKey: ["trailer-file", of.kind, of.tmdbId, of.itemId],
     queryFn: () => askForTrailer(of),
@@ -86,7 +101,11 @@ function Trailer({ of }: { of: TrailerOf }) {
   return (
     <Stage>
       {!over ? (
-        <Loader2Icon className="size-8 animate-spin opacity-70" role="status" aria-label="Getting the trailer" />
+        <Loader2Icon
+          className={`size-8 animate-spin transition-opacity ${isSlow ? "opacity-70" : "opacity-0"}`}
+          role="status"
+          aria-label="Getting the trailer"
+        />
       ) : data?.youtubeId ? (
         <>
           <p role="status">{data.file === "off" ? "This trailer is on YouTube." : "This trailer won’t play here right now."}</p>

@@ -459,9 +459,13 @@ const trailerOf = ({ kind, tmdbId, itemId }: { kind: "movie" | "show"; tmdbId?: 
 /** Whether there is a trailer, and how it can be watched. */
 export const fetchTrailer = (of: Parameters<typeof trailerOf>[0]) =>
   unwrap(api.GET("/trailers/{kind}/{tmdbId}", trailerOf(of)));
-/** Has churn fetch it. Ask again to hear how that goes. */
-export const askForTrailer = (of: Parameters<typeof trailerOf>[0]) =>
-  unwrap(api.POST("/trailers/{kind}/{tmdbId}", trailerOf(of)));
+/** Has churn fetch it, and answers when it's here. Ask again if it is still on its way. */
+export const askForTrailer = (of: Parameters<typeof trailerOf>[0], when: "now" | "early" = "now") => {
+  const { params: { path, query } } = trailerOf(of);
+  return unwrap(api.POST("/trailers/{kind}/{tmdbId}", {
+    params: { path, query: { ...query, ...(when === "early" ? { early: "1" } : { wait: "1" }) } },
+  }));
+};
 export const fetchConnections = () => unwrap(api.GET("/settings/connections"));
 export const connectWithKey = (id: string, apiKey: string) =>
   unwrap(api.PUT("/settings/connections/{id}", { params: { path: { id } }, body: { apiKey } }));
