@@ -109,12 +109,14 @@ export async function loadLibraryImage(
   ].join("|");
 
   try {
-    const image = await imageCache.getOrLoad(key, () => {
+    const load = () => {
       const client = createJellyfinClient(service, config.requestTimeoutMs, auth.accessToken, {
         deviceId: auth.deviceId,
       });
       return client.getItemImage(itemId, query);
-    });
+    };
+    // Only tagged library art has a revision that changes when it is replaced.
+    const image = query.tag ? await imageCache.getOrLoad(key, load) : await load();
     if (!image) {
       throw new ApiError(404, "image_not_found", "Image not found");
     }

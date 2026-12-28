@@ -128,6 +128,12 @@ export function createImageCache(options: ImageCacheOptions) {
       const names = await readdir(cacheDir).catch(() => [] as string[]);
       const entries: Array<{ hash: string; file: string; mtimeMs: number; size: number }> = [];
       for (const name of names) {
+        if (/^[a-f0-9]{64}\.\d+\.\d+\.tmp$/.test(name)) {
+          const file = path.join(cacheDir, name);
+          const info = await stat(file).catch(() => undefined);
+          if (info && now() - info.mtimeMs > 86_400_000) await unlink(file).catch(() => undefined);
+          continue;
+        }
         if (!name.endsWith(".bin")) {
           continue;
         }
@@ -147,14 +153,15 @@ export function createImageCache(options: ImageCacheOptions) {
 
       const cutoff = now() - maxAgeMs;
       let total = 0;
-      const live = entries.filter((entry) => {
+      const live: typeof entries = [];
+      for (const entry of entries) {
         if (entry.mtimeMs < cutoff) {
-          void unlink(entry.file).catch(() => undefined);
-          return false;
+          await unlink(entry.file).catch(() => undefined);
+          continue;
         }
         total += entry.size;
-        return true;
-      });
+        live.push(entry);
+      }
       live.sort((a, b) => a.mtimeMs - b.mtimeMs);
 
       for (const entry of live) {
@@ -179,6 +186,7 @@ export function createImageCache(options: ImageCacheOptions) {
   }
 
   return {
+    prune,
     /** Loads from memory/disk first; concurrent misses for the same key share one loader call. */
     getOrLoad(key: string, loader: () => Promise<CachedImage | null>): Promise<CachedImage | null> {
       const hash = createHash("sha256").update(key).digest("hex");

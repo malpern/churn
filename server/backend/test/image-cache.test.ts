@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, rmSync, utimesSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -13,6 +13,25 @@ function tempDir(prefix: string): string {
 }
 
 describe("image cache", () => {
+  it("prunes expired posters, abandoned writes and the oldest excess data", async () => {
+    const cacheDir = tempDir("churn-prune");
+    const now = 1_700_000_000_000;
+    const abandoned = "a".repeat(64) + ".12.34.tmp";
+    const active = "b".repeat(64) + ".56.78.tmp";
+    for (const [file, age] of [
+      ["expired.bin", 4000], ["old.bin", 900], ["fresh.bin", 300],
+      [abandoned, 86_400_001], [active, 100], ["other.tmp", 86_400_001],
+    ] as const) {
+      const name = path.join(cacheDir, file);
+      writeFileSync(name, "12345");
+      const date = new Date(now - age);
+      utimesSync(name, date, date);
+    }
+    const cache = createImageCache({ cacheDir, maxAgeMs: 1000, maxDiskBytes: 5, now: () => now });
+    await cache.prune();
+    expect(readdirSync(cacheDir).sort()).toEqual(["fresh.bin", active, "other.tmp"].sort());
+  });
+
   it("dedupes concurrent loads, persists to disk, and expires by maxAge", async () => {
     const cacheDir = tempDir("churn-image-cache-unit");
     const now = { offsetMs: 0 };

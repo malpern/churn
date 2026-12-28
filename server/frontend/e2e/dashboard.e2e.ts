@@ -563,10 +563,11 @@ test.describe("trailers", () => {
 
   test("plays here once churn has it", async ({ page }) => {
     let asked = 0;
+    let ready = false;
     await page.route("**/api/trailers/movie/1**", (route) => {
       if (route.request().method() === "GET") return route.fulfill(trailer("available"));
       asked += 1;
-      return route.fulfill(asked < 2 ? trailer("fetching") : trailer("ready", { fileUrl: "/api/trailers/file/7W1m5ER3I1Y" }));
+      return route.fulfill(!ready ? trailer("fetching") : trailer("ready", { fileUrl: "/api/trailers/file/7W1m5ER3I1Y" }));
     });
     await page.route("**/api/trailers/file/**", (route) => route.fulfill({ contentType: "video/webm", body: CLIP }));
     await page.goto("/#/library/movie/jellyfin/m0");
@@ -574,6 +575,8 @@ test.describe("trailers", () => {
     await page.getByRole("button", { name: "Trailer" }).click();
     const dialog = page.getByRole("dialog", { name: /trailer$/ });
     await expect(dialog.getByRole("status", { name: "Getting the trailer" })).toBeVisible();
+    // An early fetch can arrive before the click. Keep the fixture pending until we see it.
+    ready = true;
     const video = dialog.locator("video");
     await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime)).toBeGreaterThan(0);
     await page.keyboard.press("Escape");
