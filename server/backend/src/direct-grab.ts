@@ -131,6 +131,7 @@ export function directGrabLifetime(app: import("fastify").FastifyInstance) {
 }
 
 export interface DirectGrabOptions {
+  onLateConfirmation?: () => Promise<void>;
   signal?: AbortSignal;
   client?: GrabClient;
   deferCleanup?: (work: () => Promise<void>) => void;
@@ -962,7 +963,7 @@ export async function grabTorrentDirect(
             if (options.signal?.aborted) return;
             const exact = !enabled && identify(queue);
             if (charged(queue)) releaseStorage();
-            if (exact) await enableImport(exact);
+            if (exact && await enableImport(exact)) await options.onLateConfirmation?.();
             if (released && enabled) break;
           }
         } finally {

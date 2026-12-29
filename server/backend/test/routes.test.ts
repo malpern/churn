@@ -4633,9 +4633,11 @@ describe("disk shares", () => {
     await app.close();
   });
 
-  it("records the grabber as owner of an unclaimed title", async () => {
+  it.each([true,false])("records the grabber as owner of an unclaimed title (late %s)", async late => {
+    let hidden = late;
     const queue = simulatedQueue();
     installFetch((url, init) => {
+      if (hidden && url.endsWith("/torrents/info")) return jsonResponse([]);
       const reply = queue.respond(url,init);
       if (reply) return reply;
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
@@ -4697,7 +4699,9 @@ describe("disk shares", () => {
       headers: { cookie: person },
       payload: { releaseId: release.id },
     });
-    expect(grabbed.statusCode).toBe(200);
+    expect(grabbed.statusCode).toBe(late ? 502 : 200);
+    hidden = false;
+    if (late) await vi.waitFor(()=>expect(queue.tags).toContain("churn-verified-v1"),{timeout:5000});
 
     const stored = JSON.parse(
       readFileSync(
@@ -4712,7 +4716,7 @@ describe("disk shares", () => {
       }),
     );
     await app.close();
-  });
+  }, 16000);
 
   it("lets only admins change disk share limits", async () => {
     installFetch((url) => {

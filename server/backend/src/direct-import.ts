@@ -690,19 +690,26 @@ export function createDirectImporter(
           await untag(hash,torrent);
           return false;
         }
-        const latest = new Set((await selectedNames(hash)).map(name => path.posix.join(save,name)));
-        if (latest.size !== allowed.size || [...allowed].some(file => !latest.has(file))) {
-          await untag(hash,torrent);
-          return false;
-        }
         torrent = {...finalRows.find(t => normalizeInfoHash(t.hash) === hash)!};
       }
       if (retryState(torrent).selection !== state.selection || (!state.selection && unresolved(torrent))) {
         await untag(hash,torrent);
         return false;
       }
-      if (state.selection && (!await clearHistory(torrent,target,allowed) || !await idle(service))) {
-        await untag(hash,torrent);
+      if (state.selection) {
+        if (!await clearHistory(torrent,target,allowed)) {
+          await untag(hash,torrent);
+          await giveUp(hash,torrent,name,"conflicting import evidence");
+          return false;
+        }
+        if (!await idle(service)) {
+          await fail(hash,name,state,"another import is active",true);
+          return false;
+        }
+      }
+      const latest = new Set((await selectedNames(hash)).map(name => path.posix.join(save,name)));
+      if (latest.size !== allowed.size || [...allowed].some(file => !latest.has(file))) {
+        await fail(hash,name,state,"selection changed",true);
         return false;
       }
       const final = await deps.queue();

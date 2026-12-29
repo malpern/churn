@@ -693,7 +693,7 @@ start:async () => ({})});
   expect(fake.calls).not.toContain("add aaaa churn-import-failed");
 });
 
-it.each(["lateCommand","lateHistory","safe","history","active","changed","otherEpisode","newPreview","newFile"])("manual retry after restart requires independent evidence: %s", async mode => {
+it.each(["lateSelection","lateCommand","lateHistory","safe","history","active","changed","otherEpisode","newPreview","newFile"])("manual retry after restart requires independent evidence: %s", async mode => {
   const cfg = config();
   let row = torrent(), time = 1000, sends = 0;
   const fake = fakes({
@@ -709,13 +709,20 @@ it.each(["lateCommand","lateHistory","safe","history","active","changed","otherE
   time += 3 * 3600000;
   if (mode === "changed") fake.finish(17);
   const restarted = make();
-  if (["lateCommand","lateHistory","safe","otherEpisode","newPreview","newFile"].includes(mode)) {
+  if (["lateSelection","lateCommand","lateHistory","safe","otherEpisode","newPreview","newFile"].includes(mode)) {
     await restarted.authorizeRetry(HASH, SERIES);
     expect(row.tags).not.toContain(SENT);
     if(mode.startsWith("late")){
       if(mode==="lateCommand") fake.deps.commands=async()=>[{name:"ManualImport",status:"queued"}];
+      else if(mode==="lateSelection") {
+        let selected=true;
+        const names=fake.deps.fileNames;
+        fake.deps.fileNames=async hash=>selected ? names(hash) : [];
+        fake.deps.commands=async()=>{ selected=false; return []; };
+      }
       else fake.deps.history=async()=>[{downloadId:HASH}];
-      await make().poll([row]);
+      for(let i=0;i<6;i++){ await make().poll([row]); time+=3600000; }
+      expect(row.tags).toContain(FAILED);
       expect(sends).toBe(1);
       return;
     }
