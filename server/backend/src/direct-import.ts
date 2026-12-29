@@ -335,7 +335,7 @@ export function createDirectImporter(
         if (!wanted.length || (sameTarget && wanted.some(id => !files.has(id)))) throw new Error("missing target");
         const removed = wanted.every(id => files.get(id) === undefined);
         if (!sameTarget && !removed) throw new Error("old target still present");
-        if (removed || wanted.some(id => files.get(id) === undefined)) {
+        if (removed || wanted.some(id => files.get(id) === undefined) || entry.target.service === "sonarr") {
           // The next preview must independently identify the verified new
           // target before it can send a command.
           if (!stillAuthorized(row,await deps.queue(),false)) throw new Error("transfer changed");
@@ -506,6 +506,7 @@ export function createDirectImporter(
       arrId: link.arrId,
       episodeIds: [...new Set(files.flatMap((file) => file.episodeIds ?? []))],
     };
+    let preparation: string;
     let dispatch: string;
     let before: DirectImportFileIds;
     try {
@@ -516,11 +517,22 @@ export function createDirectImporter(
         if (!prior.completed || !prior.target) throw new Error("invalid repair evidence");
         const same = prior.target.arrId === target.arrId && prior.target.service === target.service;
         const originalIds = prior.target.service === "radarr" ? [prior.target.arrId] : prior.target.episodeIds;
-        const known = same ? await deps.fileIds(prior.target) : before;
-        const required = same ? originalIds : [...before.keys()];
+        const known = same ? await deps.fileIds(prior.target) : new Map(before);
+        const restoring = same && originalIds.some(id => known.get(id) === undefined);
+        const required = restoring ? originalIds : [...before.keys()];
+        if (!restoring) for (const [id,value] of before) known.set(id,value);
         const missing = required.filter(id => known.has(id) && known.get(id) === undefined);
         if (!required.length || required.some(id => !known.has(id))) throw new Error("unknown repair target");
-        files = files.filter(file => ids(file).length && ids(file).every(id => missing.includes(id)));
+        if (same && !missing.length && originalIds.every(id => known.get(id) !== undefined) &&
+            required.length && required.every(id => known.get(id) !== undefined)) {
+          if (!deps.queue || !stillAuthorized(torrent,await deps.queue(),false)) return false;
+          persist(torrent,{...prior,metadata:metadata(torrent),ticket:boundTicket(torrent),
+            target:{...target,episodeIds:[...new Set([...prior.target.episodeIds,...target.episodeIds])]}});
+          rmSync(repair(torrent));
+          return false;
+        }
+        files = files.filter(file => ids(file).length && ids(file).every(id =>
+          missing.includes(id) && before.has(id) && before.get(id) === undefined));
         const selected = new Set(files.flatMap(ids));
         if (!files.length || missing.some(id => !selected.has(id))) {
           await fail(hash,name,state,"cannot restore missing episodes without replacing existing files");
@@ -532,12 +544,16 @@ export function createDirectImporter(
       if (!deps.queue) return false;
       const verified = await deps.queue();
       if (!stillAuthorized(torrent,verified,false)) return false;
-      torrent = {...verified.find(t => normalizeInfoHash(t.hash) === hash)!};
+      const verifiedRow = {...verified.find(t => normalizeInfoHash(t.hash) === hash)!};
+      // An alias first seen during preview may resolve to another
+      // outstanding dispatch. Never overwrite it with a new preparation.
+      if (existsSync(journal(verifiedRow)) || repair(verifiedRow) !== repair(torrent)) return false;
+      torrent = verifiedRow;
       state.original = torrent;
       if (!approved(config.stateDir,torrent,true)) return false;
       // Tag first: if churn stops between sending the import and tagging it,
       // the next start must not send the same import again.
-      remember(torrent);
+      preparation = remember(torrent);
       await deps.addTags(hash, [DIRECT_IMPORTED_TAG]);
     } catch (error) {
       await fail(hash, name, state, `could not prepare the import: ${errorMessage(error)}`);
@@ -557,7 +573,9 @@ export function createDirectImporter(
       }
       torrent = {...rows.find(t => normalizeInfoHash(t.hash) === hash)!};
       state.original = torrent;
-      remember(torrent);
+      const intent = readJournal(torrent);
+      if (!intent || intent.dispatch !== preparation || intent.target) return false;
+      persist(torrent,intent);
       if (files.some(f => !selected.has(f.path))) {
         await untag(hash,torrent);
         return false;
@@ -572,6 +590,7 @@ export function createDirectImporter(
         }
         torrent = {...finalRows.find(t => normalizeInfoHash(t.hash) === hash)!};
       }
+      if (readJournal(torrent)?.dispatch !== preparation) return false;
       dispatch = remember(torrent, target, before, files);
     } catch {
       // The preparation journal is still present. Reconcile next poll.
@@ -660,7 +679,8 @@ export function createDirectImporter(
       const ids = [hash,original.infohash_v1,original.infohash_v2].map(normalizeInfoHash).filter(id => id && !/^0+$/.test(id));
       // Servarr can truncate event dates to whole seconds.
       const since = Math.floor(saved.recorded / 1000) * 1000;
-      const history = after && importLanded(before, after) && deps.history
+      const history = after && (importLanded(before, after) || (after.size === before.size && before.size > 0 &&
+        [...before].every(([id,old]) => after.get(id) !== undefined && (after.get(id) === -1 || after.get(id) !== old)))) && deps.history
         ? await deps.history(target.service,new Date(since).toISOString()).catch(() => []) : [];
       const landed = history.filter(h => h.eventType === "downloadFolderImported" &&
         Date.parse(h.date ?? "") >= since && (h.downloadId
@@ -728,7 +748,7 @@ export function createDirectImporter(
       const after = await deps.fileIds(running.target).catch(() => undefined);
       if (!after) return reconcile();
       // A failed command can still have copied some members of a pack.
-      if (!after.size || after.size !== running.before.size || [...running.before].some(([id,old]) =>
+      if (!after.size || [...after.values(),...running.before.values()].some(id => id !== undefined && id <= 0) || after.size !== running.before.size || [...running.before].some(([id,old]) =>
           !after.has(id) || after.get(id) !== old)) {
         await reconcileUncertain(hash,running.original);
         return;
@@ -838,7 +858,7 @@ export function createDirectImporter(
         (target.service === "radarr" ? !h.movieId || h.movieId === target.arrId :
           !h.seriesId || h.seriesId === target.arrId || target.episodeIds.includes(h.episodeId ?? -1)))) throw refuse();
     const files = await deps.fileIds(target);
-    if (files.size !== saved.before.length || saved.before.some(([id,old]) =>
+    if (files.size !== saved.before.length || saved.before.some(([id,old]) => old === -1 ||
         !files.has(id) || (files.get(id) ?? null) !== old)) throw refuse();
     const latest = await deps.queue();
     if (!stillAuthorized(row,withoutFailure(latest)) ||

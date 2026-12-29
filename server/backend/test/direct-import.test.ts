@@ -832,11 +832,11 @@ it("retires a failed preparation after three throwing marker writes",async () =>
   expect(fake.started).toHaveLength(0);
 });
 
-it.each(["tracked","round","pack","joined","twice","outage","retarget","exhaust","incomplete","moved","history","replaced","prepared","deleted","unrelated","newId","legacyPrepared","legacyReplaced","legacyDeleted"])("resumes a verified dispatch after restart: %s",async mode => {
+it.each(["tracked","round","pack","joined","twice","outage","retarget","exhaust","incomplete","expanded","moved","history","replaced","prepared","deleted","unrelated","newId","legacyPrepared","legacyReplaced","legacyDeleted"])("resumes a verified dispatch after restart: %s",async mode => {
   const settings = config();
   let t = mode === "round" ? 1500 : 1000, landed = false, sends = 0, queries = 0, outage = false;
   let tags:string[] = [];
-  const pack = ["pack","joined","twice","outage","retarget","exhaust","incomplete"].includes(mode);
+  const pack = ["pack","joined","twice","outage","retarget","exhaust","incomplete","expanded"].includes(mode);
   let missing = 0, moved = false;
   const payloads:DirectImportFile[][] = [];
   const row = () => torrent({...(moved ? {content_path:"/data/churn-tv/Other.mkv"} : {}),...(pack ? {content_path:"/data/churn-tv/Pack"} : {}),category:"churn-tv",tags:tags.join(",")});
@@ -861,7 +861,7 @@ it.each(["tracked","round","pack","joined","twice","outage","retarget","exhaust"
     return;
   }
   const fake = fakes({
-    ...(pack ? {fileNames:async () => ["Pack/a.mkv","Pack/b.mkv"]} : {}),
+    ...(pack ? {fileNames:async () => mode === "expanded" && !missing ? ["Pack/a.mkv"] : ["Pack/a.mkv","Pack/b.mkv"]} : {}),
     preview:async () => outage ? [] : pack ? (mode === "joined"
       ? [{...episodeItem,path:"/data/churn-tv/Pack/a.mkv",episodes:[{id:12},{id:13}]}]
       : [12,13].map((id,i) => ({...episodeItem,path:"/data/churn-tv/Pack/"+(i ? "b" : "a")+".mkv",episodes:[{id}]}))) : tags.includes("churn-series-9") ? [{...episodeItem,series:{id:9},episodes:[{id:18}]}] : [episodeItem],
@@ -1040,4 +1040,28 @@ it("finds a dispatch via a verified secondary identity after restart",async () =
   row = torrent({hash:"b".repeat(40),infohash_v2:"b".repeat(64)});
   await poll();
   expect(sends).toBe(1);
+});
+
+it("preserves an uncertain dispatch when preview reveals an alias",async () => {
+  const settings = config();
+  let row = torrent({infohash_v2:"b".repeat(64)}), sends = 0;
+  const fake = fakes({
+    queue:async () => [row],
+    addTags:async (_,tags) => {row = {...row,tags:row.tags+","+tags.join(",")};},
+    start:async () => {sends++; throw new Error("lost");}
+  });
+  const poll = (snapshot:QbittorrentTorrent) => createDirectImporter(settings,{deps:fake.deps,now:()=>1000}).poll([snapshot]);
+  await poll(row);
+  row = torrent({hash:"b".repeat(40),infohash_v2:"b".repeat(64)});
+  await poll({...row,infohash_v2:undefined});
+  expect(sends).toBe(1);
+});
+
+it("protects a completed command when both file IDs are unknown",async () => {
+  const fake = fakes({fileIds:async () => new Map([[12,-1]]),command:async () => ({id:77,status:"completed"})});
+  const run = importer(fake.deps,{t:1000});
+  await run.poll([torrent()]);
+  await run.poll([torrent({tags:torrent().tags+",churn-imported"})]);
+  expect(fake.calls).not.toContain("remove aaaa churn-imported");
+  expect(fake.calls).toContain("add aaaa churn-import-failed");
 });
