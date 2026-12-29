@@ -9,7 +9,7 @@ import {
   DIRECT_IMPORTED_TAG,
   DIRECT_IMPORT_FAILED_TAG,
   hasImportMarker,
-  migratedSent, legacyOutstanding, recordLegacyRetry, migrateLegacyImports, validImportPermission, stillAuthorized, approved, importMetadata, boundTicket,
+  queueEntries, migratedSent, legacyOutstanding, recordLegacyRetry, migrateLegacyImports, validImportPermission, stillAuthorized, approved, importMetadata, boundTicket,
   isDirectDownloadTorrent,
   parseMediaDownloadTag,
 } from "./direct-grab.js";
@@ -416,6 +416,7 @@ export function createDirectImporter(
 
   async function poll(torrents: QbittorrentTorrent[]): Promise<void> {
     migrateLegacyImports(config.stateDir,torrents);
+    torrents = queueEntries(torrents);
     if (!torrents.some(isImportedDirectDownload)) return;
     const guard = claim();
     if (!guard) return;
@@ -846,10 +847,17 @@ export function createDirectImporter(
       const expected = new Set(saved?.sources?.map(([,source])=>source));
       if (!Array.isArray(members) || !expected.size || members.length !== expected.size ||
           new Set(members.map(file=>file.path)).size !== expected.size || command.id !== running.commandId || command.name?.toLowerCase() !== "manualimport" ||
-          (command.queued != null && !(Math.abs(Date.parse(command.queued)-running.startedAt) <= 60000)) ||
-          (members != null && (!Array.isArray(members) || !members.length || members.some(file =>
-            !file.path || !saved?.sources?.some(([,source]) => digest(file.path!) === source) ||
-            (file.downloadId && !aliases(running.original).includes(normalizeInfoHash(file.downloadId))))))) {
+          !command.queued || !(Math.abs(Date.parse(command.queued)-running.startedAt) <= 60000) ||
+          members.some(file => {
+            if (typeof file.path !== "string" || typeof file.downloadId !== "string" ||
+                !aliases(running.original).includes(normalizeInfoHash(file.downloadId))) return true;
+            const source = digest(file.path);
+            const ids = saved?.sources?.filter(([,path])=>path === source).map(([id])=>id);
+            if (!ids?.length) return true;
+            if (running.service === "radarr") return file.movieId !== running.target.arrId || !ids.includes(file.movieId);
+            return file.seriesId !== running.target.arrId || !Array.isArray(file.episodeIds) ||
+              file.episodeIds.length !== ids.length || ids.some(id=>!file.episodeIds!.includes(id));
+          })) {
         await reconcileUncertain(hash,running.original);
         return;
       }

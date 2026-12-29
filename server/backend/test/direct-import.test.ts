@@ -75,7 +75,7 @@ function fakes(overrides: Partial<DirectImporterDeps> = {}) {
     },
     command: async (_service, id): Promise<ServarrCommand> => {
       calls.push(`command ${id}`);
-      return { id, name:"ManualImport",body:{files:started.at(-1)}, status };
+      return { id, queued:new Date(0).toISOString(), name:"ManualImport",body:{files:started.at(-1)}, status };
     },
     fileIds: async (target): Promise<DirectImportFileIds> =>
       new Map((target.service === "radarr" ? [target.arrId] : target.episodeIds).map((id) => [id, fileId])),
@@ -381,7 +381,9 @@ it.each(["/data/churn-tv/child/..", "/data/elsewhere/Show"])(
 
 it.each([undefined, "", "   ", "relative"])("refuses an unusable save path %s", async save_path => {
   const fake = fakes();
-  await importer(fake.deps, { t: 0 }).poll([torrent({ save_path })]);
+  const attempt = importer(fake.deps, { t: 0 }).poll([torrent({ save_path })]);
+  if (!save_path) await expect(attempt).rejects.toMatchObject({code:"queue_unavailable"});
+  else await attempt;
   expect(fake.started).toEqual([]);
 });
 
@@ -1137,7 +1139,7 @@ it("keeps the retry deadline and three-attempt limit across restarts",async () =
     queue:async () => [row],
     addTags:async (_,tags) => {row = {...row,tags:row.tags+","+tags.join(",")};},
     removeTags:async (_,tags) => {row = {...row,tags:row.tags!.split(",").filter(tag => !tags.includes(tag)).join(",")};},
-    command:async () => ({id:77,name:"ManualImport",body:{files:[{path:episodeItem.path!,downloadId:HASH}]},queued:new Date(t).toISOString(),status:"failed"})
+    command:async () => ({id:77,name:"ManualImport",body:{files:[{path:episodeItem.path!,downloadId:HASH,seriesId:3,episodeIds:[12]}]},queued:new Date(t).toISOString(),status:"failed"})
   });
   const poll = () => createDirectImporter(settings,{deps:fake.deps,now:()=>t,retryMs:1000}).poll([row]);
   for (let i=0;i<5;i++) {
@@ -1307,14 +1309,16 @@ it("refuses legacy tags added to a staged transfer", async () => {
   await run();
   expect(fake.started).toHaveLength(0);
 });
-it.each(["wrongId","wrongType","wrongDate","missingEvidence","nearby"])("refuses reused command after restart: %s",async mode=>{
+it.each(["wrongId","wrongType","wrongDate","missingEvidence","nearby","wrongTarget","wrongSeries","noTransfer"])("refuses reused command after restart: %s",async mode=>{
   const settings = config();
   let row=torrent(),t=500000;
   const fake=fakes({
     queue:async()=>[row],
     addTags:async(_,tags)=>{row={...row,tags:row.tags+","+tags.join(",")}},
     removeTags:async(_,tags)=>{row={...row,tags:row.tags!.split(",").filter(tag=>!tags.includes(tag)).join(",")}},
-    command:async()=>({id:mode==="wrongId"?15:77,name:mode==="wrongType"?"RefreshSeries":"ManualImport",queued:mode==="missingEvidence"?undefined:new Date(mode==="wrongDate"?0:t).toISOString(),status:"completed"})
+    command:async()=>({id:mode==="wrongId"?15:77,name:mode==="wrongType"?"RefreshSeries":"ManualImport",queued:mode==="missingEvidence"?undefined:new Date(mode==="wrongDate"?0:mode==="nearby"?620000:500000).toISOString(),status:"completed",
+      body:{files:[{path:episodeItem.path!,downloadId:mode==="noTransfer"?undefined:HASH,
+        seriesId:mode==="wrongSeries"?4:3, episodeIds:[mode==="wrongTarget"?13:12]}]}})
   });
   const poll=()=>createDirectImporter(settings,{deps:fake.deps,now:()=>t}).poll([row]);
   await poll();
@@ -1377,4 +1381,18 @@ it.each(["tv","churn-tv"])("never imports while in a watched category after %s",
   const fake=fakes({queue:async()=>[row],addTags:async(_,tags)=>{row={...row,tags:row.tags+","+tags.join(",")}}});
   await createDirectImporter(settings,{deps:fake.deps}).poll([row]);
   expect(fake.started).toHaveLength(0);
+});
+
+it.each([{},torrent({hash:undefined}),torrent({tags:undefined})])("waits for complete legacy rows %j",async row=>{
+  const settings=config();
+  expect(()=>migrateLegacyImports(settings.stateDir,[row])).toThrow();
+  migrateLegacyImports(settings.stateDir,[torrent()]);
+  expect(approved(settings.stateDir,torrent())).toBe(true);
+  const fake=fakes();
+  const rows=[torrent(),{hash:42} as never];
+  await createDirectImporter(settings,{deps:{...fake.deps,queue:async()=>rows,
+    addTags:async(_,tags)=>{rows[0]!.tags+=","+tags.join(",");},
+    removeTags:async(_,tags)=>{rows[0]!.tags=rows[0]!.tags!.split(",").filter(t=>!tags.includes(t)).join(",");}
+  }}).poll(rows);
+  expect(fake.started).toHaveLength(1);
 });

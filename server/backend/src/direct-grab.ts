@@ -297,7 +297,7 @@ function confirmedTransfer(torrent: QbittorrentTorrent): boolean {
     [torrent.hash, torrent.infohash_v1, torrent.infohash_v2].some(transferId);
 }
 
-function queueEntries(value: unknown): QbittorrentTorrent[] {
+export function queueEntries(value: unknown): QbittorrentTorrent[] {
   if (!Array.isArray(value)) return [];
   return value.filter(t => t && typeof t === "object" &&
     [t.hash, t.infohash_v1, t.infohash_v2, t.state, t.tags, t.name].every(field =>
@@ -426,9 +426,12 @@ function legacyKey(row:QbittorrentTorrent) {
     row.save_path, row.state === "metaDL" || row.state === "forcedMetaDL" ? null : row.content_path || null,importMetadata(row)])).digest("hex");
 }
 export function migrateLegacyImports(dir:string, rows:QbittorrentTorrent[]) {
-  if (!Array.isArray(rows) || queueEntries(rows).length !== rows.length) throw new Error("Incomplete migration snapshot");
   const file = legacyFile(dir);
   if (lstatSync(file,{throwIfNoEntry:false})) return;
+  if (!Array.isArray(rows) || queueEntries(rows).length !== rows.length ||
+      rows.some(row=> !transferId(row.hash) || typeof row.tags !== "string" ||
+        typeof row.category !== "string" || !row.save_path || typeof row.save_path !== "string"))
+    throw new ApiError(503,"queue_unavailable","Incomplete migration snapshot. Retry when Downloads is available.");
   const eligible = queueEntries(rows).filter(row => transferId(row.hash) && !boundTicket(row) &&
     isDirectDownloadTorrent(row) && validImportPermission(row) &&
     !splitTags(row.tags).some(t=>t===DIRECT_PENDING_TAG || t.startsWith("churn-request-")) &&

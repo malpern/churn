@@ -1,6 +1,6 @@
 import { importState } from "./import-state.js";
 import Fastify from "fastify";
-import { directGrabLifetime, withImportStatus, finishedDirectDownloadMessage } from "../src/direct-grab.js";
+import { migrateLegacyImports, directGrabLifetime, withImportStatus, finishedDirectDownloadMessage } from "../src/direct-grab.js";
 import { UpstreamError } from "../src/errors.js";
 import { awaitsDirectImport } from "../src/direct-import.js";
 import { expect, it } from "vitest";
@@ -22,6 +22,11 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
   let lostRemoval = false;
   const mutations: string[][] = [];
   const config = { stateDir: importState(), requestTimeoutMs: 500, qbittorrent: { url: "http://test", apiKey: "fixture" } } as AppConfig;
+  // A running installation has already recorded its initial complete queue.
+  migrateLegacyImports(config.stateDir, ["b","c","d"].map(c=>({
+    hash:c.repeat(40),category:"churn-tv",save_path:"/data/churn-tv",state:"downloading",
+    tags:"churn-direct,churn-import,churn-series-1,churn-user-0123456789abcdef,churn-covers-s28-e1"
+  })));
   const client = {
     getDefaultSavePath: async () => "/data",
     ensureCategory: async () => {},
@@ -428,7 +433,7 @@ it("revalidates a staged transfer after restart and refuses a conflicting provid
   const removed: string[][] = [];
   const permissions: string[] = [];
   const client = {
-    getTorrents: async () => [{ hash, category: "churn-tv", state: "downloading",
+    getTorrents: async () => [{ hash, save_path:"/data/churn-tv", category: "churn-tv", state: "downloading",
       tags: ["churn-direct", ...permissions, ...(removed.length ? [] : ["churn-unverified"]), media, owner].join(",") }],
     addTags: async (_ids: string[], values: string[]) => { permissions.push(...values); },
     removeTags: async (ids: string[], tags: string[]) => { removed.push([...ids, ...tags]); },
@@ -492,7 +497,7 @@ it.each(["normal", "twin", "changed", "alias", "before", "during", "changedSecon
   const client = {
     getTorrents: async () => {
       const adding = tags.some(t => t.startsWith("churn-import-v1-"));
-      const one = {hash, infohash_v1: mode === "onlyV2" ? undefined : mode === "changedSecondary" && adding ? "f".repeat(40) : mode === "during" && !adding ? hash : "e".repeat(40), state: "downloading", category: "churn-tv", tags: tags.join(","),
+      const one = {hash, save_path:"/data/churn-tv", infohash_v1: mode === "onlyV2" ? undefined : mode === "changedSecondary" && adding ? "f".repeat(40) : mode === "during" && !adding ? hash : "e".repeat(40), state: "downloading", category: "churn-tv", tags: tags.join(","),
         infohash_v2: adding && mode === "changed" ? undefined : provider};
       if (mode === "alias") return [one, {...one, hash: "c".repeat(40), infohash_v2: undefined, tags: ""}];
       return adding && mode === "twin" ? [one, {...one, hash: "c".repeat(40), infohash_v2: undefined}] : [one];
@@ -632,7 +637,7 @@ it("rebinds a recovered hybrid to both verified identities", async () => {
   await expect(sample.run()).rejects.toMatchObject({code:"download_unconfirmed"});
   let tags = sample.tags().split(",");
   const v1 = "b".repeat(40), v2 = "d".repeat(64);
-  const row = () => ({tags: tags.join(","), hash:v1, infohash_v1:v1, infohash_v2:v2, state:"uploading", progress:1, category:"churn-tv"});
+  const row = () => ({tags: tags.join(","), hash:v1, save_path:"/data/churn-tv", infohash_v1:v1, infohash_v2:v2, state:"uploading", progress:1, category:"churn-tv"});
   const stateDir = importState();
   let interrupted = false;
   const recover = () => recoverPendingImport({
@@ -660,7 +665,7 @@ it("preserves the original secondary identity through rollback", async () => {
   let tags = sample.tags().split(",");
   let rolledBack = false;
   const v1 = "b".repeat(40);
-  const row = () => ({tags: tags.join(","), hash:v1, infohash_v1:v1,
+  const row = () => ({tags: tags.join(","), hash:v1, save_path:"/data/churn-tv", infohash_v1:v1,
     infohash_v2: (rolledBack ? "e" : "d").repeat(64),
     state:"uploading", progress:1, category:"churn-tv"});
   await expect(recoverPendingImport({
@@ -675,7 +680,7 @@ it.each(["churn-unverified","churn-verified-v1"])("rejects an imported marker ap
   const hash = "a".repeat(40), media = "churn-series-3";
   let tags = ["churn-direct","churn-unverified",media];
   await expect(recoverPendingImport({
-    getTorrents: async () => [{hash, tags:tags.join(","),state:"uploading",category:"churn-tv"}],
+    getTorrents: async () => [{hash,save_path:"/data/churn-tv", tags:tags.join(","),state:"uploading",category:"churn-tv"}],
     addTags: async (_, added) => { tags.push(...added); if (added.includes(when)) tags.push("churn-imported"); },
     removeTags: async (_, removed) => { tags = tags.filter(t => !removed.includes(t)); if (removed.includes(when)) tags.push("churn-imported"); },
   }, {hash, media,owner:"-",coverage:"-"}, importState())).rejects.toThrow();
