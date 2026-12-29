@@ -1162,6 +1162,7 @@ export function createDirectImporter(
 		if(!guard) return false;
 		try {
 			const entry=readJournal(row);
+			if(!tagged(row,SENT)) return !entry && !existsSync(repair(row)) && !existsSync(budget(row)) && !existsSync(checked(row));
 			if(!entry?.completed || !entry.target || !entry.ticket || entry.ticket!==boundTicket(row)) return false;
 			persist(row,{...entry,previewReplacement:true});
 			return true;
