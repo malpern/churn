@@ -352,7 +352,7 @@ export async function grabTorrentDirect(
       Number.isFinite(t.size) && t.size > 0 && isActiveTorrent(t);
   };
   const charged = (queue: unknown) => ticket && queueEntries(queue).some(t =>
-    splitTags(t.tags).includes(ticket) && confirmedTransfer(t) && accounted(t));
+    splitTags(t.tags).includes(ticket) && [t.hash, t.infohash_v1, t.infohash_v2].some(transferId) && accounted(t));
   let released = false;
   const releaseStorage = () => {
     if (!released && options.quota && options.actor) options.quota.release(options.actor.id, bytes);

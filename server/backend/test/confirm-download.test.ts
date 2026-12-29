@@ -90,7 +90,10 @@ it("allows a queue read to fail and removes only its own temporary tag", async (
 });
 
 it.each(["error", "missingFiles"])("does not confirm a ticket in %s", async state => {
-  await expect(scenario(1, 1, state).run()).rejects.toMatchObject({code: "download_unconfirmed"});
+  const test = scenario(1, 1, state);
+  await expect(test.run()).rejects.toMatchObject({code: "download_unconfirmed"});
+  expect(test.accounting).toEqual([42, -42]);
+  expect(test.deferred).toHaveLength(0);
 });
 
 it("confirms a lost add response by ticket without a hash", async () => {
