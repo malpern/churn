@@ -260,6 +260,15 @@ export function createDirectImporter(
   // Rollback can clear the preparation journal. The retry budget for
   // this exact request survives that transition and a process restart.
   const repair = (row:QbittorrentTorrent) => path.join(records,"repair-" + recordId(row));
+  async function formerFiles(t:DirectImportTarget, switched=true) {
+    const files=await deps.fileIds(t).catch(e=>{
+      if(switched && e instanceof UpstreamError && e.status===404) return null;
+      throw e;
+    });
+    const ids=targetIds(t);
+    if(!ids.length || files && ids.some(id=>!files.has(id))) throw Error("missing target");
+    return files && ids.some(id=>files.get(id)!==undefined) ? files : null;
+  }
   const targetIds = (t:DirectImportTarget) => t.service==="radarr"?[t.arrId]:t.episodeIds;
   const priorRepair = (row:QbittorrentTorrent):Journal => JSON.parse(readFileSync(repair(row),"utf8"));
   const budget = (row:QbittorrentTorrent) => path.join(config.stateDir,"import-retries",metadata(row));
@@ -362,13 +371,9 @@ export function createDirectImporter(
         if (!replacement || (replacement.kind === "movie") !== (entry.target.service === "radarr")) {
           throw new Error("invalid replacement");
         }
-        const files = await deps.fileIds(entry.target).catch(error => {
-          if (!sameTarget && error instanceof UpstreamError && error.status === 404) return null;
-          throw error;
-        });
-        const wanted = targetIds(entry.target);
-        if (!wanted.length || (files && wanted.some(id => !files.has(id)))) throw new Error("missing target");
-        const removed = !files || wanted.every(id => files.get(id) === undefined);
+        const files=await formerFiles(entry.target,!sameTarget);
+        const wanted=targetIds(entry.target);
+        const removed=!files;
         if (!sameTarget && !removed) {
           if (stillAuthorized(row,await deps.queue(),false)) {
             log("direct import: prior target still present for "+row.hash+"; verify the old mapping before retry-uncertain-import");
@@ -376,7 +381,7 @@ export function createDirectImporter(
           }
           throw new Error("old target still present");
         }
-        if (!files || removed || wanted.some(id => files.get(id) === undefined) || entry.target.service === "sonarr") {
+        if (!files || wanted.some(id => files.get(id) === undefined) || entry.target.service === "sonarr") {
           // The next preview must independently identify the verified new
           // target before it can send a command.
           if (!stillAuthorized(row,await deps.queue(),false)) throw new Error("transfer changed");
@@ -517,7 +522,7 @@ export function createDirectImporter(
   }
 
   /** Returns true when an import was sent to the arr. */
-  const unresolved = (row:QbittorrentTorrent) => !!boundTicket(row) && !existsSync(repair(row)) && legacyOutstanding(config.stateDir,row);
+  const unresolved = (row:QbittorrentTorrent) => !existsSync(repair(row)) && legacyOutstanding(config.stateDir,row);
   async function idle(service:ArrServiceId) {
     const commands=await deps.commands?.(service);
     return Array.isArray(commands) && commands.every(c=>c.name && (!c.name.toLowerCase().includes("manualimport") ||
@@ -702,13 +707,7 @@ export function createDirectImporter(
         }
       }
       if (state.selection || existsSync(repair(torrent))) {
-        if(old) {
-          const absent=await deps.fileIds(old).catch(()=>null);
-          if(!absent || (targetIds(old)).some(id=>!absent.has(id)||absent.get(id)!==undefined)) {
-            await fail(hash,name,state,"prior target changed",true);
-            return false;
-          }
-        }
+        if(old && await formerFiles(old)) throw Error("prior target changed");
         const current = await deps.fileIds(target);
         if ([...before.keys()].some(id => !current.has(id) || current.get(id) !== undefined)) {
           await untag(hash,torrent);
@@ -734,7 +733,7 @@ export function createDirectImporter(
       state.original = torrent;
       dispatch = remember(torrent, target, before, files,selectionKey(allowed,files));
     } catch {
-      // The preparation journal is still present. Reconcile next poll.
+      await fail(hash,name,state,"verification unavailable",true);
       return false;
     }
     try {
@@ -1014,12 +1013,7 @@ export function createDirectImporter(
           old.arrId !== link.arrId && old.service === (link.kind === "movie" ? "radarr" : "sonarr")) {
         if (!compatible({...row,infohash_v1:prior.infohash_v1,infohash_v2:prior.infohash_v2},row) ||
             !stillAuthorized(row,withoutFailure(rows),false)) throw refuse();
-        const files = await deps.fileIds(old).catch(error => {
-          if (error instanceof UpstreamError && error.status === 404) return null;
-          throw error;
-        });
-        const wanted = targetIds(old);
-        if (!wanted.length || (files && wanted.some(id => !files.has(id) || files.get(id) !== undefined))) throw refuse();
+        if(await formerFiles(old)) throw refuse();
         const latest = await deps.queue();
         if (!stillAuthorized(row,withoutFailure(latest),false) ||
             !latest.some(t => transferKey(t) === transferKey(row) && splitTags(t.tags).includes(DIRECT_IMPORT_FAILED_TAG))) throw refuse();

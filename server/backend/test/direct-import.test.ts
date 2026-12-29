@@ -880,7 +880,7 @@ it("retires a failed preparation after three throwing marker writes",async () =>
   expect(fake.started).toHaveLength(0);
 });
 
-it.each(["returning","latePin","restored","retryRegrab","aliasLate","pinnedAgain","aliasReconcile","sentAgain","partialTerminal","retrySwitch","forgotten","repairLost","runningSwitch","lostSwitch","lateDeselect","pendingExpansion","vanished","tracked","round","pack","joined","twice","outage","retarget","interrupted","exhaust","incomplete","expanded","mixed","moved","history","replaced","prepared","deleted","unrelated","badPath","newId","legacyPrepared","legacyReplaced","legacyDeleted"])("resumes a verified dispatch after restart: %s",async mode => {
+it.each(["gone","legacyAlias","returning","latePin","restored","retryRegrab","aliasLate","pinnedAgain","aliasReconcile","sentAgain","partialTerminal","retrySwitch","forgotten","repairLost","runningSwitch","lostSwitch","lateDeselect","pendingExpansion","vanished","tracked","round","pack","joined","twice","outage","retarget","interrupted","exhaust","incomplete","expanded","mixed","moved","history","replaced","prepared","deleted","unrelated","badPath","newId","legacyPrepared","legacyReplaced","legacyDeleted"])("resumes a verified dispatch after restart: %s",async mode => {
   const cfg = config();
   let t = mode === "round" ? 1500 : 1000, landed = false, sends = 0, queries = 0, outage = false;
   let tags:string[] = [];
@@ -898,11 +898,11 @@ it.each(["returning","latePin","restored","retryRegrab","aliasLate","pinnedAgain
       tags = ["churn-direct",SERIES,"churn-import"];
       return;
     }
-    const media = (ticket === "second" && ["returning","newId","runningSwitch","lostSwitch","retrySwitch"].includes(mode) || ticket === "third" && ["retarget","interrupted"].includes(mode)) ? "churn-series-9" : SERIES;
+    const media = (ticket === "second" && ["gone","returning","newId","runningSwitch","lostSwitch","retrySwitch"].includes(mode) || ticket === "third" && ["retarget","interrupted"].includes(mode)) ? "churn-series-9" : SERIES;
     tags = ["churn-direct",media,"churn-request-"+ticket,"churn-unverified"];
     await recoverPendingImport(client,{hash:HASH,media,owner:"-",coverage:"-"},cfg.stateDir);
   }
-  if (mode==="aliasLate") migrateLegacyImports(cfg.stateDir,[torrent({hash:"e".repeat(64),tags:torrent().tags+",churn-imported"})]);
+  if (mode.endsWith("Alias") || mode==="aliasLate") migrateLegacyImports(cfg.stateDir,[torrent(),adding(torrent({hash:"e".repeat(64)}),[SENT])]);
   if (mode==="sentAgain") migrateLegacyImports(cfg.stateDir,[torrent({tags:torrent().tags+",churn-imported"})]);
   if (mode==="restored") {
     migrateLegacyImports(cfg.stateDir,[]);
@@ -946,7 +946,7 @@ it.each(["returning","latePin","restored","retryRegrab","aliasLate","pinnedAgain
     expect(sends).toBe(0);
     return;
   }
-  if(mode==="aliasLate") {
+  if(mode==="aliasLate"||mode==="legacyAlias") {
     let reveal=false;
     fake.deps.queue=async()=>[reveal ? {...row(),infohash_v1:HASH,infohash_v2:"e".repeat(64)} : row()];
     fake.deps.preview=async()=>{ reveal=true; return [episodeItem]; };
@@ -1194,9 +1194,11 @@ it.each(["returning","latePin","restored","retryRegrab","aliasLate","pinnedAgain
     expect(sends).toBe(1);
     return;
   }
-  if (["returning","newId","deleted","legacyDeleted"].includes(mode)) {
+  if (["gone","returning","newId","deleted","legacyDeleted"].includes(mode)) {
     landed = false;
     await verify("second");
+    const ids=fake.deps.fileIds;
+    if(mode==="gone") fake.deps.fileIds=async t=>{if(t.arrId===3) throw new UpstreamError("sonarr","http","gone",404);return ids(t);};
     const preview=fake.deps.preview;
     if(mode==="returning") fake.deps.preview=async(...a)=>{landed=true;return preview(...a);};
     await poll();
@@ -1221,7 +1223,7 @@ it("rechecks selection after preview before dispatch",async () => {
   expect(fake.calls).toContain("remove aaaa churn-imported");
 });
 
-it.each([true,false])("limits retries after restart %s",async changed => {
+it.each([0,1,2])("limits retries after restart %s",async changed => {
   const cfg = config();
   let row = torrent(), t = 1000;
   const fake = fakes({
@@ -1230,7 +1232,11 @@ it.each([true,false])("limits retries after restart %s",async changed => {
     removeTags:async (_,tags) => {row = removing(row,tags);},
     command:async () => ({id:77,name:"ManualImport",body:{files:[{path:episodeItem.path!,downloadId:HASH,seriesId:3,episodeIds:[12]}]},queued:new Date(t).toISOString(),status:"failed"})
   });
-  if(changed) fake.deps.fileNames=async()=>row.tags!.includes(SENT)?[]:["Show.S01E02.1080p.mkv"];
+  if(changed) fake.deps.fileNames=async()=>{
+    if(!row.tags!.includes(SENT)) return ["Show.S01E02.1080p.mkv"];
+    if(changed===2) throw Error();
+    return [];
+  };
   const poll = () => restart(cfg,fake,()=>t,1000).poll([row]);
   for (let i=0;i<5;i++) {
     await poll();
