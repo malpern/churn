@@ -381,6 +381,7 @@ function receipt(dir: string, marker: string): string {
 }
 interface Location { root:string; content?:string }
 
+const provisional=(row:QbittorrentTorrent)=>row.has_metadata===false || row.state==="metaDL" || row.state==="forcedMetaDL";
 function verifiedLocation(row:QbittorrentTorrent, root:string): Location | undefined {
   if (!root || !path.posix.isAbsolute(root) || path.posix.resolve(root) === "/" || root.split("/").includes("..")) return;
   const expected = path.posix.resolve(root);
@@ -390,7 +391,7 @@ function verifiedLocation(row:QbittorrentTorrent, root:string): Location | undef
   if (!content) return {root:expected};
   if (typeof content !== "string" || !path.posix.isAbsolute(content) || content.split("/").includes("..") ||
       (path.posix.resolve(content) !== expected && !path.posix.resolve(content).startsWith(expected + "/"))) return;
-  if (row.state === "metaDL" || row.state === "forcedMetaDL") return {root:expected};
+  if (provisional(row)) return {root:expected};
   return {root:expected, content:path.posix.resolve(content)};
 }
 
@@ -433,7 +434,7 @@ const legacyFile = (dir:string) => path.join(dir,"verified-imports","legacy-v1.j
 const legacyGrants = (dir:string):string[] => JSON.parse(readFileSync(legacyFile(dir),"utf8"));
 function legacyKey(row:QbittorrentTorrent) {
   return createHash("sha256").update(JSON.stringify([transferId(row.hash),LEGACY_DIRECT_CATEGORIES[row.category ?? ""] ?? row.category,
-    row.save_path, row.state === "metaDL" || row.state === "forcedMetaDL" ? null : row.content_path || null,importMetadata(row)])).digest("hex");
+    row.save_path, provisional(row) ? null : row.content_path || null,importMetadata(row)])).digest("hex");
 }
 export const failureReceipt=(dir:string,row:QbittorrentTorrent)=>receipt(dir,"failed-"+legacyKey(row));
 export function migrateLegacyImports(dir:string, rows:QbittorrentTorrent[]) {
@@ -475,13 +476,6 @@ export function migrateLegacyImports(dir:string, rows:QbittorrentTorrent[]) {
 export function legacyOutstanding(dir:string,row:QbittorrentTorrent) {
   const grants = legacyGrants(dir);
   return identities(row).some(id=>grants.includes("uncertain:"+id)||!!lstatSync(receipt(dir,"prior-"+id),{throwIfNoEntry:false}));
-}
-
-export function migratedSent(dir:string,row:QbittorrentTorrent) {
-  if (boundTicket(row)) return false;
-  const grants=legacyGrants(dir);
-  return grants.includes("sent:"+legacyKey(row)) ||
-    grants.includes("sent:"+legacyKey({...row,content_path:undefined}));
 }
 
 export function recordLegacyRetry(dir:string,row:QbittorrentTorrent) {

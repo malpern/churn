@@ -1463,9 +1463,9 @@ it.each(["wrongId","wrongType","wrongDate","missingEvidence","nearby","wrongTarg
   expect(row.tags).toContain(FAILED);
 });
 
-it.each(["","/data/churn-tv/temporary"])("pins final legacy metadata after %s", async content_path=>{
+it.each(["metaDL","queuedDL","pausedDL","stoppedDL"])("pins final legacy metadata after %s", async state=>{
   const cfg=config();
-  migrateLegacyImports(cfg.stateDir,[torrent({state:"metaDL",content_path})]);
+  migrateLegacyImports(cfg.stateDir,[torrent({state,has_metadata:false,content_path:state==="metaDL"?"":"/data/churn-tv/tmp"})]);
   expect(approved(cfg.stateDir,torrent(),true)).toBe(true);
   expect(approved(cfg.stateDir,torrent({content_path:"/data/churn-tv/other.mkv"}),true)).toBe(false);
 });
@@ -1487,8 +1487,9 @@ it("keeps a migrated tv grant after category repair",()=>{
   expect(approved(cfg.stateDir,torrent({category:TV}))).toBe(true);
 });
 
-it("allows checked recovery of a pre-upgrade dispatch marker",async()=>{
+it.each([true,false])("checked legacy recovery (late %s)",async late=>{
   const cfg=config();
+  if(late) migrateLegacyImports(cfg.stateDir,[torrent()]);
   let row=torrent({tags:torrent().tags+",churn-imported"});
   const fake=fakes({...oneRow(()=>row,r=>row=r)
   });

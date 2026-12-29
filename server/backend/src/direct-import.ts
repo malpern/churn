@@ -9,7 +9,7 @@ import {
   DIRECT_IMPORTED_TAG,
   DIRECT_IMPORT_FAILED_TAG,
   hasImportMarker,
-  failureReceipt, queueEntries, migratedSent, legacyOutstanding, recordLegacyRetry, migrateLegacyImports, validImportPermission, stillAuthorized, approved, importMetadata, boundTicket,
+  failureReceipt, queueEntries, legacyOutstanding, recordLegacyRetry, migrateLegacyImports, validImportPermission, stillAuthorized, approved, importMetadata, boundTicket,
   isDirectDownloadTorrent,
   parseMediaDownloadTag,
 } from "./direct-grab.js";
@@ -1020,7 +1020,7 @@ export function createDirectImporter(
     const row = findRow(rows,hash);
 
     const sent = row && splitTags(row.tags).includes(DIRECT_IMPORTED_TAG) &&
-      migratedSent(config.stateDir,row) && !existsSync(journal(row));
+      !boundTicket(row) && legacyOutstanding(config.stateDir,row) && !existsSync(journal(row));
     if (!row || (!sent && !splitTags(row.tags).includes(DIRECT_IMPORT_FAILED_TAG)) ||
         !splitTags(row.tags).includes(media) || !approved(config.stateDir,row)) throw refuse();
     const link = parseMediaDownloadTag(row.tags);
