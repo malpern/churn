@@ -1159,11 +1159,11 @@ export function createDirectImporter(
   }
 
 	function recheck(row:Torrent) {
+		if(!tagged(row,SENT)) return ![repair,budget,checked,journal].some(file=>existsSync(file(row)));
 		const guard=claim(dir);
 		if(!guard) return false;
 		try {
 			const entry=readJournal(row);
-			if(!tagged(row,SENT)) return !entry && !existsSync(repair(row)) && !existsSync(budget(row)) && !existsSync(checked(row));
 			if(!entry?.completed || !entry.target || entry.ticket!==boundTicket(row)) return false;
 			persist(row,{...entry,previewReplacement:true});
 			return true;

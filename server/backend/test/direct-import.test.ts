@@ -1599,11 +1599,11 @@ it.each([SENT,FAILED])("preserves legacy completion when a marker disappears: %s
 	fake.expectStarts(1);
 });
 
-it.each(["tv","movies",TV])("keeps original %s grant",cat=>{
-	const d=importState(),save_path="/data/"+cat;
-	const row=torrent({category:cat===TV?"tv":cat,save_path,content_path:save_path+"/a"});
+it.each(["tv","movies",TV,"churn-movies","old"])("keeps %s grant",c=>{
+	const cat=c==="old"?"tv":c,d=importState(),save_path="/data/"+(c==="old"?TV:c.replace("churn-",""));
+	const row=torrent({category:cat,save_path,content_path:save_path+"/a"});
 	migrate(d,[row]);
-	expect(approved(d,{...row,category:cat==="movies"?"churn-movies":TV})).toBe(true);
+	expect(approved(d,{...row,category:cat.endsWith("movies")?"churn-movies":TV})).toBe(true);
 });
 
 it.each(["custom","snapshot","late","v2",SENT,FAILED,"sentMeta","failedMeta"])("checked legacy recovery %s",async late=>{

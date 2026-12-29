@@ -521,7 +521,7 @@ export function migrateLegacyImports(dir:string,rows:Torrent[],initialOnly=false
 		const prefix = tags.includes(SENT) ? "sent:" : tags.includes(FAILED) ? "failed:" : "";
 		const pending=prefix ? identities(row).map(id=>"uncertain:"+id) : [];
 		const cat=LEGACY_DIRECT_CATEGORIES[row.category??""]??row.category;
-		if(!transferId(row.hash)||!(cat===DIRECT_MOVIE_CATEGORY||cat===DIRECT_TV_CATEGORY)||![cat,row.category!].some(c=>verifiedLocation(row,path.posix.join(root,c)))||
+		if(!transferId(row.hash)||!(cat===DIRECT_MOVIE_CATEGORY||cat===DIRECT_TV_CATEGORY)||![cat,cat.slice(6)].some(c=>verifiedLocation(row,path.posix.join(root,c)))||
 			boundTicket(row) || !validImportPermission(row) || identities(row).some(id=>counts.get(id)!==1) ||
 			 tags.some(t=>t===PENDING || t.startsWith("churn-request-"))) return pending;
 		const known = (["infohash_v1","infohash_v2"] as const).flatMap(field=>

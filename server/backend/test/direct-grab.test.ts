@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { AppConfig } from "../src/config.js";
 import {
-  approved, boundTicket,
+  approved, boundTicket, claim,
   DIRECT_MOVIE_CATEGORY,
   DIRECT_TV_CATEGORY,
   grabTorrentDirect,
@@ -148,9 +148,11 @@ describe("direct grab media tags", () => {
 	it.each([true, false])("does not invalidate permission by adding missing owner or coverage %s", async owner => {
 		const test = download();
 		const settings = config();
-		const series = {kind:"series", arrId:3, title:"Show", seasonNumber:1, libraryPath:"/data/media/tv/Show"} as const;
-		await grabTorrentDirect(settings, release, series, {...timing, client:test.client});
-		expect((await grabTorrentDirect(settings, release, series, {...timing,client:test.client})).alreadyDownloading).toBe(true);
+		const series = {kind:"series",arrId:3,title:"Show"} as const;
+		const grab=()=>grabTorrentDirect(settings,release,series,{...timing,client:test.client});
+		await grab();
+		const lock=claim(settings.stateDir)!;
+		try { expect((await grab()).alreadyDownloading).toBe(true); } finally { lock.close() }
 		const target = owner ? series : {...series, coverage:{seasonNumbers:[1], episodeNumbers:[1]}};
 		await expect(grabTorrentDirect(settings, release, target, {client:test.client, ...(owner ? {actor} : {})})).rejects.toMatchObject({code:"download_needs_attention"});
 		expect(test.client.addTags).toHaveBeenCalledTimes(2);
