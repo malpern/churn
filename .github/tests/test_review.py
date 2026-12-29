@@ -40,15 +40,22 @@ class Verification(unittest.TestCase):
                 comments.insert(0, dict(user=None, body="old comment"))
             fake = ("import subprocess, time\n"
                     f"failures = {failures}\n"
+                    "elapsed = 0\n"
+                    "def wait(seconds):\n"
+                    "    global elapsed\n"
+                    "    elapsed += seconds\n"
+                    "time.monotonic = lambda: elapsed\n"
                     "def fetch(*a, **kw):\n"
+                    "    assert elapsed < 1200\n"
                     "    assert a == (['gh','api','--paginate','--slurp','repos/malpern/churn/issues/3/comments?per_page=100'],) and kw == {'timeout':30}\n"
                     "    global failures\n"
                     "    if failures:\n"
+                    "        wait(30)\n"
                     "        failures -= 1\n"
                     "        raise subprocess.TimeoutExpired('gh', 30)\n"
                     f"    return {json.dumps([[], comments])!r}\n"
                     "subprocess.check_output = fetch\n"
-                    "time.sleep = lambda seconds: None\n")
+                    "time.sleep = wait\n")
             result = subprocess.run([sys.executable, "-I", "-c", fake + step], cwd=tmp, capture_output=True,
                                   env=dict(GITHUB_EVENT_PATH=str(event), GITHUB_REPOSITORY=repo,
                                            GITHUB_RUN_ID="7", GITHUB_RUN_ATTEMPT="2"), text=True)
@@ -66,6 +73,7 @@ class Verification(unittest.TestCase):
         group = next(line for line in workflow.splitlines() if line.startswith("  group:"))
         self.assertIn("${{ github.event.pull_request.head.sha }}", group)
         self.assertIn("${{ github.event.pull_request.number }}", group)
+        self.assertIn("${{ github.event.pull_request.base.ref }}", group)
 
     def test_retargeting_requests_another_review(self):
         workflow = (Path(__file__).parents[1] / "workflows/ai-review.yml").read_text()
@@ -76,7 +84,7 @@ class Verification(unittest.TestCase):
 
     def test_accepts_both_reviewers(self):
         self.verify([BODY.replace("No problems found.", "1 problems: 0 important.") +
-                     "\n\n    minor · file:1 — Missing edge case. Add a test."])
+                     "\n\n    minor · file:1 — Missing edge case. Fix: Add a test."])
         for provider in ("codex", "claude"):
             self.verify([BODY.replace("codex", provider).replace("Codex", provider.title())])
 
@@ -90,8 +98,8 @@ class Verification(unittest.TestCase):
 
     def test_incomplete_or_inconsistent_findings(self):
         one = BODY.replace("No problems found.", "1 problems: 0 important.")
-        detail = "\n\n    minor · file:1 — Missing case. Add a test."
-        for body in [one, one + detail.split(" —")[0], BODY + detail, one + detail * 2,
+        detail = "\n\n    minor · file:1 — Missing case. Fix: Add a test."
+        for body in [one, one + detail.split(" Fix:")[0], one + detail.split(" —")[0], BODY + detail, one + detail * 2,
                      one + detail.replace("minor", "important"), one + detail + "\ntrailing"]:
             self.verify([body], expected="Review blocked. Read the findings on this pull request.")
 
