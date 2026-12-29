@@ -880,7 +880,7 @@ it("retires a failed preparation after three throwing marker writes",async () =>
   expect(fake.started).toHaveLength(0);
 });
 
-it.each(["latePin","restored","retryRegrab","aliasLate","pinnedAgain","aliasReconcile","sentAgain","partialTerminal","retrySwitch","forgotten","repairLost","runningSwitch","lostSwitch","lateDeselect","pendingExpansion","vanished","tracked","round","pack","joined","twice","outage","retarget","interrupted","exhaust","incomplete","expanded","mixed","moved","history","replaced","prepared","deleted","unrelated","badPath","newId","legacyPrepared","legacyReplaced","legacyDeleted"])("resumes a verified dispatch after restart: %s",async mode => {
+it.each(["returning","latePin","restored","retryRegrab","aliasLate","pinnedAgain","aliasReconcile","sentAgain","partialTerminal","retrySwitch","forgotten","repairLost","runningSwitch","lostSwitch","lateDeselect","pendingExpansion","vanished","tracked","round","pack","joined","twice","outage","retarget","interrupted","exhaust","incomplete","expanded","mixed","moved","history","replaced","prepared","deleted","unrelated","badPath","newId","legacyPrepared","legacyReplaced","legacyDeleted"])("resumes a verified dispatch after restart: %s",async mode => {
   const cfg = config();
   let t = mode === "round" ? 1500 : 1000, landed = false, sends = 0, queries = 0, outage = false;
   let tags:string[] = [];
@@ -898,7 +898,7 @@ it.each(["latePin","restored","retryRegrab","aliasLate","pinnedAgain","aliasReco
       tags = ["churn-direct",SERIES,"churn-import"];
       return;
     }
-    const media = (ticket === "second" && ["newId","runningSwitch","lostSwitch","retrySwitch"].includes(mode) || ticket === "third" && ["retarget","interrupted"].includes(mode)) ? "churn-series-9" : SERIES;
+    const media = (ticket === "second" && ["returning","newId","runningSwitch","lostSwitch","retrySwitch"].includes(mode) || ticket === "third" && ["retarget","interrupted"].includes(mode)) ? "churn-series-9" : SERIES;
     tags = ["churn-direct",media,"churn-request-"+ticket,"churn-unverified"];
     await recoverPendingImport(client,{hash:HASH,media,owner:"-",coverage:"-"},cfg.stateDir);
   }
@@ -1194,11 +1194,13 @@ it.each(["latePin","restored","retryRegrab","aliasLate","pinnedAgain","aliasReco
     expect(sends).toBe(1);
     return;
   }
-  if (["newId","deleted","legacyDeleted"].includes(mode)) {
+  if (["returning","newId","deleted","legacyDeleted"].includes(mode)) {
     landed = false;
     await verify("second");
+    const preview=fake.deps.preview;
+    if(mode==="returning") fake.deps.preview=async(...a)=>{landed=true;return preview(...a);};
     await poll();
-    expect(sends).toBe(2);
+    expect(sends).toBe(mode==="returning"?1:2);
     return;
   }
   expect(tags).not.toContain(FAILED);
@@ -1219,7 +1221,7 @@ it("rechecks selection after preview before dispatch",async () => {
   expect(fake.calls).toContain("remove aaaa churn-imported");
 });
 
-it("keeps the retry deadline and three-attempt limit across restarts",async () => {
+it.each([true,false])("limits retries after restart %s",async changed => {
   const cfg = config();
   let row = torrent(), t = 1000;
   const fake = fakes({
@@ -1228,15 +1230,17 @@ it("keeps the retry deadline and three-attempt limit across restarts",async () =
     removeTags:async (_,tags) => {row = removing(row,tags);},
     command:async () => ({id:77,name:"ManualImport",body:{files:[{path:episodeItem.path!,downloadId:HASH,seriesId:3,episodeIds:[12]}]},queued:new Date(t).toISOString(),status:"failed"})
   });
+  if(changed) fake.deps.fileNames=async()=>row.tags!.includes(SENT)?[]:["Show.S01E02.1080p.mkv"];
   const poll = () => restart(cfg,fake,()=>t,1000).poll([row]);
   for (let i=0;i<5;i++) {
     await poll();
     await poll();
     await poll();
-    expect(fake.started.length).toBe(Math.min(3,i+1));
+    expect(fake.started.length).toBe(changed?0:Math.min(3,i+1));
     t += 1500;
   }
   expect(row.tags).toContain(FAILED);
+  if(changed) return;
   await restart(cfg,fake,()=>t).authorizeRetry(HASH,SERIES);
   await poll();
   expect(fake.started.length).toBe(4);

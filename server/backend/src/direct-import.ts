@@ -260,6 +260,8 @@ export function createDirectImporter(
   // Rollback can clear the preparation journal. The retry budget for
   // this exact request survives that transition and a process restart.
   const repair = (row:QbittorrentTorrent) => path.join(records,"repair-" + recordId(row));
+  const targetIds = (t:DirectImportTarget) => t.service==="radarr"?[t.arrId]:t.episodeIds;
+  const priorRepair = (row:QbittorrentTorrent):Journal => JSON.parse(readFileSync(repair(row),"utf8"));
   const budget = (row:QbittorrentTorrent) => path.join(config.stateDir,"import-retries",metadata(row));
   function selectionKey(allowed:Set<string>, files:DirectImportFile[]) {
     return digest(JSON.stringify([[...allowed].sort(),files.map(file =>
@@ -333,7 +335,7 @@ export function createDirectImporter(
       }
       // Re-evaluate the prior target on every attempt, including a new
       // request after a failed preview. No dispatch has happened yet.
-      const prior = JSON.parse(readFileSync(repair(row),"utf8")) as Journal;
+      const prior = priorRepair(row);
       if (!prior.completed || !prior.target) throw new Error("invalid repair record");
       renameSync(repair(row),journal(row));
     }
@@ -364,7 +366,7 @@ export function createDirectImporter(
           if (!sameTarget && error instanceof UpstreamError && error.status === 404) return null;
           throw error;
         });
-        const wanted = entry.target.service === "radarr" ? [entry.target.arrId] : entry.target.episodeIds;
+        const wanted = targetIds(entry.target);
         if (!wanted.length || (files && wanted.some(id => !files.has(id)))) throw new Error("missing target");
         const removed = !files || wanted.every(id => files.get(id) === undefined);
         if (!sameTarget && !removed) {
@@ -601,6 +603,7 @@ export function createDirectImporter(
     };
     let preparation: string;
     let dispatch: string;
+    let old:DirectImportTarget|undefined;
     let before: DirectImportFileIds;
     try {
       before = await deps.fileIds(target);
@@ -610,10 +613,11 @@ export function createDirectImporter(
       }
       if (existsSync(repair(torrent))) {
         const ids = (file:DirectImportFile) => file.episodeIds ?? (file.movieId ? [file.movieId] : []);
-        const prior = JSON.parse(readFileSync(repair(torrent),"utf8")) as Journal;
+        const prior = priorRepair(torrent);
         if (!prior.completed || !prior.target) throw new Error("invalid repair evidence");
         const same = prior.target.arrId === target.arrId && prior.target.service === target.service;
-        const originalIds = prior.target.service === "radarr" ? [prior.target.arrId] : prior.target.episodeIds;
+        if(!same) old=prior.target;
+        const originalIds = targetIds(prior.target);
         const previewIds = service === "radarr" ? [link.arrId] : target.episodeIds;
         const required = [...new Set([...(same ? originalIds : []), ...previewIds])];
         const known = await deps.fileIds({...target,episodeIds:service === "sonarr" ? required : []});
@@ -679,7 +683,7 @@ export function createDirectImporter(
       if (!intent || intent.dispatch !== preparation || intent.target) return false;
       persist(torrent,intent);
       if (selected.size !== allowed.size || [...allowed].some(file => !selected.has(file))) {
-        await untag(hash,torrent);
+        await fail(hash,name,state,"selection changed",true);
         return false;
       }
       if (retryState(torrent).selection !== state.selection || (!state.selection && unresolved(torrent))) {
@@ -698,6 +702,13 @@ export function createDirectImporter(
         }
       }
       if (state.selection || existsSync(repair(torrent))) {
+        if(old) {
+          const absent=await deps.fileIds(old).catch(()=>null);
+          if(!absent || (targetIds(old)).some(id=>!absent.has(id)||absent.get(id)!==undefined)) {
+            await fail(hash,name,state,"prior target changed",true);
+            return false;
+          }
+        }
         const current = await deps.fileIds(target);
         if ([...before.keys()].some(id => !current.has(id) || current.get(id) !== undefined)) {
           await untag(hash,torrent);
@@ -828,7 +839,7 @@ export function createDirectImporter(
         }
         let completedTarget = target;
         if (existsSync(repair(original))) {
-          const prior = JSON.parse(readFileSync(repair(original),"utf8")) as Journal;
+          const prior = priorRepair(original);
           if (!prior.completed || !prior.target) throw new Error("invalid repair record");
           if (target.service === "sonarr" && prior.target.service === target.service && prior.target.arrId === target.arrId) {
             completedTarget = {...target,episodeIds:[...new Set([...prior.target.episodeIds,...target.episodeIds])]};
@@ -1007,7 +1018,7 @@ export function createDirectImporter(
           if (error instanceof UpstreamError && error.status === 404) return null;
           throw error;
         });
-        const wanted = old.service === "radarr" ? [old.arrId] : old.episodeIds;
+        const wanted = targetIds(old);
         if (!wanted.length || (files && wanted.some(id => !files.has(id) || files.get(id) !== undefined))) throw refuse();
         const latest = await deps.queue();
         if (!stillAuthorized(row,withoutFailure(latest),false) ||
