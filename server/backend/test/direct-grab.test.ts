@@ -1,3 +1,4 @@
+import { importState } from "./import-state.js";
 import { awaitsDirectImport } from "../src/direct-import.js";
 import { describe, expect, it, vi } from "vitest";
 
@@ -21,7 +22,7 @@ import type { AuthUser } from "../src/auth.js";
 
 function config(): AppConfig {
   return {
-    requestTimeoutMs: 500,
+    stateDir: importState(), requestTimeoutMs: 500,
     qbittorrent: {
       url: "http://qbittorrent.test:8080",
       apiKey: "qbt-test-key",

@@ -5,7 +5,7 @@ import {
   DIRECT_IMPORTED_TAG,
   DIRECT_IMPORT_FAILED_TAG,
   hasImportMarker,
-  validImportPermission, stillAuthorized, requiresImportVerification,
+  validImportPermission, stillAuthorized, approved,
   isDirectDownloadTorrent,
   parseMediaDownloadTag,
 } from "./direct-grab.js";
@@ -201,7 +201,7 @@ export function createDirectImporter(
         await follow(hash, torrent, state);
         continue;
       }
-      if (!awaitsDirectImport(torrent) || starts >= STARTS_PER_POLL) {
+      if (!awaitsDirectImport(torrent) || !approved(config.stateDir, torrent) || starts >= STARTS_PER_POLL) {
         continue;
       }
       if (state && now() < state.nextTryAt) {
@@ -290,7 +290,7 @@ export function createDirectImporter(
 
     let command: ServarrCommand;
     try {
-      if (requiresImportVerification(torrent) && (!deps.queue || !stillAuthorized(torrent, await deps.queue()))) {
+      if (!deps.queue || !stillAuthorized(torrent, await deps.queue())) {
         await untag(hash);
         return false;
       }

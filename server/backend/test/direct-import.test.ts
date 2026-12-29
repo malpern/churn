@@ -1,3 +1,4 @@
+import { importState } from "./import-state.js";
 import { recoverPendingImport } from "../src/direct-grab.js";
 import { describe, expect, it } from "vitest";
 
@@ -93,13 +94,18 @@ function fakes(overrides: Partial<DirectImporterDeps> = {}) {
 }
 
 function importer(deps: DirectImporterDeps, clock: { t: number }, log: string[] = []) {
-  return createDirectImporter(config(), {
-    deps,
+  let queue: QbittorrentTorrent[] = [];
+  const run = createDirectImporter(config(), {
+    deps: {queue:async () => queue, ...deps},
     now: () => clock.t,
     retryMs: 1_000,
     timeoutMs: 60_000,
     log: (message) => log.push(message),
   });
+  return {poll: async (rows: QbittorrentTorrent[]) => {
+    queue = rows.map(r => ({...r,tags:r.tags+",churn-imported"}));
+    await run.poll(rows);
+  }};
 }
 
 describe("importableFiles", () => {
@@ -404,22 +410,34 @@ it("does not collapse a sibling with trailing filename space into a selected fil
   expect(fake.started).toEqual([[expect.objectContaining({ path: episodeItem.path })]]);
 });
 
-it.each(["ok","twin","removed"])("checks direct designation and ticket holders at dispatch %s", async mode => {
+it.each(["ok","twin","removed","lostRollback"])("checks direct designation and ticket holders at dispatch %s", async mode => {
+  const stateDir = importState();
   const ticket = "churn-request-test";
   let tags = ["churn-direct", "churn-series-3", ticket, "churn-unverified"];
   const row = () => torrent({tags:tags.join(","), category:"churn-tv", state:"uploading"});
   const client = {
-    getTorrents: async () => [row()],
+    getTorrents: async () => {
+      if (mode === "lostRollback" && tags.includes("churn-verified-v1")) throw new Error("lost read");
+      return [row()];
+    },
     addTags: async (_: string[], added: string[]) => { tags.push(...added); },
-    removeTags: async (_: string[], removed: string[]) => { tags = tags.filter(t => !removed.includes(t)); },
+    removeTags: async (_: string[], removed: string[]) => { if (mode === "lostRollback" && removed.includes("churn-verified-v1")) throw new Error("lost rollback"); tags = tags.filter(t => !removed.includes(t)); },
   };
-  await recoverPendingImport(client, {hash:HASH,media:"churn-series-3",owner:"-",coverage:"-"});
+  const recover = recoverPendingImport(client, {hash:HASH,media:"churn-series-3",owner:"-",coverage:"-"}, stateDir);
+  if (mode === "lostRollback") await expect(recover).rejects.toThrow();
+  else await recover;
   const fake = fakes({
     queue: async () => mode === "removed" ? [{...row(), tags:tags.slice(1).join(",")}] : mode === "twin" ? [row(), torrent({hash:"d".repeat(40), tags:ticket})] : [row()],
     addTags: async (id, added) => client.addTags([id], added),
     removeTags: async (id, removed) => client.removeTags([id], removed),
   });
-  await createDirectImporter(config(), { deps:fake.deps, now:() => 0 }).poll([row()]);
+  await createDirectImporter({...config(), stateDir}, { deps:fake.deps, now:() => 0 }).poll([row()]);
   expect(fake.started).toHaveLength(mode === "ok" ? 1 : 0);
   expect(tags.includes("churn-imported")).toBe(mode === "ok");
+});
+
+it("refuses a legacy row replaced during preview by a staged transfer", async () => {
+  const fake = fakes({queue:async () => [torrent({tags:"churn-direct,churn-unverified,churn-series-3,churn-imported"})]});
+  await importer(fake.deps, {t:0}).poll([torrent()]);
+  expect(fake.started).toHaveLength(0);
 });

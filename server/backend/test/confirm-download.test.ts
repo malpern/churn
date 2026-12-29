@@ -1,3 +1,4 @@
+import { importState } from "./import-state.js";
 import Fastify from "fastify";
 import { directGrabLifetime } from "../src/direct-grab.js";
 import { UpstreamError } from "../src/errors.js";
@@ -19,7 +20,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
   let ticket: string | undefined;
   const removed: string[] = [];
   const mutations: string[][] = [];
-  const config = { requestTimeoutMs: 500, qbittorrent: { url: "http://test", apiKey: "fixture" } } as AppConfig;
+  const config = { stateDir: importState(), requestTimeoutMs: 500, qbittorrent: { url: "http://test", apiKey: "fixture" } } as AppConfig;
   const client = {
     getDefaultSavePath: async () => "/data",
     ensureCategory: async () => {},
@@ -424,9 +425,9 @@ it("revalidates a staged transfer after restart and refuses a conflicting provid
     removeTags: async (ids: string[], tags: string[]) => { removed.push([...ids, ...tags]); },
   };
   const expected = { hash, media, owner, coverage: "-" };
-  await expect(recoverPendingImport(client, { ...expected, hash: "b".repeat(40) })).rejects.toThrow();
+  await expect(recoverPendingImport(client, { ...expected, hash: "b".repeat(40) }, importState())).rejects.toThrow();
   expect(removed).toEqual([]);
-  await recoverPendingImport(client, expected);
+  await recoverPendingImport(client, expected, importState());
   expect(removed).toEqual([[hash, "churn-unverified"]]);
 });
 
@@ -493,7 +494,7 @@ it.each(["normal", "twin", "changed", "alias", "before", "during", "changedSecon
       tags = tags.filter(t => !values.includes(t));
     },
   };
-  const result = recoverPendingImport(client, {hash: ["before", "during", "onlyV2"].includes(mode) ? hash : provider, owner: "-", media, coverage: "-"});
+  const result = recoverPendingImport(client, {hash: ["before", "during", "onlyV2"].includes(mode) ? hash : provider, owner: "-", media, coverage: "-"}, importState());
   if (mode === "normal") {
     await result;
     expect(tags).toEqual(["churn-direct", media, expect.stringMatching(/^churn-import-v1-/), "churn-verified-v1"]);
@@ -628,7 +629,7 @@ it("rebinds a recovered hybrid to both verified identities", async () => {
     getTorrents: async () => [row()],
     addTags: async (_, added) => { tags.push(...added); },
     removeTags: async (_, removed) => { if (!interrupted) { interrupted = true; throw new Error("restart"); } tags = tags.filter(t => !removed.includes(t)); },
-  }, {hash:v2, media:"churn-series-1",owner:tags.find(t => t.startsWith("churn-user-"))!, coverage:"churn-covers-s28-e1"});
+  }, {hash:v2, media:"churn-series-1",owner:tags.find(t => t.startsWith("churn-user-"))!, coverage:"churn-covers-s28-e1"}, importState());
   await expect(recover()).rejects.toThrow();
   await recover();
   expect(awaitsDirectImport(row())).toBe(true);

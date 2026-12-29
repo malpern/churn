@@ -1,3 +1,4 @@
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 
@@ -346,24 +347,43 @@ export function validImportPermission(row: QbittorrentTorrent, legacy = true): b
     !!boundTicket(row)?.startsWith("churn-request-") && markers[0] === permission(row, boundTicket(row)!, mask);
 }
 
-// Re-read the full queue at dispatch. The scan passed to poll may be
-// filtered, or the file preview may have taken several seconds.
+// A transfer may retain the commit tag after an interrupted write or
+// failed rollback. Only a verified final snapshot gets a durable receipt.
+// Its name is derived locally, never a path supplied by the client.
+function receipt(dir: string, marker: string): string {
+  return path.join(dir, "verified-imports", createHash("sha256").update(marker).digest("hex"));
+}
+function approve(dir: string, marker: string) {
+  const file = receipt(dir, marker);
+  mkdirSync(path.dirname(file), {recursive:true});
+  writeFileSync(file, "", {mode:0o600});
+}
+export function approved(dir: string, row: QbittorrentTorrent): boolean {
+  const marker = splitTags(row.tags).find(tag => tag.startsWith(permissionPrefix));
+  return marker ? existsSync(receipt(dir, marker)) : validImportPermission(row);
+}
+
+// The original scan may be filtered, or the preview may have taken
+// several seconds. Compare legacy and versioned transfers alike.
 export function stillAuthorized(row: QbittorrentTorrent, queue: QbittorrentTorrent[]): boolean {
   const ticket = boundTicket(row);
-  if (!ticket || !Array.isArray(queue) || ticketCount(queue, ticket)) return false;
-  const matches = queueEntries(queue).filter(t => transferId(t.hash) === transferId(row.hash));
+  if (!Array.isArray(queue) || (ticket && ticketCount(queue, ticket))) return false;
+  const hash = transferId(row.hash);
+  if (!hash) return false;
+  const matches = queueEntries(queue).filter(t => transferId(t.hash) === hash);
   const current = matches[0];
+  const metadata = (entry: QbittorrentTorrent) => splitTags(entry.tags)
+    .filter(t => t.startsWith("churn-") && t !== DIRECT_IMPORTED_TAG).sort().join(",");
   if (matches.length !== 1 || !current || !isDirectDownloadTorrent(current) || !validImportPermission(current) ||
-      !splitTags(current.tags).includes(splitTags(row.tags).find(t => t.startsWith(permissionPrefix))!) ||
+      metadata(row) !== metadata(current) || current.category !== row.category ||
       current.content_path !== row.content_path || current.save_path !== row.save_path ||
-      !confirmedTransfer(current) || current.progress !== 1 ||
+      (ticket && !confirmedTransfer(current)) || current.progress !== 1 ||
+      [row.infohash_v1, row.infohash_v2].map(transferId).some(id =>
+        id && (!identities(current).includes(id) || aliasConflict(current, id))) ||
       rawMatches(queue, [...identities(row), ...identities(current)]).length !== 1) return false;
   const tags = splitTags(current.tags);
   return tags.includes(DIRECT_IMPORTED_TAG) && !tags.includes(DIRECT_IMPORT_FAILED_TAG) &&
     !tags.includes(DIRECT_PENDING_TAG) && !tags.some(tag => tag.startsWith("churn-request-"));
-}
-export function requiresImportVerification(row: QbittorrentTorrent): boolean {
-  return !!boundTicket(row);
 }
 
 function matchesStaging(tags: string[], required: string[]): boolean {
@@ -416,7 +436,7 @@ export async function grabTorrentDirect(
   }
 
   const advertised = listingId(release.infoHash);
-  if (/^https?:/i.test(url) && release.infoHash?.trim() && !advertised) {
+  if (release.infoHash?.trim() && !advertised) {
     throw new ApiError(409, "conflicting_transfer", "This copy has an invalid identifier. Choose another copy.");
   }
   const client = options.client ?? createQbittorrentClient(config.qbittorrent, config.requestTimeoutMs);
@@ -439,6 +459,7 @@ export async function grabTorrentDirect(
     };
     const missing = /^magnet:/i.test(url) ? missingTags(torrent, mediaTag, ownerTag, coversTag) : [];
     if (missing.length && splitTags(torrent.tags).some(t => t.startsWith(permissionPrefix))) throw refuse();
+    if (!approved(config.stateDir, torrent) && hasImportMarker(torrent)) throw refuse();
     if (!valid(torrent, missing)) throw refuse();
     if (missing.length) {
       const hash = transferId(torrent.hash)!;
@@ -599,6 +620,8 @@ export async function grabTorrentDirect(
           if (!committed) await client.removeTags([hash], [commitTag], 500).catch(() => {});
         }
       }
+      if (!validImportPermission(latest) || !splitTags(latest.tags).includes(permission(latest, ticket))) return false;
+      approve(config.stateDir, permission(latest, ticket));
       enabled = true;
       return true;
     } catch {
@@ -937,6 +960,8 @@ export async function migrateDirectDownloadCategories(
 export async function recoverPendingImport(
   client: Pick<GrabClient, "getTorrents" | "addTags" | "removeTags"> & Partial<Pick<GrabClient, "deleteRequestTag">>,
   expected: { hash: string; media: string; owner: string; coverage: string },
+  stateDir: string,
+  allowRollback = true,
 ): Promise<void> {
   const id = transferId(expected.hash);
   const media = parseMediaDownloadTag(expected.media);
@@ -966,7 +991,7 @@ export async function recoverPendingImport(
   const required = [DIRECT_DOWNLOAD_TAG, expected.media, ...tickets];
   if (tags.includes(DIRECT_PENDING_TAG)) required.push(DIRECT_PENDING_TAG);
   else if (!tickets.length && !resumable && !validImportPermission(one, false)) throw refused();
-  if (tags.includes(commitTag)) throw refused();
+  if (tags.includes(commitTag) && (!allowRollback || approved(stateDir, one) || !validImportPermission(one))) throw refused();
   if (expected.owner !== "-") required.push(expected.owner);
   if (expected.coverage !== "-") required.push(expected.coverage);
   if (!matchesStaging(tags, required) || tags.includes(DIRECT_IMPORTED_TAG)) throw refused();
@@ -993,6 +1018,13 @@ export async function recoverPendingImport(
     const wanted = staged ? required : required.filter(t => t !== DIRECT_PENDING_TAG && !tickets.includes(t));
     if (!observed.includes(permission(current, binding)) || !matchesStaging(observed, wanted) || (staged && observed.includes(DIRECT_IMPORTED_TAG)) || !validImportPermission(current, committed)) throw refused();
   };
+  if (tags.includes(commitTag)) {
+    await client.removeTags([hash], [commitTag]);
+    const reread = await client.getTorrents();
+    const cleared = queueEntries(reread).find(t => transferId(t.hash) === hash);
+    if (!cleared || splitTags(cleared.tags).includes(commitTag)) throw refused();
+    return recoverPendingImport(client, expected, stateDir, false);
+  }
   if (prior.length && !resumable && !validImportPermission(one, false)) throw refused();
   if (resumable) {
     await client.removeTags([hash], prior.filter(t => t !== replacement));
@@ -1009,6 +1041,7 @@ export async function recoverPendingImport(
     try {
       await client.addTags([hash], [commitTag]);
       await verify(false, true);
+      approve(stateDir, replacement);
     } catch (error) {
       await client.removeTags([hash], [commitTag]).catch(() => {});
       throw error;

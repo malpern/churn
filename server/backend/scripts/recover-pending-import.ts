@@ -10,4 +10,4 @@ if (flag !== "--authorize" || !hash || !media || !owner || !coverage || process.
 }
 const config = loadConfig();
 await recoverPendingImport(createQbittorrentClient(config.qbittorrent, config.requestTimeoutMs),
-  { hash, media, owner, coverage });
+  { hash, media, owner, coverage }, config.stateDir);
