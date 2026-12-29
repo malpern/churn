@@ -622,10 +622,9 @@ it.each(["rollback","late","beforeSend"])("resumes import journal after restart 
     removeTags:async (_, tags) => { row = {...row,tags:row.tags!.split(",").filter(t => !tags.includes(t)).join(",")}; },
     start:async () => {
       if (mode === "beforeSend") {
-        // A new process sees whatever was persisted before dispatch.
+        // An overlapping scanner must leave the live dispatch alone.
         await make().poll([row]);
-        expect(row.tags).toContain("churn-import-failed");
-        interrupted = row.tags!.includes("churn-import-failed");
+        interrupted = !row.tags!.includes("churn-import-failed") && row.tags!.includes("churn-imported");
       }
       writes++;
       throw new Error("response lost");
@@ -761,4 +760,65 @@ it.each(["churn-note","churn-user-other"])("protects outstanding dispatches thro
   await run();
   expect(sends).toBe(1);
   if (tag === "churn-note") expect(row.tags).toContain("churn-import-failed");
+});
+
+it.each(["marker","partial","failed","concurrent","retry"])("protects dispatch across scanners: %s", async mode => {
+  const settings = config();
+  let row = torrent(), sends = 0, t = 100, finished = false;
+  const pack = mode === "partial" || mode === "failed";
+  const fake = fakes({
+    preview:async () => [{...episodeItem,episodes:pack ? [{id:12},{id:13}] : [{id:12}]}],
+    queue:async () => [row],
+    addTags:async (_, tags) => {row = {...row,tags:[...new Set([...row.tags!.split(","),...tags])].join(",")};},
+    removeTags:async (_, tags) => {
+      if (mode === "retry" && tags.includes("churn-imported")) throw new Error("outage");
+      row = {...row,tags:row.tags!.split(",").filter(t => !tags.includes(t)).join(",")};
+    },
+    start:async () => { sends++; if(mode === "retry") throw new Error("lost"); return {id:33}; },
+    fileIds:async target => new Map(target.episodeIds.map(id => [id,finished && id === 12 ? 99 : undefined])),
+    command:async () => ({id:33,status:mode === "failed" ? "failed" : "completed"}),
+    history:async () => [], commands:async () => []
+  });
+  const make = () => createDirectImporter(settings,{deps:fake.deps,now:()=>t});
+  const first = make();
+  if(mode === "concurrent") {
+    await Promise.all([first.poll([row]),make().poll([row])]);
+  } else {
+    await first.poll([row]);
+    if(mode === "retry") {
+      t += 7200000;
+      await expect(make().authorizeRetry(HASH,"churn-series-3")).rejects.toThrow();
+      fake.deps.removeTags = async (_, tags) => {row = {...row,tags:row.tags!.split(",").filter(t => !tags.includes(t)).join(",")};};
+    } else {
+      finished = true;
+      if(mode === "marker") row = torrent();
+      await first.poll([row]);
+    }
+    await make().poll([row]);
+    await make().poll([row]);
+    expect(row.tags).toContain("churn-imported");
+    if(mode !== "marker") expect(row.tags).toContain("churn-import-failed");
+  }
+  expect(sends).toBe(1);
+});
+
+it("retires a failed preparation after three throwing marker writes",async () => {
+  let row = torrent(), t = 0, reads = 0, attempts = 0;
+  const settings = config();
+  const fake = fakes({
+    queue:async () => {reads++; return [row];},
+    addTags:async (_, tags) => {
+      if(tags.includes("churn-imported")) {attempts++; throw new Error("not written");}
+      row = {...row,tags:row.tags+","+tags.join(",")};
+    }
+  });
+  const make = () => createDirectImporter(settings,{deps:fake.deps,now:()=>t,retryMs:1000});
+  const run = make();
+  for (;t<6000;t+=1000) await run.poll([row]);
+  expect(row.tags).toContain("churn-import-failed");
+  expect(attempts).toBe(3);
+  const before = reads;
+  await make().poll([row]);
+  expect(reads).toBe(before);
+  expect(fake.started).toHaveLength(0);
 });
