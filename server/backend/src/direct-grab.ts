@@ -381,7 +381,7 @@ export function stillAuthorized(row: QbittorrentTorrent, queue: QbittorrentTorre
   const matches = queueEntries(queue).filter(t => transferId(t.hash) === hash);
   const current = matches[0];
   const metadata = (entry: QbittorrentTorrent) => splitTags(entry.tags)
-    .filter(t => t.startsWith("churn-") && t !== DIRECT_IMPORTED_TAG).sort().join(",");
+    .filter(t => t.startsWith("churn-") && t !== DIRECT_IMPORTED_TAG && t !== DIRECT_IMPORT_FAILED_TAG).sort().join(",");
   if (matches.length !== 1 || !current || !isDirectDownloadTorrent(current) || !validImportPermission(current) ||
       metadata(row) !== metadata(current) || current.category !== row.category ||
       current.content_path !== row.content_path || current.save_path !== row.save_path ||

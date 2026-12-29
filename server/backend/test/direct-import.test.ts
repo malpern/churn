@@ -600,3 +600,41 @@ it("retries an uncertain status write across restart without a second dispatch",
   expect(row.tags).toContain("churn-import-failed");
   expect(sends).toBe(1);
 });
+
+it.each(["rollback","late","beforeSend"])("resumes import journal after restart at %s", async mode => {
+  const settings = config();
+  let row = torrent({infohash_v1:HASH}), writes = 0, landed = false, interrupted = false;
+  const fake = fakes({
+    queue:async () => {
+      if (!interrupted && mode === "rollback" && row.tags?.includes("churn-imported")) {
+        interrupted = true;
+        return [];
+      }
+      return [row];
+    },
+    fileIds:async () => new Map([[12,landed ? 77 : undefined]]),
+    addTags:async (_, tags) => { row = {...row,tags:row.tags+","+tags.join(",")}; },
+    removeTags:async (_, tags) => { row = {...row,tags:row.tags!.split(",").filter(t => !tags.includes(t)).join(",")}; },
+    start:async () => {
+      if (mode === "beforeSend") {
+        // A new process sees whatever was persisted before dispatch.
+        await make().poll([row]);
+        expect(row.tags).toContain("churn-import-failed");
+        interrupted = row.tags!.includes("churn-import-failed");
+      }
+      writes++;
+      throw new Error("response lost");
+    }
+  });
+  const make = () => createDirectImporter(settings,{deps:fake.deps,now:()=>0});
+  await make().poll([row]);
+  if (mode === "beforeSend") expect(interrupted).toBe(true);
+  else {
+    row = {...row,infohash_v2:"c".repeat(64)};
+    landed = true;
+    await make().poll([row]);
+    expect(row.tags).not.toContain("churn-import-failed");
+    expect(row.tags!.includes("churn-imported")).toBe(mode !== "rollback");
+    expect(writes).toBe(mode === "rollback" ? 0 : 1);
+  }
+});

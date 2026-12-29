@@ -212,12 +212,32 @@ export function createDirectImporter(
   // Only pre-dispatch or definitively failed attempts can be undone.
   // Persist the intent before changing the queue. No credentials or paths
   // from the download are stored in the journal.
-  const pending = (row: QbittorrentTorrent) => path.join(config.stateDir, "import-rollback", transferKey(row));
-  const uncertain = (row: QbittorrentTorrent) => path.join(config.stateDir, "import-uncertain", transferKey(row));
-  function remember(row: QbittorrentTorrent) {
-    const file = pending(row);
+  interface Journal {
+    infohash_v1?: string;
+    infohash_v2?: string;
+    target?: DirectImportTarget;
+    before?: [number,number|null][];
+  }
+  const journal = (row: QbittorrentTorrent) => path.join(config.stateDir, "import-journal",
+    transferKey({...row,infohash_v1:undefined,infohash_v2:undefined}));
+
+  function remember(row: QbittorrentTorrent, target?:DirectImportTarget, before?:DirectImportFileIds) {
+    const file = journal(row);
     mkdirSync(path.dirname(file), {recursive:true});
-    writeFileSync(file, "", {mode:0o600});
+    const entry:Journal = {infohash_v1:row.infohash_v1,infohash_v2:row.infohash_v2,
+      target,before:before ? [...before].map(([id, old]) => [id, old ?? null]) : undefined};
+    writeFileSync(file + ".tmp", JSON.stringify(entry), {mode:0o600,flush:true});
+    renameSync(file + ".tmp",file);
+  }
+
+  function readJournal(row: QbittorrentTorrent): Journal | undefined {
+    const file = journal(row);
+    if (!existsSync(file)) return;
+    const entry = JSON.parse(readFileSync(file,"utf8")) as Journal;
+    if (!compatible({...row, infohash_v1:entry.infohash_v1, infohash_v2:entry.infohash_v2}, row)) {
+      throw new Error("transfer identity changed");
+    }
+    return entry;
   }
 
   let polling = false;
@@ -247,21 +267,27 @@ export function createDirectImporter(
         previous.original = torrent;
         if (previous.running) previous.running.original = torrent;
       }
-      if (existsSync(uncertain(torrent))) {
-        await retryStatus(hash, torrent);
-        continue;
-      }
-      if (existsSync(pending(torrent))) {
-        await untag(hash, torrent);
-        continue;
-      }
       const state = states.get(hash);
+      try {
+        const entry = readJournal(torrent);
+        if (entry && (entry.infohash_v1 !== torrent.infohash_v1 || entry.infohash_v2 !== torrent.infohash_v2)) {
+          remember(torrent,entry.target,entry.before ? new Map(entry.before.map(([id,f]) => [id, f ?? undefined])) : undefined);
+        }
+        if (state?.running) {
+          await follow(hash, torrent, state);
+          continue;
+        }
+        if (entry) {
+          if (entry.target && entry.before) await retryStatus(hash, torrent);
+          else await untag(hash, torrent);
+          continue;
+        }
+      } catch {
+        log("direct import: cannot verify the outstanding import for " + hash);
+        continue;
+      }
       if (state && state.attempts >= DIRECT_IMPORT_MAX_ATTEMPTS) {
         await giveUp(hash, state.original, torrent.name ?? hash, "retry limit reached");
-        continue;
-      }
-      if (state?.running) {
-        await follow(hash, torrent, state);
         continue;
       }
       if (!awaitsDirectImport(torrent) || !approved(config.stateDir, torrent) || starts >= STARTS_PER_POLL) {
@@ -358,12 +384,12 @@ export function createDirectImporter(
       const rows = await deps.queue();
       if (!stillAuthorized(torrent, rows)) {
         if (stillAuthorized(torrent, rows, false)) {
-          rmSync(pending(torrent));
+          rmSync(journal(torrent));
           await fail(hash, name, state, "the downloader did not save the import marker");
         }
         return false;
       }
-      rmSync(pending(torrent));
+      remember(torrent, target, before);
     } catch {
       // The preparation journal is still present. Reconcile next poll.
       return false;
@@ -423,36 +449,39 @@ export function createDirectImporter(
 
   async function reconcileUncertain(hash: string, original: QbittorrentTorrent,
       target: DirectImportTarget, before: DirectImportFileIds): Promise<void> {
-    const file = uncertain(original);
-    mkdirSync(path.dirname(file), {recursive:true});
-    writeFileSync(file + ".tmp", JSON.stringify({target, before:[...before]}), {mode:0o600});
-    renameSync(file + ".tmp", file);
+    remember(original, target, before);
     states.delete(hash);
     await retryStatus(hash, original);
   }
 
   async function retryStatus(hash: string, original: QbittorrentTorrent) {
-    const file = uncertain(original);
+    const file = journal(original);
     try {
       const saved = JSON.parse(readFileSync(file,"utf8")) as {
         target:DirectImportTarget; before:[number,number|null][];
       };
       const before: DirectImportFileIds = new Map(saved.before.map(([id, old]) => [id, old ?? undefined]));
       const after = await deps.fileIds(saved.target).catch(() => undefined);
-      if (after && importLanded(before, after)) {
-        rmSync(file);
-        return;
-      }
       if (!deps.queue) return;
       const marked = (rows:QbittorrentTorrent[]) => rows.some(t =>
         transferKey(original) === transferKey(t) && splitTags(t.tags).includes(DIRECT_IMPORT_FAILED_TAG));
       let rows = await deps.queue();
+      if (after && importLanded(before, after)) {
+        const withoutFailure = rows.map(t => ({...t,tags:splitTags(t.tags).filter(tag => tag !== DIRECT_IMPORT_FAILED_TAG).join(",")}));
+        if (!stillAuthorized(original, withoutFailure)) return;
+        if (marked(rows)) {
+          await deps.removeTags(hash,[DIRECT_IMPORT_FAILED_TAG]);
+          if (!stillAuthorized(original,await deps.queue())) return;
+        }
+        rmSync(file);
+        return;
+      }
       if (!marked(rows) && stillAuthorized(original, rows)) {
         log("direct import: status uncertain, check import history for " + (original.name ?? hash));
         await deps.addTags(hash, [DIRECT_IMPORT_FAILED_TAG]);
         rows = await deps.queue();
       }
-      if (marked(rows)) rmSync(file);
+      // Keep checking for late success even after the warning is visible.
     } catch { log("direct import: status reconciliation pending for " + hash); }
   }
 
@@ -484,6 +513,7 @@ export function createDirectImporter(
       }
       state.running = undefined;
       if (importLanded(running.before, after)) {
+        rmSync(journal(running.original),{force:true});
         states.delete(hash);
         log(`direct import: ${name} is in the library`);
         return;
@@ -519,7 +549,8 @@ export function createDirectImporter(
     try {
       if (!deps.queue || !stillAuthorized(original, await deps.queue(), false)) return;
       await deps.addTags(hash, [DIRECT_IMPORT_FAILED_TAG]);
-      states.delete(hash);
+      const updated = await deps.queue();
+      if (updated.some(row => compatible(original,row) && splitTags(row.tags).includes(DIRECT_IMPORT_FAILED_TAG))) states.delete(hash);
     } catch {
       // Keep the state; the next poll tries to tag it again.
     }
@@ -527,14 +558,14 @@ export function createDirectImporter(
 
   async function untag(hash: string, original: QbittorrentTorrent): Promise<void> {
     try {
-      if (!existsSync(pending(original))) remember(original);
+      remember(original);
       if (!deps.queue) return;
       let rows = await deps.queue();
       if (stillAuthorized(original, rows)) {
         await deps.removeTags(hash, [DIRECT_IMPORTED_TAG]);
         rows = await deps.queue();
       }
-      if (stillAuthorized(original, rows, false)) rmSync(pending(original), {force:true});
+      if (stillAuthorized(original, rows, false)) rmSync(journal(original), {force:true});
     } catch {
       log("direct import: rollback pending until the transfer can be verified");
     }
