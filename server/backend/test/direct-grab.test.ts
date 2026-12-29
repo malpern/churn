@@ -194,6 +194,13 @@ describe("direct grab media tags", () => {
     expect(test.client.addTorrent).not.toHaveBeenCalled();
   });
 
+  it("refuses malformed initial queue without adding", async()=>{
+    const test=download();
+    const client={...test.client,getTorrents:async()=>({} as never)};
+    await expect(grabTorrentDirect(config(),release,movie,{...timing,client})).rejects.toMatchObject({code:"queue_unavailable"});
+    expect(client.addTorrent).not.toHaveBeenCalled();
+  });
+
   it("does not start the download when the quota rejects it", async () => {
     const test = download();
     const quota: GrabQuota = {

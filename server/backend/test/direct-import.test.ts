@@ -840,7 +840,7 @@ it("retires a failed preparation after three throwing marker writes",async () =>
   expect(fake.started).toHaveLength(0);
 });
 
-it.each(["forgotten","repairLost","runningSwitch","lostSwitch","lateDeselect","pendingExpansion","vanished","tracked","round","pack","joined","twice","outage","retarget","exhaust","incomplete","expanded","mixed","moved","history","replaced","prepared","deleted","unrelated","newId","legacyPrepared","legacyReplaced","legacyDeleted"])("resumes a verified dispatch after restart: %s",async mode => {
+it.each(["retrySwitch","forgotten","repairLost","runningSwitch","lostSwitch","lateDeselect","pendingExpansion","vanished","tracked","round","pack","joined","twice","outage","retarget","exhaust","incomplete","expanded","mixed","moved","history","replaced","prepared","deleted","unrelated","newId","legacyPrepared","legacyReplaced","legacyDeleted"])("resumes a verified dispatch after restart: %s",async mode => {
   const settings = config();
   let t = mode === "round" ? 1500 : 1000, landed = false, sends = 0, queries = 0, outage = false;
   let tags:string[] = [];
@@ -858,7 +858,7 @@ it.each(["forgotten","repairLost","runningSwitch","lostSwitch","lateDeselect","p
       tags = ["churn-direct","churn-series-3","churn-import"];
       return;
     }
-    const media = (ticket === "second" && ["newId","runningSwitch","lostSwitch"].includes(mode) || ticket === "third" && mode === "retarget") ? "churn-series-9" : "churn-series-3";
+    const media = (ticket === "second" && ["newId","runningSwitch","lostSwitch","retrySwitch"].includes(mode) || ticket === "third" && mode === "retarget") ? "churn-series-9" : "churn-series-3";
     tags = ["churn-direct",media,"churn-request-"+ticket,"churn-unverified"];
     await recoverPendingImport(client,{hash:HASH,media,owner:"-",coverage:"-"},settings.stateDir);
   }
@@ -876,7 +876,7 @@ it.each(["forgotten","repairLost","runningSwitch","lostSwitch","lateDeselect","p
     queue:async () => outage && mode !== "outage" && mode !== "retarget" ? [] : [row()],
     addTags:async (_,added) => {tags.push(...added); if(["prepared","legacyPrepared"].includes(mode) && t === 1000) outage = true;},
     removeTags:async (_,removed) => {tags = tags.filter(t => !removed.includes(t));},
-    start:async (_,files) => { payloads.push(files); sends++; if((mode === "repairLost" && sends === 2) || mode === "lostSwitch" || mode === "history" || ["replaced","legacyReplaced"].includes(mode)) throw new Error("lost"); return {id:99}; },
+    start:async (_,files) => { payloads.push(files); sends++; if((mode === "retrySwitch" && sends === 1) || (mode === "repairLost" && sends === 2) || mode === "lostSwitch" || mode === "history" || ["replaced","legacyReplaced"].includes(mode)) throw new Error("lost"); return {id:99}; },
     fileIds:async target => pack ? new Map(target.episodeIds.map(id=>[id,landed && id !== missing && !(mode === "mixed" && id === 13) && id !== 14 ? id+50 : undefined])) : target.arrId === 9 ? new Map([[18,undefined]]) : new Map([[12,landed ? 77 : undefined]]),
     command:async (_,id) => {queries++; return {id,status:landed ? "completed" : "queued"};},
     commands:async () => [],
@@ -897,6 +897,15 @@ it.each(["forgotten","repairLost","runningSwitch","lostSwitch","lateDeselect","p
     }
     await poll();
     expect(sends).toBe(["prepared","legacyPrepared"].includes(mode) ? 1 : 2);
+    return;
+  }
+  if(mode==="retrySwitch"){
+    await verify("second");
+    await poll();
+    t+=7200000;
+    await make().authorizeRetry(HASH,"churn-series-9");
+    await poll();
+    expect(payloads[1]?.[0]?.episodeIds).toEqual([18]);
     return;
   }
   if (mode === "forgotten") {
@@ -1268,9 +1277,9 @@ it.each(["","/data/churn-tv/temporary"])("pins final legacy metadata after %s", 
   expect(approved(settings.stateDir,torrent({content_path:"/data/churn-tv/other.mkv"}),true)).toBe(false);
 });
 
-it("preserves legacy completion when a marker disappears",async()=>{
+it.each(["churn-imported","churn-import-failed"])("preserves legacy completion when a marker disappears: %s",async marker=>{
   const settings=config();
-  let row=torrent({tags:torrent().tags+",churn-imported"});
+  let row=torrent({tags:torrent().tags+","+marker});
   const fake=fakes({queue:async()=>[row],addTags:async(_,tags)=>{row={...row,tags:row.tags+","+tags.join(",")}}});
   const poll=()=>createDirectImporter(settings,{deps:fake.deps}).poll([row]);
   await poll();

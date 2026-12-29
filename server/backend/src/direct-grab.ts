@@ -432,8 +432,15 @@ export function migrateLegacyImports(dir:string, rows:QbittorrentTorrent[]) {
     isDirectDownloadTorrent(row) && validImportPermission(row) &&
     !splitTags(row.tags).some(t=>t===DIRECT_PENDING_TAG || t.startsWith("churn-request-")) &&
     rawMatches(rows,identities(row)).length === 1);
-  try { publish(file,eligible.map(row => (splitTags(row.tags).includes(DIRECT_IMPORTED_TAG) ? "sent:" : "") + legacyKey(row))); }
+  try { publish(file,eligible.map(row => (splitTags(row.tags).includes(DIRECT_IMPORTED_TAG) ? "sent:" : splitTags(row.tags).includes(DIRECT_IMPORT_FAILED_TAG) ? "failed:" : "") + legacyKey(row))); }
   catch(error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+}
+
+// Called only after durable selection and absence checks by the operator path.
+export function recordLegacyRetry(dir:string,row:QbittorrentTorrent) {
+  if (boundTicket(row) || !splitTags(row.tags).includes(DIRECT_IMPORT_FAILED_TAG)) return;
+  const file = receipt(dir,"retry-"+legacyKey(row));
+  if (!lstatSync(file,{throwIfNoEntry:false})) publish(file,[legacyKey(row)]);
 }
 
 export function approved(dir:string, row:QbittorrentTorrent, pin = false): boolean {
@@ -445,6 +452,12 @@ export function approved(dir:string, row:QbittorrentTorrent, pin = false): boole
       if (!Array.isArray(grants)) return false;
       const granted = (key:string) => {
         if (grants.includes("sent:"+key)) return splitTags(row.tags).includes(DIRECT_IMPORTED_TAG);
+        if (grants.includes("failed:"+key)) {
+          if (splitTags(row.tags).includes(DIRECT_IMPORT_FAILED_TAG)) return true;
+          const allowed = receipt(dir,"retry-"+legacyKey(row));
+          return lstatSync(allowed,{throwIfNoEntry:false}) !== undefined &&
+            JSON.parse(readFileSync(allowed,"utf8"))[0] === legacyKey(row);
+        }
         if (grants.includes(key)) return true;
         const file = receipt(dir,"backfill-"+key);
         if (!lstatSync(file,{throwIfNoEntry:false})) return false;
@@ -1027,7 +1040,10 @@ async function findExistingTorrent(
     if (migrationDir) throw new ApiError(503,"queue_unavailable","Cannot verify Downloads right now.");
     return undefined;
   }
-  if (migrationDir && Array.isArray(raw)) migrateLegacyImports(migrationDir,raw);
+  if (migrationDir) {
+    if (!Array.isArray(raw)) throw new ApiError(503,"queue_unavailable","Cannot verify Downloads right now.");
+    migrateLegacyImports(migrationDir,raw);
+  }
 
   const torrents = queueEntries(raw);
   const unique = (match?:QbittorrentTorrent) => {

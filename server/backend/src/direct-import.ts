@@ -9,7 +9,7 @@ import {
   DIRECT_IMPORTED_TAG,
   DIRECT_IMPORT_FAILED_TAG,
   hasImportMarker,
-  migrateLegacyImports, validImportPermission, stillAuthorized, approved, importMetadata, boundTicket,
+  recordLegacyRetry, migrateLegacyImports, validImportPermission, stillAuthorized, approved, importMetadata, boundTicket,
   isDirectDownloadTorrent,
   parseMediaDownloadTag,
 } from "./direct-grab.js";
@@ -915,22 +915,12 @@ export function createDirectImporter(
         return;
       }
     }
-    const saved = readJournal(row);
-    if (!saved) {
-      // A definitive failure has no possible outstanding dispatch. Clear
-      // the budget only after verifying removal of the warning on this row.
-      if (!stillAuthorized(row,withoutFailure(rows),false)) throw refuse();
+    const checkedSelection = async () => {
+      if (!deps.history) throw refuse();
       const root = row.save_path, content = row.content_path;
       if (!root || !content || !path.posix.isAbsolute(root) || path.posix.resolve(root) === "/" ||
           !path.posix.isAbsolute(content) || content.split("/").includes("..") ||
           (content !== root && !content.startsWith(path.posix.resolve(root)+"/"))) throw refuse();
-      // Legacy failures and early path errors predate the retry counter.
-      // Require an explicit operator request and a verified idle queue.
-      const commands = await deps.commands(link.kind === "movie" ? "radarr" : "sonarr");
-      if (!Array.isArray(commands) || commands.some(c => !c.name || (c.name.toLowerCase().includes("manualimport") &&
-          !["completed","failed","aborted","cancelled"].includes(c.status?.toLowerCase() ?? "")))) throw refuse();
-      let selection:string|undefined;
-      if (!existsSync(budget(row)) || retryState(row).selection) {
         // A legacy timeout may have imported files despite the failure tag.
         // Independently preview the current selection and require all of its
         // targets to be known, absent, and free of matching import history.
@@ -943,18 +933,34 @@ export function createDirectImporter(
         const episodeIds = [...new Set(selected.flatMap(f => f.episodeIds ?? []))];
         const required = link.kind === "movie" ? [link.arrId] : episodeIds;
         if (!selected.length || !required.length) throw refuse();
-        selection = selectionKey(allowed,selected);
+        const selection = selectionKey(allowed,selected);
         const files = await deps.fileIds({service,arrId:link.arrId,episodeIds});
         if (required.some(id => !files.has(id) || files.get(id) !== undefined)) throw refuse();
         const history = await deps.history(service,new Date(0).toISOString());
         if (!Array.isArray(history) || history.some(h => aliases(row).includes(normalizeInfoHash(h.downloadId)) ||
             (service === "radarr" ? !h.movieId || h.movieId === link.arrId :
               !h.episodeId || episodeIds.includes(h.episodeId)))) throw refuse();
+      return selection;
+    };
+    const saved = readJournal(row);
+    if (!saved) {
+      // A definitive failure has no possible outstanding dispatch. Clear
+      // the budget only after verifying removal of the warning on this row.
+      if (!stillAuthorized(row,withoutFailure(rows),false)) throw refuse();
+      // Legacy failures and early path errors predate the retry counter.
+      // Require an explicit operator request and a verified idle queue.
+      const commands = await deps.commands(link.kind === "movie" ? "radarr" : "sonarr");
+      if (!Array.isArray(commands) || commands.some(c => !c.name || (c.name.toLowerCase().includes("manualimport") &&
+          !["completed","failed","aborted","cancelled"].includes(c.status?.toLowerCase() ?? "")))) throw refuse();
+      let selection:string|undefined;
+      if (!existsSync(budget(row)) || retryState(row).selection) {
+        selection = await checkedSelection();
       }
       const latest = await deps.queue();
       if (!stillAuthorized(row,withoutFailure(latest),false) ||
           !latest.some(t => compatible(row,t) && splitTags(t.tags).includes(DIRECT_IMPORT_FAILED_TAG))) throw refuse();
       if (selection) saveBudget({original:row,selection,attempts:0,nextTryAt:0});
+      if (selection) recordLegacyRetry(config.stateDir,row);
       await deps.removeTags(hash,[DIRECT_IMPORT_FAILED_TAG]);
       if (!stillAuthorized(row,await deps.queue(),false) || existsSync(journal(row))) throw refuse();
       if (!selection) rmSync(budget(row),{force:true});
@@ -974,12 +980,15 @@ export function createDirectImporter(
     const files = await deps.fileIds(target);
     if (files.size !== saved.before.length || saved.before.some(([id,old]) => old === -1 ||
         !files.has(id) || (files.get(id) ?? null) !== old)) throw refuse();
+    const switched = target.arrId !== link.arrId || target.service !== (link.kind === "movie" ? "radarr" : "sonarr");
+    if (switched && target.service !== (link.kind === "movie" ? "radarr" : "sonarr")) throw refuse();
+    const selection = switched ? await checkedSelection() : saved.selection;
     const latest = await deps.queue();
     if (!stillAuthorized(row,withoutFailure(latest)) ||
         !latest.some(t => transferKey(t) === transferKey(row) && splitTags(t.tags).includes(DIRECT_IMPORT_FAILED_TAG))) throw refuse();
     await deps.removeTags(hash,[DIRECT_IMPORT_FAILED_TAG]);
     if (!stillAuthorized(row,await deps.queue())) throw refuse();
-    saveBudget({original:row,attempts:0,nextTryAt:0,selection:saved.selection});
+    saveBudget({original:row,attempts:0,nextTryAt:0,selection});
     // The dispatch journal remains authoritative until both tag removals
     // are confirmed. Any interruption before unlink restores the warning.
     await deps.removeTags(hash,[DIRECT_IMPORTED_TAG]);
