@@ -348,7 +348,8 @@ export async function grabTorrentDirect(
     // The advertised hash is not proof a pending URL fetched that torrent.
     const exact = entries.find(t => {
       const tags = splitTags(t.tags);
-      return !tags.includes(DIRECT_IMPORT_FAILED_TAG) && requestTags.every(tag => tags.includes(tag));
+      return !tags.includes(DIRECT_IMPORT_FAILED_TAG) && requestTags.every(tag =>
+        tags.includes(tag) || (tag === DIRECT_IMPORT_TAG && tags.includes(DIRECT_IMPORTED_TAG)));
     });
     return exact && confirmedTransfer(exact) && (!added || matches(exact)) ? exact : undefined;
   };
@@ -549,7 +550,7 @@ function magnetTopic(topic: string): string | undefined {
   if (/^urn:btmh:1220[0-9a-f]{64}$/i.test(topic)) return transferId(topic.slice(-64));
   if (!/^urn:btih:/i.test(topic)) return undefined;
   const digest = topic.slice(9);
-  if (!/^[a-z2-7]{32}$/i.test(digest)) return transferId(digest);
+  if (!/^[a-z2-7]{32}$/i.test(digest)) return digest.length === 40 ? transferId(digest) : undefined;
   // A 32-character base32 BTIH represents exactly 20 bytes.
   const bits = [...digest.toUpperCase()].map(c =>
     "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c).toString(2).padStart(5, "0")).join("");

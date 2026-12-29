@@ -40,6 +40,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
         if (mode === "meta" && polls === 1) return [{ ...entry, size: 0, state: "metaDL" }];
         if (mode === "lateTags" && polls === 1) return [{ ...entry, tags: "" }];
         if (mode === "wrongID") return [{ ...entry, tags, hash: "d".repeat(40) }];
+        if (mode === "imported") return [{ ...entry, tags: tags.replace("churn-import", "churn-imported") }];
         if (mode === "importFailed") return [{ ...entry, tags: tags + ",churn-import-failed" }];
         if (mode === "zeroQueue") return [{ ...entry, hash: "0".repeat(40) }];
         if (mode === "zero") return [{ ...entry, infohash_v2: "0".repeat(64) }];
@@ -284,4 +285,8 @@ it.each(["magnet:conflict", "magnet:conflict-reverse"])("rejects conflicting top
 
 it("does not confirm an import failure", async () => {
   await expect(scenario(1, 1, "importFailed").run()).rejects.toMatchObject({code: "download_unconfirmed"});
+});
+
+it("recognizes the imported marker for an otherwise confirmed transfer", async () => {
+  await expect(scenario(1, 1, "imported").run()).resolves.toMatchObject({alreadyDownloading: false});
 });
