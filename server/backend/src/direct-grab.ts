@@ -357,6 +357,14 @@ export function hasImportMarker(row: QbittorrentTorrent): boolean {
 }
 export function validImportPermission(row: QbittorrentTorrent, legacy = true): boolean {
   const tags = splitTags(row.tags);
+  const targets = tags.filter(t=>/^churn-(movie|series)-/.test(t));
+  // A legacy unbound magnet can still be linked by an explicit grab.
+  // Dispatch and operator recovery both require the actual media tag.
+  if (targets.length > 1 || targets.some(t=>!MEDIA_TAG_PATTERN.test(t))) return false;
+  for (const [prefix, pattern] of [["churn-user-",OWNER_TAG_PATTERN],["churn-covers-",COVERAGE_TAG_PATTERN]] as const) {
+    const values=tags.filter(t=>t.startsWith(prefix));
+    if (values.length>1 || values.some(t=>!pattern.test(t))) return false;
+  }
   const markers = tags.filter(t => t.startsWith(permissionPrefix));
   if (!markers.length) return legacy && tags.includes(DIRECT_IMPORT_TAG) && !tags.includes(commitTag);
   const mask = Number(markers[0]![permissionPrefix.length]);
@@ -533,7 +541,7 @@ export function stillAuthorized(row: QbittorrentTorrent, queue: QbittorrentTorre
   if (!hash) return false;
   const matches = queueEntries(queue).filter(t => transferId(t.hash) === hash);
   const current = matches[0];
-  if (matches.length !== 1 || !current || !isDirectDownloadTorrent(current) || !validImportPermission(current) ||
+  if (matches.length !== 1 || !current || !parseMediaDownloadTag(current.tags) || !isDirectDownloadTorrent(current) || !validImportPermission(current) ||
       importMetadata(row) !== importMetadata(current) || current.category !== row.category ||
       current.content_path !== row.content_path || current.save_path !== row.save_path ||
       !["uploading","stalledUP","pausedUP","stoppedUP","queuedUP","forcedUP"].includes(current.state ?? "") || current.progress !== 1 ||
@@ -1187,7 +1195,13 @@ export async function recoverPendingImport(
     prior.every(marker => [1, 2, 3].some(mask => marker === permission(one, binding, mask)));
   const required = [DIRECT_DOWNLOAD_TAG, expected.media, ...tickets];
   if (tags.includes(DIRECT_PENDING_TAG)) required.push(DIRECT_PENDING_TAG);
-  else if (!tickets.length && !resumable && !validImportPermission(one, false)) throw refused();
+  else if (!tickets.length && !resumable && !validImportPermission(one, false)) {
+    // Operator verified a legacy transfer omitted from the startup snapshot.
+    // Keep the original snapshot immutable. Never rebind an approved transfer.
+    if (prior.length || !validImportPermission(one) || approved(stateDir,one) ||
+        legacyOutstanding(stateDir,one) || !location.content) throw refused();
+    required.push(DIRECT_IMPORT_TAG);
+  }
   // Recovery may create a missing receipt, never authorize a move or
   // overwrite an existing receipt, even if that receipt cannot be read.
   for (const marker of new Set([...prior,replacement])) {

@@ -6314,7 +6314,7 @@ describe("show releases", () => {
       }
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
         added = new URLSearchParams(String(init?.body)).get("tags") ?? undefined;
-        return jsonResponse({ success_count: 1, pending_count: 0, failure_count: 0, added_torrent_ids: ["a".repeat(40)] });
+        return new Response("Ok.", { status: 200 });
       }
       if (url.includes("sonarr.test") && url.endsWith("/api/v3/series/42") && init?.method !== "PUT" && init?.method !== "DELETE") {
         return jsonResponse(series);
@@ -6410,7 +6410,7 @@ describe("show releases", () => {
             guid: "unsynced-guid",
             indexerId: 9,
             indexer: "Unsynced",
-            infoHash: "b".repeat(40),
+            infoHash: "unsynced-hash",
           },
         ]);
       }
@@ -6435,7 +6435,7 @@ describe("show releases", () => {
     installShowReleaseFetch((url, init) => {
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
         addBody = new URLSearchParams(String(init?.body));
-        return jsonResponse({ success_count: 1, pending_count: 0, failure_count: 0, added_torrent_ids: ["a".repeat(40)] });
+        return new Response("Ok.", { status: 200 });
       }
       return undefined;
     });
@@ -6474,7 +6474,7 @@ describe("show releases", () => {
     installShowReleaseFetch((url, init) => {
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
         addBody = new URLSearchParams(String(init?.body));
-        return jsonResponse({ success_count: 1, pending_count: 0, failure_count: 0, added_torrent_ids: ["a".repeat(40)] });
+        return new Response("Ok.", { status: 200 });
       }
       return undefined;
     });
@@ -6517,7 +6517,7 @@ describe("show releases", () => {
             ...prowlarrSeasonReleases[0],
             guid: "episode-two-guid",
             title: "Example.Show.S01E02.1080p",
-            infoHash: "c".repeat(40),
+            infoHash: "episode-two-hash",
             downloadUrl: "https://prowlarr.test/1/download?link=two",
           },
         ]);
@@ -6610,7 +6610,7 @@ describe("show releases", () => {
     installShowReleaseFetch((url, init) => {
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
         addBody = new URLSearchParams(String(init?.body));
-        return jsonResponse({ success_count: 1, pending_count: 0, failure_count: 0, added_torrent_ids: ["a".repeat(40)] });
+        return new Response("Ok.", { status: 200 });
       }
       return undefined;
     });

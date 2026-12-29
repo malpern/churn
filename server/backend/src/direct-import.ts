@@ -669,7 +669,12 @@ export function createDirectImporter(
         await untag(hash,torrent);
         return false;
       }
-      if (readJournal(torrent)?.dispatch !== preparation) return false;
+      const final = await deps.queue();
+      if (!stillAuthorized(torrent,final)) return false;
+      torrent = {...final.find(t=>normalizeInfoHash(t?.hash) === hash)!};
+      if (!approved(config.stateDir,torrent,true) || readJournal(torrent)?.dispatch !== preparation ||
+          retryState(torrent).selection !== state.selection || (!state.selection && legacyOutstanding(config.stateDir,torrent))) return false;
+      state.original = torrent;
       dispatch = remember(torrent, target, before, files,selectionKey(allowed,files));
     } catch {
       // The preparation journal is still present. Reconcile next poll.

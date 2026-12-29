@@ -859,7 +859,7 @@ it("retires a failed preparation after three throwing marker writes",async () =>
   expect(fake.started).toHaveLength(0);
 });
 
-it.each(["retryRegrab","aliasLate","pinnedAgain","aliasReconcile","sentAgain","partialTerminal","retrySwitch","forgotten","repairLost","runningSwitch","lostSwitch","lateDeselect","pendingExpansion","vanished","tracked","round","pack","joined","twice","outage","retarget","exhaust","incomplete","expanded","mixed","moved","history","replaced","prepared","deleted","unrelated","newId","legacyPrepared","legacyReplaced","legacyDeleted"])("resumes a verified dispatch after restart: %s",async mode => {
+it.each(["latePin","restored","retryRegrab","aliasLate","pinnedAgain","aliasReconcile","sentAgain","partialTerminal","retrySwitch","forgotten","repairLost","runningSwitch","lostSwitch","lateDeselect","pendingExpansion","vanished","tracked","round","pack","joined","twice","outage","retarget","exhaust","incomplete","expanded","mixed","moved","history","replaced","prepared","deleted","unrelated","newId","legacyPrepared","legacyReplaced","legacyDeleted"])("resumes a verified dispatch after restart: %s",async mode => {
   const settings = config();
   let t = mode === "round" ? 1500 : 1000, landed = false, sends = 0, queries = 0, outage = false;
   let tags:string[] = [];
@@ -883,6 +883,20 @@ it.each(["retryRegrab","aliasLate","pinnedAgain","aliasReconcile","sentAgain","p
   }
   if (mode==="aliasLate") migrateLegacyImports(settings.stateDir,[torrent({hash:"e".repeat(64),tags:torrent().tags+",churn-imported"})]);
   if (mode==="sentAgain") migrateLegacyImports(settings.stateDir,[torrent({tags:torrent().tags+",churn-imported"})]);
+  if (mode==="restored") {
+    migrateLegacyImports(settings.stateDir,[]);
+    tags=["churn-direct",SERIES,"churn-import"];
+    expect(approved(settings.stateDir,row())).toBe(false);
+    await recoverPendingImport(client,{hash:HASH,media:SERIES,owner:"-",coverage:"-"},settings.stateDir);
+    expect(approved(settings.stateDir,row())).toBe(true);
+    return;
+  }
+  if (mode==="latePin") {
+    const alias="e".repeat(64);
+    tags=["churn-direct",SERIES,"churn-request-other","churn-unverified"];
+    await recoverPendingImport({...client,getTorrents:async()=>[{...row(),hash:alias,content_path:"/data/churn-tv/other.mkv"}]},
+      {hash:alias,media:SERIES,owner:"-",coverage:"-"},settings.stateDir);
+  }
   await verify("first");
   if (mode === "moved") {
     moved = true;
@@ -905,6 +919,12 @@ it.each(["retryRegrab","aliasLate","pinnedAgain","aliasReconcile","sentAgain","p
   });
   const make = () => restart(settings,fake,()=>t);
   const poll = () => make().poll([row()]);
+  if(mode==="latePin") {
+    fake.deps.queue=async()=>[tags.includes(SENT)?{...row(),infohash_v1:HASH,infohash_v2:"e".repeat(64)}:row()];
+    await poll();
+    expect(sends).toBe(0);
+    return;
+  }
   if(mode==="aliasLate") {
     let reveal=false;
     fake.deps.queue=async()=>[reveal ? {...row(),infohash_v1:HASH,infohash_v2:"e".repeat(64)} : row()];
@@ -1411,4 +1431,12 @@ it.each([{},torrent({hash:undefined}),torrent({tags:undefined})])("waits for com
     removeTags:async(_,tags)=>{rows[0]!.tags=rows[0]!.tags!.split(",").filter(t=>!tags.includes(t)).join(",");}
   }}).poll(rows);
   expect(fake.started).toHaveLength(1);
+});
+
+it.each(["churn-series-4","churn-movie-7","churn-user-0123456789abcdef,churn-user-abcdef0123456789","churn-covers-s1,churn-covers-s2"])("rejects ambiguous legacy metadata %s",extra=>{
+  for(const tags of [torrent().tags+","+extra,extra+","+torrent().tags]){
+    const dir=importState(), row=torrent({tags});
+    migrateLegacyImports(dir,[row]);
+    expect(approved(dir,row)).toBe(false);
+  }
 });
