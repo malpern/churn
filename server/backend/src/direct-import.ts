@@ -9,7 +9,7 @@ import {
   DIRECT_IMPORTED_TAG,
   DIRECT_IMPORT_FAILED_TAG,
   hasImportMarker,
-  recordLegacyRetry, migrateLegacyImports, validImportPermission, stillAuthorized, approved, importMetadata, boundTicket,
+  legacyOutstanding, recordLegacyRetry, migrateLegacyImports, validImportPermission, stillAuthorized, approved, importMetadata, boundTicket,
   isDirectDownloadTorrent,
   parseMediaDownloadTag,
 } from "./direct-grab.js";
@@ -423,10 +423,24 @@ export function createDirectImporter(
       try {
         state = retryState(torrent);
         const entry = await restoreJournal(torrent);
+        // Re-grabbing the same hash must not forget an unknown legacy
+        // dispatch. Require the checked retry path to bind a new selection.
+        if (!entry && !state.selection && legacyOutstanding(config.stateDir,torrent)) {
+          await giveUp(hash,torrent,torrent.name ?? hash,"check pre-upgrade import history before retry");
+          continue;
+        }
         if (entry && (entry.infohash_v1 !== torrent.infohash_v1 || entry.infohash_v2 !== torrent.infohash_v2)) {
           persist(torrent,entry);
         }
         if (entry?.completed) {
+          if (!entry.previewReplacement && splitTags(torrent.tags).includes(DIRECT_IMPORT_FAILED_TAG) && deps.queue) {
+            const rows = await deps.queue();
+            const stripped = rows.map(t=>({...t,tags:splitTags(t.tags).filter(tag=>tag!==DIRECT_IMPORT_FAILED_TAG).join(",")}));
+            if (stillAuthorized(torrent,stripped) || stillAuthorized(torrent,stripped,false)) {
+              await deps.removeTags(hash,[DIRECT_IMPORT_FAILED_TAG]);
+            }
+            continue;
+          }
           if (!splitTags(torrent.tags).includes(DIRECT_IMPORTED_TAG) && deps.queue &&
               stillAuthorized(torrent,await deps.queue(),false)) {
             await deps.addTags(hash,[DIRECT_IMPORTED_TAG]);
@@ -710,7 +724,7 @@ export function createDirectImporter(
       const after = await deps.fileIds(saved.target).catch(() => undefined);
       if (!deps.queue) return;
       const marked = (rows:QbittorrentTorrent[]) => rows.some(t =>
-        transferKey(original) === transferKey(t) && splitTags(t.tags).includes(DIRECT_IMPORT_FAILED_TAG));
+        compatible(original,t) && splitTags(t.tags).includes(DIRECT_IMPORT_FAILED_TAG));
       let rows = await deps.queue();
       const stripped = () => rows.map(t => ({...t,tags:splitTags(t.tags).filter(tag => tag !== DIRECT_IMPORT_FAILED_TAG).join(",")}));
       if (stillAuthorized(original, stripped(), false)) {
@@ -808,7 +822,9 @@ export function createDirectImporter(
       }
       const saved = readJournal(running.original);
       const members = command.body?.files;
-      if ((!members && !command.queued) || command.id !== running.commandId || command.name?.toLowerCase() !== "manualimport" ||
+      const expected = new Set(saved?.sources?.map(([,source])=>source));
+      if (!Array.isArray(members) || !expected.size || members.length !== expected.size ||
+          new Set(members.map(file=>file.path)).size !== expected.size || command.id !== running.commandId || command.name?.toLowerCase() !== "manualimport" ||
           (command.queued != null && !(Math.abs(Date.parse(command.queued)-running.startedAt) <= 60000)) ||
           (members != null && (!Array.isArray(members) || !members.length || members.some(file =>
             !file.path || !saved?.sources?.some(([,source]) => digest(file.path!) === source) ||
@@ -953,7 +969,7 @@ export function createDirectImporter(
       if (!Array.isArray(commands) || commands.some(c => !c.name || (c.name.toLowerCase().includes("manualimport") &&
           !["completed","failed","aborted","cancelled"].includes(c.status?.toLowerCase() ?? "")))) throw refuse();
       let selection:string|undefined;
-      if (!existsSync(budget(row)) || retryState(row).selection) {
+      if (!existsSync(budget(row)) || retryState(row).selection || legacyOutstanding(config.stateDir,row)) {
         selection = await checkedSelection();
       }
       const latest = await deps.queue();

@@ -422,7 +422,7 @@ function approve(dir:string, marker:string, location:Location,row:QbittorrentTor
 // Subsequent changes to authority tags or location cannot create a legacy grant.
 const legacyFile = (dir:string) => path.join(dir,"verified-imports","legacy-v1.json");
 function legacyKey(row:QbittorrentTorrent) {
-  return createHash("sha256").update(JSON.stringify([transferId(row.hash),row.category,
+  return createHash("sha256").update(JSON.stringify([transferId(row.hash),LEGACY_DIRECT_CATEGORIES[row.category ?? ""] ?? row.category,
     row.save_path, row.state === "metaDL" || row.state === "forcedMetaDL" ? null : row.content_path || null,importMetadata(row)])).digest("hex");
 }
 export function migrateLegacyImports(dir:string, rows:QbittorrentTorrent[]) {
@@ -432,11 +432,22 @@ export function migrateLegacyImports(dir:string, rows:QbittorrentTorrent[]) {
     isDirectDownloadTorrent(row) && validImportPermission(row) &&
     !splitTags(row.tags).some(t=>t===DIRECT_PENDING_TAG || t.startsWith("churn-request-")) &&
     rawMatches(rows,identities(row)).length === 1);
-  try { publish(file,eligible.map(row => (splitTags(row.tags).includes(DIRECT_IMPORTED_TAG) ? "sent:" : splitTags(row.tags).includes(DIRECT_IMPORT_FAILED_TAG) ? "failed:" : "") + legacyKey(row))); }
+  const grants = eligible.flatMap(row => {
+    const tags = splitTags(row.tags);
+    const prefix = tags.includes(DIRECT_IMPORTED_TAG) ? "sent:" : tags.includes(DIRECT_IMPORT_FAILED_TAG) ? "failed:" : "";
+    return [prefix+legacyKey(row),...(prefix ? identities(row).map(id=>"uncertain:"+id) : [])];
+  });
+  try { publish(file,grants); }
   catch(error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
 }
 
 // Called only after durable selection and absence checks by the operator path.
+export function legacyOutstanding(dir:string,row:QbittorrentTorrent) {
+  if (!boundTicket(row)) return false;
+  const grants = JSON.parse(readFileSync(legacyFile(dir),"utf8"));
+  return identities(row).some(id=>grants.includes("uncertain:"+id));
+}
+
 export function recordLegacyRetry(dir:string,row:QbittorrentTorrent) {
   if (boundTicket(row) || !splitTags(row.tags).includes(DIRECT_IMPORT_FAILED_TAG)) return;
   const file = receipt(dir,"retry-"+legacyKey(row));
