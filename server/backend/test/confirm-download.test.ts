@@ -27,6 +27,8 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
       if (adds && polls >= confirmAt) {
         const state = ["error", "missingFiles"].includes(mode) ? mode : "downloading";
         const entry = { size: 42, tags: pending ? tags : "", state, hash: "b".repeat(40), name: "Renamed by provider" };
+        if (mode === "meta" && polls === 1) return [{ ...entry, size: 0, state: "metaDL" }];
+        if (mode === "wrongID") return [{ ...entry, tags, hash: "d".repeat(40) }];
         if (mode === "zero") return [{ ...entry, infohash_v2: "0".repeat(64) }];
         if (mode === "placeholder" && polls === 9) return [{ tags }];
         if (mode === "noState") return [{ tags, hash: entry.hash }];
@@ -177,5 +179,22 @@ it("retains quota until a late ticket has an identity, owner and size", async ()
   await expect(test.run()).rejects.toMatchObject({ code: "download_unconfirmed" });
   await test.deferred[0]!();
   expect(test.counts().polls).toBe(10);
+  expect(test.accounting).toEqual([42, -42]);
+});
+
+it.each([[1, "meta", 2], [0, "normal", 6]] as const)("holds storage for %s/%s", async (pending, mode, polls) => {
+  const test = scenario(1, pending, mode);
+  await expect(test.run()).resolves.toMatchObject({alreadyDownloading: false});
+  expect(test.accounting).toEqual([42]);
+  await test.deferred[0]!();
+  expect(test.counts().polls).toBe(polls);
+  expect(test.accounting).toEqual([42, -42]);
+});
+
+it("keeps checking a conflicting returned ID during reconciliation", async () => {
+  const test = scenario(1, 0, "wrongID");
+  await expect(test.run()).rejects.toMatchObject({code: "download_unconfirmed"});
+  await test.deferred[0]!();
+  expect(test.counts().polls).toBe(13);
   expect(test.accounting).toEqual([42, -42]);
 });

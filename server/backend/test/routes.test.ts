@@ -4017,7 +4017,7 @@ describe("create requests", () => {
     let radarrUpdate: Record<string, unknown> | undefined;
     installFetch((url, init) => {
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
-        return jsonResponse(qbittorrentAdd ? [{hash: "a".repeat(40), state: "downloading", tags: qbittorrentAdd.get("tags")}] : []);
+        return jsonResponse(qbittorrentAdd ? [{hash: "a".repeat(40), size: 1000, state: "downloading", tags: qbittorrentAdd.get("tags")}] : []);
       }
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
         qbittorrentAdd = new URLSearchParams(String(init?.body));
@@ -4473,15 +4473,15 @@ describe("disk shares", () => {
         downloadUrl: "https://prowlarr.test/2/download?link=small",
       },
     ];
-    let added = false;
+    let added: string | undefined;
     installFetch((url, init) => {
       if (url.endsWith("/torrents/deleteTags")) return new Response("");
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
-        return jsonResponse(added ? [{ hash: "a".repeat(40), state: "downloading" }] : []);
+        return jsonResponse(added ? [{ hash: "a".repeat(40), tags: added, size: 1000, state: "downloading" }] : []);
       }
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
         adds.push(new URLSearchParams(String(init?.body)));
-        added = true;
+        added = new URLSearchParams(String(init?.body)).get("tags") ?? undefined;
         return jsonResponse({ success_count: 1, pending_count: 0, failure_count: 0, added_torrent_ids: ["a".repeat(40)] });
       }
       if (url.includes("sonarr.test") && url.endsWith("/api/v3/series")) {
@@ -4637,14 +4637,14 @@ describe("disk shares", () => {
   });
 
   it("records the grabber as owner of an unclaimed title", async () => {
-    let added = false;
-    installFetch((url) => {
+    let added: string | undefined;
+    installFetch((url, init) => {
       if (url.endsWith("/torrents/deleteTags")) return new Response("");
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
-        return jsonResponse(added ? [{ hash: "a".repeat(40), state: "downloading" }] : []);
+        return jsonResponse(added ? [{ hash: "a".repeat(40), tags: added, size: 1000, state: "downloading" }] : []);
       }
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
-        added = true;
+        added = new URLSearchParams(String(init?.body)).get("tags") ?? undefined;
         return jsonResponse({ success_count: 1, pending_count: 0, failure_count: 0, added_torrent_ids: ["a".repeat(40)] });
       }
       if (url.endsWith("/api/v3/movie/7")) {
@@ -6289,19 +6289,19 @@ describe("show releases", () => {
   function installShowReleaseFetch(
     handler: (url: string, init?: RequestInit) => Response | undefined,
   ) {
-    let added = false;
+    let added: string | undefined;
     return installFetch((url, init) => {
       const handled = handler(url, init);
       if (handled) {
-        if (url.endsWith("/torrents/add") && handled.ok) added = true;
+        if (url.endsWith("/torrents/add") && handled.ok) added = new URLSearchParams(String(init?.body)).get("tags") ?? undefined;
         return handled;
       }
       if (url.endsWith("/torrents/deleteTags")) return new Response("");
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
-        return jsonResponse(added ? [{ hash: "a".repeat(40), state: "downloading" }] : []);
+        return jsonResponse(added ? [{ hash: "a".repeat(40), tags: added, size: 1000, state: "downloading" }] : []);
       }
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
-        added = true;
+        added = new URLSearchParams(String(init?.body)).get("tags") ?? undefined;
         return jsonResponse({ success_count: 1, pending_count: 0, failure_count: 0, added_torrent_ids: ["a".repeat(40)] });
       }
       if (url.includes("sonarr.test") && url.endsWith("/api/v3/series/42") && init?.method !== "PUT" && init?.method !== "DELETE") {

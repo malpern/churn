@@ -325,7 +325,23 @@ export async function grabTorrentDirect(
   }
 
   const ticket = /^https?:/i.test(url) ? "churn-request-" + randomUUID() : undefined;
-  let unresolved = false;
+  let needsReconciliation = false;
+  let added: string | undefined;
+  const identify = (queue: unknown) => {
+    const entries = queueEntries(queue);
+    const matches = (t: QbittorrentTorrent) => added &&
+      [t.hash, t.infohash_v1, t.infohash_v2].some(value => transferId(value) === added);
+    // The advertised hash is not proof a pending URL fetched that torrent.
+    const submitted = ticket && entries.find(t => splitTags(t.tags).includes(ticket));
+    const exact = submitted || (added && entries.find(matches));
+    return exact && confirmedTransfer(exact) && (!added || matches(exact)) ? exact : undefined;
+  };
+  const accounted = (t: QbittorrentTorrent) => {
+    if (!options.quota || !ownerTag || bytes <= 0) return true;
+    return splitTags(t.tags).includes(ownerTag) && typeof t.size === "number" &&
+      Number.isFinite(t.size) && t.size > 0 && t.state === "downloading" &&
+      (t.progress ?? 0) < 0.999 && t.amount_left !== 0;
+  };
   const bytes = release.size ?? 0;
   if (options.quota && options.actor) {
     await options.quota.reserve(options.actor, bytes);
@@ -363,7 +379,7 @@ export async function grabTorrentDirect(
       return undefined;
     });
     if (ticket) {
-      const added = result?.added === 1 && !result.pending && !result.failed && result.torrentIds.length === 1
+      added = result?.added === 1 && !result.pending && !result.failed && result.torrentIds.length === 1
         ? transferId(result.torrentIds[0]) : undefined;
       const pause = options.pause ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
       const now = options.monotonic ?? (() => performance.now());
@@ -382,20 +398,15 @@ export async function grabTorrentDirect(
         } catch {
           continue;
         }
-        const entries = queueEntries(queue);
-        const matches = (t: QbittorrentTorrent, id: string) =>
-          [t.hash, t.infohash_v1, t.infohash_v2].some(value => transferId(value) === id);
-        // Only a definitive rejection may fall back to an existing hash.
-        // A pending URL can resolve to a different transfer entirely.
-        const submitted = entries.find(t => splitTags(t.tags).includes(ticket));
-        const exact = submitted ?? (added && entries.find(t => matches(t, added)));
-        if (exact && confirmedTransfer(exact) && (!added || matches(exact, added))) {
+        const exact = identify(queue);
+        if (exact) {
+          needsReconciliation = !accounted(exact);
           found = true;
           break;
         }
       }
-      unresolved = !found;
-      if (unresolved) throw new ApiError(502, "download_unconfirmed",
+      if (!found) needsReconciliation = true;
+      if (!found) throw new ApiError(502, "download_unconfirmed",
         "Churn couldn’t confirm this download. Check Downloads before trying another copy.");
     }
   } catch (error) {
@@ -419,7 +430,7 @@ export async function grabTorrentDirect(
       });
       if (options.quota && options.actor) options.quota.release(options.actor.id, bytes);
     };
-    if (ticket && unresolved) {
+    if (ticket && needsReconciliation) {
       // Keep the reservation while the provider may still finish. Never
       // resubmit the URL. Expire after 67 seconds of waits plus bounded
       // queue reads so a failed provider cannot reserve space indefinitely.
@@ -429,15 +440,8 @@ export async function grabTorrentDirect(
           for (const delay of [2000, 5000, 10000, 20000, 30000]) {
             await pause(delay);
             const queue = await client.getTorrents(Math.min(1200, config.requestTimeoutMs)).catch(() => []);
-            const submitted = queueEntries(queue).find(t => splitTags(t.tags).includes(ticket));
-            if (!submitted || !confirmedTransfer(submitted)) continue;
-            if (options.quota && ownerTag && bytes > 0) {
-              if (!splitTags(submitted.tags).includes(ownerTag) ||
-                  typeof submitted.size !== "number" || !Number.isFinite(submitted.size) || submitted.size <= 0 ||
-                  submitted.state !== "downloading" || (submitted.progress ?? 0) >= 0.999 ||
-                  submitted.amount_left === 0) continue;
-            }
-            break;
+            const exact = identify(queue);
+            if (exact && accounted(exact)) break;
           }
         } finally {
           await cleanup();
