@@ -37,6 +37,10 @@ export function registerIPhoneDownloads(app: FastifyInstance, sessions: SessionS
         && Number.isFinite(r.created))
       && new Set(p.requests.map((r: RequestEntry) => r.id)).size === p.requests.length
       && new Set(p.requests.map((r: RequestEntry) => r.itemId)).size === p.requests.length)) throw new Error("Invalid inbox");
+    if (new Set(data.map((p: Phone) => p.id)).size !== data.length ||
+        new Set(data.map((p: Phone) => p.device)).size !== data.length) {
+      throw new Error("Duplicate phone");
+    }
     phones = data;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
@@ -105,6 +109,7 @@ export function registerIPhoneDownloads(app: FastifyInstance, sessions: SessionS
       for (const itemId of ids) {
         const existing = phone.requests.find(r => r.itemId === itemId);
         if (existing) {
+          existing.id = randomUUID();
           existing.created = now();
         } else {
           phone.requests.push({ id: randomUUID(), itemId, created: now() });

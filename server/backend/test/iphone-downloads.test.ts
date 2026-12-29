@@ -153,3 +153,21 @@ it("refuses ambiguous receipts in stored queues", async () => {
   await restart(JSON.stringify([{ id: "p", device: "d", userId: "a", requests }]));
   expect((await inbox(phone)).statusCode).toBe(503);
 });
+
+it("does not let a late cancellation consume a fresh selection", async () => {
+  const { mac, phone, inbox, send } = await fixture();
+  const target = (await inbox(phone)).json().phoneId;
+  await send(mac, target, ["a"]);
+  const old = (await inbox(phone)).json().requests[0].id;
+  await send(mac, target, ["a"]);
+  expect((await inbox(phone, [old])).json().requests).toEqual([{ itemId: "a", id: expect.not.stringMatching(old) }]);
+});
+
+it("rejects duplicate phone and device identities on disk", async () => {
+  const { restart, phone, inbox } = await fixture();
+  const p = { id: "a", device: "d", userId: "one", requests: [] };
+  for (const duplicate of [{ ...p, device: "e" }, { ...p, id: "b" }]) {
+    await restart(JSON.stringify([p, duplicate]));
+    expect((await inbox(phone)).statusCode).toBe(503);
+  }
+});
