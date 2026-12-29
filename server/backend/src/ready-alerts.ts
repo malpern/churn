@@ -317,7 +317,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         return true;
       });
       persist();
-      return mine;
+      return [...new Set(mine)];
     },
   };
 }

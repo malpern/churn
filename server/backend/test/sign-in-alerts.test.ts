@@ -127,6 +127,7 @@ describe("ready alerts", () => {
     expect((await retry(ids)).json()).toEqual({keys:["movie:4"]});
     expect((await retry([])).statusCode).toBe(400);
     expect((await retry(["bad"])).statusCode).toBe(400);
+    expect((await app.inject({method:"POST",url:"/api/v1/ready-alerts/claim",headers:phone,payload:{keys:["movie:4","movie:4"],claimIds:[...ids,...ids]}})).json()).toEqual({keys:["movie:4"]});
     await app.close();
   });
 

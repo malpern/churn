@@ -12917,6 +12917,12 @@
                     "items": {
                       "type": "string"
                     }
+                  },
+                  "claimIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
                   }
                 }
               }
