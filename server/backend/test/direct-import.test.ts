@@ -1,6 +1,6 @@
 import { UpstreamError } from "../src/errors.js";
 import { importState } from "./import-state.js";
-import { approved, migrateLegacyImports, recoverPendingImport, withImportStatus, finishedDirectDownloadMessage } from "../src/direct-grab.js";
+import { approved, legacyOutstanding, migrateLegacyImports, recoverPendingImport, withImportStatus, finishedDirectDownloadMessage } from "../src/direct-grab.js";
 import { describe, expect, it } from "vitest";
 
 import type { AppConfig } from "../src/config.js";
@@ -680,6 +680,10 @@ it.each(["rollback","late","beforeSend"])("resumes import journal after restart 
     expect(row.tags).not.toContain(FAILED);
     expect(row.tags!.includes(SENT)).toBe(mode !== "rollback");
     expect(writes).toBe(mode === "rollback" ? 0 : 1);
+    if(mode==="rollback"){
+      await make().poll([adding(row,[SENT])]);
+      expect(legacyOutstanding(cfg.stateDir,row)).toBe(false);
+    }
   }
 });
 
@@ -919,7 +923,8 @@ it.each(["aliasUncertain","commandRepair","lateSent","aliasAfter","ambiguousSent
   if(mode==="aliasAfter"){
     const prior=adding(torrent({hash:V2}),[SENT]);
     migrateLegacyImports(cfg.stateDir,[prior]);
-    migrateLegacyImports(cfg.stateDir,[{...prior,infohash_v1:HASH}]);
+    const rows=[{...prior,infohash_v1:HASH}];
+    await restart(cfg,fakes({queue:async()=>rows}),()=>t).poll(rows);
   }
   if (mode.endsWith("Alias") || mode==="aliasLate") migrateLegacyImports(cfg.stateDir,[torrent(),adding(torrent({hash:V2}),[SENT])]);
   if (mode==="sentAgain" || mode==="ambiguousSent") {
@@ -1498,16 +1503,17 @@ it("keeps a migrated tv grant after category repair",()=>{
   expect(approved(cfg.stateDir,torrent({category:TV}))).toBe(true);
 });
 
-it.each(["snapshot","late",SENT,FAILED])("checked legacy recovery %s",async late=>{
+it.each(["snapshot","late","v2",SENT,FAILED])("checked legacy recovery %s",async late=>{
   const cfg=config();
   if(late!=="snapshot") migrateLegacyImports(cfg.stateDir,late==="late"?[torrent()]:[]);
-  let row:QbittorrentTorrent=adding(torrent(),[late===FAILED?FAILED:SENT]);
+  let row:QbittorrentTorrent=adding(torrent(late==="v2"?{infohash_v2:HASH+"e".repeat(24)}:{}),[late===FAILED?FAILED:SENT]);
   const fake=fakes(oneRow(()=>row,r=>row=r));
   const make=()=>restart(cfg,fake,()=>0);
   await make().poll([row]);
   expect(fake.started).toHaveLength(0);
   await make().authorizeRetry(HASH,SERIES);
-  row={...row,infohash_v1:HASH,infohash_v2:V2};
+  if(late===SENT) expect(approved(cfg.stateDir,{...row,infohash_v1:"b".repeat(40)},true)).toBe(false);
+  if(late!=="v2") row={...row,infohash_v1:HASH,infohash_v2:V2};
   await make().poll([row]);
   expect(fake.started).toHaveLength(1);
 });

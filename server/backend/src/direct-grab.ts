@@ -439,10 +439,10 @@ function legacyKey(row:Torrent) {
     row.save_path, provisional(row) ? null : row.content_path || null,importMetadata(row)])).digest("hex");
 }
 export const failureReceipt=(dir:string,row:Torrent)=>receipt(dir,"failed-"+legacyKey(row));
-export function migrateLegacyImports(dir:string, rows:Torrent[]) {
+export function migrateLegacyImports(dir:string,rows:Torrent[],initialOnly=false) {
   const file = legacyFile(dir);
   if (statEntry(file)) {
-
+    if(initialOnly) return;
     for(const row of queueEntries(rows)) {
       if(boundTicket(row) || !isDirectDownloadTorrent(row) ||
         !splitTags(row.tags).some(t=>t===DIRECT_IMPORTED_TAG||t===DIRECT_IMPORT_FAILED_TAG)) continue;
@@ -474,15 +474,16 @@ export function migrateLegacyImports(dir:string, rows:Torrent[]) {
   catch(error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
 }
 
-// Called only after durable selection and absence checks by the operator path.
-export function legacyOutstanding(dir:string,row:Torrent) {
+export function legacyOutstanding(dir:string,row:Torrent,all=false) {
   const grants = legacyGrants(dir);
-  return identities(row).some(id=>grants.includes("uncertain:"+id)||!!statEntry(receipt(dir,"prior-"+id)));
+  return identities(row)[all?"every":"some"](id=>grants.includes("uncertain:"+id)||!!statEntry(receipt(dir,"prior-"+id)));
 }
 
 function recovery(dir:string,row:Torrent,pin:boolean) {
   const media=parseMediaDownloadTag(row.tags);
-  if(!media || row.category!==directDownloadCategory(media.kind)) return false;
+  const id=transferId(row.hash), v2=transferId(row.infohash_v2);
+  if(!id || !media || row.category!==directDownloadCategory(media.kind)) return false;
+  if(aliasConflict(row,id) && (transferId(row.infohash_v1) || !v2?.startsWith(id))) return false;
   const location=verifiedLocation(row,path.posix.join(DEFAULT_DOWNLOAD_ROOT,row.category));
   if(!location?.content) return false;
   checkLocation(dir,row,location,pin);
@@ -496,7 +497,7 @@ function recovery(dir:string,row:Torrent,pin:boolean) {
 }
 export function canRecoverLegacy(dir:string,row:Torrent) {
   const grants=legacyGrants(dir);
-  return !boundTicket(row) && legacyOutstanding(dir,row) && !aliasConflict(row,transferId(row.hash)) &&
+  return !boundTicket(row) && legacyOutstanding(dir,row) &&
     !identities(row).some(id=>grants.includes("granted:"+id)) && recovery(dir,row,false);
 }
 export function recordLegacyRetry(dir:string,row:Torrent,late=false) {
@@ -1109,7 +1110,7 @@ async function findExistingTorrent(
   }
   if (migrationDir) {
     if (!Array.isArray(raw)) throw new ApiError(503,"queue_unavailable","Cannot verify Downloads right now.");
-    migrateLegacyImports(migrationDir,raw);
+    migrateLegacyImports(migrationDir,raw,true);
   }
 
   const torrents = queueEntries(raw);
@@ -1200,7 +1201,7 @@ export async function recoverPendingImport(
   if (!id || !media || !MEDIA_TAG_PATTERN.test(expected.media) || (expected.owner !== "-" && !OWNER_TAG_PATTERN.test(expected.owner)) ||
       (expected.coverage !== "-" && !COVERAGE_TAG_PATTERN.test(expected.coverage))) throw refused();
   const raw = await client.getTorrents();
-  migrateLegacyImports(stateDir,raw);
+  migrateLegacyImports(stateDir,raw,true);
   const queue = queueEntries(raw);
   const matches = queue.filter(t => [t.hash, t.infohash_v1, t.infohash_v2].some(h => transferId(h) === id));
   const one = matches[0];

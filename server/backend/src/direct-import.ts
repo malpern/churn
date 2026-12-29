@@ -92,6 +92,7 @@ export interface DirectImporterOptions {
 
 export interface DirectImporter {
   /** Start, follow and retry imports for the torrents qBittorrent lists now. */
+  snapshot?(all:Torrent[]):void;
   poll(torrents: Torrent[]): Promise<void>;
 }
 
@@ -436,13 +437,20 @@ export function createDirectImporter(
     }
   }
 
-  async function poll(torrents: Torrent[]): Promise<void> {
-    migrateLegacyImports(config.stateDir,torrents);
-    torrents = queueEntries(torrents);
-    if (!torrents.some(isImportedDirectDownload)) return;
-    const guard = claim();
-    if (!guard) return;
-    try { await scan(torrents); } finally { guard.close(); }
+  const snapshot=(all:Torrent[])=>migrateLegacyImports(config.stateDir,all,true);
+  async function poll(torrents:Torrent[]) {
+    const guard=claim();
+    if(!guard) return;
+    try {
+      const dir=config.stateDir;
+      snapshot(torrents);
+      const rows=queueEntries(torrents);
+      // The original list may predate rollback of another scanner's marker.
+      if(deps.queue && rows.some(r=>!boundTicket(r) && (tagged(r,SENT)||tagged(r,FAILED)&&!existsSync(failureReceipt(dir,r))) &&
+          !existsSync(journal(r)) && !legacyOutstanding(dir,r,true)))
+        migrateLegacyImports(dir,await deps.queue());
+      await scan(rows);
+    } finally { guard.close(); }
   }
 
   async function scan(torrents: Torrent[]): Promise<void> {
@@ -1148,7 +1156,7 @@ export function createDirectImporter(
     rmSync(journal(row));
   }
 
-  return { poll, authorizeRetry };
+  return { snapshot, poll, authorizeRetry };
 }
 
 export function completedNames(files: QbittorrentTorrentFile[]): string[] {
