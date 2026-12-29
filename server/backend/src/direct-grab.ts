@@ -244,12 +244,14 @@ const usableStates = new Set([
   "stalledDL", "checkingDL", "forcedDL", "checkingResumeData", "moving",
 ]);
 
+function transferId(value: string | undefined): string | undefined {
+  const id = normalizeInfoHash(value);
+  return /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(id) && !/^0+$/.test(id) ? id : undefined;
+}
+
 function confirmedTransfer(torrent: QbittorrentTorrent): boolean {
   return usableStates.has(torrent.state ?? "") &&
-    [torrent.hash, torrent.infohash_v1, torrent.infohash_v2].some(value => {
-      const id = normalizeInfoHash(value);
-      return /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(id) && !/^0+$/.test(id);
-    });
+    [torrent.hash, torrent.infohash_v1, torrent.infohash_v2].some(transferId);
 }
 
 function queueEntries(value: unknown): QbittorrentTorrent[] {
@@ -362,7 +364,7 @@ export async function grabTorrentDirect(
     });
     if (ticket) {
       const added = result?.added === 1 && !result.pending && !result.failed && result.torrentIds.length === 1
-        ? normalizeInfoHash(result.torrentIds[0]) : undefined;
+        ? transferId(result.torrentIds[0]) : undefined;
       const pause = options.pause ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
       const now = options.monotonic ?? (() => performance.now());
       const deadline = now() + 6500;
@@ -382,7 +384,7 @@ export async function grabTorrentDirect(
         }
         const entries = queueEntries(queue);
         const matches = (t: QbittorrentTorrent, id: string) =>
-          [t.hash, t.infohash_v1, t.infohash_v2].some(value => normalizeInfoHash(value) === id);
+          [t.hash, t.infohash_v1, t.infohash_v2].some(value => transferId(value) === id);
         // Only a definitive rejection may fall back to an existing hash.
         // A pending URL can resolve to a different transfer entirely.
         const submitted = entries.find(t => splitTags(t.tags).includes(ticket));
@@ -427,7 +429,15 @@ export async function grabTorrentDirect(
           for (const delay of [2000, 5000, 10000, 20000, 30000]) {
             await pause(delay);
             const queue = await client.getTorrents(Math.min(1200, config.requestTimeoutMs)).catch(() => []);
-            if (queueEntries(queue).some(t => splitTags(t.tags).includes(ticket))) break;
+            const submitted = queueEntries(queue).find(t => splitTags(t.tags).includes(ticket));
+            if (!submitted || !confirmedTransfer(submitted)) continue;
+            if (options.quota && ownerTag && bytes > 0) {
+              if (!splitTags(submitted.tags).includes(ownerTag) ||
+                  typeof submitted.size !== "number" || !Number.isFinite(submitted.size) || submitted.size <= 0 ||
+                  submitted.state !== "downloading" || (submitted.progress ?? 0) >= 0.999 ||
+                  submitted.amount_left === 0) continue;
+            }
+            break;
           }
         } finally {
           await cleanup();
@@ -512,7 +522,8 @@ async function findExistingTorrent(
     return undefined;
   }
 
-  const wantedHash = normalizeInfoHash(release.infoHash);
+  const wantedHash = /^https?:/i.test(directDownloadSource(release) ?? "")
+    ? transferId(release.infoHash) : normalizeInfoHash(release.infoHash);
   if (wantedHash) {
     const match = torrents.find((torrent) =>
       [torrent.hash, torrent.infohash_v1, torrent.infohash_v2]

@@ -17,15 +17,18 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
     ensureCategory: async () => {},
     deleteRequestTag: async (tag: string) => { removed.push(tag); if (mode === "cleanup") throw new Error("cleanup"); },
     getTorrents: async () => {
+      if (adds) polls++;
       if (mode === "malformed" && polls >= 8) return {} as never;
       if (mode.startsWith("magnet:")) return [{hash: "c".repeat(40), state: mode.slice(7)}];
       if (adds && mode === "latency") elapsed += 100;
-      if (adds && mode === "transient" && !polls) { polls++; throw new Error("temporary"); }
+      if (adds && mode === "transient" && polls === 1) { throw new Error("temporary"); }
       if (adds && mode === "duplicate") return [{hash: "c".repeat(40), state: "downloading", tags: "churn-series-1"}];
-      if (adds && mode === "race" && polls++ === 0) return [{hash: "c".repeat(40), state: "downloading"}];
-      if (adds && ++polls >= confirmAt) {
+      if (adds && mode === "race" && polls === 1) return [{hash: "c".repeat(40), state: "downloading"}];
+      if (adds && polls >= confirmAt) {
         const state = ["error", "missingFiles"].includes(mode) ? mode : "downloading";
-        const entry = { tags: pending ? tags : "", state, hash: "b".repeat(40), name: "Renamed by provider" };
+        const entry = { size: 42, tags: pending ? tags : "", state, hash: "b".repeat(40), name: "Renamed by provider" };
+        if (mode === "zero") return [{ ...entry, infohash_v2: "0".repeat(64) }];
+        if (mode === "placeholder" && polls === 9) return [{ tags }];
         if (mode === "noState") return [{ tags, hash: entry.hash }];
         if (mode === "noHash") return [{ tags, state }];
         if (mode === "badHash") return [{ tags, state, hash: "bad" }];
@@ -41,7 +44,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
       if (mode === "unauthorized" || mode === "http") throw new UpstreamError("qbittorrent", mode, "Rejected");
       if (mode === "duplicate") throw new UpstreamError("qbittorrent", "http", "Rejected");
       if (mode === "lost") throw new Error("connection lost");
-      return { added: 1 - pending, pending, failed: 0, torrentIds: pending ? [] : ["b".repeat(40)] };
+      return { added: 1 - pending, pending, failed: 0, torrentIds: pending ? [] : [mode === "zero" ? "0".repeat(64) : "b".repeat(40)] };
     },
     addTags: async () => {},
   };
@@ -160,5 +163,19 @@ it.each(["noState", "noHash", "badHash"])("requires a healthy identified submiss
 });
 
 it("waits for the ticket despite a concurrent advertised hash", async () => {
-  await expect(scenario(1, 1, "race").run()).resolves.toMatchObject({alreadyDownloading: false});
+  const test = scenario(1, 1, "race");
+  await expect(test.run()).resolves.toMatchObject({alreadyDownloading: false});
+  expect(test.counts().polls).toBe(2);
+});
+
+it("does not match an unrelated torrent through a zero v2 placeholder", async () => {
+  await expect(scenario(1, 0, "zero").run()).rejects.toMatchObject({ code: "download_unconfirmed" });
+});
+
+it("retains quota until a late ticket has an identity, owner and size", async () => {
+  const test = scenario(9, 1, "placeholder");
+  await expect(test.run()).rejects.toMatchObject({ code: "download_unconfirmed" });
+  await test.deferred[0]!();
+  expect(test.counts().polls).toBe(10);
+  expect(test.accounting).toEqual([42, -42]);
 });
