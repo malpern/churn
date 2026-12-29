@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { AppConfig } from "../src/config.js";
 import {
   createDirectImporter,
+  completedNames,
   importLanded,
   importableFiles,
   type DirectImportFile,
@@ -31,6 +32,7 @@ function torrent(overrides: Partial<QbittorrentTorrent> = {}): QbittorrentTorren
     hash: HASH,
     name: "Show.S01E02.1080p",
     progress: 1,
+    save_path: "/data/churn-tv",
     content_path: "/data/churn-tv/Show.S01E02.1080p.mkv",
     tags: "churn-direct,churn-import,churn-series-3",
     ...overrides,
@@ -54,6 +56,7 @@ function fakes(overrides: Partial<DirectImporterDeps> = {}) {
   let fileId: number | undefined;
   let status = "queued";
   const deps: DirectImporterDeps = {
+    fileNames: async () => ["Show.S01E02.1080p.mkv"],
     preview: async (service, input) => {
       calls.push(`preview ${service} ${input.folder} ${input.seriesId ?? input.movieId}`);
       return [episodeItem];
@@ -167,7 +170,7 @@ describe("createDirectImporter", () => {
 
     await run.poll([torrent()]);
     expect(fake.calls).toEqual([
-      `preview sonarr /data/churn-tv/Show.S01E02.1080p.mkv 3`,
+      `preview sonarr /data/churn-tv/Show.S01E02.1080p.mkv undefined`,
       // Tagged before the import is sent, so a restart cannot send it twice.
       "add aaaa churn-imported",
       "start sonarr",
@@ -204,7 +207,7 @@ describe("createDirectImporter", () => {
     const fake = fakes({
       preview: async () => {
         fake.calls.push("preview");
-        return [{ path: "/x/a.mkv", rejections: [{ reason: "Unknown Series" }] }];
+        return [{ path: episodeItem.path, rejections: [{ reason: "Unknown Series" }] }];
       },
     });
     const clock = { t: 0 };
@@ -282,24 +285,16 @@ describe("createDirectImporter", () => {
     expect(log.at(-1)).toContain("did not finish in time");
   });
 
-  it("previews without the title when its library folder does not exist yet", async () => {
-    const fake = fakes();
-    const byId = fake.deps.preview;
-    fake.deps.preview = async (service, input) => {
-      if (input.seriesId !== undefined) {
-        fake.calls.push("preview by id");
-        throw new Error("sonarr returned HTTP 500: Could not find a part of the path");
-      }
-      return byId(service, input);
-    };
-    const run = importer(fake.deps, { t: 0 });
-    await run.poll([torrent()]);
-    expect(fake.calls).toEqual([
-      "preview by id",
-      "preview sonarr /data/churn-tv/Show.S01E02.1080p.mkv undefined",
-      "add aaaa churn-imported",
-      "start sonarr",
-    ]);
+  it("ignores sibling downloads when previewing a single video", async () => {
+    const fake = fakes({
+      preview: async (_, input) => {
+        if (input.folder === episodeItem.path) return [];
+        expect(input).toEqual({ folder: "/data/churn-tv" });
+        return [episodeItem, { ...episodeItem, path: "/data/churn-tv/Show.S01E03.mkv" }];
+      },
+    });
+    await importer(fake.deps, { t: 0 }).poll([torrent()]);
+    expect(fake.started).toEqual([[expect.objectContaining({ path: episodeItem.path })]]);
   });
 
   it("starts at most two imports per poll", async () => {
@@ -313,6 +308,7 @@ describe("createDirectImporter", () => {
 
   it("imports movies through Radarr", async () => {
     const fake = fakes({
+      fileNames: async () => ["Dune/Dune.mkv"],
       preview: async (service, input) => {
         fake.calls.push(`preview ${service} ${input.movieId}`);
         return [{ path: "/data/churn-movies/Dune/Dune.mkv", movie: { id: 7 } }];
@@ -321,11 +317,88 @@ describe("createDirectImporter", () => {
     const run = importer(fake.deps, { t: 0 });
     await run.poll([
       torrent({
+        save_path: "/data/churn-movies",
         content_path: "/data/churn-movies/Dune",
         tags: "churn-direct,churn-import,churn-movie-7",
       }),
     ]);
-    expect(fake.calls).toEqual(["preview radarr 7", "add aaaa churn-imported", "start radarr"]);
+    expect(fake.calls).toEqual(["preview radarr undefined", "add aaaa churn-imported", "start radarr"]);
     expect(fake.started[0]).toEqual([{ path: "/data/churn-movies/Dune/Dune.mkv", movieId: 7 }]);
   });
+});
+
+it("imports the downloaded episode instead of refreshing the two old library files", async () => {
+  const fake = fakes({
+    preview: async (_, input) => input.seriesId ? [2, 4].map(id => ({
+      ...episodeItem, path: "/data/media/tv/Show/Season 29/Show.S29E0" + id + ".mp4", episodes: [{ id }],
+    })) : [episodeItem],
+  });
+  await importer(fake.deps, { t: 0 }).poll([torrent()]);
+  expect(fake.started).toEqual([[expect.objectContaining({ path: episodeItem.path, episodeIds: [12] })]]);
+});
+
+it("keeps only files inside the selected pack even when the title matches", async () => {
+  const folder = "/data/churn-tv/Show";
+  const fake = fakes({
+    fileNames: async () => ["Show/Show.mkv"],
+    preview: async () => ["/Show.mkv", "/stale.mkv", "2/Other.mkv", "/../Other.mkv"].map(suffix => ({
+      ...episodeItem, path: folder + suffix,
+    })),
+  });
+  await importer(fake.deps, { t: 0 }).poll([torrent({ content_path: folder })]);
+  expect(fake.started).toEqual([[expect.objectContaining({ path: folder + "/Show.mkv" })]]);
+});
+
+it.each(["/data/churn-tv/child/..", "/data/elsewhere/Show"])(
+  "never previews a shared or unrelated download path %s", async content_path => {
+    const fake = fakes();
+    await importer(fake.deps, { t: 0 }).poll([torrent({ content_path, save_path: "/data/churn-tv" })]);
+    expect(fake.calls.some(call => call.startsWith("preview"))).toBe(false);
+  },
+);
+
+it.each([undefined, "", "   ", "relative"])("refuses an unusable save path %s", async save_path => {
+  const fake = fakes();
+  await importer(fake.deps, { t: 0 }).poll([torrent({ save_path })]);
+  expect(fake.started).toEqual([]);
+});
+
+it("allows a pack directory named like a video", async () => {
+  const folder = "/data/churn-tv/Pack.mkv";
+  const fake = fakes({ fileNames: async () => ["Pack.mkv/ep.mkv"], preview: async (_, input) => input.folder === folder ?
+    [{...episodeItem, path: folder + "/ep.mkv"}] : [] });
+  await importer(fake.deps, { t: 0 }).poll([torrent({ content_path: folder })]);
+  expect(fake.started).toHaveLength(1);
+});
+
+it("accepts only completed selected members in a shared pack folder", async () => {
+  const fake = fakes({
+    fileNames: async () => ["a.mkv", "b.mkv"],
+    preview: async () => ["a", "b", "c"].map(n => ({ ...episodeItem, path: "/data/churn-tv/" + n + ".mkv" })),
+  });
+  await importer(fake.deps, { t: 0 }).poll([torrent({ content_path: "/data/churn-tv" })]);
+  expect(fake.started[0]?.map(f => f.path)).toEqual(["/data/churn-tv/a.mkv", "/data/churn-tv/b.mkv"]);
+});
+
+it("never asks for a preview of filesystem root", async () => {
+  const fake = fakes();
+  await importer(fake.deps, { t: 0 }).poll([torrent({ save_path: "/", content_path: "/Show.S01E02.1080p.mkv" })]);
+  expect(fake.calls.some(call => call.startsWith("preview"))).toBe(false);
+});
+
+it("excludes skipped, incomplete and unverified torrent members", () => {
+  expect(completedNames([{ name: "done", priority: 1, progress: 1 }, { name: "skip", priority: 0, progress: 1 },
+    { name: "partial", priority: 1, progress: 0.5 }, { name: "unknown", priority: 1 }, { name: "unselected", progress: 1 }])).toEqual(["done"]);
+});
+
+it("keeps the sole selected member of a rootless pack", async () => {
+  const fake = fakes();
+  await importer(fake.deps, { t: 0 }).poll([torrent({ content_path: "/data/churn-tv" })]);
+  expect(fake.started).toEqual([[expect.objectContaining({path: episodeItem.path})]]);
+});
+
+it("does not collapse a sibling with trailing filename space into a selected file", async () => {
+  const fake = fakes({ preview: async () => [{ ...episodeItem, path: episodeItem.path + " " }, episodeItem] });
+  await importer(fake.deps, { t: 0 }).poll([torrent()]);
+  expect(fake.started).toEqual([[expect.objectContaining({ path: episodeItem.path })]]);
 });

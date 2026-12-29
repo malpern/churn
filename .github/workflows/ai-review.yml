@@ -1,84 +1,98 @@
 name: AI review
 
-# Claude reviews every pull request before it can merge: "AI review" is a
-# required check. It reads the diff, posts inline comments on real problems
-# and one summary comment, and runs again on every push.
-#
-# Needs the repository secret CLAUDE_CODE_OAUTH_TOKEN, made with
-# `claude setup-token` (it uses the Claude subscription, not API billing).
-#
-# The action runs only when this file matches the copy on the repository's
-# default branch, and otherwise skips without failing. Keep the copies on the
-# default branch and on every branch PRs target identical. The last step fails
-# the job unless a review was actually posted, so a skip never passes.
-
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [edited, opened, synchronize, reopened, ready_for_review]
 
 permissions:
   contents: read
-  pull-requests: write
-  id-token: write
+  pull-requests: read
 
 concurrency:
-  group: ai-review-${{ github.event.pull_request.number }}
+  group: ai-review-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}-${{ github.event.pull_request.base.ref }}
   cancel-in-progress: true
 
 jobs:
   review:
     name: AI review
-    # Forks get no secrets, so a review from one could only fail.
-    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 23
     steps:
-      - name: Note the start time
-        id: start
-        run: echo "at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - uses: anthropics/claude-code-action@v1
-        with:
-          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          prompt: |
-            REPO: ${{ github.repository }}
-            PR NUMBER: ${{ github.event.pull_request.number }}
-
-            Review this pull request. Read the diff with `gh pr diff`, and the
-            surrounding code wherever the diff alone can't settle a question.
-            Follow the repository's AGENTS.md or CLAUDE.md if there is one.
-
-            Report only real problems, most severe first:
-            - bugs: wrong behaviour, crashes, races, data loss, broken edge cases
-            - security: secrets, injection, auth, unsafe input handling
-            - tests: new behaviour without a test, or a test that cannot fail
-            Skip style and naming unless it hides a bug.
-
-            For each problem, post an inline comment on the line with
-            mcp__github_inline_comment__create_inline_comment: what goes wrong,
-            when, and the fix. Then post one summary comment with
-            `gh pr comment`: a verdict line ("No problems found." or
-            "N problems: X important."), then a bullet per problem. If an
-            earlier review of this PR flagged something now fixed, say so.
-          claude_args: |
-            --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh pr comment:*),Read,Grep,Glob"
-
-      - name: A review was posted
+      # This is one of two required review checks. Deployment also
+      # requires "Mini / signed review" directly on the head.
+      # Only the external worker posts that status after checking the pinned
+      # workflow blob and verifying publication. Editing or deleting this job
+      # cannot cause the worker to issue that approval. The release command
+      # independently verifies the workflow blob, job, attempt and signature.
+      # The owner's independent reviewer polls for this job. It accepts only
+      # the installed workflow version and sends no credentials to Actions.
+      # No checkout, private runner, workflow dispatch or write token here.
+      - name: Verify a completed review for this commit and attempt
         env:
           GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-          SINCE: ${{ steps.start.outputs.at }}
+        shell: python
         run: |
-          count="$(gh api "repos/$REPO/issues/$PR/comments" --paginate \
-            --jq "[.[] | select(.user.type == \"Bot\" and .created_at >= \"$SINCE\")] | length" \
-            | awk '{ n += $1 } END { print n + 0 }')"
-          if [ "$count" -eq 0 ]; then
-            echo "::error::Claude posted no review. If the log says the workflow failed validation, this file differs from the default branch's copy."
-            exit 1
-          fi
-          echo "Claude posted $count review comment(s)."
+          import json, os, pathlib, re, subprocess, sys, time
+          def signed_report(body):
+              import base64
+              import tempfile
+              from pathlib import Path
+              message, separator, tail = body.rpartition("\n\n<!-- signature ")
+              if not separator or not tail.endswith(" -->"):
+                  return False
+              with tempfile.TemporaryDirectory() as tmp:
+                  keys, sig = Path(tmp) / "keys", Path(tmp) / "sig"
+                  keys.write_text("review ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJtfhXsBiuR48ra+hS/Pk/ffb9+Et1ew99TSSiUekaGn\n")
+                  try:
+                      sig.write_bytes(base64.b64decode(tail[:-4], validate=True))
+                  except ValueError:
+                      return False
+                  return subprocess.run(["/usr/bin/ssh-keygen", "-Y", "verify", "-f", str(keys), "-I", "review",
+                                         "-n", "churn-review", "-s", str(sig)], input=message.encode(),
+                                        capture_output=True, timeout=10).returncode == 0
+          env = os.environ
+          pr = json.loads(pathlib.Path(env["GITHUB_EVENT_PATH"]).read_text())["pull_request"]
+          repo = env["GITHUB_REPOSITORY"]
+          if (repo != "malpern/churn" or pr["head"]["repo"]["full_name"] != repo
+                  or pr["user"]["login"] != "malpern" or pr["base"]["ref"] != "deploy/linux-v0.4.5"):
+              sys.exit("A trusted branch is required.")
+          number, head = pr["number"], pr["head"]["sha"]
+          run, attempt = env["GITHUB_RUN_ID"], env["GITHUB_RUN_ATTEMPT"]
+          marker = (rf"<!-- churn-review:v2 provider=(claude|codex) pr={number} head={head} "
+                    rf"run={run} attempt={attempt} -->")
+          def complete(body):
+              message = body.rpartition("\n\n<!-- signature ")[0]
+              first, _, rest = message.partition("\n")
+              parts = rest.split("\n\n")
+              if len(parts) < 3:
+                  return False
+              match = re.fullmatch(marker, parts[0])
+              if not match or parts[1] != f"{match[1].title()} reviewed {head[:10]}":
+                  return False
+              count = len(parts) - 3
+              expected = f"{count} problems: 0 important." if count else "No problems found."
+              return (first == expected and re.fullmatch(r"    \S[^\r\n]*", parts[2])
+                      and all(re.fullmatch(r"    minor · \S[^\r\n]*:[1-9]\d* — \S[^\r\n]* Fix: \S[^\r\n]*", line)
+                              for line in parts[3:]))
+          deadline = time.monotonic() + 1200
+          for _ in range(80):
+              if time.monotonic() >= deadline:
+                  sys.exit("No independent review arrived.")
+              try:
+                  pages = json.loads(subprocess.check_output([
+                      "gh", "api", "--paginate", "--slurp", f"repos/{repo}/issues/{number}/comments?per_page=100"
+                  ], timeout=30))
+              except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                  time.sleep(15)
+                  continue
+              reports = [c["body"] for page in pages for c in page
+                         if c.get("user") and c["user"]["login"] == "malpern" and c["user"]["type"] == "User"
+                         and re.search(rf"\n{marker}\n", c["body"])]
+              if reports:
+                  if len(reports) != 1 or not signed_report(reports[0]) or not complete(reports[0]):
+                      sys.exit("Review blocked. Read the findings on this pull request.")
+                  print(f"Verified review of {head} for run {run}, attempt {attempt}")
+                  break
+              time.sleep(15)
+          else:
+              sys.exit("No independent review arrived.")
