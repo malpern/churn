@@ -344,7 +344,13 @@ export function createDirectImporter(
         const wanted = entry.target.service === "radarr" ? [entry.target.arrId] : entry.target.episodeIds;
         if (!wanted.length || (sameTarget && wanted.some(id => !files.has(id)))) throw new Error("missing target");
         const removed = wanted.every(id => files.get(id) === undefined);
-        if (!sameTarget && !removed) throw new Error("old target still present");
+        if (!sameTarget && !removed) {
+          if (stillAuthorized(row,await deps.queue(),false)) {
+            log("direct import: prior target still present for "+row.hash+"; verify the old mapping before retry-uncertain-import");
+            await deps.addTags(normalizeInfoHash(row.hash),[DIRECT_IMPORT_FAILED_TAG]);
+          }
+          throw new Error("old target still present");
+        }
         if (removed || wanted.some(id => files.get(id) === undefined) || entry.target.service === "sonarr") {
           // The next preview must independently identify the verified new
           // target before it can send a command.
@@ -607,6 +613,11 @@ export function createDirectImporter(
           await untag(hash,torrent);
           return false;
         }
+        const latest = new Set((await selectedNames(hash)).map(name => path.posix.join(save,name)));
+        if (latest.size !== allowed.size || [...allowed].some(file => !latest.has(file))) {
+          await untag(hash,torrent);
+          return false;
+        }
         torrent = {...finalRows.find(t => normalizeInfoHash(t.hash) === hash)!};
       }
       if (readJournal(torrent)?.dispatch !== preparation) return false;
@@ -858,6 +869,29 @@ export function createDirectImporter(
         !splitTags(row.tags).includes(media) || !approved(config.stateDir,row)) throw refuse();
     const link = parseMediaDownloadTag(row.tags);
     if (!link || media !== "churn-" + link.kind + "-" + link.arrId) throw refuse();
+    // A different target cannot inherit an earlier completion. Recheck it
+    // independently, keeping the original journal for the next preview.
+    if (existsSync(journal(row)) && boundTicket(row)) {
+      const prior = JSON.parse(readFileSync(journal(row),"utf8")) as Journal;
+      const old = prior.target;
+      if (prior.completed && old && prior.ticket !== boundTicket(row) &&
+          old.arrId !== link.arrId && old.service === (link.kind === "movie" ? "radarr" : "sonarr")) {
+        if (!compatible({...row,infohash_v1:prior.infohash_v1,infohash_v2:prior.infohash_v2},row) ||
+            !stillAuthorized(row,withoutFailure(rows),false)) throw refuse();
+        const files = await deps.fileIds(old).catch(error => {
+          if (error instanceof UpstreamError && error.status === 404) return new Map<number,number>();
+          throw error;
+        });
+        const wanted = old.service === "radarr" ? [old.arrId] : old.episodeIds;
+        if (!wanted.length || wanted.some(id => files.get(id) !== undefined)) throw refuse();
+        const latest = await deps.queue();
+        if (!stillAuthorized(row,withoutFailure(latest),false) ||
+            !latest.some(t => transferKey(t) === transferKey(row) && splitTags(t.tags).includes(DIRECT_IMPORT_FAILED_TAG))) throw refuse();
+        await deps.removeTags(hash,[DIRECT_IMPORT_FAILED_TAG]);
+        if (!stillAuthorized(row,await deps.queue(),false)) throw refuse();
+        return;
+      }
+    }
     const saved = readJournal(row);
     if (!saved) {
       // A definitive failure has no possible outstanding dispatch. Clear
