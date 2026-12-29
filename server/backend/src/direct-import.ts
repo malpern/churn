@@ -232,12 +232,31 @@ export function createDirectImporter(
   }
   const digest = (value:string) => createHash("sha256").update(value).digest("hex");
   // Changing a path, tag or optional alias must not hide an outstanding dispatch.
-  const journal = (row: QbittorrentTorrent) => path.join(config.stateDir, "import-journal", digest(normalizeInfoHash(row.hash)));
+  const records = path.join(config.stateDir,"import-journal");
+  const aliasFile = (id:string) => path.join(records,"alias-"+digest(id));
+  const aliases = (row:QbittorrentTorrent) => [...new Set([row.hash,row.infohash_v1,row.infohash_v2]
+    .map(normalizeInfoHash).filter(id => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(id) && !/^0+$/.test(id)))];
+
+  // Publish the alias index before publishing the journal and before any
+  // dispatch. Orphaned links have no effect without an outstanding record.
+  function recordId(row:QbittorrentTorrent) {
+    const found = new Set<string>();
+    for (const id of aliases(row)) {
+      for (const candidate of [digest(id),existsSync(aliasFile(id)) ? readFileSync(aliasFile(id),"utf8") : null]) {
+        if (!candidate) continue;
+        if (!/^[0-9a-f]{64}$/.test(candidate)) throw new Error("invalid import index");
+        if (existsSync(path.join(records,candidate)) || existsSync(path.join(records,"repair-"+candidate))) found.add(candidate);
+      }
+    }
+    if (found.size > 1) throw new Error("conflicting import identities");
+    return [...found][0] ?? digest(normalizeInfoHash(row.hash));
+  }
+  const journal = (row: QbittorrentTorrent) => path.join(records,recordId(row));
   const metadata = (row:QbittorrentTorrent) => transferKey({...row,infohash_v1:undefined,infohash_v2:undefined});
 
   // Rollback can clear the preparation journal. The retry budget for
   // this exact request survives that transition and a process restart.
-  const repair = (row:QbittorrentTorrent) => path.join(config.stateDir,"import-journal","repair-" + digest(normalizeInfoHash(row.hash)));
+  const repair = (row:QbittorrentTorrent) => path.join(records,"repair-" + recordId(row));
   const budget = (row:QbittorrentTorrent) => path.join(config.stateDir,"import-retries",metadata(row));
   function retryState(row:QbittorrentTorrent): ImportState {
     const file = budget(row);
@@ -258,6 +277,13 @@ export function createDirectImporter(
   function persist(row:QbittorrentTorrent, entry:Journal) {
     const file = journal(row);
     mkdirSync(path.dirname(file), {recursive:true});
+    for (const id of aliases(row)) {
+      const index = aliasFile(id);
+      const key = path.basename(file);
+      if (existsSync(index) && readFileSync(index,"utf8") === key) continue;
+      writeFileSync(index+".tmp",key,{mode:0o600,flush:true});
+      renameSync(index+".tmp",index);
+    }
     writeFileSync(file + ".tmp", JSON.stringify({...entry,infohash_v1:row.infohash_v1,infohash_v2:row.infohash_v2}), {mode:0o600,flush:true});
     renameSync(file + ".tmp",file);
   }
@@ -276,7 +302,9 @@ export function createDirectImporter(
   // may be discarded. A timeout still needs the operator's history check.
   async function restoreJournal(row: QbittorrentTorrent): Promise<Journal | undefined> {
     if (!existsSync(journal(row))) {
-      if (!existsSync(repair(row))) return;
+      if (!existsSync(repair(row)) || !awaitsDirectImport(row) ||
+          retryState(row).attempts >= DIRECT_IMPORT_MAX_ATTEMPTS || !deps.queue ||
+          !stillAuthorized(row,await deps.queue(),false)) return;
       // Re-evaluate the prior target on every attempt, including a new
       // request after a failed preview. No dispatch has happened yet.
       const prior = JSON.parse(readFileSync(repair(row),"utf8")) as Journal;
@@ -484,7 +512,14 @@ export function createDirectImporter(
       before = await deps.fileIds(target);
       if (existsSync(repair(torrent))) {
         const ids = (file:DirectImportFile) => file.episodeIds ?? (file.movieId ? [file.movieId] : []);
-        const missing = [...before].filter(([,file]) => file === undefined).map(([id]) => id);
+        const prior = JSON.parse(readFileSync(repair(torrent),"utf8")) as Journal;
+        if (!prior.completed || !prior.target) throw new Error("invalid repair evidence");
+        const same = prior.target.arrId === target.arrId && prior.target.service === target.service;
+        const originalIds = prior.target.service === "radarr" ? [prior.target.arrId] : prior.target.episodeIds;
+        const known = same ? await deps.fileIds(prior.target) : before;
+        const required = same ? originalIds : [...before.keys()];
+        const missing = required.filter(id => known.has(id) && known.get(id) === undefined);
+        if (!required.length || required.some(id => !known.has(id))) throw new Error("unknown repair target");
         files = files.filter(file => ids(file).length && ids(file).every(id => missing.includes(id)));
         const selected = new Set(files.flatMap(ids));
         if (!files.length || missing.some(id => !selected.has(id))) {
@@ -648,6 +683,11 @@ export function createDirectImporter(
           if (!prior.completed || !prior.target) throw new Error("invalid repair record");
           if (target.service === "sonarr" && prior.target.service === target.service && prior.target.arrId === target.arrId) {
             completedTarget = {...target,episodeIds:[...new Set([...prior.target.episodeIds,...target.episodeIds])]};
+            const combined = await deps.fileIds(completedTarget);
+            if (completedTarget.episodeIds.some(id => combined.get(id) === undefined)) {
+              if (stillAuthorized(original,await deps.queue())) await deps.addTags(hash,[DIRECT_IMPORT_FAILED_TAG]);
+              return;
+            }
           }
         }
         persist(original,{...saved,target:completedTarget,command:undefined,completed:true});
