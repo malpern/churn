@@ -4883,6 +4883,10 @@
               "warning"
             ]
           },
+          "failed": {
+            "type": "boolean",
+            "description": "The download client reports an error or missing files."
+          },
           "progress": {
             "type": "number"
           },

@@ -3656,6 +3656,8 @@ export interface components {
         ShowDownload: {
             /** @enum {string} */
             status: "queued" | "downloading" | "importing" | "warning";
+            /** @description The download client reports an error or missing files. */
+            failed?: boolean;
             progress: number;
             timeLeft?: string;
             estimatedCompletionTime?: string;
