@@ -306,6 +306,7 @@ describe("createDirectImporter", () => {
 
   it("imports movies through Radarr", async () => {
     const fake = fakes({
+      fileNames: async () => ["Dune/Dune.mkv"],
       preview: async (service, input) => {
         fake.calls.push(`preview ${service} ${input.movieId}`);
         return [{ path: "/data/churn-movies/Dune/Dune.mkv", movie: { id: 7 } }];
@@ -337,7 +338,8 @@ it("imports the downloaded episode instead of refreshing the two old library fil
 it("keeps only files inside the selected pack even when the title matches", async () => {
   const folder = "/data/churn-tv/Show";
   const fake = fakes({
-    preview: async () => ["/Show.mkv", "2/Other.mkv", "/../Other.mkv"].map(suffix => ({
+    fileNames: async () => ["Show/Show.mkv"],
+    preview: async () => ["/Show.mkv", "/stale.mkv", "2/Other.mkv", "/../Other.mkv"].map(suffix => ({
       ...episodeItem, path: folder + suffix,
     })),
   });
@@ -361,7 +363,7 @@ it.each([undefined, "", "   ", "relative"])("refuses an unusable save path %s", 
 
 it("allows a pack directory named like a video", async () => {
   const folder = "/data/churn-tv/Pack.mkv";
-  const fake = fakes({ preview: async (_, input) => input.folder === folder ?
+  const fake = fakes({ fileNames: async () => ["Pack.mkv/ep.mkv"], preview: async (_, input) => input.folder === folder ?
     [{...episodeItem, path: folder + "/ep.mkv"}] : [] });
   await importer(fake.deps, { t: 0 }).poll([torrent({ content_path: folder })]);
   expect(fake.started).toHaveLength(1);

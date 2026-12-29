@@ -242,9 +242,12 @@ export function createDirectImporter(
 
     let files: DirectImportFile[];
     try {
-      const names = await deps.fileNames(hash);
+      const names = (await deps.fileNames(hash)).filter(name => name && !path.posix.isAbsolute(name)
+        && !name.split("/").some(part => !part || part === "." || part === ".."));
+      const allowed = new Set(names.map(name => path.posix.join(save, name)));
       const single = names.length === 1 && names[0] === relative;
-      const items = await previewFor(service, folder, single);
+      const items = (await previewFor(service, folder, single))
+        .filter(item => item.path && allowed.has(path.posix.normalize(item.path.trim())));
       files = importableFiles(items, link.kind, link.arrId);
       if (files.length === 0) {
         const reasons = items
@@ -406,7 +409,9 @@ function defaultDeps(config: AppConfig): DirectImporterDeps {
     createArrClient(service, config.services[service], Math.max(config.requestTimeoutMs, 10_000));
   const qbittorrent = () => createQbittorrentClient(config.qbittorrent, config.requestTimeoutMs);
   return {
-    fileNames: async hash => (await qbittorrent().getTorrentFiles(hash)).map(file => file.name ?? ""),
+    fileNames: async hash => (await qbittorrent().getTorrentFiles(hash))
+      .filter(file => file.priority !== 0 && (file.progress ?? 0) >= 1)
+      .map(file => file.name ?? ""),
     preview: (service, input) => arr(service).previewManualImport(input),
     start: async (service, files) =>
       (await arr(service).runCommand({
