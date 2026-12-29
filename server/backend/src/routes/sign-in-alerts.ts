@@ -66,6 +66,14 @@ export function registerSignInAlertRoutes(
         !ids.every(id=>typeof id === "string" && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)))) {
       throw new ApiError(400,"invalid_claim_ids","Each title needs a claim identifier.");
     }
+    if (Array.isArray(ids)) {
+      const byTitle = new Map<string,string>();
+      for (const [i,key] of keys.entries()) {
+        const id = (ids[i] as string).toLowerCase();
+        if (byTitle.has(key) && byTitle.get(key)!==id) throw new ApiError(400,"conflicting_claim","Use one claim per title.");
+        byTitle.set(key,id);
+      }
+    }
     return { keys: deps.ready.claim(auth.deviceId, keys as string[],ids as string[]|undefined) };
   });
 

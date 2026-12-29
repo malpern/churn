@@ -3,6 +3,7 @@ import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import type { ApnsSender } from "./apns.js";
+import { ApiError } from "./errors.js";
 import { tokenTail } from "./live-activity-push.js";
 import { summaryKey } from "./live-activity-summary.js";
 import type { SignInAlertRegistration, SignInAlertStore } from "./sign-in-alerts.js";
@@ -99,7 +100,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
   const trim = () => {
     const cutoff=now()-REMEMBER_MS;
     for (const [key,time] of decisions) if (Math.abs(time)<cutoff) decisions.delete(key);
-    while (decisions.size>10000) decisions.delete(decisions.keys().next().value!);
+
   };
   const told = new Map<string, Map<string, number>>();
   let saved = "";
@@ -129,7 +130,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     }
   }
 
-  function persist(): void {
+  function persist(required=false): void {
     const state: State = {
       pending: Object.fromEntries(pending),
       decisions:Object.fromEntries(decisions),
@@ -139,10 +140,11 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     if (next === saved) return;
     const temp = `${file}.${randomUUID()}.tmp`;
     try {
-      writeFileSync(temp, next, { mode: 0o600, flag: "wx" });
+      writeFileSync(temp, next, { mode: 0o600, flag: "wx", flush:true });
       renameSync(temp, file);
       saved = next;
     } catch (error) {
+      if (required) throw new ApiError(503,"claim_unavailable","Could not save the alert. Please retry.");
       log.warn(`ready alerts: couldn't save: ${(error as Error).message}`);
     } finally {
       rmSync(temp, { force: true });
@@ -311,20 +313,45 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     },
     /** Which of these arrivals this device should announce itself: those it hasn't been told about. */
     claim(deviceId: string, keys: string[], claimIds?:string[]): string[] {
-      const at=Math.max(1,now());
-      const mine = keys.filter((key,index)=>{
+      trim();
+      const at = Math.max(1,now());
+      const pending = new Map<string,number>();
+      const mine = new Set<string>();
+      const prefix = "["+JSON.stringify(deviceId)+",";
+      const used = [...decisions.keys()].filter(key=>key.startsWith(prefix)).length;
+      for (const [index,key] of keys.entries()) {
         const id=claimIds?.[index]?.toLowerCase();
         const token=JSON.stringify([deviceId,key,id]);
         const prior=id ? decisions.get(token) : undefined;
-        if (prior !== undefined && Math.abs(prior)>=at-REMEMBER_MS) return prior>0;
+        if (prior !== undefined) {
+          if (prior>0) mine.add(key);
+          continue;
+        }
         const grant=!told.get(key)?.has(deviceId);
-        if (grant) tell(key,deviceId);
-        if (id) decisions.set(token,grant ? at : -at);
-        return grant;
-      });
-      trim();
-      persist();
-      return [...new Set(mine)];
+        if (id) pending.set(token,grant ? at : -at);
+      }
+      if (used+pending.size>10000) throw new ApiError(429,"too_many_claims","Too many new alerts for this device.");
+      const added = new Set<string>();
+      for (const [index,key] of keys.entries()) {
+        const id=claimIds?.[index]?.toLowerCase();
+        if (id && !pending.has(JSON.stringify([deviceId,key,id]))) continue;
+        if (!told.get(key)?.has(deviceId)) {
+          tell(key,deviceId);
+          added.add(key);
+          mine.add(key);
+        }
+      }
+      for (const [key,time] of pending) decisions.set(key,time);
+      try { persist(true); }
+      catch(error) {
+        for (const key of pending.keys()) decisions.delete(key);
+        for (const key of added) {
+          untell(key,deviceId);
+          if (!told.get(key)?.size) told.delete(key);
+        }
+        throw error;
+      }
+      return [...mine];
     },
   };
 }

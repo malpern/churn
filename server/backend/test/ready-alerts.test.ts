@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
@@ -188,4 +188,32 @@ it.concurrent("a replay cannot consume the next download of the same title",asyn
   const next=build();
   expect(next.claim("ada-phone",keys,ids)).toEqual(keys);
   expect(next.claim("ada-phone",keys,["f276f860-3e21-456c-a263-5436ab459328"])).toEqual(keys);
+});
+
+it.concurrent("rejects an unsaved claim and permits retry after restart", ctx=>{
+  const {alerts,stateDir,build}=fixture(ctx);
+  const target=path.join(stateDir,"ready-alerts.json");
+  mkdirSync(target);
+  const claim=()=>alerts.claim("ada-phone",["movie:1"],["first"]);
+  expect(claim).toThrow();
+  rmSync(target,{recursive:true});
+  expect(alerts.claim("ada-phone",["movie:1"],["second"])).toEqual(["movie:1"]);
+  expect(build().claim("ada-phone",["movie:1"],["first"])).toEqual([]);
+});
+
+it.concurrent("one device at its limit cannot evict other decisions",async ctx=>{
+  const {alerts,state,pass,build}=fixture(ctx);
+  const keys=["movie:329865"];
+  expect(alerts.claim("ada-phone",keys,["first"])).toEqual(keys);
+  for(let i=0;i<50;i++){
+    const batch=Array.from({length:200},(_,j)=>"movie:"+(200*i+j));
+    alerts.claim("ada-mac",batch,batch);
+  }
+  expect(()=>alerts.claim("ada-mac",["movie:10001"],["extra"])).toThrow();
+  state.downloads=[movie];
+  await pass(MINUTE);
+  const next=build();
+  expect(next.claim("ada-phone",keys,["first"])).toEqual(keys);
+  expect(next.claim("ada-phone",keys,["second"])).toEqual(keys);
+  expect(next.claim("ada-mac",["movie:1"],["movie:1"])).toEqual(["movie:1"]);
 });
