@@ -52,7 +52,10 @@ export function registerIPhoneDownloads(app: FastifyInstance, sessions: SessionS
   const lifetime = 14 * 86400_000;
   // An offline sign-out cannot revoke its pairing immediately. Stop
   // offering idle destinations until they check in again.
-  const recent = (p: Phone) => now() - p.seen < 30 * 86400_000;
+  // Persist at most hourly. In between, remember the newest heartbeat
+  // without rewriting the queue file on every thirty-second poll.
+  const heartbeats = new Map<string, number>();
+  const recent = (p: Phone) => now() - (heartbeats.get(p.id) ?? p.seen) < 30 * 86400_000;
   function active(p: Phone) {
     const record = sessions.getByDevice(p.device);
     return record?.kind === "device" && record.deviceKind === "phone" && record.user.id === p.userId;
@@ -75,6 +78,8 @@ export function registerIPhoneDownloads(app: FastifyInstance, sessions: SessionS
           throw error;
         }
         phones = next;
+        const activeIds = new Set(next.map(p => p.id));
+        for (const id of heartbeats.keys()) if (!activeIds.has(id)) heartbeats.delete(id);
       }
       return value;
     });
@@ -149,7 +154,9 @@ export function registerIPhoneDownloads(app: FastifyInstance, sessions: SessionS
         phone = { id: randomUUID(), userId: auth.user.id, device: auth.deviceId, seen: now(), requests: [] };
         next.push(phone);
       }
-      if (now() - phone.seen >= 3600_000) phone.seen = now();
+      const seen = now();
+      if (seen - phone.seen >= 3600_000) phone.seen = seen;
+      heartbeats.set(phone.id, seen);
       phone.requests = phone.requests.filter(r => !received.includes(r.id));
       return { phoneId: phone.id, requests: phone.requests.map(({ id, itemId }) => ({ id, itemId })) };
     });

@@ -117,7 +117,7 @@ it("expires outstanding requests after exactly two weeks", async () => {
 
 it("rejects invalid stored receipts without dropping data", async () => {
   const { restart, file, phone, inbox } = await fixture();
-  const invalid = JSON.stringify([{ id: "p", device: "d", userId: "a", requests: [{ id: "bad", itemId: "m", created: 0 }] }]);
+  const invalid = JSON.stringify([{ id: randomUUID(), seen: 1, device: "d", userId: "a", requests: [{ id: "bad", itemId: "m", created: 0 }] }]);
   await restart(invalid);
   expect((await inbox(phone)).statusCode).toBe(503);
   expect(readFileSync(file, "utf8")).toBe(invalid);
@@ -152,7 +152,7 @@ it("refuses ambiguous receipts in stored queues", async () => {
   const { restart, phone, inbox } = await fixture();
   const id = randomUUID();
   const requests = ["a", "b"].map(itemId => ({ id, itemId, created: 0 }));
-  await restart(JSON.stringify([{ id: "p", device: "d", userId: "a", requests }]));
+  await restart(JSON.stringify([{ id: randomUUID(), seen: 1, device: "d", userId: "a", requests }]));
   expect((await inbox(phone)).statusCode).toBe(503);
 });
 
@@ -167,8 +167,8 @@ it("does not let a late cancellation consume a fresh selection", async () => {
 
 it("rejects duplicate phone and device identities on disk", async () => {
   const { restart, phone, inbox } = await fixture();
-  const p = { id: "a", device: "d", userId: "one", requests: [] };
-  for (const duplicate of [{ ...p, device: "e" }, { ...p, id: "b" }]) {
+  const p = { id: randomUUID(), seen: 1, device: "d", userId: "one", requests: [] };
+  for (const duplicate of [{ ...p, device: "e" }, { ...p, id: randomUUID() }]) {
     await restart(JSON.stringify([p, duplicate]));
     expect((await inbox(phone)).statusCode).toBe(503);
   }
@@ -179,7 +179,7 @@ it("leaves an oversized saved queue untouched", async () => {
   const requests = Array.from({length: 51}, (_, i) => ({
     id: randomUUID(), itemId: String(i), created: 0,
   }));
-  const invalid = JSON.stringify([{ id: "p", device: "d", userId: "a", requests }]);
+  const invalid = JSON.stringify([{ id: randomUUID(), seen: 1, device: "d", userId: "a", requests }]);
   await restart(invalid);
   expect((await inbox(phone)).statusCode).toBe(503);
   expect(readFileSync(file, "utf8")).toBe(invalid);
