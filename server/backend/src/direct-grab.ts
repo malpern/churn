@@ -116,7 +116,25 @@ export interface GrabQuota {
 type GrabClient = Pick<ReturnType<typeof createQbittorrentClient>,
   "removeTags" | "deleteRequestTag" | "getDefaultSavePath" | "ensureCategory" | "getTorrents" | "addTorrent" | "addTags">;
 
+export function directGrabLifetime(app: import("fastify").FastifyInstance) {
+  const pending = new Set<Promise<void>>();
+  const shutdown = new AbortController();
+  app.addHook("onClose", async () => {
+    shutdown.abort();
+    await Promise.allSettled(pending);
+  });
+  return {
+    signal: shutdown.signal,
+    deferCleanup(work: () => Promise<void>) {
+      const task = work().catch(() => console.warn("qBittorrent request reconciliation failed"));
+      pending.add(task);
+      void task.finally(() => pending.delete(task));
+    },
+  };
+}
+
 export interface DirectGrabOptions {
+  signal?: AbortSignal;
   client?: GrabClient;
   deferCleanup?: (work: () => Promise<void>) => void;
   monotonic?: () => number;
@@ -375,8 +393,11 @@ export async function grabTorrentDirect(
   const identify = (queue: unknown) => {
     if (ambiguous || added === null || !ticket) return undefined;
     const holders = ticketCount(queue, ticket);
-    if (holders > 1) ambiguous = true;
-    if (holders !== 1 && !transitionAttempted) return undefined;
+    if (holders > 1) {
+      ambiguous = true;
+      return undefined;
+    }
+    if (holders === 0 && !transitionAttempted) return undefined;
     const entries = queueEntries(queue);
     // The advertised hash is not proof a pending URL fetched that torrent.
     const candidates = entries.filter(t => holders ? splitTags(t.tags).includes(ticket) :
@@ -552,7 +573,13 @@ export async function grabTorrentDirect(
       releaseStorage();
       // Once authorization begins the ticket itself is also a safety gate.
       // Never strip it from an uncertain transfer as a housekeeping action.
-      if (ticket && (!authorizedHash || enabled)) await client.deleteRequestTag(ticket).catch(() => {
+      if (!ticket || options.signal?.aborted) return;
+      if (!enabled && needsReconciliation) {
+        if (authorizedHash || ambiguous) return;
+        const raw = await client.getTorrents(Math.min(1200, config.requestTimeoutMs)).catch(() => undefined);
+        if (!Array.isArray(raw) || ticketCount(raw, ticket) !== 0) return;
+      }
+      if (!options.signal?.aborted) await client.deleteRequestTag(ticket).catch(() => {
         console.warn("qBittorrent request tag cleanup failed");
       });
     };
@@ -562,12 +589,20 @@ export async function grabTorrentDirect(
       // queue reads so a failed provider cannot reserve space indefinitely.
       const reconcile = async () => {
         try {
-          const pause = options.pause ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
+          const pause = options.pause ?? (async (ms: number) => {
+            const { setTimeout } = await import("node:timers/promises");
+            await setTimeout(ms, undefined, { signal: options.signal }).catch(error => {
+              if (!options.signal?.aborted) throw error;
+            });
+          });
           for (const delay of [2000, 5000, 10000, 20000, 30000]) {
+            if (options.signal?.aborted) return;
             await pause(delay);
+            if (options.signal?.aborted) return;
             const queue = await client.getTorrents(Math.min(1200, config.requestTimeoutMs)).catch(() => []);
             // Accounting is independent of the grab result. Even a
             // conflicting ID can already count against this user's quota.
+            if (options.signal?.aborted) return;
             const exact = !enabled && identify(queue);
             if (charged(queue)) releaseStorage();
             if (exact) await enableImport(exact);

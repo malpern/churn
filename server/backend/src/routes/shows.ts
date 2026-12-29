@@ -11,6 +11,7 @@ import {
   directGrabError,
   grabTorrentDirect,
   type DirectGrabOptions,
+  directGrabLifetime,
 } from "../direct-grab.js";
 import type { DiskShareService } from "../disk-shares.js";
 import {
@@ -84,6 +85,7 @@ export function registerShowRoutes(
   attribution: MediaAttributionStore,
 ): void {
   const api = app.withTypeProvider<TypeBoxTypeProvider>();
+  const lifetime = directGrabLifetime(app);
   const downloads = createLiveDownloadStore();
 
   api.get(
@@ -246,7 +248,7 @@ export function registerShowRoutes(
         introDb,
         seriesId,
         request.body,
-        { actor: auth.user, quota: diskShares },
+        { actor: auth.user, quota: diskShares, ...lifetime },
         attribution,
       );
     },

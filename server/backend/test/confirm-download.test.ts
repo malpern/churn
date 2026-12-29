@@ -1,3 +1,5 @@
+import Fastify from "fastify";
+import { directGrabLifetime } from "../src/direct-grab.js";
 import { UpstreamError } from "../src/errors.js";
 import { awaitsDirectImport } from "../src/direct-import.js";
 import { expect, it } from "vitest";
@@ -22,13 +24,14 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
     removeTags: async (_hashes: string[], remove: string[]) => {
       expect(_hashes).toEqual(["b".repeat(40)]);
       expect(remove).toEqual(["churn-unverified", ticket]);
+      if (mode === "lateTwin" && polls === 1) throw new Error("retry");
       if (mode === "blocked" || (mode === "retryEnable" && polls <= 8)) throw new Error("cannot update tags");
       verifying = true;
       if (mode === "silent") return;
       if (!_hashes.includes("b".repeat(40))) return;
       tags = tags.split(",").filter(tag => !remove.includes(tag)).join(",");
     },
-    deleteRequestTag: async (tag: string) => { beforeDeletion.push([...accounting]); removed.push(tag); if (mode === "cleanup") throw new Error("cleanup"); },
+    deleteRequestTag: async (tag: string) => { beforeDeletion.push([...accounting]); removed.push(tag); tags = tags.split(",").filter(t => t !== tag).join(","); if (mode === "cleanup") throw new Error("cleanup"); },
     getTorrents: async (timeout = 500) => {
       if (adds && !verifying) polls++;
       verifying = false;
@@ -62,7 +65,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
         if (mode.startsWith("active:")) return [{ ...entry, state: mode.slice(7) }];
         if (mode === "meta" && polls === 1) return [{ ...entry, size: 0, state: "metaDL" }];
         if (mode === "lateTags" && polls === 1) return [{ ...entry, tags: "" }];
-        if (mode === "badTwin") return [entry, {...entry, hash: "d".repeat(40), name: 2 as never}];
+        if (mode === "badTwin" || (mode === "lateTwin" && polls === 2)) return [entry, {...entry, hash: "d".repeat(40), name: 2 as never}];
         if (mode === "wrongID") return [{ ...entry, tags, hash: "d".repeat(40) }];
         if (mode === "two" || mode === "reverse" || (polls === 1 && mode.startsWith("brief"))) {
           const rows = [entry, { ...entry, hash: "d".repeat(40) }];
@@ -87,6 +90,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
       adds++;
       ticket = input.tags?.find(t => t.startsWith("churn-request-"));
       tags = (input.tags ?? []).filter(t => mode !== "lostMarker" || t !== "churn-unverified").join(",");
+      if (mode === "unsafe") tags = tags.replace("churn-unverified", "churn-import");
       if (mode === "unauthorized" || mode === "http") throw new UpstreamError("qbittorrent", mode, "Rejected");
       if (mode === "duplicate") throw new UpstreamError("qbittorrent", "http", "Rejected");
       if (mode === "invalid") throw new UpstreamError("qbittorrent", "invalid_response", "Invalid response");
@@ -204,7 +208,7 @@ it("survives malformed queue data while reconciling a late add", async () => {
   const test = scenario(Infinity, 1, "malformed");
   await expect(test.run()).rejects.toMatchObject({ code: "download_unconfirmed" });
   await expect(test.deferred[0]!()).resolves.toBeUndefined();
-  expect(test.removed).toEqual([test.ticket()]);
+  expect(test.removed).toEqual([]);
   expect(test.accounting).toEqual([42, -42]);
 });
 
@@ -465,4 +469,30 @@ it.each(["badListing", "zeroListing", "markerDuringAdd"])("fails closed for %s",
   await expect(test.run()).rejects.toBeDefined();
   if (test.deferred.length) await test.deferred[0]!();
   expect(test.importable()).toBe(false);
+});
+
+it.each(["unsafe", "lateTwin"])("preserves the last import safeguard for %s", async mode => {
+  const test = scenario(1, 1, mode);
+  await expect(test.run()).rejects.toMatchObject({code: "download_unconfirmed"});
+  await test.deferred[0]!();
+  expect(test.removed).toEqual([]);
+  expect(test.importable()).toBe(false);
+});
+
+it("cancels pending verification and drains work when the server closes", async () => {
+  const app = Fastify();
+  const lifetime = directGrabLifetime(app);
+  let finished = false;
+  app.get("/test", async () => {
+    lifetime.deferCleanup(async () => {
+      await new Promise<void>(resolve => lifetime.signal.addEventListener("abort", () => resolve(), {once: true}));
+      await Promise.resolve();
+      finished = true;
+    });
+    return {};
+  });
+  await app.inject({url: "/test"});
+  expect(finished).toBe(false);
+  await app.close();
+  expect(finished).toBe(true);
 });
