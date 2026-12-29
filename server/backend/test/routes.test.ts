@@ -18,10 +18,11 @@ const contract = createContractChecker();
 const buildServer: typeof buildUncheckedServer = (config, options = {}) =>
   buildUncheckedServer(config, { ...options, onResponse: contract.check });
 
-let testServerCounter = 0;
+const root=path.join(tmpdir(),randomUUID());
+afterAll(()=>rmSync(root,{recursive:true,force:true}));
 
 function makeConfig(overrides: Partial<AppConfig["services"]> = {}): AppConfig {
-  const serverDir = `/tmp/churn-test-${process.pid}-${++testServerCounter}`;
+  const serverDir = path.join(root,randomUUID());
   return {
     host: "127.0.0.1",
     port: 4000,
@@ -4074,7 +4075,7 @@ describe("create requests", () => {
       throw new Error(`unexpected URL ${url}`);
     });
 
-    const config = {...makeConfig(), stateDir: importState()};
+    const config = makeConfig();
     config.qbittorrent.apiKey = "qbt-test-key";
     const app = await buildAuthedServer(config);
     await app.inject({
@@ -4517,7 +4518,7 @@ describe("disk shares", () => {
       throw new Error(`unexpected URL ${url}`);
     });
 
-    const config = {...makeConfig(), stateDir: importState()};
+    const config = makeConfig();
     config.qbittorrent.apiKey = "qbt-test-key";
     mkdirSync(config.stateDir, { recursive: true });
     writeFileSync(
@@ -4672,7 +4673,7 @@ describe("disk shares", () => {
       throw new Error(`unexpected URL ${url}`);
     });
 
-    const config = {...makeConfig(), stateDir: importState()};
+    const config = makeConfig();
     config.qbittorrent.apiKey = "qbt-test-key";
 		let clock=0;
 		const app=await buildServer(config,{beforeRoutes(server) {
@@ -6429,7 +6430,7 @@ describe("show releases", () => {
       return undefined;
     });
 
-    const config = {...makeConfig(), stateDir: importState()};
+    const config = makeConfig();
     config.qbittorrent.apiKey = "qbt-test-key";
     const app = await buildAuthedServer(config);
     const list = await waitForCachedReleases(
@@ -6468,7 +6469,7 @@ describe("show releases", () => {
       return undefined;
     });
 
-    const config = {...makeConfig(), stateDir: importState()};
+    const config = makeConfig();
     config.qbittorrent.apiKey = "qbt-test-key";
     const app = await buildAuthedServer(config);
     const list = await waitForCachedReleases(
@@ -8003,8 +8004,10 @@ function updateGrabTags(current: string, url: string, init?: RequestInit) {
 	return [...tags].join(",");
 }
 
-import { onTestFinished } from "vitest";
-import { importState } from "./import-state.js";
+import { afterAll,onTestFinished } from "vitest";
+import { rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { randomUUID } from "node:crypto";
 function simulatedQueue() {
 	let added = "";
 	return {

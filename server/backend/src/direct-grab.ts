@@ -724,7 +724,7 @@ export async function grabTorrentDirect(
 			return entry.category === category && transferId(entry.hash) && confirmedTransfer(entry) &&
 				owners.length <= 1 && (!ownerTag || owners.length === 1 || additions.includes(ownerTag)) &&
 				matchesStaging([...persisted, ...additions], expected.concat(additions.filter(t => OWNER_TAG_PATTERN.test(t)))) &&
-				!persisted.includes(DIRECT_IMPORTED_TAG) && validImportPermission(entry);
+				validImportPermission(entry);
     };
 		const missing = /^magnet:/i.test(url) ? missingTags(torrent, mediaTag, ownerTag, coversTag) : [];
 		// A legacy import can be in flight even after its marker disappears.
@@ -734,7 +734,11 @@ export async function grabTorrentDirect(
 		const known=approved(config.stateDir,torrent);
 		if (!hasImportMarker(torrent) || (!known && missing.length) || uncertain(config.stateDir,torrent)) throw refuse();
 		if (!valid(torrent, missing)) throw refuse();
-		if (!known || missing.length) {
+		if (splitTags(torrent.tags).includes(DIRECT_IMPORTED_TAG)) {
+			const {createDirectImporter}=await import("./direct-import.js");
+			if(!known || missing.length || splitTags(torrent.tags).find(t=>OWNER_TAG_PATTERN.test(t))!==ownerTag || !stillAuthorized(torrent,await client.getTorrents()) ||
+				!createDirectImporter(config).recheck(torrent)) throw refuse();
+		} else if (!known || missing.length) {
 			const hash = transferId(torrent.hash)!;
 			if (!locked) {
 				const guard=claim(config.stateDir,"bind-"+hash);

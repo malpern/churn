@@ -8,7 +8,7 @@ import {
 	DIRECT_IMPORTED_TAG as SENT,
 	DIRECT_IMPORT_FAILED_TAG as FAILED,
 	withGrants, claim, hasImportMarker,
-	canRecoverLegacy, failureReceipt, queueEntries, legacyOutstanding, recordLegacyRetry, snapshot, migrateLegacyImports, validImportPermission, stillAuthorized, approved, importMetadata, boundTicket,
+	canRecoverLegacy, failureReceipt, queueEntries, legacyOutstanding, recordLegacyRetry, snapshot, migrateLegacyImports, validImportPermission, stillAuthorized as authorized, approved, importMetadata, boundTicket,
   isDirectDownloadTorrent,
   parseMediaDownloadTag,
 } from "./direct-grab.js";
@@ -207,7 +207,7 @@ export function importLanded(
 export function createDirectImporter(
   config: AppConfig,
   options: DirectImporterOptions = {},
-): DirectImporter & {authorizeRetry(hash:string,media:string):Promise<void>} {
+): DirectImporter & {recheck(row:Torrent):boolean;authorizeRetry(hash:string,media:string):Promise<void>} {
   const deps: DirectImporterDeps = { ...defaultDeps(config), ...options.deps };
   const now = options.now ?? Date.now;
   const retryMs = options.retryMs ?? DEFAULT_IMPORT_RETRY_MS;
@@ -354,7 +354,7 @@ export function createDirectImporter(
 		if (!existsSync(journal(row))) {
 			if (!existsSync(repair(row))) return;
 			if (!awaitsDirectImport(row) || retryState(row).attempts >= DIRECT_IMPORT_MAX_ATTEMPTS) return;
-			if (!deps.queue || !stillAuthorized(row,await deps.queue(),false)) {
+			if (!deps.queue || !authorized(row,await deps.queue(),false)) {
 				throw new Error("repair authorization unavailable");
 			}
 			// Re-evaluate the prior target on every attempt, including a new
@@ -367,14 +367,14 @@ export function createDirectImporter(
 		const ticket = boundTicket(row);
 		if (entry.completed && entry.previewReplacement && entry.metadata === metadata(row) &&
 				tagged(row,SENT)) {
-			if (deps.queue && stillAuthorized(row,await deps.queue()) && approved(dir,row,true)) {
+			if (deps.queue && authorized(row,await deps.queue()) && approved(dir,row,true)) {
 				await deps.removeTags(normalizeInfoHash(row.hash),[SENT]);
 			}
 			throw new Error("refresh queue before replacement preview");
 		}
 		if (((entry.metadata !== metadata(row) && entry.ticket !== ticket) || (entry.completed && entry.previewReplacement)) && ticket &&
 				compatible({...row,infohash_v1:entry.infohash_v1,infohash_v2:entry.infohash_v2},row) &&
-				deps.queue && stillAuthorized(row,await deps.queue(),false) && approved(dir,row,true)) {
+				deps.queue && authorized(row,await deps.queue(),false) && approved(dir,row,true)) {
 			if (!entry.target) {
 				rmSync(journal(row));
 				return restoreJournal(row);
@@ -390,7 +390,7 @@ export function createDirectImporter(
 				const wanted=targetIds(entry.target);
 				const removed=!files;
 				if (!sameTarget && !removed) {
-					if (stillAuthorized(row,await deps.queue(),false)) {
+					if (authorized(row,await deps.queue(),false)) {
 						log("direct import: prior target still present for "+row.hash+"; verify the old mapping before retry-uncertain-import");
 						await deps.addTags(normalizeInfoHash(row.hash),[FAILED]);
 					}
@@ -399,7 +399,7 @@ export function createDirectImporter(
 				if (!files || wanted.some(id => files.get(id) === undefined) || entry.target.service === "sonarr") {
 					// The next preview must independently identify the verified new
 					// target before it can send a command.
-					if (!stillAuthorized(row,await deps.queue(),false)) throw new Error("transfer changed");
+					if (!authorized(row,await deps.queue(),false)) throw new Error("transfer changed");
 					// Preserve the previous completion through preview failures and
 					// restarts. Replacement commands may only fill absent files.
 					renameSync(journal(row),repair(row));
@@ -471,13 +471,13 @@ export function createDirectImporter(
 					if (tagged(torrent,FAILED) && deps.queue) {
 						const rows = await deps.queue();
 						const stripped = stripFailure(rows);
-						if (stillAuthorized(torrent,stripped) || stillAuthorized(torrent,stripped,false)) {
+						if (authorized(torrent,stripped) || authorized(torrent,stripped,false)) {
 							await deps.removeTags(hash,[FAILED]);
 						}
 						continue;
 					}
 					if (!tagged(torrent,SENT) && deps.queue &&
-							stillAuthorized(torrent,await deps.queue(),false)) {
+							authorized(torrent,await deps.queue(),false)) {
 						await deps.addTags(hash,[SENT]);
 					}
 					continue;
@@ -498,7 +498,7 @@ export function createDirectImporter(
 					else if (tagged(torrent,FAILED)) {
 						const rows = await deps.queue!();
 						const withoutFailure = stripFailure(rows);
-						if (stillAuthorized(torrent,withoutFailure,false) && queueEntries(rows).some(t =>
+						if (authorized(torrent,withoutFailure,false) && queueEntries(rows).some(t =>
 								compatible(torrent,t) && tagged(t,FAILED))) rmSync(journal(torrent));
 					} else await untag(hash, torrent);
 					continue;
@@ -523,7 +523,7 @@ export function createDirectImporter(
       }
     }
 		// Work on the oldest first, after new imports. Persist before network I/O.
-		due.sort((a,b)=>(a.entry.reviewAt??0)-(b.entry.reviewAt??0));
+		due.sort((a,b)=>(a.entry.reviewAt??a.entry.recorded)-(b.entry.reviewAt??b.entry.recorded));
 		for(const {row,entry} of due.slice(0,2)) {
 			const latest=readJournal(row);
 			if(!latest || latest.dispatch!==entry.dispatch || latest.completed || latest.command) continue;
@@ -662,7 +662,7 @@ export function createDirectImporter(
 				if(!same) old=prior.target;
 				if(!prior.target) throw Error("missing target");
 				if (same && !missing.length) {
-					if (!deps.queue || !stillAuthorized(torrent,await deps.queue(),false)) return false;
+					if (!deps.queue || !authorized(torrent,await deps.queue(),false)) return false;
 					persist(torrent,{...prior,previewReplacement:false,metadata:metadata(torrent),ticket:boundTicket(torrent),
 						target:{...target,episodeIds:service==="sonarr" ? required : []}});
 					rmSync(repair(torrent));
@@ -675,6 +675,10 @@ export function createDirectImporter(
 					return false;
 				}
 			}
+			if (state.selection===metadata(torrent) && [...before.values()].every(id=>id===undefined)) {
+				state.selection=selectionKey(allowed,files);
+				saveBudget(state);
+			}
 			if (state.selection && (state.selection !== selectionKey(allowed,files) ||
 					!retryable(torrent,before,state.selection))) {
 				await giveUp(hash,torrent,name,"authorized selection changed");
@@ -682,7 +686,7 @@ export function createDirectImporter(
 			}
 			if (!deps.queue) return false;
 			const verified = await deps.queue();
-			if (!stillAuthorized(torrent,verified,false)) return false;
+			if (!authorized(torrent,verified,false)) return false;
 			const verifiedRow = {...findRow(verified,hash)!};
 			// An alias first seen during preview may resolve to another
 			// outstanding dispatch. Never overwrite it with a new preparation.
@@ -704,8 +708,8 @@ export function createDirectImporter(
     try {
 			const selected = new Set((await selectedNames(hash)).map(name => path.posix.join(save,name)));
 			const rows = await deps.queue();
-			if (!stillAuthorized(torrent, rows)) {
-				if(stillAuthorized(torrent,rows,false)) rmSync(journal(torrent));
+			if (!authorized(torrent, rows)) {
+				if(authorized(torrent,rows,false)) rmSync(journal(torrent));
 				await fail(hash,name,state,"cannot verify import marker");
 				return false;
 			}
@@ -747,7 +751,7 @@ export function createDirectImporter(
 				return false;
 			}
 			const final = await deps.queue();
-			if (!stillAuthorized(torrent,final)) {
+			if (!authorized(torrent,final)) {
 				await fail(hash,name,state,"authorization changed");
 				return false;
 			}
@@ -827,7 +831,7 @@ export function createDirectImporter(
 	async function reconcileUncertain(hash: string, original: Torrent): Promise<void> {
 		// Keep the pre-dispatch evidence, including its original timestamp.
 		const record = readJournal(original);
-		if (record?.command) persist(original,{...record,command:undefined});
+		if (record) persist(original,{...record,command:undefined,reviewAt:now()});
 		await retryStatus(hash, original);
 	}
 
@@ -845,7 +849,7 @@ export function createDirectImporter(
 				const rows = await queue();
 				const current = findRow(rows,hash);
 				if (current && compatible(original,current) && aliases(current).some(id=>!aliases(original).includes(id)) &&
-						stillAuthorized(original,stripFailure(rows),tagged(current,SENT))) {
+						authorized(original,stripFailure(rows),tagged(current,SENT))) {
 					const record = readJournal(current);
 					if (!record || record.dispatch !== saved?.dispatch || !approved(dir,current,true))
 						throw Error("unverified alias");
@@ -856,12 +860,12 @@ export function createDirectImporter(
 			}
 			let rows = await snapshot();
 			const stripped = () => stripFailure(rows);
-			if (stillAuthorized(original, stripped(), false)) {
+			if (authorized(original, stripped(), false)) {
 				// Dispatch was journalled. Restore its protective marker first.
 				await deps.addTags(hash,[SENT]);
 				rows = await snapshot();
 			}
-			if (!stillAuthorized(original, stripped())) return;
+			if (!authorized(original, stripped())) return;
 			const target = saved.target;
 			const ids = aliases(original);
 			// Servarr can truncate event dates to whole seconds.
@@ -877,11 +881,11 @@ export function createDirectImporter(
 				target.episodeIds.length > 0 && target.episodeIds.every(id => landed.some(h =>
 					h.seriesId === target.arrId && h.episodeId === id));
 			rows = await snapshot();
-			if (!stillAuthorized(original, stripped())) return;
+			if (!authorized(original, stripped())) return;
 			if (matches) {
 				if (marked(rows)) {
 					await deps.removeTags(hash,[FAILED]);
-					if (!stillAuthorized(original,await snapshot())) return;
+					if (!authorized(original,await snapshot())) return;
 				}
 				let completedTarget = target, remaining=false;
 				if (existsSync(repair(original))) {
@@ -895,7 +899,7 @@ export function createDirectImporter(
 					}
 				}
 				rows = await snapshot();
-				if (!stillAuthorized(original,rows)) return;
+				if (!authorized(original,rows)) return;
 				const final=findRow(rows,hash)!;
 				if (!approved(dir,final,true) || readJournal(final)?.dispatch!==saved.dispatch) return;
 				persist(final,{...saved,target:completedTarget,command:undefined,completed:true,previewReplacement:remaining||saved.previewReplacement});
@@ -906,7 +910,7 @@ export function createDirectImporter(
 				if(!remaining) log(`direct import: ${original.name ?? hash} is in the library`);
 				return;
 			}
-			if (!marked(rows) && stillAuthorized(original, rows)) {
+			if (!marked(rows) && authorized(original, rows)) {
 				log("direct import: status uncertain, check import history for " + (original.name ?? hash));
 				if(!boundTicket(original) && retryState(original).attempts>=DIRECT_IMPORT_MAX_ATTEMPTS)
 				writeFileSync(failureReceipt(dir,original),"failed",{flush:true});
@@ -980,7 +984,7 @@ export function createDirectImporter(
 				return;
 			}
 			keepEvidence(running.original,{...saved,definitive:true});
-			state.selection=saved.selection;
+			state.selection=saved.previewReplacement && saved.target?.arrId!==parseMediaDownloadTag(torrent.tags)?.arrId ? metadata(torrent) : saved.selection;
       state.running = undefined;
       await fail(hash, name, state, status === "completed" ? running.service + " finished without importing it"
         : running.service + " import " + status + (command.message ? ": " + command.message : ""),true);
@@ -1004,7 +1008,7 @@ export function createDirectImporter(
   async function giveUp(hash: string, original: Torrent, name: string, reason: string): Promise<void> {
     log(`direct import: giving up on ${name}: ${reason}`);
     try {
-			if (!deps.queue || !stillAuthorized(original, await deps.queue(), false)) return;
+			if (!deps.queue || !authorized(original, await deps.queue(), false)) return;
 			if(!boundTicket(original) && retryState(original).attempts>=DIRECT_IMPORT_MAX_ATTEMPTS)
 				writeFileSync(failureReceipt(dir,original),"failed",{flush:true});
 			await deps.addTags(hash, [FAILED]);
@@ -1023,11 +1027,11 @@ export function createDirectImporter(
 			remember(original);
 			if (!deps.queue) return;
 			let rows = await deps.queue();
-			if (stillAuthorized(original, rows)) {
+			if (authorized(original, rows)) {
 				await deps.removeTags(hash, [SENT]);
 				rows = await deps.queue();
 			}
-			if (stillAuthorized(original, rows, false)) rmSync(journal(original), {force:true});
+			if (authorized(original, rows, false)) rmSync(journal(original), {force:true});
     } catch {
 			log("direct import: rollback pending until the transfer can be verified");
 		}
@@ -1065,13 +1069,13 @@ export function createDirectImporter(
 			if (prior.completed && old && (prior.previewReplacement || prior.ticket !== boundTicket(row)) &&
 					old.arrId !== link.arrId && old.service === (link.kind === "movie" ? "radarr" : "sonarr")) {
 				if (!compatible({...row,infohash_v1:prior.infohash_v1,infohash_v2:prior.infohash_v2},row) ||
-						!stillAuthorized(row,stripFailure(rows),false)) throw refuse();
+						!authorized(row,stripFailure(rows),false)) throw refuse();
 				if(await formerFiles(old)) throw refuse();
 				const latest = await deps.queue();
-				if (!stillAuthorized(row,stripFailure(latest),false) ||
+				if (!authorized(row,stripFailure(latest),false) ||
 						!queueEntries(latest).some(t => transferKey(t) === transferKey(row) && tagged(t,FAILED))) throw refuse();
 				await deps.removeTags(hash,[FAILED]);
-				if (!stillAuthorized(row,await deps.queue(),false)) throw refuse();
+				if (!authorized(row,await deps.queue(),false)) throw refuse();
 				return;
 			}
 		}
@@ -1108,13 +1112,13 @@ export function createDirectImporter(
 		const saved = readJournal(row);
 		if (!saved) {
 			const service=link.kind==="movie"?"radarr":"sonarr";
-			if(!stillAuthorized(row,stripFailure(rows),!!sent)||!await idle(service)) throw refuse();
+			if(!authorized(row,stripFailure(rows),!!sent)||!await idle(service)) throw refuse();
 			let selection:string|undefined;
 			if (lost || sent || !existsSync(budget(row)) || retryState(row).selection || unresolved(row)) {
 				selection = await checkedSelection();
 			}
 			const latest = await deps.queue();
-			if (!stillAuthorized(row,stripFailure(latest),!!sent) ||
+			if (!authorized(row,stripFailure(latest),!!sent) ||
 					!queueEntries(latest).some(t => compatible(row,t) && (lost ? !tagged(t,FAILED) : tagged(t,sent ? SENT : FAILED)))) throw refuse();
 			if (late && (!await idle(service) ||
 					!queueEntries(latest).some(t=>transferKey(t)===transferKey(row)))) throw refuse();
@@ -1123,12 +1127,12 @@ export function createDirectImporter(
 				saveBudget({original:row,selection,attempts:0,nextTryAt:0});
 			}
 			if(!lost) await deps.removeTags(hash,sent ? [FAILED,SENT] : [FAILED]);
-			if (!stillAuthorized(row,await deps.queue(),false) || existsSync(journal(row))) throw refuse();
+			if (!authorized(row,await deps.queue(),false) || existsSync(journal(row))) throw refuse();
 			rmSync(failureReceipt(dir,row),{force:true});
 			if (!selection) rmSync(budget(row),{force:true});
 			return;
     }
-		if (!stillAuthorized(row,stripFailure(rows))) throw refuse();
+		if (!authorized(row,stripFailure(rows))) throw refuse();
 		if (saved?.completed || saved?.command || !saved?.target || !saved.before?.length || !Number.isFinite(saved.recorded) ||
 				now() - saved.recorded < timeoutMs || (saved.acceptedUntil ?? 0) > now()) throw refuse();
 		const target = saved.target;
@@ -1140,20 +1144,30 @@ export function createDirectImporter(
 		if (switched && target.service !== (link.kind === "movie" ? "radarr" : "sonarr")) throw refuse();
 		const selection = switched ? await checkedSelection() : saved.selection;
 		const latest = await deps.queue();
-		if (!stillAuthorized(row,stripFailure(latest)) ||
+		if (!authorized(row,stripFailure(latest)) ||
 				!queueEntries(latest).some(t => transferKey(t) === transferKey(row) && tagged(t,FAILED))) throw refuse();
 		await deps.removeTags(hash,[FAILED]);
-		if (!stillAuthorized(row,await deps.queue())) throw refuse();
+		if (!authorized(row,await deps.queue())) throw refuse();
 		keepEvidence(row,saved);
 		saveBudget({original:row,attempts:0,nextTryAt:0,selection});
 		// The dispatch journal remains authoritative until both tag removals
 		// are confirmed. Any interruption before unlink restores the warning.
 		await deps.removeTags(hash,[SENT]);
-		if (!stillAuthorized(row,await deps.queue(),false)) throw refuse();
+		if (!authorized(row,await deps.queue(),false)) throw refuse();
 		rmSync(journal(row));
   }
 
-  return { snapshot:rows=>withGrants(()=>poll(rows,false)), poll:rows=>withGrants(()=>poll(rows)), authorizeRetry };
+	function recheck(row:Torrent) {
+		const guard=claim(dir);
+		if(!guard) return false;
+		try {
+			const entry=readJournal(row);
+			if(!entry?.completed || !entry.target || !entry.ticket || entry.ticket!==boundTicket(row)) return false;
+			persist(row,{...entry,previewReplacement:true});
+			return true;
+		} finally {guard.close()}
+	}
+  return { recheck, snapshot:rows=>withGrants(()=>poll(rows,false)), poll:rows=>withGrants(()=>poll(rows)), authorizeRetry };
 }
 
 export function completedNames(files: QbittorrentTorrentFile[]): string[] {
