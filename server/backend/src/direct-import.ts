@@ -513,6 +513,10 @@ export function createDirectImporter(
     let before: DirectImportFileIds;
     try {
       before = await deps.fileIds(target);
+      const baseline = service === "radarr" ? [target.arrId] : target.episodeIds;
+      if (!baseline.length || baseline.length !== before.size || baseline.some(id => !before.has(id))) {
+        throw new Error("incomplete file IDs for selected targets");
+      }
       if (existsSync(repair(torrent))) {
         const ids = (file:DirectImportFile) => file.episodeIds ?? (file.movieId ? [file.movieId] : []);
         const prior = JSON.parse(readFileSync(repair(torrent),"utf8")) as Journal;
@@ -838,6 +842,26 @@ export function createDirectImporter(
       const commands = await deps.commands(link.kind === "movie" ? "radarr" : "sonarr");
       if (!Array.isArray(commands) || commands.some(c => !c.name || (c.name.toLowerCase().includes("manualimport") &&
           !["completed","failed","aborted","cancelled"].includes(c.status?.toLowerCase() ?? "")))) throw refuse();
+      if (!existsSync(budget(row))) {
+        // A legacy timeout may have imported files despite the failure tag.
+        // Independently preview the current selection and require all of its
+        // targets to be known, absent, and free of matching import history.
+        const service = link.kind === "movie" ? "radarr" : "sonarr";
+        const names = await selectedNames(hash);
+        const allowed = new Set(names.map(name => path.posix.join(root,name)));
+        const single = names.length === 1 && (content === root || allowed.has(content));
+        const preview = await previewFor(service,single ? path.posix.join(root,names[0]!) : content,single);
+        const selected = importableFiles(preview.filter(f => f.path && allowed.has(f.path)),link.kind,link.arrId);
+        const episodeIds = [...new Set(selected.flatMap(f => f.episodeIds ?? []))];
+        const required = link.kind === "movie" ? [link.arrId] : episodeIds;
+        if (!selected.length || !required.length) throw refuse();
+        const files = await deps.fileIds({service,arrId:link.arrId,episodeIds});
+        if (required.some(id => !files.has(id) || files.get(id) !== undefined)) throw refuse();
+        const history = await deps.history(service,new Date(0).toISOString());
+        if (!Array.isArray(history) || history.some(h => aliases(row).includes(normalizeInfoHash(h.downloadId)) ||
+            (service === "radarr" ? !h.movieId || h.movieId === link.arrId :
+              !h.episodeId || episodeIds.includes(h.episodeId)))) throw refuse();
+      }
       const latest = await deps.queue();
       if (!stillAuthorized(row,withoutFailure(latest),false) ||
           !latest.some(t => compatible(row,t) && splitTags(t.tags).includes(DIRECT_IMPORT_FAILED_TAG))) throw refuse();

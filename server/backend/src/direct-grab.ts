@@ -506,7 +506,10 @@ export async function grabTorrentDirect(
         (hasImportMarker(entry) ? validImportPermission(entry) : persisted.includes(DIRECT_IMPORTED_TAG));
     };
     const missing = /^magnet:/i.test(url) ? missingTags(torrent, mediaTag, ownerTag, coversTag) : [];
-    if (missing.length && splitTags(torrent.tags).some(t => t.startsWith(permissionPrefix))) throw refuse();
+    // A legacy import can be in flight even after its marker disappears.
+    // Never change a bound title's owner or coverage from a second grab.
+    if (missing.length && (parseMediaDownloadTag(torrent.tags) ||
+        splitTags(torrent.tags).some(t => t.startsWith(permissionPrefix) || t === DIRECT_IMPORTED_TAG))) throw refuse();
     if (!approved(config.stateDir, torrent) && hasImportMarker(torrent)) throw refuse();
     if (!valid(torrent, missing)) throw refuse();
     if (missing.length) {

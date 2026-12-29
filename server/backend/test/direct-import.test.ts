@@ -77,7 +77,7 @@ function fakes(overrides: Partial<DirectImporterDeps> = {}) {
       return { id, status };
     },
     fileIds: async (target): Promise<DirectImportFileIds> =>
-      new Map(target.episodeIds.map((id) => [id, fileId])),
+      new Map((target.service === "radarr" ? [target.arrId] : target.episodeIds).map((id) => [id, fileId])),
     addTags: async (hash, tags) => {
       calls.push(`add ${hash.slice(0, 4)} ${tags.join(",")}`);
     },
@@ -279,7 +279,7 @@ describe("createDirectImporter", () => {
   it("does not trust a completed import that left the old file in place", async () => {
     const fake = fakes();
     let fileId = 400;
-    fake.deps.fileIds = async (target) => new Map(target.episodeIds.map((id) => [id, fileId]));
+    fake.deps.fileIds = async (target) => new Map((target.service === "radarr" ? [target.arrId] : target.episodeIds).map((id) => [id, fileId]));
     const log: string[] = [];
     const run = importer(fake.deps, { t: 0 }, log);
     const tagged = torrent({ tags: "churn-direct,churn-import,churn-imported,churn-series-3" });
@@ -1066,4 +1066,26 @@ it("protects a completed command when both file IDs are unknown",async () => {
   await run.poll([torrent({tags:torrent().tags+",churn-imported"})]);
   expect(fake.calls).not.toContain("remove aaaa churn-imported");
   expect(fake.calls).toContain("add aaaa churn-import-failed");
+});
+
+it("defers when the pack baseline omits an episode",async () => {
+  const fake = fakes({
+    preview:async () => [{...episodeItem,episodes:[{id:12},{id:13}]}],
+    fileIds:async () => new Map([[12,undefined]])
+  });
+  await importer(fake.deps,{t:5000}).poll([torrent()]);
+  expect(fake.started).toHaveLength(0);
+});
+
+it.each(["history","library","missing"])("refuses unproven legacy retry: %s",async mode => {
+  const settings = config();
+  let row = torrent({tags:torrent().tags+",churn-import-failed"});
+  const fake = fakes({
+    queue:async () => [row],
+    history:async () => mode === "history" ? [{seriesId:3,episodeId:12,downloadId:HASH}] : [],
+    fileIds:async () => mode === "missing" ? new Map() : new Map([[12,mode === "library" ? 17 : undefined]]),
+    removeTags:async (_,tags) => {row = {...row,tags:row.tags!.split(",").filter(t => !tags.includes(t)).join(",")};}
+  });
+  await expect(createDirectImporter(settings,{deps:fake.deps,now:()=>5000}).authorizeRetry(HASH,"churn-series-3")).rejects.toThrow();
+  expect(row.tags).toContain("churn-import-failed");
 });

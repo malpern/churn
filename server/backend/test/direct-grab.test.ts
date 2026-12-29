@@ -177,6 +177,12 @@ describe("direct grab media tags", () => {
     expect(test.client.addTorrent.mock.calls[0]![0].category).toBe("churn-tv");
   });
 
+  it("never changes a legacy owner's binding after dispatch",async () => {
+    const test = download("churn-direct,churn-import,churn-movie-7,churn-imported");
+    await expect(grabTorrentDirect(config(),release,movie,{...timing,client:test.client,actor})).rejects.toThrow();
+    expect(test.client.addTags).not.toHaveBeenCalled();
+  });
+
   it.each([true, false])("backfills only the missing media tag and leaves an existing owner alone %s", async owned => {
     const test = download("churn-direct,churn-import" + (owned ? ",churn-user-0123456789abcdef" : ""));
     const result = await grabTorrentDirect(config(), release, movie, {...timing, client: test.client, ...(owned ? {actor} : {})});
