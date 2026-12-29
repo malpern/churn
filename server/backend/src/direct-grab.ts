@@ -288,6 +288,14 @@ function ticketCount(queue: unknown, ticket: string): number {
   return queue.filter(t => typeof t?.tags === "string" && splitTags(t.tags).includes(ticket)).length;
 }
 
+// qBittorrent's primary handle can be a truncated v2 digest. Only the
+// algorithm-specific fields can disprove a different-version listing.
+function aliasConflict(row: QbittorrentTorrent, listing?: string): boolean {
+  if (!listing) return false;
+  const explicit = transferId(listing.length === 40 ? row.infohash_v1 : row.infohash_v2);
+  return !!explicit && explicit !== listing;
+}
+
 function identities(row: QbittorrentTorrent): string[] {
   return [row.hash, row.infohash_v1, row.infohash_v2].map(transferId).filter((id): id is string => !!id);
 }
@@ -441,6 +449,10 @@ export async function grabTorrentDirect(
         (!tags.includes(DIRECT_IMPORT_TAG) && !tags.includes(DIRECT_IMPORTED_TAG)))) return undefined;
     if (!matchesStaging(tags, staged ? requestTags : requestTags.filter(t => t !== DIRECT_PENDING_TAG && t !== ticket))) return undefined;
     const ids = [exact.hash, exact.infohash_v1, exact.infohash_v2].map(transferId);
+    if (aliasConflict(exact, advertised) || topics.some(topic => aliasConflict(exact, topic))) {
+      ambiguous = true;
+      return undefined;
+    }
     if (topics.some(topic => !topic || !ids.includes(topic)) ||
         (!magnet && advertised && !ids.includes(advertised)) || (added && !ids.includes(added))) return undefined;
     if (rawMatches(queue, ids.filter((id): id is string => !!id)).length !== 1) {
@@ -456,21 +468,21 @@ export async function grabTorrentDirect(
     // Only remove the staging marker from the verified transfer. Deleting
     // the correlation tag alone must never authorize a failed submission.
     const hash = transferId(transfer.hash);
-    if (!hash || timeout <= 0) return false;
+    if (!hash || timeout <= 0 || options.signal?.aborted) return false;
     try {
       const clock = options.monotonic ?? (() => performance.now());
       const end = clock() + Math.min(timeout, 1200, config.requestTimeoutMs);
       const tags = splitTags(transfer.tags);
       const budget = () => {
         const left = Math.floor(end - clock());
-        if (left <= 0) throw new Error("Confirmation deadline reached");
+        if (left <= 0 || options.signal?.aborted) throw new Error("Confirmation deadline reached");
         return left;
       };
       const verify = async (staged: boolean) => {
         const current = identify(await client.getTorrents(budget()));
         if (!current || transferId(current.hash) !== hash) return false;
         if (accounted(current)) releaseStorage();
-        if (clock() > end) return false;
+        if (clock() > end || options.signal?.aborted) return false;
         const observed = splitTags(current.tags);
         return observed.includes(DIRECT_PENDING_TAG) === staged &&
           (observed.includes(DIRECT_IMPORT_TAG) || observed.includes(DIRECT_IMPORTED_TAG));
@@ -752,7 +764,8 @@ async function findExistingTorrent(
     });
     if (matches.length > 1 || rawMatches(raw, hashes).length !== matches.length) throw conflict();
     const match = matches[0];
-    if (match && rawMatches(raw, identities(match)).length !== 1) throw conflict();
+    if (match && (rawMatches(raw, identities(match)).length !== 1 || aliasConflict(match, listing) ||
+        hashes.some(hash => aliasConflict(match, hash)))) throw conflict();
     if (match && hashes.length > 1) {
       const ids = [match.hash, match.infohash_v1, match.infohash_v2].map(transferId);
       if (!hashes.every(hash => ids.includes(hash))) throw conflict();
@@ -815,7 +828,7 @@ export async function migrateDirectDownloadCategories(
 /** Explicit operator recovery after a restart. The expected content ID must
  * come from the original provider, not the unverified queue entry. */
 export async function recoverPendingImport(
-  client: Pick<GrabClient, "getTorrents" | "addTags" | "removeTags">,
+  client: Pick<GrabClient, "getTorrents" | "addTags" | "removeTags"> & Partial<Pick<GrabClient, "deleteRequestTag">>,
   expected: { hash: string; media: string; owner: string; coverage: string },
 ): Promise<void> {
   const id = transferId(expected.hash);
@@ -860,6 +873,9 @@ export async function recoverPendingImport(
   try {
     await client.removeTags([hash], [DIRECT_PENDING_TAG, ...tickets]);
     await verify(false);
+    for (const ticket of tickets) {
+      await client.deleteRequestTag?.(ticket).catch(() => console.warn("Recovered request tag cleanup failed"));
+    }
   } catch {
     throw new Error("Import authorization may have changed. Check Downloads before retrying.");
   }

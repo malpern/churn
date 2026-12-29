@@ -10,6 +10,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
   const deferred: (() => Promise<void>)[] = [];
   const beforeDeletion: number[][] = [];
   const accounting: number[] = [];
+  const controller = new AbortController();
   let elapsed = 0;
   let polls = 0;
   let verifying = false;
@@ -33,6 +34,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
     },
     deleteRequestTag: async (tag: string) => { beforeDeletion.push([...accounting]); removed.push(tag); tags = tags.split(",").filter(t => t !== tag).join(","); if (mode === "cleanup") throw new Error("cleanup"); },
     getTorrents: async (timeout = 500) => {
+      if (mode === "shutdown" && verifying) controller.abort();
       if (adds && !verifying) polls++;
       verifying = false;
       if (mode === "malformed" && polls >= 8) return {} as never;
@@ -52,6 +54,9 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
         return mode.endsWith("reverse") ? rows.reverse() : rows;
       }
       if (mode === "magnet:noImport") return [{hash: "c".repeat(40), category: "churn-tv", state: "downloading", tags: "churn-direct,churn-series-1"}];
+      if (mode === "magnet:badV1" || mode === "magnet:badV2") return [{hash: "c".repeat(40),
+          infohash_v1: "d".repeat(40), infohash_v2: "a".repeat(64), category: "churn-tv", state: "downloading",
+          tags: "churn-direct,churn-import,churn-series-1,churn-user-0123456789abcdef,churn-covers-s28-e1"}];
       if (mode === "magnet:btmh") return [{hash: "d".repeat(40), infohash_v2: "a".repeat(64), category: "churn-tv", state: "downloading", tags: "churn-direct,churn-import,churn-series-1,churn-user-0123456789abcdef,churn-covers-s28-e1"}];
       if (!adds && mode === "magnet:zeros") return [{hash: "d".repeat(40), infohash_v1: "0".repeat(40), state: "missingFiles"}];
       if (mode === "magnet:pending") return [{hash: "c".repeat(40), state: "downloading", tags: "churn-direct,churn-import,churn-unverified"}];
@@ -119,9 +124,9 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
     },
   };
   const run = () => grabTorrentDirect(config,
-    { size: 42, infoHash: mode === "magnet:mismatch" ? "b".repeat(40) : mode === "badListing" ? "xyz" : mode === "zeroListing" ? "0".repeat(40) : mode === "magnet:zeros" ? undefined : mode === "lost" || mode === "swapped" || mode.startsWith("brief") ? undefined : mode.startsWith("magnet:") || ["incomplete", "different"].includes(mode) ? "c".repeat(40) : "b".repeat(40), title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: mode === "earlySize" ? "magnet:?xt=urn:btih:" + "b".repeat(40) + "#title" : mode === "fragment" ? "magnet:?dn=Example#&xt=urn:btih:" + "b".repeat(40) : mode === "magnet:zeros" ? "magnet:?xt=urn:btih:" + "b".repeat(40) : mode === "ftp" ? "ftp://test.invalid/release" : mode.startsWith("invalidTopic:") ? "magnet:?xt=" + mode.slice(13) : mode.startsWith("magnet:conflict") ? "magnet:?xt=urn:btih:" + "a".repeat(40) + "&xt=urn:btih:" + "b".repeat(40) : mode === "magnet:btmh" ? "magnet:?xt=urn:btmh:1220" + "a".repeat(64) : mode.startsWith("magnet:") ? "magnet:?xt=urn:btih:" + "c".repeat(40) : "https://prowlarr.test/1/download?link=example" },
+    { size: 42, infoHash: mode === "magnet:badV2" ? "e".repeat(64) : mode === "magnet:mismatch" ? "b".repeat(40) : mode === "badListing" ? "xyz" : mode === "zeroListing" ? "0".repeat(40) : mode === "magnet:zeros" ? undefined : mode === "lost" || mode === "swapped" || mode.startsWith("brief") ? undefined : mode.startsWith("magnet:") || ["incomplete", "different"].includes(mode) ? "c".repeat(40) : "b".repeat(40), title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: mode === "earlySize" ? "magnet:?xt=urn:btih:" + "b".repeat(40) + "#title" : mode === "fragment" ? "magnet:?dn=Example#&xt=urn:btih:" + "b".repeat(40) : mode === "magnet:zeros" ? "magnet:?xt=urn:btih:" + "b".repeat(40) : mode === "ftp" ? "ftp://test.invalid/release" : mode.startsWith("invalidTopic:") ? "magnet:?xt=" + mode.slice(13) : mode.startsWith("magnet:conflict") ? "magnet:?xt=urn:btih:" + "a".repeat(40) + "&xt=urn:btih:" + "b".repeat(40) : ["magnet:btmh", "magnet:badV1"].includes(mode) ? "magnet:?xt=urn:btmh:1220" + "a".repeat(64) : mode.startsWith("magnet:") ? "magnet:?xt=urn:btih:" + "c".repeat(40) : "https://prowlarr.test/1/download?link=example" },
     { kind: "series", arrId: 1, title: "South Park", coverage: { seasonNumbers: [28], episodeNumbers: [1] } },
-    { client, actor: { id: "sam", name: "Sam", isAdmin: false },
+    { client, signal: controller.signal, actor: { id: "sam", name: "Sam", isAdmin: false },
       quota: { reserve: async (_, n) => { accounting.push(n); }, release: (_, n) => { accounting.push(-n); } },
       deferCleanup: work => { deferred.push(work); }, monotonic: () => elapsed, pause: async ms => { elapsed += mode === "slow" ? 7000 : ms; } });
   return { run, importable: () => awaitsDirectImport({tags, progress: 1, state: "uploading"}), beforeDeletion, accounting, removed, deferred, ticket: () => ticket, counts: () => ({ polls, adds }) };
@@ -546,4 +551,15 @@ it("accounts for newly known size on authorization readback and ignores display 
   await test.run();
   expect(test.accounting).toEqual([42, -42]);
   expect(test.deferred).toHaveLength(0);
+});
+
+it.each(["magnet:badV1", "magnet:badV2"])("rejects an explicit conflicting alias for %s", async mode => {
+  await expect(scenario(1, 1, mode).run()).rejects.toMatchObject({code: "conflicting_transfer"});
+});
+it("keeps authorization staged when shutdown interrupts the verification read", async () => {
+  const test = scenario(9, 1, "shutdown");
+  await expect(test.run()).rejects.toMatchObject({code: "download_unconfirmed"});
+  await test.deferred[0]!();
+  expect(test.importable()).toBe(false);
+  expect(test.accounting).toEqual([42, -42]);
 });
