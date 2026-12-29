@@ -269,7 +269,7 @@ export function createLibraryScanWatcher(
     const current = now();
     await recategorizeDirect(torrents, current);
     try {
-      importer.snapshot?.(torrents);
+      await importer.snapshot?.(torrents);
       // An empty or unavailable file list is not clearance to import.
       // Retry on the next poll, including when removal of a bad payload failed.
       await importer.poll(torrents.filter((torrent) => {

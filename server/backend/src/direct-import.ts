@@ -4,11 +4,11 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import path from "node:path";
 import type { AppConfig } from "./config.js";
 import {
-  DIRECT_PENDING_TAG as PENDING,
-  DIRECT_IMPORTED_TAG as SENT,
-  DIRECT_IMPORT_FAILED_TAG as FAILED,
-  withGrants, claim, hasImportMarker,
-  canRecoverLegacy, failureReceipt, queueEntries, legacyOutstanding, recordLegacyRetry, migrateLegacyImports, validImportPermission, stillAuthorized, approved, importMetadata, boundTicket,
+	DIRECT_PENDING_TAG as PENDING,
+	DIRECT_IMPORTED_TAG as SENT,
+	DIRECT_IMPORT_FAILED_TAG as FAILED,
+	withGrants, claim, hasImportMarker,
+	canRecoverLegacy, failureReceipt, queueEntries, legacyOutstanding, recordLegacyRetry, migrateLegacyImports, validImportPermission, stillAuthorized, approved, importMetadata, boundTicket,
   isDirectDownloadTorrent,
   parseMediaDownloadTag,
 } from "./direct-grab.js";
@@ -91,12 +91,12 @@ export interface DirectImporterOptions {
 
 export interface DirectImporter {
   /** Start, follow and retry imports for the torrents qBittorrent lists now. */
-	snapshot?(all:Torrent[]):void;
+	snapshot?(all:Torrent[]):Promise<void>;
 	poll(torrents: Torrent[]): Promise<void>;
 }
 
 function transferKey(row: Torrent): string {
-	const clean=(p?:string)=>p?.startsWith("/")&&!p.split("/").includes("..")?path.posix.resolve(p):p;
+	const clean=(p?:string)=>typeof p==="string"&&p.startsWith("/")&&!p.split("/").includes("..")?path.posix.resolve(p):p;
 	return createHash("sha256").update(JSON.stringify([
 		normalizeInfoHash(row.hash), normalizeInfoHash(row.infohash_v1), normalizeInfoHash(row.infohash_v2), row.category,clean(row.save_path),clean(row.content_path),importMetadata(row),
 	])).digest("hex");
@@ -421,20 +421,19 @@ export function createDirectImporter(
 		return entry;
 	}
 
-	// One scanner or operator at a time per state directory. SQLite's
-	const snapshot=(all:Torrent[])=>migrateLegacyImports(config.stateDir,all,true);
-	async function poll(torrents:Torrent[]) {
+	// Serialize snapshots, scans and operator retries.
+	async function poll(all:Torrent[],inspect=true) {
 		const guard=claim(config.stateDir);
-		if(!guard) return;
+		if(!guard) { if(!inspect) throw Error("Scanner busy"); return; }
 		try {
 			const dir=config.stateDir;
-			snapshot(torrents);
-			const rows=queueEntries(torrents);
+			migrateLegacyImports(dir,all,true);
 			// The original list may predate rollback of another scanner's marker.
+			const rows=queueEntries(all);
 			if(deps.queue && rows.some(r=>!boundTicket(r) && (tagged(r,SENT)||tagged(r,FAILED)&&!existsSync(failureReceipt(dir,r))) &&
 					!existsSync(journal(r)) && !legacyOutstanding(dir,r,true)))
 				migrateLegacyImports(dir,await deps.queue());
-			await scan(rows);
+			if(inspect) await scan(rows);
 		} finally { guard.close(); }
 	}
 
@@ -533,10 +532,10 @@ export function createDirectImporter(
     }
   }
 
-  async function selectedNames(hash:string) {
-    return (await deps.fileNames(hash)).filter(name => name && !path.posix.isAbsolute(name)
-      && !name.split("/").some(part => !part || part === "." || part === ".."));
-  }
+	async function selectedNames(hash:string) {
+		return (await deps.fileNames(hash)).filter(name => name && !path.posix.isAbsolute(name)
+			&& !name.split("/").some(part => !part || part === "." || part === ".."));
+	}
 
   /** Returns true when an import was sent to the arr. */
 	const unresolved = (row:Torrent) => !existsSync(repair(row)) && legacyOutstanding(config.stateDir,row);
@@ -730,7 +729,9 @@ export function createDirectImporter(
 					return false;
 				}
 				if (!await idle(service)) {
-					await fail(hash,name,state,"another import is active",true);
+					state.nextTryAt=now()+retryMs;
+					saveBudget(state);
+					await untag(hash,torrent);
 					return false;
 				}
 			}
@@ -784,10 +785,10 @@ export function createDirectImporter(
       log(`direct import: sent ${name} to ${service}`);
       return true;
     }
-    const startedAt = now();
-    const record = readJournal(torrent);
-    if (!record || record.dispatch !== dispatch) return true;
-    persist(torrent,{...record,command:{id:command.id,startedAt}});
+		const startedAt = now();
+		const record = readJournal(torrent);
+		if (!record || record.dispatch !== dispatch) return true;
+		persist(torrent,{...record,command:{id:command.id,startedAt}});
     log(`direct import: sent ${name} to ${service} (${files.length} file${files.length === 1 ? "" : "s"})`);
     return true;
   }
@@ -925,10 +926,10 @@ export function createDirectImporter(
       return;
     }
     const name = torrent.name?.trim() || hash;
-    const reconcile = async () => {
-      if (now() - running.startedAt < timeoutMs) return;
-      await reconcileUncertain(hash, running.original);
-    };
+		const reconcile = async () => {
+			if (now() - running.startedAt < timeoutMs) return;
+			await reconcileUncertain(hash, running.original);
+		};
     let command: ServarrCommand;
     try {
       command = await deps.command(running.service, running.commandId);
@@ -1110,7 +1111,7 @@ export function createDirectImporter(
 			if (!stillAuthorized(row,stripFailure(latest),!!sent) ||
 					!queueEntries(latest).some(t => compatible(row,t) && (lost ? !tagged(t,FAILED) : tagged(t,sent ? SENT : FAILED)))) throw refuse();
 			if (late && (!await idle(service) ||
-					!latest.some(t=>transferKey(t)===transferKey(row)))) throw refuse();
+					!queueEntries(latest).some(t=>transferKey(t)===transferKey(row)))) throw refuse();
 			if (selection) {
 				recordLegacyRetry(config.stateDir,row,late);
 				saveBudget({original:row,selection,attempts:0,nextTryAt:0});
@@ -1146,7 +1147,7 @@ export function createDirectImporter(
 		rmSync(journal(row));
   }
 
-  return { snapshot, poll:(rows:Torrent[])=>withGrants(()=>poll(rows)), authorizeRetry };
+  return { snapshot:rows=>withGrants(()=>poll(rows,false)), poll:rows=>withGrants(()=>poll(rows)), authorizeRetry };
 }
 
 export function completedNames(files: QbittorrentTorrentFile[]): string[] {

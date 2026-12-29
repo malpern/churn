@@ -149,12 +149,12 @@ export function directGrabLifetime(app: import("fastify").FastifyInstance) {
 }
 
 export interface DirectGrabOptions {
-  onLateConfirmation?: () => Promise<void>;
-  signal?: AbortSignal;
-  client?: GrabClient;
-  deferCleanup?: (work: () => Promise<void>) => void;
-  monotonic?: () => number;
-  pause?: (ms: number) => Promise<void>;
+	onLateConfirmation?: () => Promise<void>;
+	signal?: AbortSignal;
+	client?: GrabClient;
+	deferCleanup?: (work: () => Promise<void>) => void;
+	monotonic?: () => number;
+	pause?: (ms: number) => Promise<void>;
   actor?: AuthUser;
   quota?: GrabQuota;
 }
@@ -245,11 +245,11 @@ export function finishedDirectDownloadMessage(
   if (tags.includes(DIRECT_IMPORT_FAILED_TAG)) {
     return `Download finished, but ${arrName} could not import it into the library.`;
   }
-  if (torrent[receiptPresent] === false || (boundTicket(torrent) && !torrent[receiptPresent]) || tags.includes(DIRECT_PENDING_TAG) || tags.some(tag => tag.startsWith("churn-request-")) ||
-      (hasImportMarker(torrent) && !validImportPermission(torrent))) {
-    return "Download finished, but Churn has not verified it for import. Check Downloads.";
-  }
-  if (hasImportMarker(torrent)) {
+	if (torrent[receiptPresent] === false || (boundTicket(torrent) && !torrent[receiptPresent]) || tags.includes(DIRECT_PENDING_TAG) || tags.some(tag => tag.startsWith("churn-request-")) ||
+			(hasImportMarker(torrent) && !validImportPermission(torrent))) {
+		return "Download finished, but Churn has not verified it for import. Check Downloads.";
+	}
+	if (hasImportMarker(torrent)) {
     return `Download finished in qBittorrent. ${arrName} is importing it into the library.`;
   }
   return "Download finished in qBittorrent. Jellyfin has not indexed it yet.";
@@ -383,6 +383,7 @@ export function hasImportMarker(row: Torrent): boolean {
 	return splitTags(row.tags).some(t => t === DIRECT_IMPORT_TAG || t.startsWith(permissionPrefix));
 }
 export function validImportPermission(row: Torrent, legacy = true): boolean {
+	if([row.save_path,row.content_path].some(v=>v!=null && typeof v!=="string")) return false;
 	const tags = splitTags(row.tags);
 	const targets = tags.filter(t=>/^churn-(movie|series)-/.test(t));
 	// A legacy unbound magnet can still be linked by an explicit grab.
@@ -410,7 +411,7 @@ interface Location { root:string; content?:string }
 
 const provisional=(row:Torrent)=>row.has_metadata===false || row.state==="metaDL" || row.state==="forcedMetaDL";
 function verifiedLocation(row:Torrent, root:string): Location | undefined {
-	if (!root || !path.posix.isAbsolute(root) || path.posix.resolve(root) === "/" || root.split("/").includes("..")) return;
+	if (typeof root!=="string" || !path.posix.isAbsolute(root) || path.posix.resolve(root) === "/" || root.split("/").includes("..")) return;
 	const expected = path.posix.resolve(root);
 	if (row.save_path && (typeof row.save_path !== "string" || !path.posix.isAbsolute(row.save_path) ||
 			path.posix.resolve(row.save_path) !== expected || row.save_path.split("/").includes(".."))) return;
@@ -508,7 +509,7 @@ export function migrateLegacyImports(dir:string,rows:Torrent[],initialOnly=false
 	}
 	if (!Array.isArray(rows) || queueEntries(rows).length !== rows.length ||
 			rows.some(row=>typeof row.tags !== "string" || (isDirectDownloadTorrent(row) &&
-				(!transferId(row.hash) || typeof row.category !== "string" || !row.save_path || typeof row.save_path !== "string"))))
+				(!transferId(row.hash) || typeof row.category !== "string" || !row.save_path))))
 		throw new ApiError(503,"queue_unavailable","Incomplete migration snapshot. Retry when Downloads is available.");
 	const {counts}=queueIndex(rows);
 	const grants = rows.filter(isDirectDownloadTorrent).flatMap(row => {
@@ -698,11 +699,11 @@ export async function grabTorrentDirect(
     );
   }
 
-  const advertised = listingId(release.infoHash);
-  if (release.infoHash?.trim() && !advertised) {
-    throw new ApiError(409, "conflicting_transfer", "This copy has an invalid identifier. Choose another copy.");
-  }
-  const client = options.client ?? createQbittorrentClient(config.qbittorrent, config.requestTimeoutMs);
+	const advertised = listingId(release.infoHash);
+	if (release.infoHash?.trim() && !advertised) {
+		throw new ApiError(409, "conflicting_transfer", "This copy has an invalid identifier. Choose another copy.");
+	}
+	const client = options.client ?? createQbittorrentClient(config.qbittorrent, config.requestTimeoutMs);
   const category = directDownloadCategory(target.kind);
   const savePath = await resolveDownloadPath(client, category);
   const mediaTag = mediaDownloadTag(target.kind, target.arrId);
@@ -940,10 +941,10 @@ export async function grabTorrentDirect(
     // qBittorrent creates a missing category on add as well; creating it
     // first just makes that explicit, so a failure here must not stop the grab.
     await client.ensureCategory(category).catch(() => undefined);
-    // HTTP add accepts the URL before qBittorrent fetches it. The fetch
-    // can fail even after "Ok." or a pending response. Correlate by tag,
-    // since providers can rename a release or omit its info hash.
-    const result = await client.addTorrent({
+		// HTTP add accepts the URL before qBittorrent fetches it. The fetch
+		// can fail even after "Ok." or a pending response. Correlate by tag,
+		// since providers can rename a release or omit its info hash.
+		const result = await client.addTorrent({
       url,
       savePath,
       category,
@@ -1008,10 +1009,10 @@ export async function grabTorrentDirect(
 				"Churn couldn’t confirm this download. Check Downloads before trying another copy.");
 		}
   } catch (error) {
-    if (error instanceof ApiError && error.code === "download_unconfirmed") throw error;
-    // Never turn a rejected URL into success based on another user's
-    // concurrent transfer. A magnet, unlike a URL, specifies its content.
-    if (!magnet || !(error instanceof UpstreamError) || error.kind !== "http") throw directGrabError(error);
+		if (error instanceof ApiError && error.code === "download_unconfirmed") throw error;
+		// Never turn a rejected URL into success based on another user's
+		// concurrent transfer. A magnet, unlike a URL, specifies its content.
+		if (!magnet || !(error instanceof UpstreamError) || error.kind !== "http") throw directGrabError(error);
     // qBittorrent reports a duplicate add as a failure. Re-check after the
     // failed add so a double click still behaves like the first click.
     const current = await findExistingTorrent(client, release, true);

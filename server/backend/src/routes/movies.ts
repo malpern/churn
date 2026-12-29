@@ -619,14 +619,14 @@ async function grabMovieRelease(
   }
 
   try {
-    const claim = async () => {
-      if (!options.actor) return;
-      await claimMediaAttribution(
-        attribution,
-        { kind: "movie", tmdbId: found.media.tmdbId },
-        options.actor,
-      );
-    };
+		const claim = async () => {
+			if (!options.actor) return;
+			await claimMediaAttribution(
+				attribution,
+				{ kind: "movie", tmdbId: found.media.tmdbId },
+				options.actor,
+			);
+		};
     const result = await grabTorrentDirect(
       config,
       found.release,

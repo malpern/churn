@@ -52,10 +52,10 @@ function torrent(overrides: Partial<QbittorrentTorrent> = {}): QbittorrentTorren
 }
 
 function adding(row:QbittorrentTorrent,tags:string[]) {
-  return {...row,tags:row.tags+","+tags.join(",")};
+	return {...row,tags:row.tags+","+tags.join(",")};
 }
 function removing(row:QbittorrentTorrent,tags:string[]) {
-  return {...row,tags:row.tags!.split(",").filter(t=>!tags.includes(t)).join(",")};
+	return {...row,tags:row.tags!.split(",").filter(t=>!tags.includes(t)).join(",")};
 }
 
 const episodeItem: ServarrManualImportItem = {
@@ -113,31 +113,31 @@ function fakes(overrides: Partial<DirectImporterDeps> = {}) {
 }
 
 function restart(cfg:AppConfig,fake:ReturnType<typeof fakes>,now:()=>number,retryMs?:number) {
-  return createDirectImporter(cfg,{deps:fake.deps,now,retryMs});
+	return createDirectImporter(cfg,{deps:fake.deps,now,retryMs});
 }
 
 function importer(deps: DirectImporterDeps, clock: { t: number }, log: string[] = []) {
-  let queue: QbittorrentTorrent[] = [];
-  const run = createDirectImporter(config(), {
-    deps: {queue:async () => queue, ...deps,
-      removeTags: async (hash, tags) => {
-        await deps.removeTags(hash, tags);
-        for (const row of queue) if (row.hash === hash) row.tags = row.tags!.split(",").filter(t => !tags.includes(t)).join(",");
-      },
-      addTags: async (hash, tags) => {
-        await deps.addTags(hash, tags);
-        for (const row of queue) if (row.hash === hash) row.tags += "," + tags.join(",");
-      },
-    },
+	let queue: QbittorrentTorrent[] = [];
+	const run = createDirectImporter(config(), {
+		deps: {queue:async () => queue, ...deps,
+			removeTags: async (hash, tags) => {
+				await deps.removeTags(hash, tags);
+				for (const row of queue) if (row.hash === hash) row.tags = row.tags!.split(",").filter(t => !tags.includes(t)).join(",");
+			},
+			addTags: async (hash, tags) => {
+				await deps.addTags(hash, tags);
+				for (const row of queue) if (row.hash === hash) row.tags += "," + tags.join(",");
+			},
+		},
     now: () => clock.t,
     retryMs: 1_000,
     timeoutMs: 60_000,
     log: (message) => log.push(message),
   });
-  return {poll: async (rows: QbittorrentTorrent[]) => {
-    queue = rows.map(r => ({...r}));
-    await run.poll(rows);
-  }};
+	return {poll: async (rows: QbittorrentTorrent[]) => {
+		queue = rows.map(r => ({...r}));
+		await run.poll(rows);
+	}};
 }
 
 describe("importableFiles", () => {
@@ -681,7 +681,7 @@ it.each(["rollback","late","beforeSend"])("resumes import journal after restart 
 	let row = torrent({infohash_v1:HASH}), writes = 0, landed = false, interrupted = false;
 	const fake = fakes({
 		history:firstImport,
-
+		...oneRow(()=>row,r=>row=r),
 		queue:async () => {
 			if (!interrupted && mode === "rollback" && row.tags?.includes(SENT)) {
 				interrupted = true;
@@ -690,8 +690,6 @@ it.each(["rollback","late","beforeSend"])("resumes import journal after restart 
 			return [row];
 		},
 		fileIds:async () => new Map([[12,landed ? 77 : undefined]]),
-		addTags:async (_, tags) => { row = adding(row,tags); },
-		removeTags:async (_, tags) => { row = removing(row,tags); },
 		start:async () => {
 			if (mode === "beforeSend") {
 				// An overlapping scanner must leave the live dispatch alone.
@@ -774,6 +772,13 @@ it.each(["lateAlias","lateFile","lateSelection","lateCommand","lateHistory","saf
 			}
 			else fake.deps.history=async()=>[{downloadId:HASH}];
 			for(let i=0;i<6;i++){ await make().poll([row]); time+=3600000; }
+			if(mode==="lateCommand"){
+				expect(sends).toBe(1);
+				fake.deps.commands=async()=>[];
+				await make().poll([row]);
+				expect(sends).toBe(2);
+				return;
+			}
 			expect(row.tags).toContain(FAILED);
 			expect(sends).toBe(1);
 			return;
@@ -799,11 +804,9 @@ it.each(["other","marker"])("reconciles only a verified import after %s", async 
 	const cfg = config();
 	let row = torrent(), landed = false;
 	const fake = fakes({
-		queue:async () => [row],
+		...oneRow(()=>row,r=>row=r),
 		history:async () => [{downloadId:"d".repeat(40),seriesId:3,episodeId:12,eventType:IMPORTED,date:new Date(0).toISOString()}],
 		fileIds:async () => new Map([[12, landed ? 777 : undefined]]),
-		addTags:async (_, tags) => { row = adding(row,tags); },
-		removeTags:async (_, tags) => { row = removing(row,tags); },
 		start:async () => { throw new Error("lost"); }
 	});
 	const make = () => restart(cfg,fake,()=>0);
@@ -1551,7 +1554,10 @@ it.each(["snapshot","late","v2",SENT,FAILED,"sentMeta","failedMeta"])("checked l
 	let row:QbittorrentTorrent=adding(torrent(late==="v2"?{infohash_v2:HASH+"e".repeat(24)}:{}),[late===FAILED||late==="failedMeta"?FAILED:SENT]);
 	const fake=fakes(oneRow(()=>row,r=>row=r));
 	const make=()=>restart(cfg,fake,()=>0);
-	await make().poll([row]);
+	fake.deps.queue=async()=>[{hash:"c".repeat(40),save_path:1} as never,row];
+	if(late==="late") await make().snapshot?.([row]);
+	else await make().poll([row]);
+	if(late==="late") expect(legacyOutstanding(cfg.stateDir,row)).toBe(true);
 	expect(fake.started).toHaveLength(0);
 	await make().authorizeRetry(HASH,SERIES);
 	if(late===SENT) expect(approved(cfg.stateDir,{...row,infohash_v1:"b".repeat(40)},true)).toBe(false);
@@ -1634,4 +1640,11 @@ it.each([0,1,2,3])("rejects identity or metadata loss %i",async n=>{
 	const f=fakes({...oneRow(()=>r,t=>r=t),queue:async()=>[{...r,has_metadata:++i!==n}]});
 	await restart(c,f,()=>0).poll([r]);
 	expect(f.started).toHaveLength(0);
+});
+
+it.each(["save_path","content_path"])("isolates invalid %s",field=>{
+	const dir=importState(),bad=torrent({hash:V2,[field]:123});
+	migrateLegacyImports(dir,[bad,torrent()]);
+	expect(approved(dir,bad)).toBe(false);
+	expect(approved(dir,torrent())).toBe(true);
 });
