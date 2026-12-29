@@ -238,6 +238,12 @@ export function parseCoverageTag(tags: string | undefined): DownloadCoverage | u
   return undefined;
 }
 
+function validQueue(value: unknown): value is QbittorrentTorrent[] {
+  return Array.isArray(value) && value.every(t => t && typeof t === "object" &&
+    [t.hash, t.infohash_v1, t.infohash_v2, t.state, t.tags, t.name].every(field =>
+      field == null || typeof field === "string"));
+}
+
 function splitTags(tags: string | undefined): string[] {
   return (tags ?? "")
     .split(",")
@@ -360,6 +366,7 @@ export async function grabTorrentDirect(
         } catch {
           continue;
         }
+        if (!validQueue(queue)) continue;
         const healthy = queue.filter(t => !["error", "missingfiles"].includes((t.state ?? "").toLowerCase()));
         if (healthy.some(t => splitTags(t.tags).includes(ticket) ||
             (added && [t.hash, t.infohash_v1, t.infohash_v2].some(value => normalizeInfoHash(value) === added)))) {
@@ -400,21 +407,22 @@ export async function grabTorrentDirect(
     };
     if (ticket && unresolved) {
       // Keep the reservation while the provider may still finish. Never
-      // resubmit the URL. Only remove this request's tag, even on timeout.
+      // resubmit the URL. Expire after 67 seconds of waits plus bounded
+      // queue reads so a failed provider cannot reserve space indefinitely.
       const reconcile = async () => {
         try {
           const pause = options.pause ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
           for (const delay of [2000, 5000, 10000, 20000, 30000]) {
             await pause(delay);
             const queue = await client.getTorrents(Math.min(1200, config.requestTimeoutMs)).catch(() => []);
-            if (queue.some(t => splitTags(t.tags).includes(ticket))) break;
+            if (validQueue(queue) && queue.some(t => splitTags(t.tags).includes(ticket))) break;
           }
         } finally {
           await cleanup();
         }
       };
       if (options.deferCleanup) options.deferCleanup(reconcile);
-      else void reconcile();
+      else void reconcile().catch(() => console.warn("qBittorrent request reconciliation failed"));
     } else {
       await cleanup();
     }
@@ -488,6 +496,7 @@ async function findExistingTorrent(
   let torrents: QbittorrentTorrent[];
   try {
     torrents = await client.getTorrents();
+    if (!validQueue(torrents)) return undefined;
   } catch {
     return undefined;
   }

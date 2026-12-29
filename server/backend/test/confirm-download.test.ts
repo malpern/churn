@@ -17,6 +17,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
     ensureCategory: async () => {},
     deleteRequestTag: async (tag: string) => { removed.push(tag); if (mode === "cleanup") throw new Error("cleanup"); },
     getTorrents: async () => {
+      if (mode === "malformed" && polls >= 8) return {} as never;
       if (mode.startsWith("magnet:")) return [{hash: "c".repeat(40), state: mode.slice(7)}];
       if (adds && mode === "latency") elapsed += 100;
       if (adds && mode === "transient" && !polls) { polls++; throw new Error("temporary"); }
@@ -125,4 +126,12 @@ it.each(["error", "missingFiles"])("refuses an existing %s magnet without resubm
   const test = scenario(1, 0, "magnet:" + state);
   await expect(test.run()).rejects.toMatchObject({ code: "download_needs_attention" });
   expect(test.counts().adds).toBe(0);
+});
+
+it("survives malformed queue data while reconciling a late add", async () => {
+  const test = scenario(Infinity, 1, "malformed");
+  await expect(test.run()).rejects.toMatchObject({ code: "download_unconfirmed" });
+  await expect(test.deferred[0]!()).resolves.toBeUndefined();
+  expect(test.removed).toEqual([test.ticket()]);
+  expect(test.accounting).toEqual([42, -42]);
 });
