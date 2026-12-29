@@ -12,6 +12,7 @@ import {
   createQbittorrentClient,
   normalizeInfoHash,
   type QbittorrentTorrent,
+  type QbittorrentTorrentFile,
 } from "./upstream/qbittorrent.js";
 import {
   createArrClient,
@@ -231,7 +232,7 @@ export function createDirectImporter(
     const relative = save ? path.posix.relative(save, folder) : undefined;
     if (!save || !path.posix.isAbsolute(save) || !path.posix.isAbsolute(folder) ||
         folder.split("/").includes("..") || save.split("/").includes("..") ||
-        !relative || relative === ".." || relative.startsWith("../")) {
+        path.posix.resolve(save) === "/" || relative === undefined || relative === ".." || relative.startsWith("../")) {
       await giveUp(hash, name, "content path is not a distinct download inside the save folder");
       return false;
     }
@@ -245,8 +246,13 @@ export function createDirectImporter(
       const names = (await deps.fileNames(hash)).filter(name => name && !path.posix.isAbsolute(name)
         && !name.split("/").some(part => !part || part === "." || part === ".."));
       const allowed = new Set(names.map(name => path.posix.join(save, name)));
-      const single = names.length === 1 && names[0] === relative;
-      const items = (await previewFor(service, folder, single))
+      const single = names.length === 1 && (names[0] === relative || !relative);
+      const location = single ? path.posix.join(save, names[0]!) : folder;
+      if (!names.length) {
+        await fail(hash, name, state, "no distinct completed download members yet");
+        return false;
+      }
+      const items = (await previewFor(service, location, single))
         .filter(item => item.path && allowed.has(path.posix.normalize(item.path.trim())));
       files = importableFiles(items, link.kind, link.arrId);
       if (files.length === 0) {
@@ -314,8 +320,13 @@ export function createDirectImporter(
     // A single-file torrent can have its filename as content_path. Some
     // versions accept only a directory. Never submit its siblings.
     if (single) {
-      return (await deps.preview(service, { folder: path.posix.dirname(root) }))
-        .filter(item => selected(item) && path.posix.normalize(item.path!.trim()) === root);
+      const exact = (item: ServarrManualImportItem) => selected(item) && path.posix.normalize(item.path!.trim()) === root;
+      const direct = await deps.preview(service, { folder: root }).catch(() => []);
+      if (direct.some(exact)) return direct.filter(exact);
+      const parent = path.posix.dirname(root);
+      if (parent === "/") return [];
+      return (await deps.preview(service, { folder: parent }))
+        .filter(exact);
     }
     return (await deps.preview(service, { folder: root })).filter(selected);
   }
@@ -404,14 +415,17 @@ export function createDirectImporter(
   return { poll };
 }
 
+export function completedNames(files: QbittorrentTorrentFile[]): string[] {
+  return files.filter(file => file.priority !== 0 && (file.progress ?? 0) >= 1)
+    .map(file => file.name ?? "");
+}
+
 function defaultDeps(config: AppConfig): DirectImporterDeps {
   const arr = (service: ArrServiceId) =>
     createArrClient(service, config.services[service], Math.max(config.requestTimeoutMs, 10_000));
   const qbittorrent = () => createQbittorrentClient(config.qbittorrent, config.requestTimeoutMs);
   return {
-    fileNames: async hash => (await qbittorrent().getTorrentFiles(hash))
-      .filter(file => file.priority !== 0 && (file.progress ?? 0) >= 1)
-      .map(file => file.name ?? ""),
+    fileNames: async hash => completedNames(await qbittorrent().getTorrentFiles(hash)),
     preview: (service, input) => arr(service).previewManualImport(input),
     start: async (service, files) =>
       (await arr(service).runCommand({

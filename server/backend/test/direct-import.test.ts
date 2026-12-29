@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { AppConfig } from "../src/config.js";
 import {
   createDirectImporter,
+  completedNames,
   importLanded,
   importableFiles,
   type DirectImportFile,
@@ -169,7 +170,7 @@ describe("createDirectImporter", () => {
 
     await run.poll([torrent()]);
     expect(fake.calls).toEqual([
-      `preview sonarr /data/churn-tv undefined`,
+      `preview sonarr /data/churn-tv/Show.S01E02.1080p.mkv undefined`,
       // Tagged before the import is sent, so a restart cannot send it twice.
       "add aaaa churn-imported",
       "start sonarr",
@@ -287,6 +288,7 @@ describe("createDirectImporter", () => {
   it("ignores sibling downloads when previewing a single video", async () => {
     const fake = fakes({
       preview: async (_, input) => {
+        if (input.folder === episodeItem.path) return [];
         expect(input).toEqual({ folder: "/data/churn-tv" });
         return [episodeItem, { ...episodeItem, path: "/data/churn-tv/Show.S01E03.mkv" }];
       },
@@ -347,7 +349,7 @@ it("keeps only files inside the selected pack even when the title matches", asyn
   expect(fake.started).toEqual([[expect.objectContaining({ path: folder + "/Show.mkv" })]]);
 });
 
-it.each(["/data/churn-tv", "/data/churn-tv/child/..", "/data/elsewhere/Show"])(
+it.each(["/data/churn-tv/child/..", "/data/elsewhere/Show"])(
   "never previews a shared or unrelated download path %s", async content_path => {
     const fake = fakes();
     await importer(fake.deps, { t: 0 }).poll([torrent({ content_path, save_path: "/data/churn-tv" })]);
@@ -367,4 +369,30 @@ it("allows a pack directory named like a video", async () => {
     [{...episodeItem, path: folder + "/ep.mkv"}] : [] });
   await importer(fake.deps, { t: 0 }).poll([torrent({ content_path: folder })]);
   expect(fake.started).toHaveLength(1);
+});
+
+it("accepts only completed selected members in a shared pack folder", async () => {
+  const fake = fakes({
+    fileNames: async () => ["a.mkv", "b.mkv"],
+    preview: async () => ["a", "b", "c"].map(n => ({ ...episodeItem, path: "/data/churn-tv/" + n + ".mkv" })),
+  });
+  await importer(fake.deps, { t: 0 }).poll([torrent({ content_path: "/data/churn-tv" })]);
+  expect(fake.started[0]?.map(f => f.path)).toEqual(["/data/churn-tv/a.mkv", "/data/churn-tv/b.mkv"]);
+});
+
+it("never asks for a preview of filesystem root", async () => {
+  const fake = fakes();
+  await importer(fake.deps, { t: 0 }).poll([torrent({ save_path: "/", content_path: "/Show.S01E02.1080p.mkv" })]);
+  expect(fake.calls.some(call => call.startsWith("preview"))).toBe(false);
+});
+
+it("excludes skipped, incomplete and unverified torrent members", () => {
+  expect(completedNames([{ name: "done", priority: 1, progress: 1 }, { name: "skip", priority: 0, progress: 1 },
+    { name: "partial", progress: 0.5 }, { name: "unknown" }])).toEqual(["done"]);
+});
+
+it("keeps the sole selected member of a rootless pack", async () => {
+  const fake = fakes();
+  await importer(fake.deps, { t: 0 }).poll([torrent({ content_path: "/data/churn-tv" })]);
+  expect(fake.started).toEqual([[expect.objectContaining({path: episodeItem.path})]]);
 });
