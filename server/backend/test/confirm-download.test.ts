@@ -91,6 +91,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
         if ((mode === "meta" || (mode === "earlySize" && !tags.includes("churn-import"))) && polls === 1) return [{ ...entry, size: 0, state: "metaDL" }];
         if (mode === "lateTags" && polls === 1) return [{ ...entry, tags: "" }];
         if (mode === "badTwin" || (mode === "lateTwin" && polls === 2)) return [entry, {...entry, hash: "d".repeat(40), name: 2 as never}];
+        if (mode === "secondHolder" && !tags.includes(ticket!)) return [entry, {...entry, hash: "d".repeat(40), tags: ticket!}];
         if (mode === "truncated") return [{...entry, infohash_v2:"b".repeat(64)}];
         if (mode === "vanished" && polls === 1) return [{...entry, infohash_v1:"d".repeat(40), tags:tags.replace("churn-series-1","")}];
         if (mode === "lateAlias") return polls === 1 ? [entry, {...entry, tags: ""}] : [{...entry, infohash_v2:"c".repeat(64)}];
@@ -385,7 +386,7 @@ it("enables import only for the confirmed identity", async () => {
   expect(late.importable()).toBe(false);
   await late.deferred[0]!();
   for (const sample of [right, late]) {
-    expect(sample.mutations).toEqual([["b".repeat(40), expect.stringMatching(/^churn-import-v1-/)], ["b".repeat(40), "churn-unverified", sample.ticket()]]);
+    expect(sample.mutations).toEqual([["b".repeat(40), expect.stringMatching(/^churn-import-v1-/)], ["b".repeat(40), "churn-unverified", sample.ticket()], ["b".repeat(40), "churn-verified-v1"]]);
   }
   expect(wrong.mutations).toEqual([]);
   expect(late.importable()).toBe(true);
@@ -493,7 +494,7 @@ it.each(["normal", "twin", "changed", "alias", "before", "during", "changedSecon
   const result = recoverPendingImport(client, {hash: ["before", "during", "onlyV2"].includes(mode) ? hash : provider, owner: "-", media, coverage: "-"});
   if (mode === "normal") {
     await result;
-    expect(tags).toEqual(["churn-direct", media, expect.stringMatching(/^churn-import-v1-/)]);
+    expect(tags).toEqual(["churn-direct", media, expect.stringMatching(/^churn-import-v1-/), "churn-verified-v1"]);
   } else {
     await expect(result).rejects.toThrow();
     expect(tags).toContain("churn-unverified");
@@ -605,4 +606,11 @@ it.each(["partialPending", "partialTicket"])("finishes a partial transition %s",
   const test = scenario(1, 1, mode);
   await test.run();
   expect(test.importable()).toBe(true);
+});
+
+it("does not grant import when a second holder appears during guard removal", async () => {
+  const sample = scenario(1, 1, "secondHolder");
+  await expect(sample.run()).rejects.toMatchObject({code:"download_unconfirmed"});
+  for (const work of sample.deferred) await work();
+  expect(sample.importable()).toBe(false);
 });

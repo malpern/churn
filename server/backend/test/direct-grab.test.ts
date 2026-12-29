@@ -130,6 +130,7 @@ describe("direct grab media tags", () => {
     const row = {hash: release.infoHash, category: "churn-movies", tags: test.tags().join(","), progress: 1, state: "uploading"};
     expect(awaitsDirectImport(row)).toBe(true);
     expect(awaitsDirectImport({...row, infohash_v1: release.infoHash})).toBe(true);
+    expect(awaitsDirectImport({...row, infohash_v1: release.infoHash, infohash_v2: "d".repeat(64)})).toBe(true);
     expect(awaitsDirectImport({...row, infohash_v1: "c".repeat(40)})).toBe(false);
     expect(awaitsDirectImport({...row, infohash_v2: release.infoHash + "d".repeat(24)})).toBe(false);
   });
@@ -139,7 +140,7 @@ describe("direct grab media tags", () => {
     await grabTorrentDirect(config(), release, series, {client:test.client});
     const target = owner ? series : {...series, coverage:{seasonNumbers:[1], episodeNumbers:[1]}};
     await expect(grabTorrentDirect(config(), release, target, {client:test.client, ...(owner ? {actor} : {})})).rejects.toMatchObject({code:"download_needs_attention"});
-    expect(test.client.addTags).toHaveBeenCalledTimes(1);
+    expect(test.client.addTags).toHaveBeenCalledTimes(2);
   });
 
   it.each([true, false])("tags the new direct download with its media link and optional owner %s", async owned => {
@@ -150,7 +151,7 @@ describe("direct grab media tags", () => {
     expect(input.category).toBe("churn-movies");
     expect(input.tags).toContain("churn-unverified");
     expect(input.tags).not.toContain("churn-import");
-    expect(test.tags()).toEqual(["churn-direct","churn-movie-7", ...(owned ? [mediaOwnerTag(actor.id)] : []), expect.stringMatching(/^churn-import-v1-/)]);
+    expect(test.tags()).toEqual(["churn-direct","churn-movie-7", ...(owned ? [mediaOwnerTag(actor.id)] : []), expect.stringMatching(/^churn-import-v1-/), "churn-verified-v1"]);
   });
 
   it("creates churn's category before adding, and adds anyway if that fails", async () => {
