@@ -78,7 +78,7 @@ class Verification(unittest.TestCase):
         self.verify([BODY.replace("No problems found.", "1 problems: 0 important.") +
                      "\n\n    minor · file:1 — Missing edge case. Add a test."])
         for provider in ("codex", "claude"):
-            self.verify([BODY.replace("codex", provider)])
+            self.verify([BODY.replace("codex", provider).replace("Codex", provider.title())])
 
     def test_requires_one_complete_current_report(self):
         for bodies in ([], [BODY.replace(HEAD, "b"*40)], [BODY.replace("run=7", "run=8")],
@@ -87,6 +87,13 @@ class Verification(unittest.TestCase):
         for bodies in ([BODY + "unsigned"], [BODY + "tampered"], [BODY, BODY],
                        [BODY.replace("No problems found.", "1 problems: 1 important.")], [BODY.split("\n\n")[0]]):
             self.verify(bodies, expected="Review blocked. Read the findings on this pull request.")
+
+    def test_incomplete_or_inconsistent_findings(self):
+        one = BODY.replace("No problems found.", "1 problems: 0 important.")
+        detail = "\n\n    minor · file:1 — Missing case. Add a test."
+        for body in [one, one + detail.split(" —")[0], BODY + detail, one + detail * 2,
+                     one + detail.replace("minor", "important"), one + detail + "\ntrailing"]:
+            self.verify([body], expected="Review blocked. Read the findings on this pull request.")
 
     def test_rejects_forks_and_other_authors(self):
         for change in [dict(fork=True), dict(author="other"), dict(base="other"), dict(repository="other/repo")]:

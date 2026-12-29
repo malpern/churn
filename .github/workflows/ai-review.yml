@@ -60,6 +60,20 @@ jobs:
           run, attempt = env["GITHUB_RUN_ID"], env["GITHUB_RUN_ATTEMPT"]
           marker = (rf"<!-- churn-review:v2 provider=(claude|codex) pr={number} head={head} "
                     rf"run={run} attempt={attempt} -->")
+          def complete(body):
+              message = body.rpartition("\n\n<!-- signature ")[0]
+              first, _, rest = message.partition("\n")
+              parts = rest.split("\n\n")
+              if len(parts) < 3:
+                  return False
+              match = re.fullmatch(marker, parts[0])
+              if not match or parts[1] != f"{match[1].title()} reviewed {head[:10]}":
+                  return False
+              count = len(parts) - 3
+              expected = f"{count} problems: 0 important." if count else "No problems found."
+              return (first == expected and re.fullmatch(r"    \S[^\r\n]*", parts[2])
+                      and all(re.fullmatch(r"    minor · \S[^\r\n]*:[1-9]\d* — \S[^\r\n]* \S[^\r\n]*", line)
+                              for line in parts[3:]))
           deadline = time.monotonic() + 1200
           for _ in range(80):
               if time.monotonic() >= deadline:
@@ -75,9 +89,7 @@ jobs:
                          if c.get("user") and c["user"]["login"] == "malpern" and c["user"]["type"] == "User"
                          and re.search(rf"\n{marker}\n", c["body"])]
               if reports:
-                  if len(reports) != 1 or not signed_report(reports[0]) or not re.match(
-                          rf"(?:No problems found\.|[1-9]\d* problems: 0 important\.)\n{marker}\n\n.+\n\n    \S",
-                          reports[0]):
+                  if len(reports) != 1 or not signed_report(reports[0]) or not complete(reports[0]):
                       sys.exit("Review blocked. Read the findings on this pull request.")
                   print(f"Verified review of {head} for run {run}, attempt {attempt}")
                   break
