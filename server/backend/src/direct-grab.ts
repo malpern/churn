@@ -198,6 +198,9 @@ export function finishedDirectDownloadMessage(
   arrName: "Sonarr" | "Radarr",
 ): string {
   const tags = splitTags(torrent.tags);
+  if (tags.includes(DIRECT_IMPORT_FAILED_TAG) && tags.includes(DIRECT_IMPORTED_TAG)) {
+    return "Download finished. Churn could not confirm the import. Check the library before trying again.";
+  }
   if (tags.includes(DIRECT_IMPORT_FAILED_TAG)) {
     return `Download finished, but ${arrName} could not import it into the library.`;
   }
@@ -541,7 +544,7 @@ export async function grabTorrentDirect(
       return undefined;
     }
     const staged = tags.includes(DIRECT_PENDING_TAG) || holders === 1;
-    if (staged && (tags.includes(commitTag) || tags.includes(DIRECT_IMPORTED_TAG))) return undefined;
+    if ((staged && tags.includes(commitTag)) || tags.includes(DIRECT_IMPORTED_TAG)) return undefined;
     if (hasImportMarker(exact) && (!validImportPermission(exact, false) || boundTicket(exact) !== ticket)) return undefined;
     if (transitionAttempted && (!validImportPermission(exact, false) || hash !== authorizedHash)) return undefined;
     const required = transitionAttempted ? requestTags.filter(t =>
@@ -1015,7 +1018,7 @@ export async function recoverPendingImport(
     stable(current);
     const observed = splitTags(current.tags);
     const wanted = staged ? required : required.filter(t => t !== DIRECT_PENDING_TAG && !tickets.includes(t));
-    if (observed.includes(commitTag) !== committed || (!rollback && !observed.includes(permission(current, binding))) || !matchesStaging(observed, wanted) || (staged && observed.includes(DIRECT_IMPORTED_TAG)) || !validImportPermission(current, committed)) throw refused();
+    if (observed.includes(commitTag) !== committed || (!rollback && !observed.includes(permission(current, binding))) || !matchesStaging(observed, wanted) || observed.includes(DIRECT_IMPORTED_TAG) || !validImportPermission(current, committed)) throw refused();
   };
   if (tags.includes(commitTag)) {
     await client.removeTags([hash], [commitTag]);

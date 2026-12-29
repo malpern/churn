@@ -105,6 +105,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
           return mode === "two" || mode === "brief" ? rows : rows.reverse();
         }
         if (mode === "complete") return [{ ...entry, tags: tags + ",churn-imported", state: "uploading", progress: 1 }];
+        if (mode === "lateImported" && !tags.includes("churn-unverified")) return [{...entry,tags:tags+",churn-imported"}];
         if (mode === "imported") return [{ ...entry, tags: tags + ",churn-imported" }];
         if (mode === "importFailed") return [{ ...entry, tags: tags + ",churn-import-failed" }];
         if (mode === "zeroQueue") return [{ ...entry, hash: "0".repeat(40) }];
@@ -364,6 +365,7 @@ it("does not confirm an import failure", async () => {
 });
 
 it("rejects an imported marker while still staged", async () => {
+  await expect(scenario(1, 1, "lateImported").run()).rejects.toMatchObject({code:"download_unconfirmed"});
   await expect(scenario(1, 1, "imported").run()).rejects.toMatchObject({code: "download_unconfirmed"});
 });
 
@@ -660,4 +662,14 @@ it("preserves the original secondary identity through rollback", async () => {
     removeTags: async (_, removed) => { rolledBack = true; tags = tags.filter(t => !removed.includes(t)); },
   }, {hash:v1, media:"churn-series-1",owner:tags.find(t => t.startsWith("churn-user-"))!, coverage:"churn-covers-s28-e1"}, importState())).rejects.toThrow();
   expect(tags).not.toContain("churn-verified-v1");
+});
+
+it.each(["churn-unverified","churn-verified-v1"])("rejects an imported marker appearing during recovery at %s", async when => {
+  const hash = "a".repeat(40), media = "churn-series-3";
+  let tags = ["churn-direct","churn-unverified",media];
+  await expect(recoverPendingImport({
+    getTorrents: async () => [{hash, tags:tags.join(","),state:"uploading",category:"churn-tv"}],
+    addTags: async (_, added) => { tags.push(...added); if (added.includes(when)) tags.push("churn-imported"); },
+    removeTags: async (_, removed) => { tags = tags.filter(t => !removed.includes(t)); if (removed.includes(when)) tags.push("churn-imported"); },
+  }, {hash, media,owner:"-",coverage:"-"}, importState())).rejects.toThrow();
 });

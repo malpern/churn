@@ -299,8 +299,8 @@ describe("createDirectImporter", () => {
     await run.poll([torrent()]);
     clock.t = 60_000;
     await run.poll([tagged]);
-    expect(fake.calls.at(-1)).toBe("command 77");
-    expect(log.at(-1)).toContain("still pending");
+    expect(fake.calls.at(-1)).toBe("add aaaa churn-import-failed");
+    expect(log.at(-1)).toContain("status uncertain");
   });
 
   it("ignores sibling downloads when previewing a single video", async () => {
@@ -531,4 +531,24 @@ it.each(["lost", "overlap", "alias"])("protects dispatch across %s", async mode 
   await make().poll([row]);
   expect(removed).toBe(0);
   expect(sends).toBe(mode === "alias" ? 0 : 1);
+});
+
+it.each([0,401,403])("rolls back explicit authentication failure %s", async code => {
+  const fake = fakes({start:async () => { throw new UpstreamError("sonarr",code ? "http":"unauthorized","refused",code); }});
+  await importer(fake.deps,{t:0}).poll([torrent()]);
+  expect(fake.calls.at(-1)).toBe("remove aaaa churn-imported");
+});
+
+it("stops querying a missing command and flags the uncertain outcome", async () => {
+  let queries = 0;
+  const fake = fakes({command:async () => { queries++; throw new Error("gone"); }});
+  const clock = {t:0}, run = importer(fake.deps,clock);
+  await run.poll([torrent()]);
+  const marked = torrent({tags:"churn-direct,churn-import,churn-series-3,churn-imported"});
+  clock.t = 61000;
+  await run.poll([marked]);
+  await run.poll([marked]);
+  expect(queries).toBe(1);
+  expect(fake.calls).toContain("add aaaa churn-import-failed");
+  expect(fake.started).toHaveLength(1);
 });

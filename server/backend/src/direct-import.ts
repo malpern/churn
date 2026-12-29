@@ -343,8 +343,9 @@ export function createDirectImporter(
     try {
       command = await deps.start(service, files);
     } catch (error) {
-      if (!(error instanceof UpstreamError && error.kind === "http" &&
-          [400, 404, 405, 413, 415, 422].includes(error.status ?? 0))) {
+      const rejected = error instanceof UpstreamError && (error.kind === "unauthorized" || (error.kind === "http" &&
+          [400, 401, 403, 404, 405, 413, 415, 422].includes(error.status ?? 0)));
+      if (!rejected) {
         // A lost response can hide an accepted command. Keep the marker.
         // Normal import history will trigger indexing if it succeeded.
         states.delete(hash);
@@ -399,15 +400,26 @@ export function createDirectImporter(
       return;
     }
     const name = torrent.name?.trim() || hash;
+    const reconcile = async () => {
+      if (now() - running.startedAt < timeoutMs) return;
+      states.delete(hash);
+      const after = await deps.fileIds(running.target).catch(() => undefined);
+      if (after && importLanded(running.before, after)) return;
+      // Preserve the dispatch marker. An uncertain outcome needs attention,
+      // never a second command. Mark only the verified original transfer.
+      log("direct import: status uncertain, check import history for " + name);
+      try {
+        if (deps.queue && stillAuthorized(running.original, await deps.queue())) {
+          await deps.addTags(hash, [DIRECT_IMPORT_FAILED_TAG]);
+        }
+      } catch { log("direct import: could not mark the unresolved command for " + name); }
+    };
     let command: ServarrCommand;
     try {
       command = await deps.command(running.service, running.commandId);
     } catch {
       // The arr may be restarting; its queue keeps the command.
-      if (now() - running.startedAt >= timeoutMs) {
-        log("direct import: waiting for command status for " + name);
-      }
-      return;
+      return reconcile();
     }
 
     const status = (command.status ?? "").toLowerCase();
@@ -416,7 +428,7 @@ export function createDirectImporter(
       try {
         after = await deps.fileIds(running.target);
       } catch {
-        return;
+        return reconcile();
       }
       state.running = undefined;
       if (importLanded(running.before, after)) {
@@ -436,9 +448,7 @@ export function createDirectImporter(
       }`);
       return;
     }
-    if (now() - running.startedAt >= timeoutMs) {
-      log("direct import: command still pending for " + name);
-    }
+    await reconcile();
   }
 
   async function fail(hash: string, name: string, state: ImportState, reason: string): Promise<void> {
