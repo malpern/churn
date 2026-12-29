@@ -220,6 +220,7 @@ export function createDirectImporter(
     dispatch: string;
     metadata: string;
     ticket?: string;
+    previewReplacement?: boolean;
     command?: {id:number; startedAt:number};
     completed?: boolean;
     infohash_v1?: string;
@@ -315,7 +316,14 @@ export function createDirectImporter(
     }
     const entry = JSON.parse(readFileSync(journal(row),"utf8")) as Journal;
     const ticket = boundTicket(row);
-    if (entry.metadata !== metadata(row) && ticket && entry.ticket !== ticket &&
+    if (entry.completed && entry.previewReplacement && entry.metadata === metadata(row) &&
+        splitTags(row.tags).includes(DIRECT_IMPORTED_TAG)) {
+      if (deps.queue && stillAuthorized(row,await deps.queue()) && approved(config.stateDir,row,true)) {
+        await deps.removeTags(normalizeInfoHash(row.hash),[DIRECT_IMPORTED_TAG]);
+      }
+      throw new Error("refresh queue before replacement preview");
+    }
+    if (((entry.metadata !== metadata(row) && entry.ticket !== ticket) || (entry.completed && entry.previewReplacement)) && ticket &&
         compatible({...row,infohash_v1:entry.infohash_v1,infohash_v2:entry.infohash_v2},row) &&
         deps.queue && stillAuthorized(row,await deps.queue(),false) && approved(config.stateDir,row,true)) {
       if (!entry.target) {
@@ -347,7 +355,7 @@ export function createDirectImporter(
           return;
         }
       } else if (!sameTarget) throw new Error("outstanding target changed");
-      persist(row,{...entry,ticket,metadata:metadata(row)});
+      persist(row,{...entry,ticket,metadata:metadata(row),previewReplacement:!entry.completed && entry.target.service === "sonarr"});
     }
     return readJournal(row);
   }
@@ -537,7 +545,7 @@ export function createDirectImporter(
         if (same && !missing.length && originalIds.every(id => known.get(id) !== undefined) &&
             required.length && required.every(id => known.get(id) !== undefined)) {
           if (!deps.queue || !stillAuthorized(torrent,await deps.queue(),false)) return false;
-          persist(torrent,{...prior,metadata:metadata(torrent),ticket:boundTicket(torrent),
+          persist(torrent,{...prior,previewReplacement:false,metadata:metadata(torrent),ticket:boundTicket(torrent),
             target:{...target,episodeIds:[...new Set([...prior.target.episodeIds,...target.episodeIds])]}});
           rmSync(repair(torrent));
           return false;
@@ -736,6 +744,15 @@ export function createDirectImporter(
     } catch { log("direct import: status reconciliation pending for " + hash); }
   }
 
+  function conflicts(row:QbittorrentTorrent, saved:Journal, history:ServarrHistoryRecord[]) {
+    const target = saved.target;
+    if (!target || !Array.isArray(history)) return true;
+    return history.some(h => aliases(row).includes(normalizeInfoHash(h.downloadId)) ||
+      (typeof h.data?.droppedPath === "string" && saved.sources?.some(([,source]) => source === digest(h.data!.droppedPath!))) ||
+      (target.service === "radarr" ? !h.movieId || h.movieId === target.arrId :
+        !h.seriesId || target.episodeIds.includes(h.episodeId ?? -1) || (h.seriesId === target.arrId && !h.episodeId)));
+  }
+
   async function follow(hash: string, torrent: QbittorrentTorrent, state: ImportState): Promise<void> {
     const running = state.running;
     if (!running) {
@@ -761,6 +778,13 @@ export function createDirectImporter(
       // A failed command can still have copied some members of a pack.
       if (!after.size || [...after.values(),...running.before.values()].some(id => id !== undefined && id <= 0) || after.size !== running.before.size || [...running.before].some(([id,old]) =>
           !after.has(id) || after.get(id) !== old)) {
+        await reconcileUncertain(hash,running.original);
+        return;
+      }
+      const saved = readJournal(running.original);
+      const history = saved && await deps.history?.(running.service,
+        new Date(Math.floor(saved.recorded/1000)*1000).toISOString()).catch(() => undefined);
+      if (!saved || !history || conflicts(running.original,saved,history)) {
         await reconcileUncertain(hash,running.original);
         return;
       }
@@ -885,9 +909,7 @@ export function createDirectImporter(
     if (!Array.isArray(commands) || commands.some(c => !c.name ||
         (c.name.toLowerCase().includes("manualimport") && !["completed","failed","aborted","cancelled"].includes(c.status?.toLowerCase() ?? "")))) throw refuse();
     const history = await deps.history(target.service,new Date(saved.recorded - timeoutMs).toISOString());
-    if (!Array.isArray(history) || history.some(h => normalizeInfoHash(h.downloadId) === hash ||
-        (target.service === "radarr" ? !h.movieId || h.movieId === target.arrId :
-          !h.seriesId || h.seriesId === target.arrId || target.episodeIds.includes(h.episodeId ?? -1)))) throw refuse();
+    if (conflicts(row,saved,history)) throw refuse();
     const files = await deps.fileIds(target);
     if (files.size !== saved.before.length || saved.before.some(([id,old]) => old === -1 ||
         !files.has(id) || (files.get(id) ?? null) !== old)) throw refuse();

@@ -673,7 +673,7 @@ start:async () => ({})});
   expect(fake.calls).not.toContain("add aaaa churn-import-failed");
 });
 
-it.each(["safe","history","active","changed"])("manual retry after restart requires independent evidence: %s", async mode => {
+it.each(["safe","history","active","changed","otherEpisode"])("manual retry after restart requires independent evidence: %s", async mode => {
   const settings = config();
   let row = torrent(), time = 1000, sends = 0;
   const fake = fakes({
@@ -681,7 +681,7 @@ it.each(["safe","history","active","changed"])("manual retry after restart requi
     addTags:async (_, tags) => { row = {...row,tags:row.tags+","+tags.join(",")}; },
     removeTags:async (_, tags) => { row = {...row,tags:row.tags!.split(",").filter(t => !tags.includes(t)).join(",")}; },
     start:async () => { sends++; throw new Error("no reply"); },
-    history:async () => mode === "history" ? [{seriesId:3,episodeId:12}] : [],
+    history:async () => mode === "history" ? [{seriesId:3,episodeId:12}] : mode === "otherEpisode" ? [{seriesId:3,episodeId:98}] : [],
     commands:async () => mode === "active" ? [{name:"ManualImport",status:"queued"}] : [],
   });
   const make = () => createDirectImporter(settings,{deps:fake.deps,now:()=>time});
@@ -689,7 +689,7 @@ it.each(["safe","history","active","changed"])("manual retry after restart requi
   time += 3 * 3600000;
   if (mode === "changed") fake.finish(17);
   const restarted = make();
-  if (mode === "safe") {
+  if (mode === "safe" || mode === "otherEpisode") {
     await restarted.authorizeRetry(HASH, "churn-series-3");
     expect(row.tags).not.toContain("churn-imported");
     await make().poll([row]);
@@ -832,11 +832,11 @@ it("retires a failed preparation after three throwing marker writes",async () =>
   expect(fake.started).toHaveLength(0);
 });
 
-it.each(["tracked","round","pack","joined","twice","outage","retarget","exhaust","incomplete","expanded","mixed","moved","history","replaced","prepared","deleted","unrelated","newId","legacyPrepared","legacyReplaced","legacyDeleted"])("resumes a verified dispatch after restart: %s",async mode => {
+it.each(["pendingExpansion","vanished","tracked","round","pack","joined","twice","outage","retarget","exhaust","incomplete","expanded","mixed","moved","history","replaced","prepared","deleted","unrelated","newId","legacyPrepared","legacyReplaced","legacyDeleted"])("resumes a verified dispatch after restart: %s",async mode => {
   const settings = config();
   let t = mode === "round" ? 1500 : 1000, landed = false, sends = 0, queries = 0, outage = false;
   let tags:string[] = [];
-  const pack = ["pack","joined","twice","outage","retarget","exhaust","incomplete","expanded","mixed"].includes(mode);
+  const pack = ["pack","joined","twice","outage","retarget","exhaust","incomplete","expanded","mixed","pendingExpansion"].includes(mode);
   let missing = 0, moved = false;
   const payloads:DirectImportFile[][] = [];
   const row = () => torrent({...(moved ? {content_path:"/data/churn-tv/Other.mkv"} : {}),...(pack ? {content_path:"/data/churn-tv/Pack"} : {}),category:"churn-tv",tags:tags.join(",")});
@@ -861,7 +861,7 @@ it.each(["tracked","round","pack","joined","twice","outage","retarget","exhaust"
     return;
   }
   const fake = fakes({
-    ...(pack ? {fileNames:async () => ["expanded","mixed"].includes(mode) && !missing ? ["Pack/a.mkv"] : ["Pack/a.mkv","Pack/b.mkv"]} : {}),
+    ...(pack ? {fileNames:async () => ["expanded","mixed","pendingExpansion"].includes(mode) && !missing ? ["Pack/a.mkv"] : ["Pack/a.mkv","Pack/b.mkv"]} : {}),
     preview:async () => outage ? [] : pack ? (mode === "joined"
       ? [{...episodeItem,path:"/data/churn-tv/Pack/a.mkv",episodes:[{id:12},{id:13}]}]
       : [12,13].map((id,i) => ({...episodeItem,path:"/data/churn-tv/Pack/"+(i ? "b" : "a")+".mkv",episodes:[{id}]}))) : tags.includes("churn-series-9") ? [{...episodeItem,series:{id:9},episodes:[{id:18}]}] : [episodeItem],
@@ -889,6 +889,27 @@ it.each(["tracked","round","pack","joined","twice","outage","retarget","exhaust"
     }
     await poll();
     expect(sends).toBe(["prepared","legacyPrepared"].includes(mode) ? 1 : 2);
+    return;
+  }
+  if(mode === "pendingExpansion") {
+    missing = 13;
+    await verify("second");
+    await poll();
+    landed = true;
+    await poll();
+    await poll();
+    await poll();
+    expect(payloads[1]?.map(file => file.episodeIds)).toEqual([[13]]);
+    return;
+  }
+  if(mode === "vanished") {
+    landed = true;
+    fake.deps.fileIds = async () => new Map([[12,undefined]]);
+    await poll();
+    t += 7200000;
+    await poll();
+    expect(sends).toBe(1);
+    expect(tags).toContain("churn-import-failed");
     return;
   }
   if(mode === "tracked") {
