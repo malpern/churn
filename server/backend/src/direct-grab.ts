@@ -359,18 +359,27 @@ export async function grabTorrentDirect(
   ];
   let needsReconciliation = false;
   let added: string | null | undefined;
+  let ambiguous = false;
   let authorizedHash: string | undefined;
   const identify = (queue: unknown) => {
-    if (added === null || !ticket || ticketCount(queue, ticket) !== 1) return undefined;
+    if (ambiguous || added === null || !ticket) return undefined;
+    const holders = ticketCount(queue, ticket);
+    if (holders > 1) ambiguous = true;
+    if (holders !== 1) return undefined;
     const entries = queueEntries(queue);
     const advertised = transferId(release.infoHash);
     // The advertised hash is not proof a pending URL fetched that torrent.
     const candidates = entries.filter(t => ticket && splitTags(t.tags).includes(ticket));
     if (candidates.length !== 1) return undefined;
     const exact = candidates[0]!;
+    if (exact.category !== category) return undefined;
     const tags = splitTags(exact.tags);
     const hash = transferId(exact.hash);
-    if (!hash || (authorizedHash && hash !== authorizedHash)) return undefined;
+    if (!hash) return undefined;
+    if (authorizedHash && hash !== authorizedHash) {
+      ambiguous = true;
+      return undefined;
+    }
     const staged = tags.includes(DIRECT_PENDING_TAG);
     if (staged && tags.includes(DIRECT_IMPORTED_TAG)) return undefined;
     if (!staged && (hash !== authorizedHash ||
@@ -400,6 +409,7 @@ export async function grabTorrentDirect(
       const verify = async (staged: boolean) => {
         const current = identify(await client.getTorrents(budget()));
         if (!current || transferId(current.hash) !== hash) return false;
+        if (clock() > end) return false;
         const observed = splitTags(current.tags);
         return observed.includes(DIRECT_PENDING_TAG) === staged &&
           (observed.includes(DIRECT_IMPORT_TAG) || observed.includes(DIRECT_IMPORTED_TAG));
@@ -484,7 +494,7 @@ export async function grabTorrentDirect(
       for (const delay of [0, 250, 500, 1000, 1000, 1000, 1000, 1500]) {
         const budget = Math.floor(deadline - now());
         if (budget <= 0) break;
-        const wait = Math.min(delay, Math.max(0, budget - 250));
+        const wait = Math.min(delay, Math.max(0, budget - 500));
         if (wait) await pause(wait);
         let queue: QbittorrentTorrent[];
         try {
@@ -635,7 +645,7 @@ async function findExistingTorrent(
   allowTitleMatch: boolean,
 ): Promise<QbittorrentTorrent | undefined> {
   const source = directDownloadSource(release) ?? "";
-  const magnet = /^magnet:\?/i.test(source);
+  const magnet = /^magnet:/i.test(source);
   const advertised = normalizeInfoHash(release.infoHash);
   const topics = magnet ? new URLSearchParams(source.slice(8)).getAll("xt") : [];
   const hashes = topics.map(magnetTopic).filter((id): id is string => !!id);
@@ -644,6 +654,8 @@ async function findExistingTorrent(
     if (id) hashes.push(id);
   }
   const conflict = () => new ApiError(409, "conflicting_transfer", "This copy has conflicting identifiers. Choose another copy.");
+  if (magnet && (!/^magnet:\?/i.test(source) || !topics.length || !hashes.length ||
+      topics.some(topic => !magnetTopic(topic)))) throw conflict();
   if (new Set(hashes).size !== new Set(hashes.map(id => id.length)).size) throw conflict();
   let torrents: QbittorrentTorrent[];
   try {

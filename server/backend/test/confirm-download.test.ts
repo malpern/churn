@@ -28,7 +28,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
       tags = tags.split(",").filter(tag => !remove.includes(tag)).join(",");
     },
     deleteRequestTag: async (tag: string) => { beforeDeletion.push([...accounting]); removed.push(tag); if (mode === "cleanup") throw new Error("cleanup"); },
-    getTorrents: async () => {
+    getTorrents: async (timeout = 500) => {
       if (adds && !verifying) polls++;
       verifying = false;
       if (mode === "malformed" && polls >= 8) return {} as never;
@@ -41,13 +41,16 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
       if (mode === "magnet:zeros") return [{hash: "d".repeat(40), infohash_v1: "0".repeat(40), state: "missingFiles"}];
       if (mode === "magnet:pending") return [{hash: "c".repeat(40), state: "downloading", tags: "churn-direct,churn-import,churn-unverified"}];
       if (mode.startsWith("magnet:")) return [{hash: "c".repeat(40), state: mode.slice(7)}];
-      if (adds && mode === "latency") elapsed += 100;
+      if (adds && mode === "latency") {
+        elapsed += Math.min(timeout, 100);
+        if (timeout < 100) throw new Error("timeout");
+      }
       if (adds && mode === "transient" && polls === 1) { throw new Error("temporary"); }
       if (adds && mode === "duplicate") return [{hash: "c".repeat(40), state: "downloading", tags: "churn-series-1"}];
       if (adds && mode === "race" && polls === 1) return [{hash: "c".repeat(40), state: "downloading"}];
       if (adds && polls >= confirmAt) {
         const state = ["error", "missingFiles"].includes(mode) ? mode : "downloading";
-        const entry = { size: 42, tags: mode === "untagged" ? "" : tags, state, hash: "b".repeat(40), name: "Renamed by provider" };
+        const entry = { category: mode === "wrongCategory" || (mode === "changedCategory" && tags.includes("churn-import")) ? "sonarr" : "churn-tv", size: 42, tags: mode === "untagged" ? "" : tags, state, hash: "b".repeat(40), name: "Renamed by provider" };
         if (mode === "delayMedia" && polls <= 9) return [{ ...entry, tags: tags.replace("churn-series-1", "") }];
         if (mode === "extra") return [{ ...entry, tags: tags + ",churn-series-2" }];
         if (mode.startsWith("omit:")) return [{ ...entry, tags: tags.split(",").filter(t => !t.startsWith(mode.slice(5))).join(",") }];
@@ -56,9 +59,9 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
         if (mode === "lateTags" && polls === 1) return [{ ...entry, tags: "" }];
         if (mode === "badTwin") return [entry, {...entry, hash: "d".repeat(40), name: 2 as never}];
         if (mode === "wrongID") return [{ ...entry, tags, hash: "d".repeat(40) }];
-        if (mode === "two" || mode === "reverse") {
+        if (mode === "two" || mode === "reverse" || (polls === 1 && mode.startsWith("brief"))) {
           const rows = [entry, { ...entry, hash: "d".repeat(40) }];
-          return mode === "two" ? rows : rows.reverse();
+          return mode === "two" || mode === "brief" ? rows : rows.reverse();
         }
         if (mode === "complete") return [{ ...entry, tags: tags + ",churn-imported", state: "uploading", progress: 1 }];
         if (mode === "imported") return [{ ...entry, tags: tags + ",churn-imported" }];
@@ -93,7 +96,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
     },
   };
   const run = () => grabTorrentDirect(config,
-    { size: 42, infoHash: mode === "magnet:zeros" ? "0".repeat(40) : mode === "lost" ? undefined : mode.startsWith("magnet:") || ["incomplete", "different"].includes(mode) ? "c".repeat(40) : "b".repeat(40), title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: mode.startsWith("magnet:conflict") ? "magnet:?xt=urn:btih:" + "a".repeat(40) + "&xt=urn:btih:" + "b".repeat(40) : mode === "magnet:btmh" ? "magnet:?xt=urn:btmh:1220" + "a".repeat(64) : mode.startsWith("magnet:") ? "magnet:?xt=urn:btih:" + "c".repeat(40) : "https://prowlarr.test/1/download?link=example" },
+    { size: 42, infoHash: mode === "magnet:zeros" ? "0".repeat(40) : mode === "lost" || mode.startsWith("brief") ? undefined : mode.startsWith("magnet:") || ["incomplete", "different"].includes(mode) ? "c".repeat(40) : "b".repeat(40), title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: mode.startsWith("invalidTopic:") ? "magnet:?xt=" + mode.slice(13) : mode.startsWith("magnet:conflict") ? "magnet:?xt=urn:btih:" + "a".repeat(40) + "&xt=urn:btih:" + "b".repeat(40) : mode === "magnet:btmh" ? "magnet:?xt=urn:btmh:1220" + "a".repeat(64) : mode.startsWith("magnet:") ? "magnet:?xt=urn:btih:" + "c".repeat(40) : "https://prowlarr.test/1/download?link=example" },
     { kind: "series", arrId: 1, title: "South Park", coverage: { seasonNumbers: [28], episodeNumbers: [1] } },
     { client, actor: { id: "sam", name: "Sam", isAdmin: false },
       quota: { reserve: async (_, n) => { accounting.push(n); }, release: (_, n) => { accounting.push(-n); } },
@@ -403,4 +406,17 @@ it.each(["different", "badTwin"])("does not authorize ambiguous metadata %s", as
   const test = scenario(1, 1, mode);
   await expect(test.run()).rejects.toMatchObject({code: "download_unconfirmed"});
   expect(test.importable()).toBe(false);
+});
+
+it.each(["brief", "briefReverse", "wrongCategory", "changedCategory"])("quarantines %s through reconciliation", async mode => {
+  const test = scenario(1, 1, mode);
+  await expect(test.run()).rejects.toMatchObject({code: "download_unconfirmed"});
+  await test.deferred[0]!();
+  expect(test.importable()).toBe(false);
+});
+it.each(["urn:btih:abc", "urn:btih:" + "0".repeat(40), "urn:btmh:1220abc", "unsupported",
+  "urn:btih:" + "a".repeat(40) + "&xt=urn:btmh:invalid"])("rejects invalid topics %s", async topic => {
+  const test = scenario(1, 1, "invalidTopic:" + topic);
+  await expect(test.run()).rejects.toMatchObject({code: "conflicting_transfer"});
+  expect(test.counts().adds).toBe(0);
 });

@@ -4018,7 +4018,7 @@ describe("create requests", () => {
     let observedTags: string | undefined;
     installFetch((url, init) => {
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
-        return jsonResponse(qbittorrentAdd ? [{hash: "a".repeat(40), size: 1000, state: "downloading", tags: observedTags ?? qbittorrentAdd.get("tags")}] : []);
+        return jsonResponse(qbittorrentAdd ? [{hash: "a".repeat(40), size: 1000, state: "downloading", category: "churn-movies", tags: observedTags ?? qbittorrentAdd.get("tags")}] : []);
       }
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
         qbittorrentAdd = new URLSearchParams(String(init?.body));
@@ -4484,7 +4484,7 @@ describe("disk shares", () => {
         return new Response("");
       }
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
-        return jsonResponse(added ? [{ hash: "a".repeat(40), tags: added, size: 1000, state: "downloading" }] : []);
+        return jsonResponse(added ? [{ hash: "a".repeat(40), category: added.includes("churn-series-") ? "churn-tv" : "churn-movies", tags: added, size: 1000, state: "downloading" }] : []);
       }
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
         adds.push(new URLSearchParams(String(init?.body)));
@@ -4651,7 +4651,7 @@ describe("disk shares", () => {
         return new Response("");
       }
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
-        return jsonResponse(added ? [{ hash: "a".repeat(40), tags: added, size: 1000, state: "downloading" }] : []);
+        return jsonResponse(added ? [{ hash: "a".repeat(40), category: added.includes("churn-series-") ? "churn-tv" : "churn-movies", tags: added, size: 1000, state: "downloading" }] : []);
       }
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
         added = new URLSearchParams(String(init?.body)).get("tags") ?? undefined;
@@ -6311,7 +6311,7 @@ describe("show releases", () => {
         return new Response("");
       }
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
-        return jsonResponse(added ? [{ hash: "a".repeat(40), tags: added, size: 1000, state: "downloading" }] : []);
+        return jsonResponse(added ? [{ hash: "a".repeat(40), category: added.includes("churn-series-") ? "churn-tv" : "churn-movies", tags: added, size: 1000, state: "downloading" }] : []);
       }
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
         added = new URLSearchParams(String(init?.body)).get("tags") ?? undefined;
