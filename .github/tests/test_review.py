@@ -68,6 +68,8 @@ class Verification(unittest.TestCase):
         self.verify([BODY])
 
     def test_accepts_both_reviewers(self):
+        self.verify([BODY.replace("No problems found.", "1 problems: 0 important.") +
+                     "\n\n    minor · file:1 — Missing edge case. Add a test."])
         for provider in ("codex", "claude"):
             self.verify([BODY.replace("codex", provider)])
 

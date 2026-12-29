@@ -6,6 +6,14 @@ import type { FastifyInstance } from "fastify";
 import { type AuthContext, requireAuth, type SessionStore } from "../auth.js";
 import { ApiError } from "../errors.js";
 
+function movieId(id: unknown): id is string {
+  return typeof id === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(id);
+}
+
+function receipt(id: unknown): id is string {
+  return typeof id === "string" && id.length === 36;
+}
+
 interface RequestEntry { id: string; itemId: string; created: number }
 interface Phone {
   id: string;
@@ -25,7 +33,7 @@ export function registerIPhoneDownloads(app: FastifyInstance, sessions: SessionS
     const data = JSON.parse(readFileSync(file, "utf8"));
     if (!Array.isArray(data) || !data.every(p => typeof p?.id === "string" &&
       typeof p.device === "string" && typeof p.userId === "string" && Array.isArray(p.requests) &&
-      p.requests.every((r: RequestEntry) => typeof r?.id === "string" && typeof r.itemId === "string"
+      p.requests.every((r: RequestEntry) => receipt(r?.id) && movieId(r.itemId)
         && Number.isFinite(r.created)))) throw new Error("Invalid inbox");
     phones = data;
   } catch (error) {
@@ -86,7 +94,7 @@ export function registerIPhoneDownloads(app: FastifyInstance, sessions: SessionS
     const body = request.body as { phoneId?: unknown; itemIds?: unknown } | null;
     const ids = body?.itemIds;
     if (!Array.isArray(ids) || ids.length < 1 || ids.length > 50 ||
-        !ids.every(id => typeof id === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(id))) {
+        !ids.every(movieId)) {
       throw new ApiError(400, "invalid_items", "Choose up to 50 movies");
     }
     await edit(next => {
@@ -110,7 +118,7 @@ export function registerIPhoneDownloads(app: FastifyInstance, sessions: SessionS
     check(auth, "phone");
     const received = (request.body as { received?: unknown } | null)?.received;
     if (!Array.isArray(received) || received.length > 50 ||
-        !received.every(id => typeof id === "string" && id.length === 36)) {
+        !received.every(receipt)) {
       throw new ApiError(400, "invalid_receipt", "Expected request IDs");
     }
     return edit(next => {

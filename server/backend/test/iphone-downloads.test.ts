@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it, onTestFinished } from "vitest";
@@ -25,9 +25,9 @@ async function fixture() {
   } as unknown as AppConfig, { onResponse: contract.check, inboxClock: () => clock });
   let app = await start();
   const file = path.join(serverDir, "state", "iphone-downloads.json");
-  const restart = async (corrupt = false) => {
+  const restart = async (corrupt?: string) => {
     await app.close();
-    if (corrupt) writeFileSync(file, "bad");
+    if (corrupt) writeFileSync(file, corrupt);
     app = await start();
   };
   onTestFinished(async () => {
@@ -97,7 +97,7 @@ it("persists pending requests and receipts across restarts", async () => {
 
 it("leaves unreadable queue data alone and isolates the failure", async () => {
   const { restart, file, phone, inbox } = await fixture();
-  await restart(true);
+  await restart("bad");
   expect((await inbox(phone)).statusCode).toBe(503);
   expect(readFileSync(file, "utf8")).toBe("bad");
 });
@@ -112,4 +112,27 @@ it("expires outstanding requests after exactly two weeks", async () => {
   advance(1);
   expect((await send(mac, target, ["new"])).statusCode).toBe(204);
   expect((await inbox(phone)).json().requests).toEqual([{ id: expect.any(String), itemId: "new" }]);
+});
+
+it("rejects invalid stored receipts without dropping data", async () => {
+  const { restart, file, phone, inbox } = await fixture();
+  const invalid = JSON.stringify([{ id: "p", device: "d", userId: "a", requests: [{ id: "bad", itemId: "m", created: 0 }] }]);
+  await restart(invalid);
+  expect((await inbox(phone)).statusCode).toBe(503);
+  expect(readFileSync(file, "utf8")).toBe(invalid);
+});
+
+it("never publishes a failed write and accepts the next edit", async () => {
+  const { restart, file, mac, send, phone, inbox } = await fixture();
+  const target = (await inbox(phone)).json().phoneId;
+  await send(mac, target, ["a"]);
+  const backup = file + ".original";
+  renameSync(file, backup);
+  mkdirSync(file);
+  expect((await send(mac, target, ["b"])).statusCode).toBe(500);
+  rmSync(file, { recursive: true });
+  renameSync(backup, file);
+  expect((await send(mac, target, ["c"])).statusCode).toBe(204);
+  await restart();
+  expect((await inbox(phone)).json().requests.map((r: { itemId: string }) => r.itemId)).toEqual(["a", "c"]);
 });
