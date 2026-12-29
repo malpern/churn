@@ -20,6 +20,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
     getTorrents: async () => {
       if (adds) polls++;
       if (mode === "malformed" && polls >= 8) return {} as never;
+      if (mode === "magnet:zeros") return [{hash: "d".repeat(40), infohash_v1: "0".repeat(40), state: "missingFiles"}];
       if (mode.startsWith("magnet:")) return [{hash: "c".repeat(40), state: mode.slice(7)}];
       if (adds && mode === "latency") elapsed += 100;
       if (adds && mode === "transient" && polls === 1) { throw new Error("temporary"); }
@@ -57,7 +58,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
     addTags: async () => {},
   };
   const run = () => grabTorrentDirect(config,
-    { size: 42, infoHash: mode === "lost" ? undefined : "c".repeat(40), title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: mode.startsWith("magnet:") ? "magnet:?xt=urn:btih:" + "c".repeat(40) : "https://prowlarr.test/1/download?link=example" },
+    { size: 42, infoHash: mode === "magnet:zeros" ? "0".repeat(40) : mode === "lost" ? undefined : "c".repeat(40), title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: mode.startsWith("magnet:") ? "magnet:?xt=urn:btih:" + "c".repeat(40) : "https://prowlarr.test/1/download?link=example" },
     { kind: "series", arrId: 1, title: "South Park", coverage: { seasonNumbers: [28], episodeNumbers: [1] } },
     { client, actor: { id: "sam", name: "Sam", isAdmin: false },
       quota: { reserve: async (_, n) => { accounting.push(n); }, release: (_, n) => { accounting.push(-n); } },
@@ -197,11 +198,11 @@ it.each([[1, "meta", 2], [0, "meta", 2]] as const)("holds storage for %s/%s", as
   expect(test.accounting).toEqual([42, -42]);
 });
 
-it("keeps checking a conflicting returned ID during reconciliation", async () => {
+it("refuses conflicting IDs without double charging the user", async () => {
   const test = scenario(1, 0, "wrongID");
   await expect(test.run()).rejects.toMatchObject({code: "download_unconfirmed"});
   await test.deferred[0]!();
-  expect(test.counts().polls).toBe(13);
+  expect(test.counts().polls).toBe(9);
   expect(test.accounting).toEqual([42, -42]);
 });
 
@@ -239,4 +240,8 @@ it("releases the reservation before cleanup starts", async () => {
   const test = scenario(1);
   await test.run();
   expect(test.beforeDeletion).toEqual([[42, -42]]);
+});
+
+it("ignores zero placeholder hashes when checking for a magnet", async () => {
+  await expect(scenario(1, 0, "magnet:zeros").run()).resolves.toMatchObject({ alreadyDownloading: false });
 });

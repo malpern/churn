@@ -451,8 +451,11 @@ export async function grabTorrentDirect(
           for (const delay of [2000, 5000, 10000, 20000, 30000]) {
             await pause(delay);
             const queue = await client.getTorrents(Math.min(1200, config.requestTimeoutMs)).catch(() => []);
-            const exact = identify(queue);
-            if (exact && accounted(exact)) break;
+            // Accounting is independent of the grab result. Even a
+            // conflicting ID can already count against this user's quota.
+            const charged = queueEntries(queue).find(t => splitTags(t.tags).includes(ticket) &&
+              confirmedTransfer(t) && accounted(t));
+            if (charged) break;
           }
         } finally {
           await cleanup();
@@ -537,8 +540,12 @@ async function findExistingTorrent(
     return undefined;
   }
 
-  const wantedHash = /^https?:/i.test(directDownloadSource(release) ?? "")
-    ? transferId(release.infoHash) : normalizeInfoHash(release.infoHash);
+  const source = directDownloadSource(release) ?? "";
+  const magnet = /^magnet:\?/i.test(source);
+  const advertised = normalizeInfoHash(release.infoHash);
+  const magnetId = magnet ? new URLSearchParams(source.slice(8)).getAll("xt")
+    .map(transferId).find(Boolean) : undefined;
+  const wantedHash = magnetId ?? (magnet && !/^0+$/.test(advertised) ? advertised : transferId(advertised));
   if (wantedHash) {
     const match = torrents.find((torrent) =>
       [torrent.hash, torrent.infohash_v1, torrent.infohash_v2]
