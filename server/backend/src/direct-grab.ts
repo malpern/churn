@@ -333,8 +333,9 @@ export async function grabTorrentDirect(
     ...(ticket ? [ticket] : []),
   ];
   let needsReconciliation = false;
-  let added: string | undefined;
+  let added: string | null | undefined;
   const identify = (queue: unknown) => {
+    if (added === null) return undefined;
     const entries = queueEntries(queue);
     const matches = (t: QbittorrentTorrent) => added &&
       [t.hash, t.infohash_v1, t.infohash_v2].some(value => transferId(value) === added);
@@ -383,8 +384,11 @@ export async function grabTorrentDirect(
       if (result && result.failed > 0 && !result.added && !result.pending) {
         throw new UpstreamError("qbittorrent", "http", "qBittorrent rejected that torrent");
       }
-      added = result?.added === 1 && !result.pending && !result.failed && result.torrentIds.length === 1
-        ? transferId(result.torrentIds[0]) : undefined;
+      // Undefined means the legacy or pending response supplied no ID.
+      // Null means the response supplied contradictory or invalid IDs.
+      if (result && result.torrentIds.length > 0) {
+        added = result.torrentIds.length === 1 ? transferId(result.torrentIds[0]) ?? null : null;
+      }
       const pause = options.pause ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
       const now = options.monotonic ?? (() => performance.now());
       const deadline = now() + 6500;
@@ -432,10 +436,10 @@ export async function grabTorrentDirect(
     throw directGrabError(error);
   } finally {
     const cleanup = async () => {
+      if (options.quota && options.actor) options.quota.release(options.actor.id, bytes);
       if (ticket) await client.deleteRequestTag(ticket).catch(() => {
         console.warn("qBittorrent request tag cleanup failed");
       });
-      if (options.quota && options.actor) options.quota.release(options.actor.id, bytes);
     };
     if (ticket && needsReconciliation) {
       // Keep the reservation while the provider may still finish. Never

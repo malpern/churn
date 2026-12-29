@@ -251,8 +251,8 @@ export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: nu
       const pending = value.pending_count === undefined ? 0 : nonNegativeInteger(value.pending_count);
       const failed = nonNegative(Number(value.failure_count)) ?? 0;
       const torrentIds = Array.isArray(value.added_torrent_ids)
-        ? value.added_torrent_ids.filter((id): id is string => typeof id === "string")
-        : [];
+        ? value.added_torrent_ids.map(id => typeof id === "string" ? id : "")
+        : value.added_torrent_ids == null ? [] : [""];
       if (added === undefined || pending === undefined || failed < 0) {
         throw new UpstreamError(
           "qbittorrent",

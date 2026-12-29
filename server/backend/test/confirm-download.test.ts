@@ -5,6 +5,7 @@ import { grabTorrentDirect } from "../src/direct-grab.js";
 
 function scenario(confirmAt: number, pending = 1, mode = "normal") {
   const deferred: (() => Promise<void>)[] = [];
+  const beforeDeletion: number[][] = [];
   const accounting: number[] = [];
   let elapsed = 0;
   let polls = 0;
@@ -15,7 +16,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
   const client = {
     getDefaultSavePath: async () => "/data",
     ensureCategory: async () => {},
-    deleteRequestTag: async (tag: string) => { removed.push(tag); if (mode === "cleanup") throw new Error("cleanup"); },
+    deleteRequestTag: async (tag: string) => { beforeDeletion.push([...accounting]); removed.push(tag); if (mode === "cleanup") throw new Error("cleanup"); },
     getTorrents: async () => {
       if (adds) polls++;
       if (mode === "malformed" && polls >= 8) return {} as never;
@@ -26,12 +27,13 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
       if (adds && mode === "race" && polls === 1) return [{hash: "c".repeat(40), state: "downloading"}];
       if (adds && polls >= confirmAt) {
         const state = ["error", "missingFiles"].includes(mode) ? mode : "downloading";
-        const entry = { size: 42, tags: mode === "untagged" || mode === "zero" ? "" : tags, state, hash: "b".repeat(40), name: "Renamed by provider" };
+        const entry = { size: 42, tags: mode === "untagged" ? "" : tags, state, hash: "b".repeat(40), name: "Renamed by provider" };
         if (mode.startsWith("omit:")) return [{ ...entry, tags: tags.split(",").filter(t => !t.startsWith(mode.slice(5))).join(",") }];
         if (mode.startsWith("active:")) return [{ ...entry, state: mode.slice(7) }];
         if (mode === "meta" && polls === 1) return [{ ...entry, size: 0, state: "metaDL" }];
         if (mode === "lateTags" && polls === 1) return [{ ...entry, tags: "" }];
         if (mode === "wrongID") return [{ ...entry, tags, hash: "d".repeat(40) }];
+        if (mode === "zeroQueue") return [{ ...entry, hash: "0".repeat(40) }];
         if (mode === "zero") return [{ ...entry, infohash_v2: "0".repeat(64) }];
         if (mode === "placeholder" && polls === 9) return [{ tags }];
         if (mode === "noState") return [{ tags, hash: entry.hash }];
@@ -60,7 +62,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
     { client, actor: { id: "sam", name: "Sam", isAdmin: false },
       quota: { reserve: async (_, n) => { accounting.push(n); }, release: (_, n) => { accounting.push(-n); } },
       deferCleanup: work => { deferred.push(work); }, monotonic: () => elapsed, pause: async ms => { elapsed += mode === "slow" ? 7000 : ms; } });
-  return { run, accounting, removed, deferred, ticket: () => tags.split(",").find(t => t.startsWith("churn-request-")), counts: () => ({ polls, adds }) };
+  return { run, beforeDeletion, accounting, removed, deferred, ticket: () => tags.split(",").find(t => t.startsWith("churn-request-")), counts: () => ({ polls, adds }) };
 }
 
 it.each([0, 1])("does not report a rejected remote link as grabbed (pending %i)", async pending => {
@@ -227,4 +229,14 @@ it.each(["forcedDL", "stalledDL", "queuedDL"])("avoids double charging %s", asyn
 
 it.each(["churn-user-", "churn-import", "churn-series-", "churn-covers-"])("requires %s even with the ticket", async tag => {
   await expect(scenario(1, 1, "omit:" + tag).run()).rejects.toMatchObject({ code: "download_unconfirmed" });
+});
+
+it("rejects a tagged placeholder without a usable queue hash", async () => {
+  await expect(scenario(1, 1, "zeroQueue").run()).rejects.toMatchObject({code: "download_unconfirmed"});
+});
+
+it("releases the reservation before cleanup starts", async () => {
+  const test = scenario(1);
+  await test.run();
+  expect(test.beforeDeletion).toEqual([[42, -42]]);
 });
