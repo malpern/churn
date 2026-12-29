@@ -737,11 +737,11 @@ export async function grabTorrentDirect(
 		if (!hasImportMarker(torrent) || (!known && missing.length) || uncertain(config.stateDir,torrent)) throw refuse();
 		if (!valid(torrent, missing)) throw refuse();
 		const sent=splitTags(torrent.tags).includes(SENT);
-		if (sent || boundTicket(torrent)) {
+		if (sent || known && !missing.length) {
 			const {createDirectImporter}=await import("./direct-import.js");
 			if(!known || missing.length || sent && splitTags(torrent.tags).find(t=>OWNER_TAG_PATTERN.test(t))!==ownerTag || sent && !stillAuthorized(torrent,await client.getTorrents()) ||
 				!createDirectImporter(config).recheck(torrent)) throw refuse();
-		} else if (!known || missing.length) {
+		} else {
 			const hash = transferId(torrent.hash)!;
 			if (!locked) {
 				const guard=claim(config.stateDir,"bind-"+hash);

@@ -953,7 +953,7 @@ it.each([0,1,2])("limits failed preparations %i",async changed => {
 	fake.expectStarts(0);
 });
 
-it.each(["lateRemoval","legacyRepeat","lostTags","failedSwitch","repeat","aliasUncertain","during","commandRepair","lateSent","aliasAfter","ambiguousSent","gone","legacyAlias","returning","latePin","restored","retryRegrab","aliasLate","pinnedAgain","aliasReconcile","sentAgain","partialTerminal","retrySwitch","forgotten","repairLost","runningSwitch","lostSwitch","lateDeselect","pendingExpansion","vanished","tracked","round","pack","joined","twice","outage","retarget","interrupted","exhaust","incomplete","expanded","mixed","moved","history","replaced","prepared","deleted","unrelated","badPath","newId","legacyPrepared","legacyReplaced","legacyDeleted"])("resumes a verified dispatch after restart: %s",async mode => {
+it.each(["legacyLoss","lateRemoval","legacyRepeat","lostTags","failedSwitch","repeat","aliasUncertain","during","commandRepair","lateSent","aliasAfter","ambiguousSent","gone","legacyAlias","returning","latePin","restored","retryRegrab","aliasLate","pinnedAgain","aliasReconcile","sentAgain","partialTerminal","retrySwitch","forgotten","repairLost","runningSwitch","lostSwitch","lateDeselect","pendingExpansion","vanished","tracked","round","pack","joined","twice","outage","retarget","interrupted","exhaust","incomplete","expanded","mixed","moved","history","replaced","prepared","deleted","unrelated","badPath","newId","legacyPrepared","legacyReplaced","legacyDeleted"])("resumes a verified dispatch after restart: %s",async mode => {
 	const is = (...cases:string[]) => cases.includes(mode);
 	const cfg = config(),dir=cfg.stateDir;
 	const sent=(n:number)=>expect(sends).toBe(n);
@@ -971,7 +971,7 @@ it.each(["lateRemoval","legacyRepeat","lostTags","failedSwitch","repeat","aliasU
 	};
 	async function verify(ticket="second") {
 		if(mode.startsWith("legacy") && ticket === "first") {
-			tags = [DIRECT,SERIES,"churn-import",...(is("legacyRepeat")?[mediaOwnerTag("sam")]:[])];
+			tags = [DIRECT,SERIES,"churn-import",...(is("legacyRepeat","legacyLoss")?[mediaOwnerTag("sam")]:[])];
 			return;
 		}
 		const media = (ticket === "second" && is("gone","returning","newId","runningSwitch","lostSwitch","retrySwitch","failedSwitch") || ticket === "third" && is("retarget","interrupted")) ? OTHER : SERIES;
@@ -1023,7 +1023,7 @@ it.each(["lateRemoval","legacyRepeat","lostTags","failedSwitch","repeat","aliasU
 		queue:async () => outage && !is("outage") && !is("retarget") ? [] : [row()],
 		addTags:async (_,added) => {tags.push(...added); if(is("prepared","legacyPrepared") && t === 1000) outage = true;},
 		removeTags:async (_,removed) => {tags = tags.filter(t => !removed.includes(t));},
-		start:async (_,files) => { payloads.push(files); sends++; if((is("retryRegrab","retrySwitch") && sends === 1) || (is("repairLost") && sends === 2) || is("lostTags","lostSwitch","aliasUncertain","history","replaced","legacyReplaced")) throw new Error("lost"); return {id:99}; },
+		start:async (_,files) => { payloads.push(files); sends++; if((is("retryRegrab","retrySwitch") && sends === 1) || (is("repairLost") && sends === 2) || is("legacyLoss","lostTags","lostSwitch","aliasUncertain","history","replaced","legacyReplaced")) throw new Error("lost"); return {id:99}; },
 		fileIds:async target => pack ? new Map(target.episodeIds.map(id=>[id,landed && id !== missing && !(is("mixed") && id === 13) && id !== 14 ? id+50 : undefined])) : target.arrId === 9 ? new Map([[18,undefined]]) : new Map([[12,landed ? 77 : undefined]]),
 		command:async (_,id) => {queries++; return {id,status:landed ? "completed" : "queued"};},
 		commands:async () => [],
@@ -1060,7 +1060,7 @@ it.each(["lateRemoval","legacyRepeat","lostTags","failedSwitch","repeat","aliasU
 	const grab=(id:string)=>grabTorrentDirect(cfg,{infoHash:HASH,downloadUrl:"https://example.test/file"},
 		{kind:"series",arrId:3,title:"Show"},
 		{actor:{id,name:id,isAdmin:false},client:{...client,getDefaultSavePath:async()=>"/data",ensureCategory:async()=>{},addTorrent:no,deleteRequestTag:no}});
-	if(is("lostTags")){
+	if(is("lostTags","legacyLoss")){
 		tags=tags.filter(t=>t!==SENT && t!==FAILED);
 		await expect(grab("sam")).rejects.toMatchObject({code:"download_needs_attention"});
 		return;
