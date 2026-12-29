@@ -406,7 +406,7 @@ function checkLocation(dir:string,row:QbittorrentTorrent,location:Location,pin:b
         catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
       }
       const saved = JSON.parse(readFileSync(name,"utf8")) as Location;
-      if (saved.root !== location.root || ((content || saved.content) && saved.content !== location.content))
+      if (saved.root !== location.root || (location.content && (content || saved.content) && saved.content !== location.content))
         throw new Error("Import location changed");
     };
     verify(file,false);
@@ -448,8 +448,15 @@ export function legacyOutstanding(dir:string,row:QbittorrentTorrent) {
   return identities(row).some(id=>grants.includes("uncertain:"+id));
 }
 
+export function migratedSent(dir:string,row:QbittorrentTorrent) {
+  if (boundTicket(row)) return false;
+  const grants=JSON.parse(readFileSync(legacyFile(dir),"utf8"));
+  return grants.includes("sent:"+legacyKey(row)) ||
+    grants.includes("sent:"+legacyKey({...row,content_path:undefined}));
+}
+
 export function recordLegacyRetry(dir:string,row:QbittorrentTorrent) {
-  if (boundTicket(row) || !splitTags(row.tags).includes(DIRECT_IMPORT_FAILED_TAG)) return;
+  if (boundTicket(row)) return;
   const file = receipt(dir,"retry-"+legacyKey(row));
   if (!lstatSync(file,{throwIfNoEntry:false})) publish(file,[legacyKey(row)]);
 }
@@ -462,9 +469,9 @@ export function approved(dir:string, row:QbittorrentTorrent, pin = false): boole
       const grants = JSON.parse(readFileSync(legacyFile(dir),"utf8"));
       if (!Array.isArray(grants)) return false;
       const granted = (key:string) => {
-        if (grants.includes("sent:"+key)) return splitTags(row.tags).includes(DIRECT_IMPORTED_TAG);
-        if (grants.includes("failed:"+key)) {
-          if (splitTags(row.tags).includes(DIRECT_IMPORT_FAILED_TAG)) return true;
+        const sent = grants.includes("sent:"+key);
+        if (sent || grants.includes("failed:"+key)) {
+          if (splitTags(row.tags).includes(sent ? DIRECT_IMPORTED_TAG : DIRECT_IMPORT_FAILED_TAG)) return true;
           const allowed = receipt(dir,"retry-"+legacyKey(row));
           return lstatSync(allowed,{throwIfNoEntry:false}) !== undefined &&
             JSON.parse(readFileSync(allowed,"utf8"))[0] === legacyKey(row);
@@ -610,7 +617,7 @@ export async function grabTorrentDirect(
     // Never change a bound title's owner or coverage from a second grab.
     if (missing.length && (parseMediaDownloadTag(torrent.tags) ||
         splitTags(torrent.tags).some(t => t.startsWith(permissionPrefix) || t === DIRECT_IMPORTED_TAG))) throw refuse();
-    if (!approved(config.stateDir, torrent) && hasImportMarker(torrent)) throw refuse();
+    if (!hasImportMarker(torrent) || !approved(config.stateDir,torrent)) throw refuse();
     if (!valid(torrent, missing)) throw refuse();
     if (missing.length) {
       const hash = transferId(torrent.hash)!;

@@ -194,6 +194,11 @@ describe("direct grab media tags", () => {
     expect(test.client.addTorrent).not.toHaveBeenCalled();
   });
 
+  it("refuses an imported tag without durable permission",async()=>{
+    const test=download("churn-direct,churn-imported,churn-movie-7");
+    await expect(grabTorrentDirect(config(),release,movie,{...timing,client:test.client})).rejects.toThrow();
+  });
+
   it("refuses malformed initial queue without adding", async()=>{
     const test=download();
     const client={...test.client,getTorrents:async()=>({} as never)};

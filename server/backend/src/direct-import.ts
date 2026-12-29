@@ -9,7 +9,7 @@ import {
   DIRECT_IMPORTED_TAG,
   DIRECT_IMPORT_FAILED_TAG,
   hasImportMarker,
-  legacyOutstanding, recordLegacyRetry, migrateLegacyImports, validImportPermission, stillAuthorized, approved, importMetadata, boundTicket,
+  migratedSent, legacyOutstanding, recordLegacyRetry, migrateLegacyImports, validImportPermission, stillAuthorized, approved, importMetadata, boundTicket,
   isDirectDownloadTorrent,
   parseMediaDownloadTag,
 } from "./direct-grab.js";
@@ -601,6 +601,7 @@ export function createDirectImporter(
       // An alias first seen during preview may resolve to another
       // outstanding dispatch. Never overwrite it with a new preparation.
       if (existsSync(journal(verifiedRow)) || repair(verifiedRow) !== repair(torrent)) return false;
+      if (!state.selection && legacyOutstanding(config.stateDir,verifiedRow)) return false;
       torrent = verifiedRow;
       state.original = torrent;
       if (!approved(config.stateDir,torrent,true)) return false;
@@ -647,6 +648,10 @@ export function createDirectImporter(
           return false;
         }
         torrent = {...finalRows.find(t => normalizeInfoHash(t.hash) === hash)!};
+      }
+      if (!state.selection && legacyOutstanding(config.stateDir,torrent)) {
+        await untag(hash,torrent);
+        return false;
       }
       if (readJournal(torrent)?.dispatch !== preparation) return false;
       dispatch = remember(torrent, target, before, files,selectionKey(allowed,files));
@@ -904,7 +909,9 @@ export function createDirectImporter(
     const withoutFailure = (items:QbittorrentTorrent[]) => items.map(t => ({
       ...t, tags:splitTags(t.tags).filter(tag => tag !== DIRECT_IMPORT_FAILED_TAG).join(",")
     }));
-    if (!row || !splitTags(row.tags).includes(DIRECT_IMPORT_FAILED_TAG) ||
+    const sent = row && splitTags(row.tags).includes(DIRECT_IMPORTED_TAG) &&
+      migratedSent(config.stateDir,row) && !existsSync(journal(row));
+    if (!row || (!sent && !splitTags(row.tags).includes(DIRECT_IMPORT_FAILED_TAG)) ||
         !splitTags(row.tags).includes(media) || !approved(config.stateDir,row)) throw refuse();
     const link = parseMediaDownloadTag(row.tags);
     if (!link || media !== "churn-" + link.kind + "-" + link.arrId) throw refuse();
@@ -962,22 +969,22 @@ export function createDirectImporter(
     if (!saved) {
       // A definitive failure has no possible outstanding dispatch. Clear
       // the budget only after verifying removal of the warning on this row.
-      if (!stillAuthorized(row,withoutFailure(rows),false)) throw refuse();
+      if (!stillAuthorized(row,withoutFailure(rows),!!sent)) throw refuse();
       // Legacy failures and early path errors predate the retry counter.
       // Require an explicit operator request and a verified idle queue.
       const commands = await deps.commands(link.kind === "movie" ? "radarr" : "sonarr");
       if (!Array.isArray(commands) || commands.some(c => !c.name || (c.name.toLowerCase().includes("manualimport") &&
           !["completed","failed","aborted","cancelled"].includes(c.status?.toLowerCase() ?? "")))) throw refuse();
       let selection:string|undefined;
-      if (!existsSync(budget(row)) || retryState(row).selection || legacyOutstanding(config.stateDir,row)) {
+      if (sent || !existsSync(budget(row)) || retryState(row).selection || legacyOutstanding(config.stateDir,row)) {
         selection = await checkedSelection();
       }
       const latest = await deps.queue();
-      if (!stillAuthorized(row,withoutFailure(latest),false) ||
-          !latest.some(t => compatible(row,t) && splitTags(t.tags).includes(DIRECT_IMPORT_FAILED_TAG))) throw refuse();
+      if (!stillAuthorized(row,withoutFailure(latest),!!sent) ||
+          !latest.some(t => compatible(row,t) && splitTags(t.tags).includes(sent ? DIRECT_IMPORTED_TAG : DIRECT_IMPORT_FAILED_TAG))) throw refuse();
       if (selection) saveBudget({original:row,selection,attempts:0,nextTryAt:0});
       if (selection) recordLegacyRetry(config.stateDir,row);
-      await deps.removeTags(hash,[DIRECT_IMPORT_FAILED_TAG]);
+      await deps.removeTags(hash,sent ? [DIRECT_IMPORT_FAILED_TAG,DIRECT_IMPORTED_TAG] : [DIRECT_IMPORT_FAILED_TAG]);
       if (!stillAuthorized(row,await deps.queue(),false) || existsSync(journal(row))) throw refuse();
       if (!selection) rmSync(budget(row),{force:true});
       return;
