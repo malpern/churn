@@ -18,13 +18,13 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
   let tags = "";
   let ticket: string | undefined;
   const removed: string[] = [];
+  const mutations: string[][] = [];
   const config = { requestTimeoutMs: 500, qbittorrent: { url: "http://test", apiKey: "fixture" } } as AppConfig;
   const client = {
     getDefaultSavePath: async () => "/data",
     ensureCategory: async () => {},
     removeTags: async (_hashes: string[], remove: string[]) => {
-      expect(_hashes).toEqual(["b".repeat(40)]);
-      expect(remove).toEqual(["churn-unverified", ticket]);
+      mutations.push([..._hashes, ...remove]);
       if (mode === "lateTwin" && polls === 1) throw new Error("retry");
       if (mode === "blocked" || (mode === "retryEnable" && polls <= 8)) throw new Error("cannot update tags");
       verifying = true;
@@ -80,6 +80,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
         if ((mode === "meta" || (mode === "earlySize" && !tags.includes("churn-import"))) && polls === 1) return [{ ...entry, size: 0, state: "metaDL" }];
         if (mode === "lateTags" && polls === 1) return [{ ...entry, tags: "" }];
         if (mode === "badTwin" || (mode === "lateTwin" && polls === 2)) return [entry, {...entry, hash: "d".repeat(40), name: 2 as never}];
+        if (mode === "lateAlias") return polls === 1 ? [entry, {...entry, tags: ""}] : [{...entry, infohash_v2:"c".repeat(64)}];
         if (mode === "swapped" && polls === 1) return [{...entry, hash: "d".repeat(40), state: 5 as never}];
         if (mode === "wrongID") return [{ ...entry, tags, hash: "d".repeat(40) }];
         if (mode === "two" || mode === "reverse" || (polls === 1 && mode.startsWith("brief"))) {
@@ -116,20 +117,19 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
       return { added: 1 - pending, pending, failed: 0, torrentIds: pending ? [] : [mode === "zero" ? "0".repeat(64) : "b".repeat(40)] };
     },
     addTags: async (ids: string[], values: string[]) => {
-      expect(ids).toEqual(["b".repeat(40)]);
-      expect(values).toEqual(["churn-import"]);
+      mutations.push([...ids, ...values]);
       verifying = true;
       if (mode === "markerDuringAdd") tags = tags.replace("churn-unverified", "");
       if (ids.includes("b".repeat(40))) tags += "," + values.join(",");
     },
   };
   const run = () => grabTorrentDirect(config,
-    { size: 42, infoHash: mode === "magnet:badV2" ? "e".repeat(64) : mode === "magnet:mismatch" ? "b".repeat(40) : mode === "badListing" ? "xyz" : mode === "zeroListing" ? "0".repeat(40) : mode === "magnet:zeros" ? undefined : mode === "lost" || mode === "swapped" || mode.startsWith("brief") ? undefined : mode.startsWith("magnet:") || ["incomplete", "different"].includes(mode) ? "c".repeat(40) : "b".repeat(40), title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: mode === "earlySize" ? "magnet:?xt=urn:btih:" + "b".repeat(40) + "#title" : mode === "fragment" ? "magnet:?dn=Example#&xt=urn:btih:" + "b".repeat(40) : mode === "magnet:zeros" ? "magnet:?xt=urn:btih:" + "b".repeat(40) : mode === "ftp" ? "ftp://test.invalid/release" : mode.startsWith("invalidTopic:") ? "magnet:?xt=" + mode.slice(13) : mode.startsWith("magnet:conflict") ? "magnet:?xt=urn:btih:" + "a".repeat(40) + "&xt=urn:btih:" + "b".repeat(40) : ["magnet:btmh", "magnet:badV1"].includes(mode) ? "magnet:?xt=urn:btmh:1220" + "a".repeat(64) : mode.startsWith("magnet:") ? "magnet:?xt=urn:btih:" + "c".repeat(40) : "https://prowlarr.test/1/download?link=example" },
+    { size: 42, infoHash: mode === "lateAlias" ? "c".repeat(64) : mode === "magnet:badV2" ? "e".repeat(64) : mode === "magnet:mismatch" ? "b".repeat(40) : mode === "badListing" ? "xyz" : mode === "zeroListing" ? "0".repeat(40) : mode === "magnet:zeros" ? undefined : mode === "lost" || mode === "swapped" || mode.startsWith("brief") ? undefined : mode.startsWith("magnet:") || ["incomplete", "different"].includes(mode) ? "c".repeat(40) : "b".repeat(40), title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: mode === "earlySize" ? "magnet:?xt=urn:btih:" + "b".repeat(40) + "#title" : mode === "fragment" ? "magnet:?dn=Example#&xt=urn:btih:" + "b".repeat(40) : mode === "magnet:zeros" ? "magnet:?xt=urn:btih:" + "b".repeat(40) : mode === "ftp" ? "ftp://test.invalid/release" : mode.startsWith("invalidTopic:") ? "magnet:?xt=" + mode.slice(13) : mode.startsWith("magnet:conflict") ? "magnet:?xt=urn:btih:" + "a".repeat(40) + "&xt=urn:btih:" + "b".repeat(40) : ["magnet:btmh", "magnet:badV1"].includes(mode) ? "magnet:?xt=urn:btmh:1220" + "a".repeat(64) : mode.startsWith("magnet:") ? "magnet:?xt=urn:btih:" + "c".repeat(40) : "https://prowlarr.test/1/download?link=example" },
     { kind: "series", arrId: 1, title: "South Park", coverage: { seasonNumbers: [28], episodeNumbers: [1] } },
     { client, signal: controller.signal, actor: { id: "sam", name: "Sam", isAdmin: false },
       quota: { reserve: async (_, n) => { accounting.push(n); }, release: (_, n) => { accounting.push(-n); } },
       deferCleanup: work => { deferred.push(work); }, monotonic: () => elapsed, pause: async ms => { elapsed += mode === "slow" ? 7000 : ms; } });
-  return { run, importable: () => awaitsDirectImport({tags, progress: 1, state: "uploading"}), beforeDeletion, accounting, removed, deferred, ticket: () => ticket, counts: () => ({ polls, adds }) };
+  return { run, mutations, importable: () => awaitsDirectImport({tags, progress: 1, state: "uploading"}), beforeDeletion, accounting, removed, deferred, ticket: () => ticket, counts: () => ({ polls, adds }) };
 }
 
 it.each([0, 1])("does not report a rejected remote link as grabbed (pending %i)", async pending => {
@@ -371,6 +371,10 @@ it("enables import only for the confirmed identity", async () => {
   await expect(late.run()).rejects.toMatchObject({code: "download_unconfirmed"});
   expect(late.importable()).toBe(false);
   await late.deferred[0]!();
+  for (const sample of [right, late]) {
+    expect(sample.mutations).toEqual([["b".repeat(40), "churn-import"], ["b".repeat(40), "churn-unverified", sample.ticket()]]);
+  }
+  expect(wrong.mutations).toEqual([]);
   expect(late.importable()).toBe(true);
 });
 
@@ -455,13 +459,13 @@ it.each(["existingExtra", "existingWrong", "ftp"])("blocks incompatible direct d
   expect(test.counts().adds).toBe(0);
 });
 
-it.each(["normal", "twin", "changed", "alias"])("rechecks recovery before enabling %s", async mode => {
+it.each(["normal", "twin", "changed", "alias", "before", "during"])("rechecks recovery before enabling %s", async mode => {
   const hash = "a".repeat(40), provider = "b".repeat(64), media = "churn-series-7";
   let tags = ["churn-direct", "churn-unverified", media, "churn-request-1"];
   const client = {
     getTorrents: async () => {
       const adding = tags.includes("churn-import");
-      const one = {hash, infohash_v1: "e".repeat(40), state: "downloading", category: "churn-tv", tags: tags.join(","),
+      const one = {hash, infohash_v1: mode === "during" && !adding ? hash : "e".repeat(40), state: "downloading", category: "churn-tv", tags: tags.join(","),
         infohash_v2: adding && mode === "changed" ? undefined : provider};
       if (mode === "alias") return [one, {...one, hash: "c".repeat(40), infohash_v2: undefined, tags: ""}];
       return adding && mode === "twin" ? [one, {...one, hash: "c".repeat(40), infohash_v2: undefined}] : [one];
@@ -472,7 +476,7 @@ it.each(["normal", "twin", "changed", "alias"])("rechecks recovery before enabli
       tags = tags.filter(t => !values.includes(t));
     },
   };
-  const result = recoverPendingImport(client, {hash: provider, owner: "-", media, coverage: "-"});
+  const result = recoverPendingImport(client, {hash: ["before", "during"].includes(mode) ? hash : provider, owner: "-", media, coverage: "-"});
   if (mode === "normal") {
     await result;
     expect(tags).toEqual(["churn-direct", media, "churn-import"]);
@@ -562,4 +566,11 @@ it("keeps authorization staged when shutdown interrupts the verification read", 
   await test.deferred[0]!();
   expect(test.importable()).toBe(false);
   expect(test.accounting).toEqual([42, -42]);
+});
+
+it("remembers ambiguous handles before the advertised alias arrives", async () => {
+  const test = scenario(1, 1, "lateAlias");
+  await expect(test.run()).rejects.toMatchObject({code:"download_unconfirmed"});
+  await test.deferred[0]!();
+  expect(test.importable()).toBe(false);
 });

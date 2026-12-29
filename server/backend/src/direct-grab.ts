@@ -409,7 +409,7 @@ export async function grabTorrentDirect(
   let needsReconciliation = false;
   let added: string | null | undefined;
   let ambiguous = false;
-  let observedHash: string | undefined;
+  const observedIDs = new Map<string, string>();
   let authorizedHash: string | undefined;
   let transitionAttempted = false;
   const identify = (queue: unknown) => {
@@ -420,14 +420,20 @@ export async function grabTorrentDirect(
       return undefined;
     }
     if (holders === 0 && !transitionAttempted) return undefined;
-    if (holders && Array.isArray(queue)) {
-      const raw = queue.find(t => typeof t?.tags === "string" && splitTags(t.tags).includes(ticket));
-      const seen = typeof raw?.hash === "string" ? transferId(raw.hash) : undefined;
-      if (seen && observedHash && seen !== observedHash) {
-        ambiguous = true;
-        return undefined;
+    // Pin every usable identity before optional fields can hide an
+    // ambiguous row. Recheck aliases kept from prior snapshots as well.
+    if (Array.isArray(queue)) {
+      const raw = queue.find(t => holders
+        ? typeof t?.tags === "string" && splitTags(t.tags).includes(ticket)
+        : typeof t?.hash === "string" && transferId(t.hash) === authorizedHash);
+      for (const field of ["hash", "infohash_v1", "infohash_v2"]) {
+        const seen = typeof raw?.[field] === "string" ? transferId(raw[field]) : undefined;
+        if (!seen) continue;
+        if (observedIDs.has(field) && observedIDs.get(field) !== seen) ambiguous = true;
+        observedIDs.set(field, seen);
       }
-      observedHash ??= seen;
+      if (rawMatches(queue, [...observedIDs.values()]).length > 1) ambiguous = true;
+      if (ambiguous) return undefined;
     }
     const entries = queueEntries(queue);
     // The advertised hash is not proof a pending URL fetched that torrent.
@@ -840,7 +846,7 @@ export async function recoverPendingImport(
   const queue = queueEntries(raw);
   const matches = queue.filter(t => [t.hash, t.infohash_v1, t.infohash_v2].some(h => transferId(h) === id));
   const one = matches[0];
-  if (rawMatches(raw, [id]).length !== 1 || matches.length !== 1 || !one || !confirmedTransfer(one) ||
+  if (rawMatches(raw, [id]).length !== 1 || matches.length !== 1 || !one || aliasConflict(one, id) || !confirmedTransfer(one) ||
       one.category !== directDownloadCategory(media.kind)) throw refused();
   const hash = transferId(one.hash);
   const tags = splitTags(one.tags);
@@ -859,7 +865,7 @@ export async function recoverPendingImport(
     const rows = queueEntries(snapshot).filter(t =>
       [t.hash, t.infohash_v1, t.infohash_v2].some(h => transferId(h) === id || transferId(h) === hash));
     const current = rows[0];
-    if (rows.length !== 1 || !current || rawMatches(snapshot, [...identities(one), ...identities(current)]).length !== 1 || transferId(current.hash) !== hash ||
+    if (rows.length !== 1 || !current || aliasConflict(current, id) || rawMatches(snapshot, [...identities(one), ...identities(current)]).length !== 1 || transferId(current.hash) !== hash ||
         ![current.hash, current.infohash_v1, current.infohash_v2].some(h => transferId(h) === id) ||
         !confirmedTransfer(current) || current.category !== one.category) throw refused();
     const observed = splitTags(current.tags);
