@@ -30,7 +30,10 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
       verifying = true;
       if (mode === "silent") return;
       if (!_hashes.includes("b".repeat(40))) return;
+      if (mode === "partialPending" && polls === 1) remove = ["churn-unverified"];
+      if (mode === "partialTicket" && polls === 1) remove = [ticket!];
       tags = tags.split(",").filter(tag => !remove.includes(tag)).join(",");
+      if (mode === "changedMedia") tags = tags.replace("churn-series-1", "churn-series-9");
     },
     deleteRequestTag: async (tag: string) => { beforeDeletion.push([...accounting]); removed.push(tag); tags = tags.split(",").filter(t => t !== tag).join(","); if (mode === "cleanup") throw new Error("cleanup"); },
     getTorrents: async (timeout = 500) => {
@@ -139,7 +142,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
     { client, signal: controller.signal, actor: { id: "sam", name: "Sam", isAdmin: false },
       quota: { reserve: async (_, n) => { accounting.push(n); }, release: (_, n) => { accounting.push(-n); } },
       deferCleanup: work => { deferred.push(work); }, monotonic: () => elapsed, pause: async ms => { elapsed += mode === "slow" ? 7000 : ms; } });
-  return { run, mutations, importable: () => awaitsDirectImport({tags, progress: 1, state: "uploading"}), beforeDeletion, accounting, removed, deferred, ticket: () => ticket, counts: () => ({ polls, adds }) };
+  return { run, mutations, importable: () => awaitsDirectImport({tags, hash:"b".repeat(40), category:"churn-tv", progress: 1, state: "uploading"}), beforeDeletion, accounting, removed, deferred, ticket: () => ticket, counts: () => ({ polls, adds }) };
 }
 
 it.each([0, 1])("does not report a rejected remote link as grabbed (pending %i)", async pending => {
@@ -382,7 +385,7 @@ it("enables import only for the confirmed identity", async () => {
   expect(late.importable()).toBe(false);
   await late.deferred[0]!();
   for (const sample of [right, late]) {
-    expect(sample.mutations).toEqual([["b".repeat(40), "churn-import"], ["b".repeat(40), "churn-unverified", sample.ticket()]]);
+    expect(sample.mutations).toEqual([["b".repeat(40), expect.stringMatching(/^churn-import-v1-/)], ["b".repeat(40), "churn-unverified", sample.ticket()]]);
   }
   expect(wrong.mutations).toEqual([]);
   expect(late.importable()).toBe(true);
@@ -410,10 +413,11 @@ it("does not use a magnet to bypass a pending import", async () => {
 it("revalidates a staged transfer after restart and refuses a conflicting provider identity", async () => {
   const media = "churn-series-1", owner = "churn-user-0123456789abcdef", hash = "a".repeat(40);
   const removed: string[][] = [];
+  const permissions: string[] = [];
   const client = {
     getTorrents: async () => [{ hash, category: "churn-tv", state: "downloading",
-      tags: ["churn-direct", "churn-import", ...(removed.length ? [] : ["churn-unverified"]), media, owner].join(",") }],
-    addTags: async () => {},
+      tags: ["churn-direct", ...permissions, ...(removed.length ? [] : ["churn-unverified"]), media, owner].join(",") }],
+    addTags: async (_ids: string[], values: string[]) => { permissions.push(...values); },
     removeTags: async (ids: string[], tags: string[]) => { removed.push([...ids, ...tags]); },
   };
   const expected = { hash, media, owner, coverage: "-" };
@@ -474,7 +478,7 @@ it.each(["normal", "twin", "changed", "alias", "before", "during", "changedSecon
   let tags = ["churn-direct", "churn-unverified", media, "churn-request-1"];
   const client = {
     getTorrents: async () => {
-      const adding = tags.includes("churn-import");
+      const adding = tags.some(t => t.startsWith("churn-import-v1-"));
       const one = {hash, infohash_v1: mode === "onlyV2" ? undefined : mode === "changedSecondary" && adding ? "f".repeat(40) : mode === "during" && !adding ? hash : "e".repeat(40), state: "downloading", category: "churn-tv", tags: tags.join(","),
         infohash_v2: adding && mode === "changed" ? undefined : provider};
       if (mode === "alias") return [one, {...one, hash: "c".repeat(40), infohash_v2: undefined, tags: ""}];
@@ -489,7 +493,7 @@ it.each(["normal", "twin", "changed", "alias", "before", "during", "changedSecon
   const result = recoverPendingImport(client, {hash: ["before", "during", "onlyV2"].includes(mode) ? hash : provider, owner: "-", media, coverage: "-"});
   if (mode === "normal") {
     await result;
-    expect(tags).toEqual(["churn-direct", media, "churn-import"]);
+    expect(tags).toEqual(["churn-direct", media, expect.stringMatching(/^churn-import-v1-/)]);
   } else {
     await expect(result).rejects.toThrow();
     expect(tags).toContain("churn-unverified");
@@ -590,4 +594,15 @@ it.each(["vanished", "truncated"])("requires consistent explicit v1 evidence for
   await expect(test.run()).rejects.toMatchObject({code: "download_unconfirmed"});
   await test.deferred[0]!();
   expect(test.importable()).toBe(false);
+});
+
+it("keeps changed metadata out of the importer even after both guards are removed", async () => {
+  const test = scenario(1, 1, "changedMedia");
+  await expect(test.run()).rejects.toMatchObject({code:"download_unconfirmed"});
+  expect(test.importable()).toBe(false);
+});
+it.each(["partialPending", "partialTicket"])("finishes a partial transition %s", async mode => {
+  const test = scenario(1, 1, mode);
+  await test.run();
+  expect(test.importable()).toBe(true);
 });

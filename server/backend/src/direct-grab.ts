@@ -200,7 +200,7 @@ export function finishedDirectDownloadMessage(
   if (tags.includes(DIRECT_IMPORT_FAILED_TAG)) {
     return `Download finished, but ${arrName} could not import it into the library.`;
   }
-  if (tags.includes(DIRECT_IMPORT_TAG)) {
+  if (hasImportMarker(torrent)) {
     return `Download finished in qBittorrent. ${arrName} is importing it into the library.`;
   }
   return "Download finished in qBittorrent. Jellyfin has not indexed it yet.";
@@ -307,10 +307,32 @@ function rawMatches(queue: unknown, hashes: string[]): unknown[] {
     typeof value === "string" && hashes.includes(transferId(value) ?? "")));
 }
 
+// For new transfers the import permission itself commits to the fields
+// checked at staging. Recompute it at dispatch, including after a restart.
+// A magnet can gain a secondary alias later. Pin the aliases already known.
+const permissionPrefix = "churn-import-v1-";
+function permission(row: QbittorrentTorrent, mask = (transferId(row.infohash_v1) ? 1 : 0) |
+    (transferId(row.infohash_v2) ? 2 : 0)): string {
+  const metadata = splitTags(row.tags).filter(t => /^churn-(movie|series|user|covers)-/.test(t)).sort();
+  const fields = [transferId(row.hash), row.category, mask & 1 ? transferId(row.infohash_v1) : null,
+    mask & 2 ? transferId(row.infohash_v2) : null, metadata];
+  return permissionPrefix + mask + "-" + createHash("sha256").update(JSON.stringify(fields)).digest("hex");
+}
+export function hasImportMarker(row: QbittorrentTorrent): boolean {
+  return splitTags(row.tags).some(t => t === DIRECT_IMPORT_TAG || t.startsWith(permissionPrefix));
+}
+export function validImportPermission(row: QbittorrentTorrent, legacy = true): boolean {
+  const tags = splitTags(row.tags);
+  const markers = tags.filter(t => t.startsWith(permissionPrefix));
+  if (!markers.length) return legacy && tags.includes(DIRECT_IMPORT_TAG);
+  const mask = Number(markers[0]![permissionPrefix.length]);
+  return markers.length === 1 && mask >= 0 && mask <= 3 && markers[0] === permission(row, mask);
+}
+
 function matchesStaging(tags: string[], required: string[]): boolean {
   return required.every(tag => tags.includes(tag)) && tags.every(tag =>
     !tag.startsWith("churn-") || required.includes(tag) ||
-    tag === DIRECT_IMPORT_TAG || tag === DIRECT_IMPORTED_TAG);
+    tag === DIRECT_IMPORT_TAG || tag.startsWith(permissionPrefix) || tag === DIRECT_IMPORTED_TAG);
 }
 
 function splitTags(tags: string | undefined): string[] {
@@ -376,7 +398,7 @@ export async function grabTorrentDirect(
       return entry.category === category && transferId(entry.hash) && confirmedTransfer(entry) &&
         owners.length <= 1 && (!ownerTag || owners.length === 1 || additions.includes(ownerTag)) &&
         matchesStaging([...persisted, ...additions], expected.concat(additions.filter(t => OWNER_TAG_PATTERN.test(t)))) &&
-        (persisted.includes(DIRECT_IMPORT_TAG) || persisted.includes(DIRECT_IMPORTED_TAG));
+        (validImportPermission(entry) || persisted.includes(DIRECT_IMPORTED_TAG));
     };
     const missing = /^magnet:/i.test(url) ? missingTags(torrent, mediaTag, ownerTag, coversTag) : [];
     if (!valid(torrent, missing)) throw refuse();
@@ -459,11 +481,13 @@ export async function grabTorrentDirect(
       ambiguous = true;
       return undefined;
     }
-    const staged = tags.includes(DIRECT_PENDING_TAG);
+    const staged = tags.includes(DIRECT_PENDING_TAG) || holders === 1;
     if (staged && tags.includes(DIRECT_IMPORTED_TAG)) return undefined;
-    if (!staged && (!transitionAttempted || holders || hash !== authorizedHash ||
-        (!tags.includes(DIRECT_IMPORT_TAG) && !tags.includes(DIRECT_IMPORTED_TAG)))) return undefined;
-    if (!matchesStaging(tags, staged ? requestTags : requestTags.filter(t => t !== DIRECT_PENDING_TAG && t !== ticket))) return undefined;
+    if (hasImportMarker(exact) && !validImportPermission(exact, false)) return undefined;
+    if (transitionAttempted && (!validImportPermission(exact, false) || hash !== authorizedHash)) return undefined;
+    const required = transitionAttempted ? requestTags.filter(t =>
+      (t !== DIRECT_PENDING_TAG && t !== ticket) || tags.includes(t)) : requestTags;
+    if (!matchesStaging(tags, required)) return undefined;
     const ids = [exact.hash, exact.infohash_v1, exact.infohash_v2].map(transferId);
     if (aliasConflict(exact, advertised) || topics.some(topic => aliasConflict(exact, topic))) {
       ambiguous = true;
@@ -500,18 +524,18 @@ export async function grabTorrentDirect(
         if (accounted(current)) releaseStorage();
         if (clock() > end || options.signal?.aborted) return false;
         const observed = splitTags(current.tags);
-        return observed.includes(DIRECT_PENDING_TAG) === staged &&
-          (observed.includes(DIRECT_IMPORT_TAG) || observed.includes(DIRECT_IMPORTED_TAG));
+        return (observed.includes(DIRECT_PENDING_TAG) || observed.includes(ticket)) === staged &&
+          validImportPermission(current, false);
       };
       authorizedHash = hash;
-      if (tags.includes(DIRECT_PENDING_TAG)) {
-        if (!tags.includes(DIRECT_IMPORT_TAG) && !tags.includes(DIRECT_IMPORTED_TAG)) {
-          await client.addTags([hash], [DIRECT_IMPORT_TAG], budget());
+      if (tags.includes(DIRECT_PENDING_TAG) || tags.includes(ticket)) {
+        if (!validImportPermission(transfer, false)) {
+          await client.addTags([hash], [permission(transfer)], budget());
           if (!await verify(true)) return false;
         }
         const timeLeft = budget();
         transitionAttempted = true;
-        await client.removeTags([hash], [DIRECT_PENDING_TAG, ticket], timeLeft);
+        await client.removeTags([hash], [DIRECT_PENDING_TAG, ticket].filter(tag => tags.includes(tag)), timeLeft);
         if (!await verify(false)) return false;
       }
       enabled = true;
@@ -891,10 +915,11 @@ export async function recoverPendingImport(
     stable(current);
     const observed = splitTags(current.tags);
     const wanted = staged ? required : required.filter(t => t !== DIRECT_PENDING_TAG && !tickets.includes(t));
-    if (!matchesStaging(observed, wanted) || (staged && observed.includes(DIRECT_IMPORTED_TAG)) || !observed.includes(DIRECT_IMPORT_TAG)) throw refused();
+    if (!matchesStaging(observed, wanted) || (staged && observed.includes(DIRECT_IMPORTED_TAG)) || !validImportPermission(current, false)) throw refused();
   };
-  if (!tags.includes(DIRECT_IMPORT_TAG)) {
-    await client.addTags([hash], [DIRECT_IMPORT_TAG]);
+  if (!validImportPermission(one, false)) {
+    if (tags.some(t => t.startsWith(permissionPrefix))) throw refused();
+    await client.addTags([hash], [permission(one)]);
     await verify(true);
   }
   try {

@@ -130,7 +130,7 @@ describe("direct grab media tags", () => {
     expect(input.category).toBe("churn-movies");
     expect(input.tags).toContain("churn-unverified");
     expect(input.tags).not.toContain("churn-import");
-    expect(test.tags().sort()).toEqual(["churn-direct","churn-movie-7","churn-import", ...(owned ? [mediaOwnerTag(actor.id)] : [])].sort());
+    expect(test.tags()).toEqual(["churn-direct","churn-movie-7", ...(owned ? [mediaOwnerTag(actor.id)] : []), expect.stringMatching(/^churn-import-v1-/)]);
   });
 
   it("creates churn's category before adding, and adds anyway if that fails", async () => {

@@ -4,7 +4,8 @@ import {
   DIRECT_PENDING_TAG,
   DIRECT_IMPORTED_TAG,
   DIRECT_IMPORT_FAILED_TAG,
-  DIRECT_IMPORT_TAG,
+  hasImportMarker,
+  validImportPermission,
   isDirectDownloadTorrent,
   parseMediaDownloadTag,
 } from "./direct-grab.js";
@@ -107,7 +108,7 @@ function splitTags(tags: string | undefined): string[] {
 
 /** True for a direct download that churn imports itself (see DIRECT_IMPORT_TAG). */
 export function isImportedDirectDownload(torrent: QbittorrentTorrent): boolean {
-  return isDirectDownloadTorrent(torrent) && splitTags(torrent.tags).includes(DIRECT_IMPORT_TAG);
+  return isDirectDownloadTorrent(torrent) && hasImportMarker(torrent);
 }
 
 /** A finished direct download whose import has not been sent or has not given up. */
@@ -116,7 +117,7 @@ export function awaitsDirectImport(torrent: QbittorrentTorrent): boolean {
     return false;
   }
   const tags = splitTags(torrent.tags);
-  return !tags.some(tag => tag.startsWith("churn-request-")) && !tags.includes(DIRECT_PENDING_TAG) && !tags.includes(DIRECT_IMPORTED_TAG) && !tags.includes(DIRECT_IMPORT_FAILED_TAG);
+  return validImportPermission(torrent) && !tags.some(tag => tag.startsWith("churn-request-")) && !tags.includes(DIRECT_PENDING_TAG) && !tags.includes(DIRECT_IMPORTED_TAG) && !tags.includes(DIRECT_IMPORT_FAILED_TAG);
 }
 
 /**
