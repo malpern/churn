@@ -303,7 +303,11 @@ describe("qBittorrent client", () => {
 });
 
 it("reports a rejected request tag cleanup", async () => {
-  vi.stubGlobal("fetch", async () => new Response("", { status: 403 }));
   const client = createQbittorrentClient({ url: "http://qbittorrent.test:8080", apiKey: "fixture" }, 500);
-  await expect(client.deleteRequestTag("churn-request-" + "a".repeat(36))).rejects.toBeInstanceOf(UpstreamError);
+  vi.stubGlobal("fetch", async () => new Response("", { status: 403 }));
+  try {
+    await expect(client.deleteRequestTag("churn-request-" + "a".repeat(36))).rejects.toBeInstanceOf(UpstreamError);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

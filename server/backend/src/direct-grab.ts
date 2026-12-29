@@ -288,7 +288,11 @@ export async function grabTorrentDirect(
   const ownerTag = options.actor ? mediaOwnerTag(options.actor.id) : undefined;
   const coversTag = coverageTag(target.coverage);
   const existing = await findExistingTorrent(client, release, false);
-  if (existing && !["error", "missingfiles"].includes((existing.state ?? "").toLowerCase())) {
+  if (existing) {
+    if (["error", "missingfiles"].includes((existing.state ?? "").toLowerCase())) {
+      throw new ApiError(409, "download_needs_attention",
+        "This copy is already in Downloads but needs attention. Check it before choosing another copy.");
+    }
     await tagExistingTorrent(client, existing, missingTags(existing, mediaTag, ownerTag, coversTag));
     return {
       title: release.title?.trim() || target.title,
@@ -344,8 +348,10 @@ export async function grabTorrentDirect(
       const hash = normalizeInfoHash(release.infoHash);
       let found = false;
       for (const delay of [0, 250, 500, 1000, 1000, 1000, 1000, 1500]) {
-        if (now() + delay >= deadline) break;
-        if (delay) await pause(delay);
+        const budget = Math.floor(deadline - now());
+        if (budget <= 0) break;
+        const wait = Math.min(delay, Math.max(0, budget - 250));
+        if (wait) await pause(wait);
         let queue: QbittorrentTorrent[];
         try {
           const left = Math.floor(deadline - now());

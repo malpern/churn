@@ -17,6 +17,8 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
     ensureCategory: async () => {},
     deleteRequestTag: async (tag: string) => { removed.push(tag); if (mode === "cleanup") throw new Error("cleanup"); },
     getTorrents: async () => {
+      if (mode.startsWith("magnet:")) return [{hash: "c".repeat(40), state: mode.slice(7)}];
+      if (adds && mode === "latency") elapsed += 100;
       if (adds && mode === "transient" && !polls) { polls++; throw new Error("temporary"); }
       if (adds && mode === "duplicate") return [{hash: "c".repeat(40), tags: "churn-series-1"}];
       if (adds && ++polls >= confirmAt) return [{ tags: pending ? tags : "", state: mode, hash: "b".repeat(40), name: "Renamed by provider" }];
@@ -32,7 +34,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
     addTags: async () => {},
   };
   const run = () => grabTorrentDirect(config,
-    { size: 42, infoHash: mode === "lost" ? undefined : "c".repeat(40), title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: "https://prowlarr.test/1/download?link=example" },
+    { size: 42, infoHash: mode === "lost" ? undefined : "c".repeat(40), title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: mode.startsWith("magnet:") ? "magnet:?xt=urn:btih:" + "c".repeat(40) : "https://prowlarr.test/1/download?link=example" },
     { kind: "series", arrId: 1, title: "South Park" },
     { client, actor: { id: "sam", name: "Sam", isAdmin: false },
       quota: { reserve: async (_, n) => { accounting.push(n); }, release: (_, n) => { accounting.push(-n); } },
@@ -113,4 +115,14 @@ it("releases a timed out reservation exactly once even when cleanup fails", asyn
   await test.deferred[0]!();
   expect(test.accounting).toEqual([42, -42]);
   expect(test.removed).toEqual([test.ticket()]);
+});
+
+it("leaves time for a final queue read when reads take 100 ms", async () => {
+  await expect(scenario(8, 1, "latency").run()).resolves.toMatchObject({ alreadyDownloading: false });
+});
+
+it.each(["error", "missingFiles"])("refuses an existing %s magnet without resubmitting", async state => {
+  const test = scenario(1, 0, "magnet:" + state);
+  await expect(test.run()).rejects.toMatchObject({ code: "download_needs_attention" });
+  expect(test.counts().adds).toBe(0);
 });

@@ -6291,9 +6291,9 @@ describe("show releases", () => {
   ) {
     let added = false;
     return installFetch((url, init) => {
-      if (url.endsWith("/torrents/add")) added = true;
       const handled = handler(url, init);
       if (handled) {
+        if (url.endsWith("/torrents/add") && handled.ok) added = true;
         return handled;
       }
       if (url.endsWith("/torrents/deleteTags")) return new Response("");
@@ -6301,6 +6301,7 @@ describe("show releases", () => {
         return jsonResponse(added ? [{ hash: "a".repeat(40), state: "downloading" }] : []);
       }
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
+        added = true;
         return jsonResponse({ success_count: 1, pending_count: 0, failure_count: 0, added_torrent_ids: ["a".repeat(40)] });
       }
       if (url.includes("sonarr.test") && url.endsWith("/api/v3/series/42") && init?.method !== "PUT" && init?.method !== "DELETE") {
