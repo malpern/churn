@@ -288,6 +288,10 @@ function ticketCount(queue: unknown, ticket: string): number {
   return queue.filter(t => typeof t?.tags === "string" && splitTags(t.tags).includes(ticket)).length;
 }
 
+function identities(row: QbittorrentTorrent): string[] {
+  return [row.hash, row.infohash_v1, row.infohash_v2].map(transferId).filter((id): id is string => !!id);
+}
+
 function rawMatches(queue: unknown, hashes: string[]): unknown[] {
   if (!Array.isArray(queue)) return [];
   return queue.filter(t => [t?.hash, t?.infohash_v1, t?.infohash_v2].some(value =>
@@ -353,30 +357,31 @@ export async function grabTorrentDirect(
   const mediaTag = mediaDownloadTag(target.kind, target.arrId);
   const ownerTag = options.actor ? mediaOwnerTag(options.actor.id) : undefined;
   const coversTag = coverageTag(target.coverage);
-  const blocked = (torrent: QbittorrentTorrent) => {
-    const tags = splitTags(torrent.tags);
-    return (torrent.category !== undefined && torrent.category !== category) ||
-      tags.some(t => (MEDIA_TAG_PATTERN.test(t) && t !== mediaTag) ||
-        (COVERAGE_TAG_PATTERN.test(t) && t !== coversTag) || t.startsWith("churn-request-")) ||
-      tags.filter(t => OWNER_TAG_PATTERN.test(t)).length > 1 ||
-      tags.includes(DIRECT_PENDING_TAG) || tags.includes(DIRECT_IMPORT_FAILED_TAG) ||
-      ["error", "missingfiles"].includes((torrent.state ?? "").toLowerCase());
+  const validateExisting = async (torrent: QbittorrentTorrent) => {
+    const refuse = () => new ApiError(409, "download_needs_attention",
+      "This copy is already in Downloads but needs attention. Check it before choosing another copy.");
+    const valid = (entry: QbittorrentTorrent, additions: string[]) => {
+      const persisted = splitTags(entry.tags);
+      const owners = persisted.filter(t => OWNER_TAG_PATTERN.test(t));
+      const expected = [DIRECT_DOWNLOAD_TAG, mediaTag, ...owners, ...(coversTag ? [coversTag] : [])];
+      return entry.category === category && transferId(entry.hash) && confirmedTransfer(entry) &&
+        owners.length <= 1 && (!ownerTag || owners.length === 1 || additions.includes(ownerTag)) &&
+        matchesStaging([...persisted, ...additions], expected.concat(additions.filter(t => OWNER_TAG_PATTERN.test(t)))) &&
+        (persisted.includes(DIRECT_IMPORT_TAG) || persisted.includes(DIRECT_IMPORTED_TAG));
+    };
+    const missing = /^magnet:/i.test(url) ? missingTags(torrent, mediaTag, ownerTag, coversTag) : [];
+    if (!valid(torrent, missing)) throw refuse();
+    if (missing.length) {
+      const hash = transferId(torrent.hash)!;
+      await client.addTags([hash], missing).catch(() => { throw refuse(); });
+      const updated = await findExistingTorrent(client, release, false);
+      if (!updated || transferId(updated.hash) !== hash || !valid(updated, []) ||
+          !missing.every(t => splitTags(updated.tags).includes(t))) throw refuse();
+    }
   };
   const existing = await findExistingTorrent(client, release, false);
   if (existing) {
-    const persisted = splitTags(existing.tags);
-    const owners = persisted.filter(t => OWNER_TAG_PATTERN.test(t));
-    const markedForImport = existing.category === category && owners.length <= 1 &&
-      matchesStaging(persisted, [DIRECT_DOWNLOAD_TAG, mediaTag, ...owners, ...(coversTag ? [coversTag] : [])]) &&
-      (persisted.includes(DIRECT_IMPORT_TAG) || persisted.includes(DIRECT_IMPORTED_TAG)) &&
-      !persisted.includes(DIRECT_PENDING_TAG) && !persisted.includes(DIRECT_IMPORT_FAILED_TAG) && persisted.includes(mediaTag) &&
-      (!ownerTag || hasOwnerTag(existing.tags)) && (!coversTag || persisted.includes(coversTag));
-    if (/^https?:/i.test(url) ? !confirmedTransfer(existing) || !markedForImport
-        : blocked(existing)) {
-      throw new ApiError(409, "download_needs_attention",
-        "This copy is already in Downloads but needs attention. Check it before choosing another copy.");
-    }
-    await tagExistingTorrent(client, existing, missingTags(existing, mediaTag, ownerTag, coversTag));
+    await validateExisting(existing);
     return {
       title: release.title?.trim() || target.title,
       savePath,
@@ -579,8 +584,8 @@ export async function grabTorrentDirect(
     // qBittorrent reports a duplicate add as a failure. Re-check after the
     // failed add so a double click still behaves like the first click.
     const current = await findExistingTorrent(client, release, true);
-    if (current && !blocked(current)) {
-      await tagExistingTorrent(client, current, missingTags(current, mediaTag, ownerTag, coversTag));
+    if (current) {
+      await validateExisting(current);
       return {
         title: release.title?.trim() || target.title,
         savePath,
@@ -727,6 +732,8 @@ async function findExistingTorrent(
   const conflict = () => new ApiError(409, "conflicting_transfer", "This copy has conflicting identifiers. Choose another copy.");
   if (magnet && (!/^magnet:\?/i.test(source) || !topics.length || !hashes.length ||
       topics.some(topic => !magnetTopic(topic)))) throw conflict();
+  const listing = transferId(advertised);
+  if (magnet && listing && hashes.some(id => id.length === listing.length && id !== listing)) throw conflict();
   if (new Set(hashes).size !== new Set(hashes.map(id => id.length)).size) throw conflict();
   let raw: unknown;
   try {
@@ -743,6 +750,7 @@ async function findExistingTorrent(
     });
     if (matches.length > 1 || rawMatches(raw, hashes).length !== matches.length) throw conflict();
     const match = matches[0];
+    if (match && rawMatches(raw, identities(match)).length !== 1) throw conflict();
     if (match && hashes.length > 1) {
       const ids = [match.hash, match.infohash_v1, match.infohash_v2].map(transferId);
       if (!hashes.every(hash => ids.includes(hash))) throw conflict();
@@ -761,27 +769,6 @@ function normalizeTitle(value: string | undefined): string {
   return (value ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "");
 }
 
-async function tagExistingTorrent(
-  client: GrabClient,
-  torrent: QbittorrentTorrent,
-  tags: string[],
-): Promise<void> {
-  if (tags.length === 0) {
-    return;
-  }
-  const hash = [torrent.hash, torrent.infohash_v1, torrent.infohash_v2]
-    .map(normalizeInfoHash)
-    .find((value) => value !== "");
-  if (!hash) {
-    return;
-  }
-  try {
-    await client.addTags([hash], tags);
-  } catch {
-    // The torrent already exists; a failed tag must not turn a duplicate grab
-    // into an error. The normal title matcher still works for named torrents.
-  }
-}
 
 /** The part of the qBittorrent client the category migration needs. */
 export interface DirectCategoryClient {
@@ -843,9 +830,11 @@ export async function recoverPendingImport(
   const hash = transferId(one.hash);
   const tags = splitTags(one.tags);
   const tickets = tags.filter(tag => tag.startsWith("churn-request-"));
-  if (!hash || rawMatches(raw, [hash, id]).length !== 1 || tickets.length > 1 ||
+  if (!hash || rawMatches(raw, identities(one)).length !== 1 || tickets.length > 1 ||
       (tickets.length && ticketCount(raw, tickets[0]!) !== 1)) throw refused();
-  const required = [DIRECT_DOWNLOAD_TAG, DIRECT_PENDING_TAG, expected.media, ...tickets];
+  const required = [DIRECT_DOWNLOAD_TAG, expected.media, ...tickets];
+  if (tags.includes(DIRECT_PENDING_TAG)) required.push(DIRECT_PENDING_TAG);
+  else if (!tickets.length) throw refused();
   if (expected.owner !== "-") required.push(expected.owner);
   if (expected.coverage !== "-") required.push(expected.coverage);
   if (!matchesStaging(tags, required) || tags.includes(DIRECT_IMPORTED_TAG)) throw refused();
@@ -855,7 +844,7 @@ export async function recoverPendingImport(
     const rows = queueEntries(snapshot).filter(t =>
       [t.hash, t.infohash_v1, t.infohash_v2].some(h => transferId(h) === id || transferId(h) === hash));
     const current = rows[0];
-    if (rawMatches(snapshot, [id, hash]).length !== 1 || rows.length !== 1 || !current || transferId(current.hash) !== hash ||
+    if (rows.length !== 1 || !current || rawMatches(snapshot, [...identities(one), ...identities(current)]).length !== 1 || transferId(current.hash) !== hash ||
         ![current.hash, current.infohash_v1, current.infohash_v2].some(h => transferId(h) === id) ||
         !confirmedTransfer(current) || current.category !== one.category) throw refused();
     const observed = splitTags(current.tags);

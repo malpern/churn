@@ -187,7 +187,8 @@ describe("direct grab media tags", () => {
               {
                 hash: "abc123abc123abc123abc123abc123abc123abcd",
                 name: "abc123abc123abc123abc123abc123abc123abcd",
-                tags: "churn-direct",
+                category: "churn-movies",
+                tags: "churn-direct,churn-import" + (tagBodies.length ? ",churn-movie-7" : ""),
                 state: "metaDL",
                 has_metadata: false,
               },
@@ -317,7 +318,8 @@ describe("direct grab media tags", () => {
               {
                 hash: "abc123abc123abc123abc123abc123abc123abcd",
                 name: "abc123abc123abc123abc123abc123abc123abcd",
-                tags: `churn-direct,churn-user-0123456789abcdef`,
+                category: "churn-movies",
+                tags: "churn-direct,churn-import,churn-user-0123456789abcdef" + (tagBodies.length ? ",churn-movie-7" : ""),
                 state: "metaDL",
                 has_metadata: false,
               },
