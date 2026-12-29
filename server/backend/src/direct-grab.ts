@@ -112,7 +112,7 @@ export interface GrabQuota {
 }
 
 type GrabClient = Pick<ReturnType<typeof createQbittorrentClient>,
-  "getDefaultSavePath" | "ensureCategory" | "getTorrents" | "addTorrent" | "addTags">;
+  "deleteRequestTag" | "getDefaultSavePath" | "ensureCategory" | "getTorrents" | "addTorrent" | "addTags">;
 
 export interface DirectGrabOptions {
   client?: GrabClient;
@@ -286,7 +286,7 @@ export async function grabTorrentDirect(
   const ownerTag = options.actor ? mediaOwnerTag(options.actor.id) : undefined;
   const coversTag = coverageTag(target.coverage);
   const existing = await findExistingTorrent(client, release, false);
-  if (existing) {
+  if (existing && !["error", "missingfiles"].includes((existing.state ?? "").toLowerCase())) {
     await tagExistingTorrent(client, existing, missingTags(existing, mediaTag, ownerTag, coversTag));
     return {
       title: release.title?.trim() || target.title,
@@ -295,6 +295,7 @@ export async function grabTorrentDirect(
     };
   }
 
+  const ticket = /^https?:/i.test(url) ? "churn-request-" + randomUUID() : undefined;
   const bytes = release.size ?? 0;
   if (options.quota && options.actor) {
     await options.quota.reserve(options.actor, bytes);
@@ -306,7 +307,6 @@ export async function grabTorrentDirect(
     // HTTP add accepts the URL before qBittorrent fetches it. The fetch
     // can fail even after "Ok." or a pending response. Correlate by tag,
     // since providers can rename a release or omit its info hash.
-    const ticket = /^https?:/i.test(url) ? "churn-request-" + randomUUID() : undefined;
     const result = await client.addTorrent({
       url,
       savePath,
@@ -329,19 +329,30 @@ export async function grabTorrentDirect(
     if (ticket && !(result.added === 1 && !result.pending && !result.failed &&
         result.torrentIds.some(id => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(id)))) {
       const pause = options.pause ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
+      const deadline = performance.now() + 6500;
+      const hash = normalizeInfoHash(release.infoHash);
       let found = false;
       for (const delay of [0, 250, 500, 1000, 2000]) {
+        if (performance.now() + delay >= deadline) break;
         if (delay) await pause(delay);
         let queue: QbittorrentTorrent[];
         try {
-          queue = await client.getTorrents();
+          const left = Math.floor(deadline - performance.now());
+          if (left <= 0) break;
+          queue = await client.getTorrents(Math.min(left, 1200, config.requestTimeoutMs));
         } catch {
-          break;
+          continue;
         }
-        if (queue.some(t => splitTags(t.tags).includes(ticket) &&
-            !["error", "missingfiles"].includes((t.state ?? "").toLowerCase()))) {
+        const healthy = queue.filter(t => !["error", "missingfiles"].includes((t.state ?? "").toLowerCase()));
+        if (healthy.some(t => splitTags(t.tags).includes(ticket))) {
           found = true;
           break;
+        }
+        const duplicate = hash && healthy.find(t => [t.hash, t.infohash_v1, t.infohash_v2]
+          .some(value => normalizeInfoHash(value) === hash));
+        if (duplicate) {
+          await tagExistingTorrent(client, duplicate, missingTags(duplicate, mediaTag, ownerTag, coversTag));
+          return { title: release.title?.trim() || target.title, savePath, alreadyDownloading: true };
         }
       }
       if (!found) throw new ApiError(502, "download_unconfirmed",
@@ -351,8 +362,8 @@ export async function grabTorrentDirect(
     if (error instanceof ApiError && error.code === "download_unconfirmed") throw error;
     // qBittorrent reports a duplicate add as a failure. Re-check after the
     // failed add so a double click still behaves like the first click.
-    const current = await findExistingTorrent(client, release, true);
-    if (current) {
+    const current = await findExistingTorrent(client, release, !ticket);
+    if (current && !["error", "missingfiles"].includes((current.state ?? "").toLowerCase())) {
       await tagExistingTorrent(client, current, missingTags(current, mediaTag, ownerTag, coversTag));
       return {
         title: release.title?.trim() || target.title,
@@ -362,6 +373,7 @@ export async function grabTorrentDirect(
     }
     throw directGrabError(error);
   } finally {
+    if (ticket) await client.deleteRequestTag(ticket).catch(() => undefined);
     if (options.quota && options.actor) {
       options.quota.release(options.actor.id, bytes);
     }

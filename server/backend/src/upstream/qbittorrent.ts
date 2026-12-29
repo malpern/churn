@@ -113,9 +113,19 @@ export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: nu
   };
 
   return {
-    async getTorrents(): Promise<QbittorrentTorrent[]> {
+    async deleteRequestTag(tag: string): Promise<void> {
+      if (!/^churn-request-[0-9a-f-]{36}$/.test(tag)) return;
+      const response = await fetchWithTimeout("qbittorrent", `${config.url}/api/v2/torrents/deleteTags`, {
+        method: "POST",
+        headers: { ...authHeaders(), "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ tags: tag }).toString(),
+      }, Math.min(1000, timeoutMs));
+      await response.arrayBuffer();
+    },
+
+    async getTorrents(timeout = timeoutMs): Promise<QbittorrentTorrent[]> {
       return fetchJson<QbittorrentTorrent[]>("qbittorrent", `${config.url}/api/v2/torrents/info`, {
-        timeoutMs,
+        timeoutMs: timeout,
         headers: authHeaders(),
       });
     },

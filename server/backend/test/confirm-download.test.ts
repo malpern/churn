@@ -2,16 +2,20 @@ import { expect, it } from "vitest";
 import type { AppConfig } from "../src/config.js";
 import { grabTorrentDirect } from "../src/direct-grab.js";
 
-function scenario(confirmAt: number, pending = 1) {
+function scenario(confirmAt: number, pending = 1, mode = "normal") {
   let polls = 0;
   let adds = 0;
   let tags = "";
+  const removed: string[] = [];
   const config = { requestTimeoutMs: 500, qbittorrent: { url: "http://test", apiKey: "fixture" } } as AppConfig;
   const client = {
     getDefaultSavePath: async () => "/data",
     ensureCategory: async () => {},
+    deleteRequestTag: async (tag: string) => { removed.push(tag); },
     getTorrents: async () => {
-      if (adds && ++polls >= confirmAt) return [{ tags, hash: "b".repeat(40), name: "Renamed by provider" }];
+      if (adds && mode === "transient" && !polls) { polls++; throw new Error("temporary"); }
+      if (adds && mode === "duplicate") return [{hash: "c".repeat(40), tags: "churn-series-1"}];
+      if (adds && ++polls >= confirmAt) return [{ tags, state: mode, hash: "b".repeat(40), name: "Renamed by provider" }];
       return [{ tags: "churn-direct,churn-series-1", name: "South.Park.S28E01", hash: "a".repeat(40) }];
     },
     addTorrent: async (input: { tags?: string[] }) => {
@@ -22,10 +26,10 @@ function scenario(confirmAt: number, pending = 1) {
     addTags: async () => {},
   };
   const run = () => grabTorrentDirect(config,
-    { title: "South.Park.S28E01", downloadUrl: "https://prowlarr.test/1/download?link=example" },
+    { infoHash: "c".repeat(40), title: "South.Park.S28E01", downloadUrl: "https://prowlarr.test/1/download?link=example" },
     { kind: "series", arrId: 1, title: "South Park" },
     { client, pause: async () => {} });
-  return { run, counts: () => ({ polls, adds }) };
+  return { run, removed, counts: () => ({ polls, adds }) };
 }
 
 it.each([0, 1])("does not report a rejected remote link as grabbed (pending %i)", async pending => {
@@ -38,4 +42,18 @@ it("waits for this exact request and never sends a second one", async () => {
   const test = scenario(3);
   await expect(test.run()).resolves.toMatchObject({ alreadyDownloading: false });
   expect(test.counts()).toEqual({ polls: 3, adds: 1 });
+});
+
+it("handles simultaneous adds by exact hash without accepting an unrelated title", async () => {
+  await expect(scenario(1, 1, "duplicate").run()).resolves.toMatchObject({ alreadyDownloading: true });
+});
+
+it("allows a queue read to fail and removes only its own temporary tag", async () => {
+  const test = scenario(2, 1, "transient");
+  await expect(test.run()).resolves.toMatchObject({ alreadyDownloading: false });
+  expect(test.removed).toEqual([expect.stringMatching(/^churn-request-[0-9a-f-]{36}$/)]);
+});
+
+it.each(["error", "missingFiles"])("does not confirm a ticket in %s", async state => {
+  await expect(scenario(1, 1, state).run()).rejects.toMatchObject({code: "download_unconfirmed"});
 });

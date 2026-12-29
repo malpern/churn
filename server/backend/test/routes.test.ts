@@ -4010,17 +4010,22 @@ describe("create requests", () => {
   });
 
   it("sends the selected Prowlarr movie torrent straight to qBittorrent", async () => {
+    let adds = 0;
     let qbittorrentAdd: URLSearchParams | undefined;
     const radarrReleaseSearches: string[] = [];
     let radarrGrab: Record<string, unknown> | undefined;
     let radarrUpdate: Record<string, unknown> | undefined;
     installFetch((url, init) => {
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
-        return jsonResponse([]);
+        return jsonResponse(qbittorrentAdd ? [{hash: "a".repeat(40), tags: qbittorrentAdd.get("tags")}] : []);
       }
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
         qbittorrentAdd = new URLSearchParams(String(init?.body));
-        return jsonResponse({ success_count: 1, pending_count: 0, failure_count: 0, added_torrent_ids: ["a".repeat(40)] });
+        adds++;
+        return new Response("Ok.");
+      }
+      if (url.endsWith("/torrents/deleteTags")) {
+        return new Response("");
       }
       if (url.includes("/movie/lookup")) return jsonResponse([movieLookup]);
       if (url.endsWith("/api/v3/movie")) {
@@ -4092,6 +4097,7 @@ describe("create requests", () => {
 
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({ status: "grabbed", title: release.title });
+    expect(adds).toBe(1);
     expect(qbittorrentAdd?.get("urls")).toBe(
       "https://prowlarr.test/2/download?link=dune",
     );
