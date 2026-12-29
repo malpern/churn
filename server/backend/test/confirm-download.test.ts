@@ -40,6 +40,11 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
         if (mode === "meta" && polls === 1) return [{ ...entry, size: 0, state: "metaDL" }];
         if (mode === "lateTags" && polls === 1) return [{ ...entry, tags: "" }];
         if (mode === "wrongID") return [{ ...entry, tags, hash: "d".repeat(40) }];
+        if (mode === "two" || mode === "reverse") {
+          const rows = [entry, { ...entry, hash: "d".repeat(40) }];
+          return mode === "two" ? rows : rows.reverse();
+        }
+        if (mode === "complete") return [{ ...entry, tags: tags + ",churn-imported", state: "uploading", progress: 1 }];
         if (mode === "imported") return [{ ...entry, tags: tags.replace("churn-import", "churn-imported") }];
         if (mode === "importFailed") return [{ ...entry, tags: tags + ",churn-import-failed" }];
         if (mode === "zeroQueue") return [{ ...entry, hash: "0".repeat(40) }];
@@ -289,4 +294,14 @@ it("does not confirm an import failure", async () => {
 
 it("recognizes the imported marker for an otherwise confirmed transfer", async () => {
   await expect(scenario(1, 1, "imported").run()).resolves.toMatchObject({alreadyDownloading: false});
+});
+
+it.each(["two", "reverse"])("does not guess between tagged transfers in %s order", async mode => {
+  await expect(scenario(1, 1, mode).run()).rejects.toMatchObject({code: "download_unconfirmed"});
+});
+
+it("releases the reservation for an imported and completed download", async () => {
+  const test = scenario(1, 1, "complete");
+  await expect(test.run()).resolves.toMatchObject({alreadyDownloading: false});
+  expect(test.accounting).toEqual([42, -42]);
 });

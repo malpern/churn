@@ -346,17 +346,20 @@ export async function grabTorrentDirect(
     const matches = (t: QbittorrentTorrent) => added &&
       [t.hash, t.infohash_v1, t.infohash_v2].some(value => transferId(value) === added);
     // The advertised hash is not proof a pending URL fetched that torrent.
-    const exact = entries.find(t => {
-      const tags = splitTags(t.tags);
-      return !tags.includes(DIRECT_IMPORT_FAILED_TAG) && requestTags.every(tag =>
-        tags.includes(tag) || (tag === DIRECT_IMPORT_TAG && tags.includes(DIRECT_IMPORTED_TAG)));
-    });
-    return exact && confirmedTransfer(exact) && (!added || matches(exact)) ? exact : undefined;
+    const candidates = entries.filter(t => ticket && splitTags(t.tags).includes(ticket));
+    if (candidates.length !== 1) return undefined;
+    const exact = candidates[0]!;
+    const tags = splitTags(exact.tags);
+    if (tags.includes(DIRECT_IMPORT_FAILED_TAG) || !requestTags.every(tag =>
+        tags.includes(tag) || (tag === DIRECT_IMPORT_TAG && tags.includes(DIRECT_IMPORTED_TAG)))) return undefined;
+    return confirmedTransfer(exact) && (!added || matches(exact)) ? exact : undefined;
   };
   const accounted = (t: QbittorrentTorrent) => {
     if (!options.quota || !ownerTag || bytes <= 0) return true;
-    return splitTags(t.tags).includes(ownerTag) && typeof t.size === "number" &&
-      Number.isFinite(t.size) && t.size > 0 && isActiveTorrent(t);
+    const tags = splitTags(t.tags);
+    if (!tags.includes(ownerTag) || typeof t.size !== "number" || !Number.isFinite(t.size) || t.size <= 0) return false;
+    return isActiveTorrent(t) || (t.progress === 1 && tags.includes(DIRECT_IMPORTED_TAG) &&
+      !tags.includes(DIRECT_IMPORT_FAILED_TAG));
   };
   const charged = (queue: unknown) => ticket && queueEntries(queue).some(t =>
     splitTags(t.tags).includes(ticket) && [t.hash, t.infohash_v1, t.infohash_v2].some(transferId) && accounted(t));
