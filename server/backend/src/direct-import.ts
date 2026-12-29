@@ -96,9 +96,9 @@ export interface DirectImporter {
 }
 
 function transferKey(row: QbittorrentTorrent): string {
-  const tags = importMetadata(row);
+  const clean=(p?:string)=>p?.startsWith("/")&&!p.split("/").includes("..")?path.posix.resolve(p):p;
   return createHash("sha256").update(JSON.stringify([
-    normalizeInfoHash(row.hash), normalizeInfoHash(row.infohash_v1), normalizeInfoHash(row.infohash_v2), row.category, row.save_path, row.content_path, tags,
+    normalizeInfoHash(row.hash), normalizeInfoHash(row.infohash_v1), normalizeInfoHash(row.infohash_v2), row.category,clean(row.save_path),clean(row.content_path),importMetadata(row),
   ])).digest("hex");
 }
 

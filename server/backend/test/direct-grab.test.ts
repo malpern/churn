@@ -189,6 +189,7 @@ describe("direct grab media tags", () => {
     const result = await grabTorrentDirect(settings, release, movie, {...timing, client: test.client, ...(owned ? {actor} : {})});
     expect(approved(settings.stateDir,(await test.client.getTorrents())[0]!)).toBe(true);
     expect(approved(settings.stateDir,{...(await test.client.getTorrents())[0]!,state:"uploading",save_path:"/downloads/churn-movies",content_path:"/downloads/churn-movies/final.mkv"},true)).toBe(true);
+    expect(!!result.otherOwner).toBe(owned);
     expect(result.alreadyDownloading).toBe(true);
     expect(test.client.addTags).toHaveBeenCalledWith([release.infoHash], ["churn-movie-7"]);
     expect(test.client.addTorrent).not.toHaveBeenCalled();

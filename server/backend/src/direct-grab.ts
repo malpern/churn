@@ -177,6 +177,7 @@ export interface DirectGrabResult {
   savePath: string;
   /** True when the same torrent was already present in qBittorrent. */
   alreadyDownloading: boolean;
+  otherOwner?:boolean;
 }
 
 /**
@@ -662,16 +663,11 @@ export async function grabTorrentDirect(
       if (!updated || transferId(updated.hash) !== hash || !approved(config.stateDir,updated) || !valid(updated, []) ||
           !missing.every(t => splitTags(updated.tags).includes(t))) throw refuse();
     }
+    return { title:release.title?.trim() || target.title,savePath,alreadyDownloading:true,
+      otherOwner:!!ownerTag && splitTags(torrent.tags).some(t=>OWNER_TAG_PATTERN.test(t)&&t!==ownerTag) };
   };
   const existing = await findExistingTorrent(client, release, false, config.stateDir);
-  if (existing) {
-    await validateExisting(existing);
-    return {
-      title: release.title?.trim() || target.title,
-      savePath,
-      alreadyDownloading: true,
-    };
-  }
+  if (existing) return validateExisting(existing);
 
   const magnet = /^magnet:/i.test(url);
   const topics = magnet ? new URL(url).searchParams.getAll("xt").map(magnetTopic) : [];
@@ -930,14 +926,7 @@ export async function grabTorrentDirect(
     // qBittorrent reports a duplicate add as a failure. Re-check after the
     // failed add so a double click still behaves like the first click.
     const current = await findExistingTorrent(client, release, true);
-    if (current) {
-      await validateExisting(current);
-      return {
-        title: release.title?.trim() || target.title,
-        savePath,
-        alreadyDownloading: true,
-      };
-    }
+    if (current) return await validateExisting(current);
     throw directGrabError(error);
   } finally {
     const cleanup = async () => {

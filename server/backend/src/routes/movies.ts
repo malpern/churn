@@ -638,7 +638,7 @@ async function grabMovieRelease(
       },
       { ...options, onLateConfirmation: claim },
     );
-    await claim();
+    if(!result.otherOwner) await claim();
     return { status: "grabbed", title: result.title };
   } catch (error) {
     throw directGrabError(error);

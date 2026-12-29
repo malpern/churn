@@ -444,6 +444,8 @@ it("does not collapse a sibling with trailing filename space into a selected fil
   expect(fake.started).toEqual([[expect.objectContaining({ path: episodeItem.path })]]);
 });
 
+const V2="e".repeat(64);
+const TV="churn-tv";
 const OTHER="churn-series-9";
 const VIDEO="Show.S01E02.1080p.mkv";
 const FIRST="/data/churn-tv/Pack/a.mkv";
@@ -455,7 +457,7 @@ it.each(["ok","rootless","twin","removed","lostRollback"])("checks direct design
   const stateDir = importState();
   const ticket = "churn-request-test";
   let tags = [DIRECT, SERIES, ticket, PENDING];
-  const row = () => torrent({...(mode === "rootless" ? {content_path:"/data/churn-tv"} : {}),tags:tags.join(","), category:"churn-tv", state:"uploading"});
+  const row = () => torrent({...(mode === "rootless" ? {content_path:"/data/churn-tv"} : {}),tags:tags.join(","), category:TV, state:"uploading"});
   const client = {
     getTorrents: async () => {
       if (mode === "lostRollback" && tags.includes(VERIFIED)) throw new Error("lost read");
@@ -618,7 +620,7 @@ it("continues following a hybrid when an additional identity appears",async () =
   const run = importer(fake.deps,{t:0});
   await run.poll([torrent({infohash_v1:HASH})]);
   fake.finish(undefined,"failed");
-  await run.poll([torrent({infohash_v1:HASH,infohash_v2:"e".repeat(64),tags:"churn-direct,churn-import,churn-series-3,churn-imported"})]);
+  await run.poll([torrent({infohash_v1:HASH,infohash_v2:V2,tags:"churn-direct,churn-import,churn-series-3,churn-imported"})]);
   expect(fake.calls).toContain("command 77");
   expect(fake.calls.at(-1)).toBe("remove aaaa churn-imported");
 });
@@ -722,7 +724,7 @@ it.each(["lateAlias","lateFile","lateSelection","lateCommand","lateHistory","saf
     if(mode.startsWith("late")){
       if(mode==="lateCommand") fake.deps.commands=async()=>[{name:"ManualImport",status:"queued"}];
       else if(mode==="lateAlias") {
-        const alias="e".repeat(64);
+        const alias=V2;
         fake.deps.commands=async()=>{row={...row,infohash_v2:alias};return [];};
         fake.deps.history=async()=>[{downloadId:alias,seriesId:4,episodeId:32}];
       }
@@ -779,7 +781,7 @@ it.each(["other","marker"])("reconciles only a verified import after %s", async 
 it("does not recover a moved torrent using its own path as authority",async () => {
   let tags = [DIRECT,PENDING,SERIES];
   await expect(recoverPendingImport({
-    getTorrents:async () => [torrent({save_path:"/moved",content_path:"/moved/video.mkv",category:"churn-tv",tags:tags.join(",")})],
+    getTorrents:async () => [torrent({save_path:"/moved",content_path:"/moved/video.mkv",category:TV,tags:tags.join(",")})],
     addTags:async (_, values) => {tags.push(...values);},
     removeTags:async (_, values) => {tags = tags.filter(t => !values.includes(t));}
   },{hash:HASH,media:SERIES,owner:"-",coverage:"-"},importState())).rejects.toThrow();
@@ -894,7 +896,7 @@ it.each(["ambiguousSent","gone","legacyAlias","returning","latePin","restored","
   const pack = ["partialTerminal","repairLost","lateDeselect","pack","joined","twice","outage","retarget","interrupted","exhaust","incomplete","expanded","mixed","pendingExpansion"].includes(mode);
   let missing = 0, moved = false;
   const payloads:DirectImportFile[][] = [];
-  const row = () => torrent({...(moved ? {content_path:"/data/churn-tv/Other.mkv"} : {}),...(pack ? {content_path:"/data/churn-tv/Pack"} : {}),category:"churn-tv",tags:tags.join(",")});
+  const row = () => torrent({...(mode==="tracked"&&t>1000?{save_path:"/data/churn-tv/"}:{}),...(moved ? {content_path:"/data/churn-tv/Other.mkv"} : {}),...(pack ? {content_path:"/data/churn-tv/Pack"} : {}),category:TV,tags:tags.join(",")});
   const client = {
     getTorrents:async () => [row()],
     addTags:async (_:string[],added:string[]) => {tags.push(...added);},
@@ -909,7 +911,7 @@ it.each(["ambiguousSent","gone","legacyAlias","returning","latePin","restored","
     tags = [DIRECT,media,"churn-request-"+ticket,PENDING];
     await recoverPendingImport(client,{hash:HASH,media,owner:"-",coverage:"-"},cfg.stateDir);
   }
-  if (mode.endsWith("Alias") || mode==="aliasLate") migrateLegacyImports(cfg.stateDir,[torrent(),adding(torrent({hash:"e".repeat(64)}),[SENT])]);
+  if (mode.endsWith("Alias") || mode==="aliasLate") migrateLegacyImports(cfg.stateDir,[torrent(),adding(torrent({hash:V2}),[SENT])]);
   if (mode==="sentAgain" || mode==="ambiguousSent") {
     if(mode==="sentAgain") migrateLegacyImports(cfg.stateDir,[]);
     migrateLegacyImports(cfg.stateDir,[adding(torrent(),mode==="sentAgain"?[SENT]:[SENT,"churn-series-11"])]);
@@ -923,7 +925,7 @@ it.each(["ambiguousSent","gone","legacyAlias","returning","latePin","restored","
     return;
   }
   if (mode==="latePin") {
-    const alias="e".repeat(64);
+    const alias=V2;
     tags=[DIRECT,SERIES,"churn-request-other",PENDING];
     await recoverPendingImport({...client,getTorrents:async()=>[{...row(),hash:alias,content_path:"/data/churn-tv/other.mkv"}]},
       {hash:alias,media:SERIES,owner:"-",coverage:"-"},cfg.stateDir);
@@ -951,14 +953,14 @@ it.each(["ambiguousSent","gone","legacyAlias","returning","latePin","restored","
   const make = () => restart(cfg,fake,()=>t);
   const poll = () => make().poll([row()]);
   if(mode==="latePin") {
-    fake.deps.queue=async()=>[tags.includes(SENT)?{...row(),infohash_v1:HASH,infohash_v2:"e".repeat(64)}:row()];
+    fake.deps.queue=async()=>[tags.includes(SENT)?{...row(),infohash_v1:HASH,infohash_v2:V2}:row()];
     await poll();
     expect(sends).toBe(0);
     return;
   }
   if(mode==="aliasLate"||mode==="legacyAlias") {
     let reveal=false;
-    fake.deps.queue=async()=>[reveal ? {...row(),infohash_v1:HASH,infohash_v2:"e".repeat(64)} : row()];
+    fake.deps.queue=async()=>[reveal ? {...row(),infohash_v1:HASH,infohash_v2:V2} : row()];
     fake.deps.preview=async()=>{ reveal=true; return [episodeItem]; };
     await poll();
     expect(sends).toBe(0);
@@ -1011,7 +1013,7 @@ it.each(["ambiguousSent","gone","legacyAlias","returning","latePin","restored","
   if(mode==="aliasReconcile"){
     tags.push(FAILED);
     landed=true;
-    let disclose=false; fake.deps.queue=async()=>[disclose ? {...row(),infohash_v1:HASH,infohash_v2:"e".repeat(64)} : row()];
+    let disclose=false; fake.deps.queue=async()=>[disclose ? {...row(),infohash_v1:HASH,infohash_v2:V2} : row()];
     const history=fake.deps.history!;
     fake.deps.history=async(service,since)=>{
       disclose=true;
@@ -1019,7 +1021,7 @@ it.each(["ambiguousSent","gone","legacyAlias","returning","latePin","restored","
     };
     await poll();
     expect(tags).not.toContain(FAILED);
-    const alias="e".repeat(64);
+    const alias=V2;
     const changed=()=>({...row(),hash:alias});
     tags=[DIRECT,SERIES,PENDING];
     await recoverPendingImport({...client,getTorrents:async()=>[changed()]},{hash:alias,media:SERIES,owner:"-",coverage:"-"},cfg.stateDir);
@@ -1410,7 +1412,7 @@ it("does not let concurrent recovery overwrite the first verified path",async ()
   const recover = (file:string) => {
     let tags = [DIRECT,SERIES,"churn-request-shared",PENDING];
     return recoverPendingImport({
-      getTorrents:async () => [torrent({category:"churn-tv",content_path:"/data/churn-tv/"+file,tags:tags.join(",")})],
+      getTorrents:async () => [torrent({category:TV,content_path:"/data/churn-tv/"+file,tags:tags.join(",")})],
       addTags:async (_,added) => {tags.push(...added);},
       removeTags:async (_,removed) => {tags = tags.filter(t => !removed.includes(t));}
     },{hash:HASH,media:SERIES,owner:"-",coverage:"-"},cfg.stateDir);
@@ -1421,11 +1423,11 @@ it("does not let concurrent recovery overwrite the first verified path",async ()
 
 it("refuses legacy tags added to a staged transfer", async () => {
   const cfg = config();
-  let row = torrent({tags:"churn-direct,churn-series-3,churn-request-one,churn-unverified",category:"churn-tv"});
+  let row = torrent({tags:"churn-direct,churn-series-3,churn-request-one,churn-unverified",category:TV});
   const fake = fakes({queue:async()=>[row],addTags:async(_,tags)=>{row = adding(row,tags)}});
   const run = () => restart(cfg,fake,()=>0).poll([row]);
   await run();
-  row = torrent({category:"churn-tv"});
+  row = torrent({category:TV});
   await run();
   expect(fake.started).toHaveLength(0);
 });
@@ -1470,7 +1472,7 @@ it.each([SENT,FAILED])("preserves legacy completion when a marker disappears: %s
 it("keeps a migrated tv grant after category repair",()=>{
   const cfg=config();
   migrateLegacyImports(cfg.stateDir,[torrent({category:"tv"})]);
-  expect(approved(cfg.stateDir,torrent({category:"churn-tv"}))).toBe(true);
+  expect(approved(cfg.stateDir,torrent({category:TV}))).toBe(true);
 });
 
 it("allows checked recovery of a pre-upgrade dispatch marker",async()=>{
@@ -1504,7 +1506,7 @@ it("rejects a malformed migration snapshot without freezing empty grants",()=>{
   migrateLegacyImports(cfg.stateDir,[torrent(),{hash:"b".repeat(40),tags:"other"}]);
   expect(approved(cfg.stateDir,torrent())).toBe(true);
 });
-it.each(["tv","churn-tv"])("never imports while in a watched category after %s",async category=>{
+it.each(["tv",TV])("never imports while in a watched category after %s",async category=>{
   const cfg=config();
   migrateLegacyImports(cfg.stateDir,[torrent({category})]);
   let row=torrent({category:"tv"});
@@ -1537,7 +1539,7 @@ it.each(["churn-series-4","churn-movie-7","churn-user-0123456789abcdef,churn-use
 
 it("pins known legacy aliases before scanning",()=>{
   const dir=importState();
-  migrateLegacyImports(dir,[torrent({infohash_v2:"e".repeat(64)})]);
+  migrateLegacyImports(dir,[torrent({infohash_v2:V2})]);
   expect(approved(dir,torrent({infohash_v2:"f".repeat(64)}))).toBe(false);
   expect(approved(dir,torrent())).toBe(false);
 });

@@ -233,8 +233,8 @@ it("covers the full confirmation window and cleans up a late transfer independen
   const slow = scenario(8);
   const late = scenario(9);
   await Promise.all([
-    expect(slow.run()).resolves.toMatchObject({ alreadyDownloading: false }),
-    expect(late.run()).rejects.toMatchObject({ code: "download_unconfirmed" }),
+    confirmed(slow),
+    unconfirmed(late),
   ]);
   expect(slow.removed).toEqual([slow.ticket()]);
   expect(late.removed).toEqual([]);
@@ -260,7 +260,7 @@ it("releases a timed out reservation without deleting its unresolved ticket", as
 });
 
 it("leaves time for a final queue read when reads take 100 ms", async () => {
-  await expect(scenario(8, 1, "latency").run()).resolves.toMatchObject({ alreadyDownloading: false });
+  await confirmed(scenario(8, 1, "latency"));
 });
 
 it.each(["error", "missingFiles"])("refuses an existing %s magnet without resubmitting", async state => {
@@ -278,7 +278,7 @@ it("survives malformed queue data while reconciling a late add", async () => {
 });
 
 it("ignores malformed unrelated records while confirming a tagged torrent", async () => {
-  await expect(scenario(1, 1, "mixed").run()).resolves.toMatchObject({ alreadyDownloading: false });
+  await confirmed(scenario(1, 1, "mixed"));
 });
 
 it.each([0, 1])("never substitutes the advertised hash for a broken submission (pending %i)", async pending => {
@@ -361,7 +361,7 @@ it("releases the reservation before cleanup starts", async () => {
 });
 
 it("ignores zero placeholder hashes when checking for a magnet", async () => {
-  await expect(scenario(1, 0, "magnet:zeros").run()).resolves.toMatchObject({ alreadyDownloading: false });
+  await confirmed(scenario(1, 0, "magnet:zeros"));
 });
 
 it("does not confirm a malformed response even with a later tagged torrent", async () => {
@@ -411,13 +411,13 @@ it("releases the reservation for an imported and completed download", async () =
 
 it("enables import only for the confirmed identity", async () => {
   const wrong = scenario(1, 0, "wrongID");
-  await expect(wrong.run()).rejects.toMatchObject({code: "download_unconfirmed"});
+  await unconfirmed(wrong);
   expect(wrong.importable()).toBe(false);
   const right = scenario(1);
   await right.run();
   expect(right.importable()).toBe(true);
   const late = scenario(9);
-  await expect(late.run()).rejects.toMatchObject({code: "download_unconfirmed"});
+  await unconfirmed(late);
   expect(late.importable()).toBe(false);
   await late.deferred[0]!();
   for (const sample of [right, late]) {
@@ -578,7 +578,7 @@ it.each(["unsafeReject", "swapped", "malformedMatch", "malformedMatch-reverse"])
 
 it.each(["magnet:mismatch", "magnet:noImport", "magnet:unknown"])("blocks %s before mutating", async mode => {
   const test = scenario(1, 1, mode);
-  await expect(test.run()).rejects.toMatchObject({code: mode === "magnet:mismatch" ? "conflicting_transfer" : "download_needs_attention"});
+  await unconfirmed(test,mode === "magnet:mismatch" ? "conflicting_transfer" : "download_needs_attention");
   expect(test.counts().adds).toBe(0);
 });
 

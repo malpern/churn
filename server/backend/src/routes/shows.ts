@@ -526,7 +526,7 @@ async function grabShowRelease(
       input.seasonNumber,
       input.episodeNumber,
     );
-    await claim();
+    if(!result.otherOwner) await claim();
     return { status: "grabbed", title: result.title };
   } catch (error) {
     throw directGrabError(error);
