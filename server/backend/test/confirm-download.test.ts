@@ -5,6 +5,7 @@ import { grabTorrentDirect } from "../src/direct-grab.js";
 
 function scenario(confirmAt: number, pending = 1, mode = "normal") {
   const deferred: (() => Promise<void>)[] = [];
+  const accounting: number[] = [];
   let elapsed = 0;
   let polls = 0;
   let adds = 0;
@@ -14,27 +15,29 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
   const client = {
     getDefaultSavePath: async () => "/data",
     ensureCategory: async () => {},
-    deleteRequestTag: async (tag: string) => { removed.push(tag); },
+    deleteRequestTag: async (tag: string) => { removed.push(tag); if (mode === "cleanup") throw new Error("cleanup"); },
     getTorrents: async () => {
       if (adds && mode === "transient" && !polls) { polls++; throw new Error("temporary"); }
       if (adds && mode === "duplicate") return [{hash: "c".repeat(40), tags: "churn-series-1"}];
-      if (adds && ++polls >= confirmAt) return [{ tags, state: mode, hash: "b".repeat(40), name: "Renamed by provider" }];
-      return [{ tags: "churn-direct,churn-series-1", name: "South.Park.S28E01", hash: "a".repeat(40) }];
+      if (adds && ++polls >= confirmAt) return [{ tags: pending ? tags : "", state: mode, hash: "b".repeat(40), name: "Renamed by provider" }];
+      return [{ tags: "churn-direct,churn-series-1", name: "South.Park.S28E01.1080p.WEB-DL", hash: "a".repeat(40) }];
     },
     addTorrent: async (input: { tags?: string[] }) => {
       adds++;
       tags = (input.tags ?? []).join(",");
       if (mode === "unauthorized" || mode === "http") throw new UpstreamError("qbittorrent", mode, "Rejected");
       if (mode === "lost") throw new Error("connection lost");
-      return { added: 1 - pending, pending, failed: 0, torrentIds: [] };
+      return { added: 1 - pending, pending, failed: 0, torrentIds: pending ? [] : ["b".repeat(40)] };
     },
     addTags: async () => {},
   };
   const run = () => grabTorrentDirect(config,
-    { infoHash: mode === "lost" ? undefined : "c".repeat(40), title: "South.Park.S28E01", downloadUrl: "https://prowlarr.test/1/download?link=example" },
+    { size: 42, infoHash: mode === "lost" ? undefined : "c".repeat(40), title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: "https://prowlarr.test/1/download?link=example" },
     { kind: "series", arrId: 1, title: "South Park" },
-    { client, deferCleanup: work => { deferred.push(work); }, monotonic: () => elapsed, pause: async ms => { elapsed += mode === "slow" ? 7000 : ms; } });
-  return { run, removed, deferred, ticket: () => tags.split(",").find(t => t.startsWith("churn-request-")), counts: () => ({ polls, adds }) };
+    { client, actor: { id: "sam", name: "Sam", isAdmin: false },
+      quota: { reserve: async (_, n) => { accounting.push(n); }, release: (_, n) => { accounting.push(-n); } },
+      deferCleanup: work => { deferred.push(work); }, monotonic: () => elapsed, pause: async ms => { elapsed += mode === "slow" ? 7000 : ms; } });
+  return { run, accounting, removed, deferred, ticket: () => tags.split(",").find(t => t.startsWith("churn-request-")), counts: () => ({ polls, adds }) };
 }
 
 it.each([0, 1])("does not report a rejected remote link as grabbed (pending %i)", async pending => {
@@ -92,7 +95,22 @@ it("covers the full confirmation window and cleans up a late transfer independen
   expect(slow.removed).toEqual([slow.ticket()]);
   expect(late.removed).toEqual([]);
   expect(late.ticket()).not.toBe(slow.ticket());
+  expect(late.accounting).toEqual([42]);
   await late.deferred[0]!();
+  expect(late.accounting).toEqual([42, -42]);
   expect(late.counts().polls).toBe(9);
   expect(late.removed).toEqual([late.ticket()]);
+});
+
+it.each(["error", "missingFiles"])("checks even a structured success in %s", async state => {
+  await expect(scenario(1, 0, state).run()).rejects.toMatchObject({ code: "download_unconfirmed" });
+});
+
+it("releases a timed out reservation exactly once even when cleanup fails", async () => {
+  const test = scenario(Infinity, 1, "cleanup");
+  await expect(test.run()).rejects.toMatchObject({ code: "download_unconfirmed" });
+  expect(test.accounting).toEqual([42]);
+  await test.deferred[0]!();
+  expect(test.accounting).toEqual([42, -42]);
+  expect(test.removed).toEqual([test.ticket()]);
 });

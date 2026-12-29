@@ -120,6 +120,7 @@ export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: nu
         headers: { ...authHeaders(), "content-type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({ tags: tag }).toString(),
       }, Math.min(1000, timeoutMs));
+      if (!response.ok) throw await upstreamResponseError("qbittorrent", response);
       await response.arrayBuffer();
     },
 

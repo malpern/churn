@@ -335,8 +335,9 @@ export async function grabTorrentDirect(
           (error.kind === "http" && (error.status ?? 400) < 500 && error.status !== 408))) throw error;
       return undefined;
     });
-    if (ticket && !(result && result.added === 1 && !result.pending && !result.failed &&
-        result.torrentIds.some(id => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(id)))) {
+    if (ticket) {
+      const added = result?.added === 1 && !result.pending && !result.failed && result.torrentIds.length === 1
+        ? normalizeInfoHash(result.torrentIds[0]) : undefined;
       const pause = options.pause ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
       const now = options.monotonic ?? (() => performance.now());
       const deadline = now() + 6500;
@@ -354,7 +355,8 @@ export async function grabTorrentDirect(
           continue;
         }
         const healthy = queue.filter(t => !["error", "missingfiles"].includes((t.state ?? "").toLowerCase()));
-        if (healthy.some(t => splitTags(t.tags).includes(ticket))) {
+        if (healthy.some(t => splitTags(t.tags).includes(ticket) ||
+            (added && [t.hash, t.infohash_v1, t.infohash_v2].some(value => normalizeInfoHash(value) === added)))) {
           found = true;
           break;
         }
@@ -385,7 +387,9 @@ export async function grabTorrentDirect(
     throw directGrabError(error);
   } finally {
     const cleanup = async () => {
-      if (ticket) await client.deleteRequestTag(ticket).catch(() => undefined);
+      if (ticket) await client.deleteRequestTag(ticket).catch(() => {
+        console.warn("qBittorrent request tag cleanup failed");
+      });
       if (options.quota && options.actor) options.quota.release(options.actor.id, bytes);
     };
     if (ticket && unresolved) {

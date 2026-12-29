@@ -4473,12 +4473,15 @@ describe("disk shares", () => {
         downloadUrl: "https://prowlarr.test/2/download?link=small",
       },
     ];
+    let added = false;
     installFetch((url, init) => {
+      if (url.endsWith("/torrents/deleteTags")) return new Response("");
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
-        return jsonResponse([]);
+        return jsonResponse(added ? [{ hash: "a".repeat(40), state: "downloading" }] : []);
       }
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
         adds.push(new URLSearchParams(String(init?.body)));
+        added = true;
         return jsonResponse({ success_count: 1, pending_count: 0, failure_count: 0, added_torrent_ids: ["a".repeat(40)] });
       }
       if (url.includes("sonarr.test") && url.endsWith("/api/v3/series")) {
@@ -4634,11 +4637,14 @@ describe("disk shares", () => {
   });
 
   it("records the grabber as owner of an unclaimed title", async () => {
+    let added = false;
     installFetch((url) => {
+      if (url.endsWith("/torrents/deleteTags")) return new Response("");
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
-        return jsonResponse([]);
+        return jsonResponse(added ? [{ hash: "a".repeat(40), state: "downloading" }] : []);
       }
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
+        added = true;
         return jsonResponse({ success_count: 1, pending_count: 0, failure_count: 0, added_torrent_ids: ["a".repeat(40)] });
       }
       if (url.endsWith("/api/v3/movie/7")) {
@@ -6283,13 +6289,16 @@ describe("show releases", () => {
   function installShowReleaseFetch(
     handler: (url: string, init?: RequestInit) => Response | undefined,
   ) {
+    let added = false;
     return installFetch((url, init) => {
+      if (url.endsWith("/torrents/add")) added = true;
       const handled = handler(url, init);
       if (handled) {
         return handled;
       }
+      if (url.endsWith("/torrents/deleteTags")) return new Response("");
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
-        return jsonResponse([]);
+        return jsonResponse(added ? [{ hash: "a".repeat(40), state: "downloading" }] : []);
       }
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
         return jsonResponse({ success_count: 1, pending_count: 0, failure_count: 0, added_torrent_ids: ["a".repeat(40)] });
