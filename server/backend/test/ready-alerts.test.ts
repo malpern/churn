@@ -23,7 +23,7 @@ function fixture({ onTestFinished }: { onTestFinished: (cleanup: () => void) => 
   onTestFinished(() => rmSync(stateDir, { recursive: true, force: true }));
   const store = createSignInAlertStore({ stateDir });
   const requests: ApnsRequest[] = [];
-  const answers: ApnsResult[] = [];
+  const answers: (ApnsResult | Promise<ApnsResult>)[] = [];
   const state = {
     now: START,
     downloads: [] as Partial<ActivityItem>[],
@@ -216,4 +216,26 @@ it.concurrent("one device at its limit cannot evict other decisions",async ctx=>
   expect(next.claim("ada-phone",keys,["first"])).toEqual(keys);
   expect(next.claim("ada-phone",keys,["second"])).toEqual(keys);
   expect(next.claim("ada-mac",["movie:1"],["movie:1"])).toEqual(["movie:1"]);
+});
+
+it.concurrent("retries the same claim after a pending push fails",async ctx=>{
+  const {state,answers,alerts,pass,requests}=fixture(ctx);
+  state.signedIn=state.signedIn.slice(0,1);
+  state.downloads=[movie];
+  await pass(MINUTE);
+  state.downloads=[];
+  state.libraries.ada=[inLibrary("Movie",329865,new Date(state.now).toISOString())];
+  let complete!:(value:ApnsResult)=>void;
+  answers.push(new Promise(resolve=>{complete=resolve}));
+  await pass(SECOND);
+  state.now+=10*MINUTE;
+  const checking=alerts.check();
+  const claim=()=>alerts.claim("ada-phone",["movie:329865"],["attempt"]);
+  try {
+    for(let i=0;i<100 && !requests.length;i++) await Promise.resolve();
+    expect(requests).toHaveLength(1);
+    expect(claim).toThrow(/retry/i);
+  } finally { complete({status:503}); await checking; }
+  expect(claim()).toEqual(["movie:329865"]);
+  expect(claim()).toEqual(["movie:329865"]);
 });

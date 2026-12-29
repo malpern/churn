@@ -102,6 +102,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     for (const [key,time] of decisions) if (Math.abs(time)<cutoff) decisions.delete(key);
 
   };
+  const sending = new Set<string>();
   const told = new Map<string, Map<string, number>>();
   let saved = "";
   let running: Promise<void> | undefined;
@@ -131,6 +132,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
   }
 
   function persist(required=false): void {
+    trim();
     const state: State = {
       pending: Object.fromEntries(pending),
       decisions:Object.fromEntries(decisions),
@@ -147,7 +149,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       if (required) throw new ApiError(503,"claim_unavailable","Could not save the alert. Please retry.");
       log.warn(`ready alerts: couldn't save: ${(error as Error).message}`);
     } finally {
-      rmSync(temp, { force: true });
+      try { rmSync(temp, { force: true }); } catch { log.warn("ready alerts: temporary file cleanup failed"); }
     }
   }
 
@@ -205,7 +207,8 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
 
   async function send(key: string, title: string, record: SignInAlertRegistration): Promise<void> {
     // Before the push, so an app claiming it meanwhile stays quiet.
-    tell(key, record.deviceId);
+    const reservation = JSON.stringify([record.deviceId,key]);
+    sending.add(reservation);
     try {
       const result = await sender.send({
         environment: record.environment,
@@ -223,8 +226,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
           churnReady: { key },
         },
       });
-      if (result.status >= 200 && result.status < 300) return;
-      untell(key, record.deviceId);
+      if (result.status >= 200 && result.status < 300) return tell(key,record.deviceId);
       if (result.status === 410 || (result.status === 400 && DEAD_TOKEN_REASONS.has(result.reason ?? ""))) {
         log.info(`ready alerts: token ${tokenTail(record.token)} is gone (${result.reason ?? result.status}); forgetting it`);
         if (store.get(record.deviceId)?.token === record.token) store.remove(record.deviceId);
@@ -235,9 +237,8 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       }
       log.warn(`ready alerts: APNs refused ${tokenTail(record.token)}: ${result.status} ${result.reason ?? ""}`);
     } catch (error) {
-      untell(key, record.deviceId);
       log.warn(`ready alerts: push to ${tokenTail(record.token)} failed: ${(error as Error).message}`);
-    }
+    } finally { sending.delete(reservation); }
   }
 
   async function check(): Promise<void> {
@@ -327,6 +328,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
           if (prior>0) mine.add(key);
           continue;
         }
+        if (sending.has(JSON.stringify([deviceId,key]))) throw new ApiError(503,"claim_pending","Push in progress. Please retry.");
         const grant=!told.get(key)?.has(deviceId);
         if (id) pending.set(token,grant ? at : -at);
       }
