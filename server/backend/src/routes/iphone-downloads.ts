@@ -1,0 +1,126 @@
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { rename, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import type { FastifyInstance } from "fastify";
+import { type AuthContext, requireAuth, type SessionStore } from "../auth.js";
+import { ApiError } from "../errors.js";
+
+interface RequestEntry { id: string; itemId: string; created: number }
+interface Phone {
+  id: string;
+  userId: string;
+  device: string;
+  requests: RequestEntry[];
+}
+
+/** Only IDs cross devices. The receiving iPhone resolves them against its own
+ * authenticated movie library and uses its normal offline player. */
+export function registerIPhoneDownloads(app: FastifyInstance, sessions: SessionStore, stateDir: string,
+                                          now = Date.now): void {
+  const file = path.join(stateDir, "iphone-downloads.json");
+  let phones: Phone[] = [];
+  let available = true;
+  try {
+    const data = JSON.parse(readFileSync(file, "utf8"));
+    if (!Array.isArray(data) || !data.every(p => typeof p?.id === "string" &&
+      typeof p.device === "string" && typeof p.userId === "string" && Array.isArray(p.requests) &&
+      p.requests.every((r: RequestEntry) => typeof r?.id === "string" && typeof r.itemId === "string"
+        && Number.isFinite(r.created)))) throw new Error("Invalid inbox");
+    phones = data;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      available = false;
+      app.log.error("Cannot read iPhone downloads. Leaving the queue file untouched.");
+    }
+  }
+  const lifetime = 14 * 86400_000;
+  function active(p: Phone) {
+    const record = sessions.getByDevice(p.device);
+    return record?.kind === "device" && record.deviceKind === "phone" && record.user.id === p.userId;
+  }
+  // Serialize enqueue, receipt and cancellation. Publish only durable edits.
+  let pending = Promise.resolve();
+  function edit<T>(action: (next: Phone[]) => T): Promise<T> {
+    const result = pending.then(async () => {
+      const next = phones.filter(active).map(p => ({
+        ...p, requests: p.requests.filter(r => now() - r.created < lifetime),
+      }));
+      const value = action(next);
+      if (JSON.stringify(next) !== JSON.stringify(phones)) {
+        const tmp = file + "." + randomUUID();
+        try {
+          await writeFile(tmp, JSON.stringify(next), { mode: 0o600, flag: "wx" });
+          await rename(tmp, file);
+        } finally {
+          await rm(tmp, { force: true });
+        }
+        phones = next;
+      }
+      return value;
+    });
+    pending = result.then(() => {}, () => {});
+    return result;
+  }
+
+  function check(auth: AuthContext, kind: "computer" | "phone") {
+    if (!available) throw new ApiError(503, "unavailable", "The iPhone queue is unavailable");
+    if (auth.kind !== "device" || auth.deviceKind !== kind) {
+      throw new ApiError(403, "forbidden", "Use a paired " + kind);
+    }
+  }
+
+  app.get("/api/iphone-downloads", async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    const auth = requireAuth(request);
+    check(auth, "computer");
+    await pending;
+    return { phones: phones.filter(p => p.userId === auth.user.id && active(p)).map(p => ({
+      id: p.id, name: sessions.getByDevice(p.device)?.deviceName || "iPhone",
+    })) };
+  });
+
+  app.post<{ Body: unknown }>("/api/iphone-downloads", async (request, reply) => {
+    const auth = requireAuth(request);
+    check(auth, "computer");
+    const body = request.body as { phoneId?: unknown; itemIds?: unknown } | null;
+    const ids = body?.itemIds;
+    if (!Array.isArray(ids) || ids.length < 1 || ids.length > 50 ||
+        !ids.every(id => typeof id === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(id))) {
+      throw new ApiError(400, "invalid_items", "Choose up to 50 movies");
+    }
+    await edit(next => {
+      const phone = next.find(p => p.id === body?.phoneId && p.userId === auth.user.id);
+      if (!phone) throw new ApiError(404, "not_found", "Choose a signed-in iPhone");
+      for (const itemId of ids) {
+        if (!phone.requests.some(r => r.itemId === itemId)) {
+          phone.requests.push({ id: randomUUID(), itemId, created: now() });
+        }
+      }
+      if (phone.requests.length > 50) throw new ApiError(409, "queue_full", "Open Churn on the iPhone to process queued movies");
+    });
+    return reply.code(204).send();
+  });
+
+  // The app registers only on iPhone. Acknowledge exact request IDs, so an
+  // old receipt can never remove a subsequent request for the same movie.
+  app.post<{ Body: unknown }>("/api/iphone-downloads/inbox", async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    const auth = requireAuth(request);
+    check(auth, "phone");
+    const received = (request.body as { received?: unknown } | null)?.received;
+    if (!Array.isArray(received) || received.length > 50 ||
+        !received.every(id => typeof id === "string" && id.length === 36)) {
+      throw new ApiError(400, "invalid_receipt", "Expected request IDs");
+    }
+    return edit(next => {
+      let phone = next.find(p => p.device === auth.deviceId && p.userId === auth.user.id);
+      if (!phone) {
+        phone = { id: randomUUID(), userId: auth.user.id, device: auth.deviceId, requests: [] };
+        next.push(phone);
+      }
+      phone.requests = phone.requests.filter(r => !received.includes(r.id));
+      return { phoneId: phone.id, requests: phone.requests.map(({ id, itemId }) => ({ id, itemId })) };
+    });
+  });
+}

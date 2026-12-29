@@ -67,6 +67,7 @@ import { createFavoriteStore } from "./recommendation-favorites.js";
 import { createYourRatingStore } from "./your-ratings.js";
 import { householdQuality, registerDownloadQuality } from "./download-quality.js";
 import { registerYourRatingRoutes } from "./routes/your-ratings.js";
+import { registerIPhoneDownloads } from "./routes/iphone-downloads.js";
 import { registerWatchLaterRoutes } from "./routes/watch-later.js";
 import { createWatchLaterStore } from "./watch-later.js";
 import { createTmdbKeyStore } from "./tmdb-key.js";
@@ -546,6 +547,7 @@ export async function buildServer(
   registerRecommendationRoutes(app, config, favorites, yourRatings);
   registerYourRatingRoutes(app, yourRatings);
   registerDownloadQuality(app, config, quality);
+  registerIPhoneDownloads(app, sessionStore, config.stateDir);
   registerWatchLaterRoutes(app, config, watchLater);
   registerPersonRoutes(app, config, tmdbKey, stories);
   registerRatingsRoutes(app, config, { ratings, ideas, notes, connections });

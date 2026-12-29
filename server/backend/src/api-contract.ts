@@ -84,6 +84,15 @@ const routes: Record<string, Route> = {
   }) },
   "DELETE /api/your-ratings/:kind/:tmdbId": { id: "clearYourRating", result: ref(models.YourRatingsResponse) },
   "POST /api/your-ratings/:kind/:tmdbId/asked": { id: "rememberAsked", result: ref(models.YourRatingsResponse), body: Type.Object(ratedTitle) },
+  "GET /api/iphone-downloads": { id: "downloadPhones", result: Type.Object({
+    phones: Type.Array(Type.Object({ id: Type.String(), name: Type.String() })),
+  }) },
+  "POST /api/iphone-downloads": { id: "queueMovies", body: Type.Object({
+    phoneId: Type.String(), itemIds: Type.Array(Type.String()),
+  }) },
+  "POST /api/iphone-downloads/inbox": { id: "phoneMovieInbox", body: Type.Object({
+    received: Type.Array(Type.String()),
+  }), result: Type.Object({ phoneId: Type.String(), requests: Type.Array(Type.Object({ id: Type.String(), itemId: Type.String() })) }) },
   "GET /api/watch-later": { id: "listWatchLater", result: ref(models.WatchLaterResponse) },
   "PUT /api/watch-later/:kind/:id": { id: "saveForLater", result: ref(models.WatchLaterResponse), body: Type.Object({
     title: Type.String(), year: Type.Optional(Type.Integer()), overview: Type.Optional(Type.String()),
