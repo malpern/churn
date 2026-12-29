@@ -1367,9 +1367,11 @@ it("protects a completed command when both file IDs are unknown",async () => {
 });
 
 it("protects a file arriving during first import",async()=>{
-	let reads=0;
-	const fake=fakes({fileIds:async()=>new Map([[12,reads++ ? 77 : undefined]])});
-	await importer(fake.deps,{t:5000}).poll([torrent()]);
+	let reads=0,row=torrent();
+	const cfg=config();
+	const fake=fakes({...oneRow(()=>row,r=>row=r),fileIds:async()=>new Map([[12,reads++ ? 77 : undefined]]),
+		addTags:async(_,tags)=>{if(tags.includes(FAILED)) throw Error(); row=adding(row,tags);}});
+	for(const t of [0,500000]) await restart(cfg,fake,()=>t).poll([row]);
 	expect(fake.started).toHaveLength(0);
 });
 

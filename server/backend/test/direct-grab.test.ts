@@ -185,22 +185,23 @@ describe("direct grab media tags", () => {
     expect(results.filter(r=>r.status==="fulfilled")).toHaveLength(1);
   });
 
-  it("never changes a legacy owner's binding after dispatch",async () => {
-    const test = download("churn-direct,churn-import,churn-movie-7,churn-imported");
-    await expect(grabTorrentDirect(config(),release,movie,{...timing,client:test.client,actor})).rejects.toThrow();
-    expect(test.client.addTags).not.toHaveBeenCalled();
+  it.each(["churn-movie-7,churn-imported",mediaOwnerTag("other")])("never binds a dispatched or foreign transfer %s",async tags=>{
+    const {client}=download("churn-direct,churn-import,"+tags);
+    await expect(grabTorrentDirect(config(),release,movie,{...timing,client,actor})).rejects.toThrow();
+    expect(client.addTags).not.toHaveBeenCalled();
   });
 
-  it.each([true, false])("backfills only the missing media tag and leaves an existing owner alone %s", async owned => {
-    const test = download("churn-direct,churn-import" + (owned ? ",churn-user-0123456789abcdef" : ""));
-    const settings = config();
-    const result = await grabTorrentDirect(settings, release, movie, {...timing, client: test.client, ...(owned ? {actor} : {})});
-    expect(approved(settings.stateDir,(await test.client.getTorrents())[0]!)).toBe(true);
-    expect(approved(settings.stateDir,{...(await test.client.getTorrents())[0]!,state:"uploading",save_path:"/downloads/churn-movies",content_path:"/downloads/churn-movies/final.mkv"},true)).toBe(true);
-    expect(!!result.otherOwner).toBe(owned);
+  it.each([true,false])("backfills the media tag only (owned %s)",async owned=>{
+    const {client}=download("churn-direct,churn-import"+(owned?","+mediaOwnerTag(actor.id):""));
+    const cfg=config();
+    const result=await grabTorrentDirect(cfg,release,movie,{...timing,client,...(owned?{actor}:{})});
+    const row=(await client.getTorrents())[0]!;
+    expect(approved(cfg.stateDir,row)).toBe(true);
+    expect(approved(cfg.stateDir,{...row,state:"uploading",content_path:row.save_path+"/final.mkv"},true)).toBe(true);
+    expect(result.otherOwner).toBeFalsy();
     expect(result.alreadyDownloading).toBe(true);
-    expect(test.client.addTags).toHaveBeenCalledWith([release.infoHash], ["churn-movie-7"]);
-    expect(test.client.addTorrent).not.toHaveBeenCalled();
+    expect(client.addTags).toHaveBeenCalledWith([release.infoHash],["churn-movie-7"]);
+    expect(client.addTorrent).not.toHaveBeenCalled();
   });
 
   it("refuses an imported tag without durable permission",async()=>{

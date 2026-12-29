@@ -712,8 +712,7 @@ export function createDirectImporter(
       }
       if (state.selection) {
         if (!await clearHistory(torrent,target,allowed)) {
-          await untag(hash,torrent);
-          await giveUp(hash,torrent,name,"conflicting import evidence");
+          await fail(hash,name,state,"conflicting import evidence","stop");
           return false;
         }
         if (!await idle(service)) {
@@ -724,8 +723,7 @@ export function createDirectImporter(
       if(old && await formerFiles(old)) throw Error("prior target changed");
       const current = await deps.fileIds(target);
       if (current.size !== before.size || [...before.keys()].some(id => !current.has(id) || current.get(id) !== before.get(id))) {
-        await untag(hash,torrent);
-        await giveUp(hash,torrent,name,"target changed");
+        await fail(hash,name,state,"target changed","stop");
         return false;
       }
       const latest = new Set((await selectedNames(hash)).map(name => path.posix.join(save,name)));
@@ -971,8 +969,8 @@ export function createDirectImporter(
     await reconcile();
   }
 
-  async function fail(hash: string, name: string, state: ImportState, reason: string, rollback = false): Promise<void> {
-    state.attempts += 1;
+  async function fail(hash: string, name: string, state: ImportState, reason: string, rollback: boolean | "stop" = false): Promise<void> {
+    state.attempts = rollback==="stop" ? DIRECT_IMPORT_MAX_ATTEMPTS : state.attempts+1;
     state.nextTryAt = now() + retryMs;
     saveBudget(state);
     if (rollback) await untag(hash,state.original);
