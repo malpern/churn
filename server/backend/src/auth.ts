@@ -532,6 +532,7 @@ export function createMemorySessionStore(options: MemorySessionStoreOptions): Se
     },
 
     listDevices() {
+      if (removeExpired(now())) scheduleFlush();
       return [...sessions.values()]
         .filter((record) => record.kind === "device")
         .sort((a, b) => a.createdAt - b.createdAt);

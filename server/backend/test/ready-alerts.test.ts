@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
 
+import {createMemorySessionStore} from "../src/auth.js";
 import type { ApnsRequest, ApnsResult } from "../src/apns.js";
 import { createReadyAlerts } from "../src/ready-alerts.js";
 import { createSignInAlertStore } from "../src/sign-in-alerts.js";
@@ -25,6 +26,7 @@ function fixture({ onTestFinished }: { onTestFinished: (cleanup: () => void) => 
   const requests: ApnsRequest[] = [];
   const answers: (ApnsResult | Promise<ApnsResult>)[] = [];
   const state = {
+    devices: undefined as undefined | (() => {deviceId:string; userId:string; accessToken:string; deviceKind:string}[]),
     onLibrary: undefined as undefined | (() => Promise<void>),
     now: START,
     downloads: [] as Partial<ActivityItem>[],
@@ -47,7 +49,7 @@ function fixture({ onTestFinished }: { onTestFinished: (cleanup: () => void) => 
   const build = () => createReadyAlerts({
     stateDir, store,
     now: () => state.now,
-    devices: () => state.signedIn,
+    devices: () => state.devices?.() ?? state.signedIn,
     activity: async () => ({
       services: [{ id: "qbittorrent", state: state.activityOk ? "ok" : "unreachable", count: 0 }],
       items: state.downloads,
@@ -284,4 +286,22 @@ it.concurrent("bounds legacy and mixed title claims without losing replay",ctx=>
   expect(()=>alerts.claim("ada-phone",["movie:10002"],["new"])).toThrow(/too many/i);
   expect(claim()).toEqual(["movie:0"]);
   expect(alerts.claim("ada-mac",["movie:10001"])).toEqual(["movie:10001"]);
+});
+
+it.concurrent("drops a device expiring during a library read before the next sweep", async ctx=>{
+  const {state,store,pass,requests}=fixture(ctx);
+  const sessions=createMemorySessionStore({ttlMs:1,deviceTtlMs:4*MINUTE,now:()=>state.now,sweepIntervalMs:0});
+  ctx.onTestFinished(()=>sessions.close());
+  const {record}=sessions.create({id:"ada",name:"Ada",isAdmin:false},"fake",{kind:"device",deviceKind:"phone",deviceName:"Phone"});
+  store.put({...store.get("ada-phone")!,deviceId:record.deviceId});
+  state.devices=()=>sessions.listDevices().map(d=>({deviceId:d.deviceId,userId:d.user.id,accessToken:d.accessToken,deviceKind:"phone"}));
+  state.downloads=[movie];
+  await pass(MINUTE);
+  state.downloads=[];
+  state.libraries.ada=[inLibrary("Movie",329865,new Date(state.now).toISOString())];
+  await pass(MINUTE);
+  state.onLibrary=async()=>{await Promise.resolve();state.now+=4*MINUTE;};
+  await pass(30*SECOND);
+  expect(state.now).toBeGreaterThan(START+4*MINUTE);
+  expect(requests).toHaveLength(0);
 });
