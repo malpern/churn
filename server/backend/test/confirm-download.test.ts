@@ -103,7 +103,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
 			if (!adds && mode === "magnet:zeros") return [{hash: alternate, infohash_v1: "0".repeat(40), state: "missingFiles"}];
 			if (mode === "magnet:pending") return [{hash: OTHER, state: DOWNLOADING, tags: "churn-direct,churn-import,churn-unverified"}];
 			if (mode === "magnet:pendingNew") return [];
-			if (mode === "magnet:zeros" && adds) return [{hash: PRIMARY, category: CATEGORY, size: 42, state: DOWNLOADING, tags}];
+			if (mode === "magnet:zeros" && adds) return [{hash: PRIMARY, category: CATEGORY, save_path:SAVE_PATH, size: 42, state: DOWNLOADING, tags}];
 			if (mode.startsWith("magnet:")) return [{hash: OTHER, state: mode.slice(7)}];
 			if (adds && mode === "latency") {
 				elapsed += Math.min(timeout, 100);
@@ -114,7 +114,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
 			if (adds && mode === "race" && polls === 1) return [{hash: OTHER, state: DOWNLOADING}];
 			if (adds && polls >= confirmAt) {
 				const state = ["error", "missingFiles"].includes(mode) ? mode : DOWNLOADING;
-				const entry = { category: mode === "wrongCategory" || (mode === "changedCategory" && tags.includes("churn-import")) ? "sonarr" : CATEGORY, size: 42, tags: mode === "untagged" ? "" : tags, state, hash: PRIMARY, name: "Renamed by provider" };
+				const entry = { save_path:mode==="noPath"?undefined:SAVE_PATH, category: mode === "wrongCategory" || (mode === "changedCategory" && tags.includes("churn-import")) ? "sonarr" : CATEGORY, size: 42, tags: mode === "untagged" ? "" : tags, state, hash: PRIMARY, name: "Renamed by provider" };
 				if (mode === "provisional") return [polls === 1 && !tags.includes("churn-import")
 					? {...entry, state:"metaDL", size:0, content_path:"/data/churn-tv/Temporary"}
 					: {...entry, content_path:"/data/churn-tv/Show.mkv"}];
@@ -272,7 +272,7 @@ it.each([0, 1])("never substitutes the advertised hash for a broken submission (
 	await unconfirmed(scenario(1, pending, "conflict"));
 });
 
-it.each(["importFailed","lateImported","imported","two","reverse","zeroQueue","noState", "noHash", "badHash"])("requires a healthy identified submission: %s", async mode => {
+it.each(["noPath","importFailed","lateImported","imported","two","reverse","zeroQueue","noState", "noHash", "badHash"])("requires a healthy identified submission: %s", async mode => {
 	await unconfirmed(attempt(mode));
 });
 
@@ -584,7 +584,7 @@ it.each([PENDING,VERIFIED])("rejects an imported marker appearing during recover
 
 it("reports missing durable approval", async () => {
 	const sample = await confirmed(scenario(1));
-	const row = {hash:PRIMARY,state:"uploading",category:CATEGORY,progress:1,tags:sample.tags()};
+	const row = {hash:PRIMARY,save_path:SAVE_PATH,state:"uploading",category:CATEGORY,progress:1,tags:sample.tags()};
 	expect(finishedDirectDownloadMessage(withImportStatus([row],sample.stateDir)[0]!, "Sonarr")).toContain("importing");
 	expect(finishedDirectDownloadMessage(withImportStatus([row],importState())[0]!, "Sonarr")).toContain("not verified");
 	const moved = {...row,save_path:"/elsewhere",content_path:"/elsewhere/test.mkv"};
@@ -600,7 +600,7 @@ it("ignores provisional filenames", async () => {
 it("ignores invalid intermediate paths", async () => {
 	const sample = scenario(1);
 	await sample.run();
-	const row = {hash:PRIMARY,state:"uploading",category:CATEGORY,progress:1,tags:sample.tags(),content_path:"/data/churn-tv/show.mkv"};
+	const row = {hash:PRIMARY,save_path:SAVE_PATH,state:"uploading",category:CATEGORY,progress:1,tags:sample.tags(),content_path:"/data/churn-tv/show.mkv"};
 	expect(approved(sample.stateDir,{...row,tags:row.tags+",churn-series-4",content_path:"/data/churn-tv/other.mkv"},true)).toBe(false);
 	expect(approved(sample.stateDir,row,true)).toBe(true);
 });

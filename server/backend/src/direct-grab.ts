@@ -413,7 +413,7 @@ const provisional=(row:Torrent)=>row.has_metadata===false || row.state==="metaDL
 function verifiedLocation(row:Torrent, root:string): Location | undefined {
 	if (typeof root!=="string" || !path.posix.isAbsolute(root) || path.posix.resolve(root) === "/" || root.split("/").includes("..")) return;
 	const expected = path.posix.resolve(root);
-	if (row.save_path && (typeof row.save_path !== "string" || !path.posix.isAbsolute(row.save_path) ||
+	if (!row.save_path || (typeof row.save_path !== "string" || !path.posix.isAbsolute(row.save_path) ||
 			path.posix.resolve(row.save_path) !== expected || row.save_path.split("/").includes(".."))) return;
 	const content = row.content_path;
 	if (!content) return {root:expected};
@@ -508,15 +508,15 @@ export function migrateLegacyImports(dir:string,rows:Torrent[],initialOnly=false
 		return;
 	}
 	if (!Array.isArray(rows) || queueEntries(rows).length !== rows.length ||
-			rows.some(row=>typeof row.tags !== "string" || (isDirectDownloadTorrent(row) &&
-				(!transferId(row.hash) || typeof row.category !== "string" || !row.save_path))))
+			rows.some(row=>typeof row.tags !== "string"))
 		throw new ApiError(503,"queue_unavailable","Incomplete migration snapshot. Retry when Downloads is available.");
 	const {counts}=queueIndex(rows);
 	const grants = rows.filter(isDirectDownloadTorrent).flatMap(row => {
 		const tags = splitTags(row.tags);
 		const prefix = tags.includes(DIRECT_IMPORTED_TAG) ? "sent:" : tags.includes(DIRECT_IMPORT_FAILED_TAG) ? "failed:" : "";
 		const pending=prefix ? identities(row).map(id=>"uncertain:"+id) : [];
-		if(boundTicket(row) || !validImportPermission(row) || identities(row).some(id=>counts.get(id)!==1) ||
+		if(!transferId(row.hash)||typeof row.category!=="string"||!verifiedLocation(row,row.save_path??"")||
+			boundTicket(row) || !validImportPermission(row) || identities(row).some(id=>counts.get(id)!==1) ||
 			 tags.some(t=>t===DIRECT_PENDING_TAG || t.startsWith("churn-request-"))) return pending;
 		const known = (["infohash_v1","infohash_v2"] as const).flatMap(field=>
 			transferId(row[field]) ? [field+":"+transferId(row.hash)+":"+transferId(row[field])] : []);
@@ -818,6 +818,7 @@ export async function grabTorrentDirect(
 			transitionAttempted && transferId(t.hash) === authorizedHash);
 		if (candidates.length !== 1) return undefined;
 		const exact = candidates[0]!;
+		if (!exact.save_path) return;
 		const location = verifiedLocation(exact,savePath);
 		if (!location || (pinnedContent && pinnedContent !== location.content)) { ambiguous = true; return undefined; }
 		pinnedContent = location.content;

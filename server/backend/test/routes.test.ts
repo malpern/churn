@@ -8019,7 +8019,8 @@ function simulatedQueue() {
 				return new Response("");
 			}
 			if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
-				return jsonResponse(added ? [{ hash: "a".repeat(40), category: added.includes("churn-series-") ? "churn-tv" : "churn-movies", tags: added, size: 1000, state: "downloading" }] : []);
+				const category=added.includes("churn-series-")?"churn-tv":"churn-movies";
+				return jsonResponse(added ? [{ hash: "a".repeat(40), category, save_path:"/data/"+category, tags: added, size: 1000, state: "downloading" }] : []);
 			}
 		}
 	};

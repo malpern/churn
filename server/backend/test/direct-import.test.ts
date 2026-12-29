@@ -397,8 +397,7 @@ it.each(["/data/churn-tv/child/..", "/data/elsewhere/Show"])(
 it.each([undefined, "", "   ", "relative"])("refuses an unusable save path %s", async save_path => {
   const fake = fakes();
   const attempt = importer(fake.deps, { t: 0 }).poll([torrent({ save_path })]);
-  if (!save_path) await expect(attempt).rejects.toMatchObject({code:"queue_unavailable"});
-  else await attempt;
+  await attempt;
   expect(fake.started).toEqual([]);
 });
 
@@ -1610,7 +1609,7 @@ it.each(["tv",TV])("never imports while in a watched category after %s",async ca
 	expect(fake.started).toHaveLength(0);
 });
 
-it.each([{},torrent({hash:undefined}),torrent({tags:undefined})])("waits for complete legacy rows %j",async row=>{
+it.each([{},torrent({tags:undefined})])("waits for complete legacy rows %j",async row=>{
 	const cfg=config();
 	expect(()=>migrate(cfg.stateDir,[row])).toThrow();
 	migrate(cfg.stateDir,[torrent()]);
@@ -1649,9 +1648,9 @@ it.each([0,1,2,3])("rejects identity or metadata loss %i",async n=>{
 	expect(f.started).toHaveLength(0);
 });
 
-it.each(["save_path","content_path"])("isolates invalid %s",field=>{
+it.each(["save_path","content_path","category"])("isolates invalid %s",field=>{
 	const dir=importState(),bad=torrent({hash:V2,[field]:123});
-	migrate(dir,[bad,torrent()]);
+	migrate(dir,[bad,torrent({hash:undefined}),torrent()]);
 	expect(approved(dir,bad)).toBe(false);
 	expect(approved(dir,torrent())).toBe(true);
 });
