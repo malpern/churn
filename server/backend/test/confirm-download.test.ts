@@ -20,6 +20,8 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
     getTorrents: async () => {
       if (adds) polls++;
       if (mode === "malformed" && polls >= 8) return {} as never;
+      if (mode === "incomplete") return [{hash: "c".repeat(40), state: "downloading", tags: "churn-direct,churn-series-1"}];
+      if (mode === "magnet:btmh") return [{hash: "d".repeat(40), infohash_v2: "a".repeat(64), state: "downloading", tags: "churn-direct,churn-import,churn-series-1"}];
       if (mode === "magnet:zeros") return [{hash: "d".repeat(40), infohash_v1: "0".repeat(40), state: "missingFiles"}];
       if (mode.startsWith("magnet:")) return [{hash: "c".repeat(40), state: mode.slice(7)}];
       if (adds && mode === "latency") elapsed += 100;
@@ -59,7 +61,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
     addTags: async () => {},
   };
   const run = () => grabTorrentDirect(config,
-    { size: 42, infoHash: mode === "magnet:zeros" ? "0".repeat(40) : mode === "lost" ? undefined : "c".repeat(40), title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: mode.startsWith("magnet:") ? "magnet:?xt=urn:btih:" + "c".repeat(40) : "https://prowlarr.test/1/download?link=example" },
+    { size: 42, infoHash: mode === "magnet:zeros" ? "0".repeat(40) : mode === "lost" ? undefined : "c".repeat(40), title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: mode === "magnet:btmh" ? "magnet:?xt=urn:btmh:1220" + "a".repeat(64) : mode.startsWith("magnet:") ? "magnet:?xt=urn:btih:" + "c".repeat(40) : "https://prowlarr.test/1/download?link=example" },
     { kind: "series", arrId: 1, title: "South Park", coverage: { seasonNumbers: [28], episodeNumbers: [1] } },
     { client, actor: { id: "sam", name: "Sam", isAdmin: false },
       quota: { reserve: async (_, n) => { accounting.push(n); }, release: (_, n) => { accounting.push(-n); } },
@@ -255,4 +257,16 @@ it("does not confirm a malformed response even with a later tagged torrent", asy
   expect(test.accounting).toEqual([42]);
   await test.deferred[0]!();
   expect(test.accounting).toEqual([42, -42]);
+});
+
+it("refuses to report a retry as successful when import tags never arrived", async () => {
+  const test = scenario(1, 1, "incomplete");
+  await expect(test.run()).rejects.toMatchObject({code: "download_needs_attention"});
+  expect(test.counts().adds).toBe(0);
+});
+
+it("uses a magnet v2 exact topic in preference to the listing", async () => {
+  const test = scenario(1, 1, "magnet:btmh");
+  await expect(test.run()).resolves.toMatchObject({alreadyDownloading: true});
+  expect(test.counts().adds).toBe(0);
 });

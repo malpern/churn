@@ -34,8 +34,8 @@ function config(): AppConfig {
 
 const release = {
   title: "Dune.2021.1080p.BluRay.x264",
-  infoHash: "abc123",
-  magnetUrl: "magnet:?xt=urn:btih:abc123&dn=Dune.2021.1080p.BluRay.x264",
+  infoHash: "abc123abc123abc123abc123abc123abc123abcd",
+  magnetUrl: "magnet:?xt=urn:btih:abc123abc123abc123abc123abc123abc123abcd&dn=Dune.2021.1080p.BluRay.x264",
 };
 
 describe("executable file guard", () => {
@@ -185,8 +185,8 @@ describe("direct grab media tags", () => {
           return new Response(
             JSON.stringify([
               {
-                hash: "abc123",
-                name: "abc123",
+                hash: "abc123abc123abc123abc123abc123abc123abcd",
+                name: "abc123abc123abc123abc123abc123abc123abcd",
                 tags: "churn-direct",
                 state: "metaDL",
                 has_metadata: false,
@@ -212,7 +212,7 @@ describe("direct grab media tags", () => {
     });
 
     expect(result.alreadyDownloading).toBe(true);
-    expect(tagBodies[0]?.get("hashes")).toBe("abc123");
+    expect(tagBodies[0]?.get("hashes")).toBe("abc123abc123abc123abc123abc123abc123abcd");
     expect(tagBodies[0]?.get("tags")).toBe("churn-movie-7");
   });
 
@@ -315,8 +315,8 @@ describe("direct grab media tags", () => {
           return new Response(
             JSON.stringify([
               {
-                hash: "abc123",
-                name: "abc123",
+                hash: "abc123abc123abc123abc123abc123abc123abcd",
+                name: "abc123abc123abc123abc123abc123abc123abcd",
                 tags: `churn-direct,churn-user-0123456789abcdef`,
                 state: "metaDL",
                 has_metadata: false,

@@ -313,7 +313,13 @@ export async function grabTorrentDirect(
   const coversTag = coverageTag(target.coverage);
   const existing = await findExistingTorrent(client, release, false);
   if (existing) {
-    if (/^https?:/i.test(url) ? !confirmedTransfer(existing) : ["error", "missingfiles"].includes((existing.state ?? "").toLowerCase())) {
+    const persisted = splitTags(existing.tags);
+    const markedForImport = persisted.includes(DIRECT_DOWNLOAD_TAG) &&
+      (persisted.includes(DIRECT_IMPORT_TAG) || persisted.includes(DIRECT_IMPORTED_TAG)) &&
+      !persisted.includes(DIRECT_IMPORT_FAILED_TAG) && persisted.includes(mediaTag) &&
+      (!ownerTag || hasOwnerTag(existing.tags)) && (!coversTag || persisted.includes(coversTag));
+    if (/^https?:/i.test(url) ? !confirmedTransfer(existing) || !markedForImport
+        : ["error", "missingfiles"].includes((existing.state ?? "").toLowerCase())) {
       throw new ApiError(409, "download_needs_attention",
         "This copy is already in Downloads but needs attention. Check it before choosing another copy.");
     }
@@ -539,6 +545,17 @@ async function resolveDownloadPath(
   return path.posix.join(root, category);
 }
 
+function magnetTopic(topic: string): string | undefined {
+  if (/^urn:btmh:1220[0-9a-f]{64}$/i.test(topic)) return transferId(topic.slice(-64));
+  if (!/^urn:btih:/i.test(topic)) return undefined;
+  const digest = topic.slice(9);
+  if (!/^[a-z2-7]{32}$/i.test(digest)) return transferId(digest);
+  // A 32-character base32 BTIH represents exactly 20 bytes.
+  const bits = [...digest.toUpperCase()].map(c =>
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c).toString(2).padStart(5, "0")).join("");
+  return transferId(bits.match(/.{8}/g)?.map(byte => parseInt(byte, 2).toString(16).padStart(2, "0")).join(""));
+}
+
 async function findExistingTorrent(
   client: GrabClient,
   release: DirectReleaseSource,
@@ -554,23 +571,17 @@ async function findExistingTorrent(
   const source = directDownloadSource(release) ?? "";
   const magnet = /^magnet:\?/i.test(source);
   const advertised = normalizeInfoHash(release.infoHash);
-  const magnetId = magnet ? new URLSearchParams(source.slice(8)).getAll("xt")
-    .map(transferId).find(Boolean) : undefined;
-  const wantedHash = magnetId ?? (magnet && !/^0+$/.test(advertised) ? advertised : transferId(advertised));
-  if (wantedHash) {
-    const match = torrents.find((torrent) =>
-      [torrent.hash, torrent.infohash_v1, torrent.infohash_v2]
-        .map(normalizeInfoHash)
-        .includes(wantedHash),
-    );
-    if (match) {
-      return match;
-    }
+  const topics = magnet ? new URLSearchParams(source.slice(8)).getAll("xt") : [];
+  const hashes = topics.map(magnetTopic).filter((id): id is string => !!id);
+  if (!topics.length) {
+    const id = transferId(advertised);
+    if (id) hashes.push(id);
   }
-
-  if (!allowTitleMatch) {
-    return undefined;
+  if (hashes.length) {
+    return torrents.find(t => [t.hash, t.infohash_v1, t.infohash_v2]
+      .some(value => hashes.includes(normalizeInfoHash(value))));
   }
+  if (!allowTitleMatch || topics.length) return undefined;
   const wantedTitle = normalizeTitle(release.title);
   if (wantedTitle.length < 16) {
     return undefined;
