@@ -1,5 +1,5 @@
 // Run from server/backend only with independently verified provider and library
-// metadata. Use "-" for no coverage tag. Never infer a hash from a title.
+// metadata. Use "-" for no owner or coverage tag. Never infer a hash from a title.
 import { loadConfig } from "../src/config.js";
 import { recoverPendingImport } from "../src/direct-grab.js";
 import { createQbittorrentClient } from "../src/upstream/qbittorrent.js";

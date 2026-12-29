@@ -10,6 +10,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
   const accounting: number[] = [];
   let elapsed = 0;
   let polls = 0;
+  let verifying = false;
   let adds = 0;
   let tags = "";
   const removed: string[] = [];
@@ -20,13 +21,16 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
     removeTags: async (_hashes: string[], remove: string[]) => {
       expect(_hashes).toEqual(["b".repeat(40)]);
       expect(remove).toEqual(["churn-unverified"]);
-      if (!_hashes.includes("b".repeat(40))) return;
       if (mode === "blocked" || (mode === "retryEnable" && polls <= 8)) throw new Error("cannot update tags");
+      verifying = true;
+      if (mode === "silent") return;
+      if (!_hashes.includes("b".repeat(40))) return;
       tags = tags.split(",").filter(tag => !remove.includes(tag)).join(",");
     },
     deleteRequestTag: async (tag: string) => { beforeDeletion.push([...accounting]); removed.push(tag); if (mode === "cleanup") throw new Error("cleanup"); },
     getTorrents: async () => {
-      if (adds) polls++;
+      if (adds && !verifying) polls++;
+      verifying = false;
       if (mode === "malformed" && polls >= 8) return {} as never;
       if (mode === "incomplete") return [{hash: "c".repeat(40), state: "downloading", tags: "churn-direct,churn-series-1"}];
       if (mode.startsWith("magnet:conflict")) {
@@ -83,6 +87,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
     addTags: async (ids: string[], values: string[]) => {
       expect(ids).toEqual(["b".repeat(40)]);
       expect(values).toEqual(["churn-import"]);
+      verifying = true;
       if (ids.includes("b".repeat(40))) tags += "," + values.join(",");
     },
   };
@@ -361,7 +366,7 @@ it("revalidates a staged transfer after restart and refuses a conflicting provid
   const removed: string[][] = [];
   const client = {
     getTorrents: async () => [{ hash, category: "churn-tv", state: "downloading",
-      tags: ["churn-direct", "churn-import", "churn-unverified", media, owner].join(",") }],
+      tags: ["churn-direct", "churn-import", ...(removed.length ? [] : ["churn-unverified"]), media, owner].join(",") }],
     addTags: async () => {},
     removeTags: async (ids: string[], tags: string[]) => { removed.push([...ids, ...tags]); },
   };
@@ -386,4 +391,9 @@ it("authorizes late metadata even after charging storage", async () => {
   expect(test.accounting).toEqual([42, -42]);
   await test.deferred[0]!();
   expect(test.importable()).toBe(true);
+});
+it("does not trust a successful response without the tag change", async () => {
+  const test = scenario(1, 1, "silent");
+  await expect(test.run()).rejects.toMatchObject({code: "download_unconfirmed"});
+  expect(test.importable()).toBe(false);
 });

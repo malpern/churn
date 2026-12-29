@@ -4015,9 +4015,10 @@ describe("create requests", () => {
     const radarrReleaseSearches: string[] = [];
     let radarrGrab: Record<string, unknown> | undefined;
     let radarrUpdate: Record<string, unknown> | undefined;
+    let observedTags: string | undefined;
     installFetch((url, init) => {
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
-        return jsonResponse(qbittorrentAdd ? [{hash: "a".repeat(40), size: 1000, state: "downloading", tags: qbittorrentAdd.get("tags")}] : []);
+        return jsonResponse(qbittorrentAdd ? [{hash: "a".repeat(40), size: 1000, state: "downloading", tags: observedTags ?? qbittorrentAdd.get("tags")}] : []);
       }
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
         qbittorrentAdd = new URLSearchParams(String(init?.body));
@@ -4025,6 +4026,7 @@ describe("create requests", () => {
         return new Response("Ok.");
       }
       if (url.endsWith("/torrents/addTags") || url.endsWith("/torrents/removeTags") || url.endsWith("/torrents/deleteTags")) {
+        observedTags = updateGrabTags(observedTags ?? qbittorrentAdd?.get("tags") ?? "", url, init);
         return new Response("");
       }
       if (url.includes("/movie/lookup")) return jsonResponse([movieLookup]);
@@ -4475,7 +4477,10 @@ describe("disk shares", () => {
     ];
     let added: string | undefined;
     installFetch((url, init) => {
-      if (url.endsWith("/torrents/addTags") || url.endsWith("/torrents/removeTags") || url.endsWith("/torrents/deleteTags")) return new Response("");
+      if (url.endsWith("/torrents/addTags") || url.endsWith("/torrents/removeTags") || url.endsWith("/torrents/deleteTags")) {
+        added = updateGrabTags(added ?? "", url, init);
+        return new Response("");
+      }
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
         return jsonResponse(added ? [{ hash: "a".repeat(40), tags: added, size: 1000, state: "downloading" }] : []);
       }
@@ -4639,7 +4644,10 @@ describe("disk shares", () => {
   it("records the grabber as owner of an unclaimed title", async () => {
     let added: string | undefined;
     installFetch((url, init) => {
-      if (url.endsWith("/torrents/addTags") || url.endsWith("/torrents/removeTags") || url.endsWith("/torrents/deleteTags")) return new Response("");
+      if (url.endsWith("/torrents/addTags") || url.endsWith("/torrents/removeTags") || url.endsWith("/torrents/deleteTags")) {
+        added = updateGrabTags(added ?? "", url, init);
+        return new Response("");
+      }
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
         return jsonResponse(added ? [{ hash: "a".repeat(40), tags: added, size: 1000, state: "downloading" }] : []);
       }
@@ -6296,7 +6304,10 @@ describe("show releases", () => {
         if (url.endsWith("/torrents/add") && handled.ok) added = new URLSearchParams(String(init?.body)).get("tags") ?? undefined;
         return handled;
       }
-      if (url.endsWith("/torrents/addTags") || url.endsWith("/torrents/removeTags") || url.endsWith("/torrents/deleteTags")) return new Response("");
+      if (url.endsWith("/torrents/addTags") || url.endsWith("/torrents/removeTags") || url.endsWith("/torrents/deleteTags")) {
+        added = updateGrabTags(added ?? "", url, init);
+        return new Response("");
+      }
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
         return jsonResponse(added ? [{ hash: "a".repeat(40), tags: added, size: 1000, state: "downloading" }] : []);
       }
@@ -7990,3 +8001,14 @@ describe("playback", () => {
     await app.close();
   });
 });
+
+function updateGrabTags(current: string, url: string, init?: RequestInit) {
+  const body = new URLSearchParams(String(init?.body));
+  if (body.get("hashes") !== "a".repeat(40)) return current;
+  const tags = new Set(current.split(","));
+  for (const tag of (body.get("tags") ?? "").split(",")) {
+    if (url.endsWith("/addTags")) tags.add(tag);
+    else tags.delete(tag);
+  }
+  return [...tags].join(",");
+}
