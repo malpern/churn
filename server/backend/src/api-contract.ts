@@ -88,10 +88,10 @@ const routes: Record<string, Route> = {
     phones: Type.Array(Type.Object({ id: Type.String(), name: Type.String() })),
   }) },
   "POST /api/iphone-downloads": { id: "queueMovies", body: Type.Object({
-    phoneId: Type.String(), itemIds: Type.Array(Type.String()),
+    phoneId: Type.String(), itemIds: Type.Array(Type.String({ pattern: "^[a-zA-Z0-9_-]{1,128}$" }), { minItems: 1, maxItems: 50 }),
   }) },
   "POST /api/iphone-downloads/inbox": { id: "phoneMovieInbox", body: Type.Object({
-    received: Type.Array(Type.String()),
+    received: Type.Array(Type.String({ minLength: 36, maxLength: 36 }), { maxItems: 50 }),
   }), result: Type.Object({ phoneId: Type.String(), requests: Type.Array(Type.Object({ id: Type.String(), itemId: Type.String() })) }) },
   "GET /api/watch-later": { id: "listWatchLater", result: ref(models.WatchLaterResponse) },
   "PUT /api/watch-later/:kind/:id": { id: "saveForLater", result: ref(models.WatchLaterResponse), body: Type.Object({

@@ -9523,8 +9523,11 @@
                   "itemIds": {
                     "type": "array",
                     "items": {
-                      "type": "string"
-                    }
+                      "type": "string",
+                      "pattern": "^[a-zA-Z0-9_-]{1,128}$"
+                    },
+                    "minItems": 1,
+                    "maxItems": 50
                   }
                 }
               }
@@ -9567,8 +9570,11 @@
                   "received": {
                     "type": "array",
                     "items": {
-                      "type": "string"
-                    }
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36
+                    },
+                    "maxItems": 50
                   }
                 }
               }

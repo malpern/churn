@@ -105,6 +105,7 @@ export interface ServedResponse {
 }
 
 export interface BuildServerOptions {
+  inboxClock?: () => number;
   /** Tests never fetch from YouTube. */
   fetchTrailer?: FetchTrailer;
   logger?: boolean;
@@ -547,7 +548,7 @@ export async function buildServer(
   registerRecommendationRoutes(app, config, favorites, yourRatings);
   registerYourRatingRoutes(app, yourRatings);
   registerDownloadQuality(app, config, quality);
-  registerIPhoneDownloads(app, sessionStore, config.stateDir);
+  registerIPhoneDownloads(app, sessionStore, config.stateDir, options.inboxClock);
   registerWatchLaterRoutes(app, config, watchLater);
   registerPersonRoutes(app, config, tmdbKey, stories);
   registerRatingsRoutes(app, config, { ratings, ideas, notes, connections });

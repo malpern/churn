@@ -60,6 +60,13 @@ class Verification(unittest.TestCase):
         self.verify([BODY], missing=True)
         self.verify([BODY], failures=100, expected="No independent review arrived.")
 
+    def test_retargeting_requests_another_review(self):
+        workflow = (Path(__file__).parents[1] / "workflows/ai-review.yml").read_text()
+        self.assertRegex(workflow, r"types: \[[^\]]*\bedited\b")
+        self.verify([BODY], base="other", expected="A trusted branch is required.")
+        self.verify([BODY.replace("run=7", "run=6")], expected="No independent review arrived.")
+        self.verify([BODY])
+
     def test_accepts_both_reviewers(self):
         for provider in ("codex", "claude"):
             self.verify([BODY.replace("codex", provider)])

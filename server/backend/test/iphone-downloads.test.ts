@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it, onTestFinished } from "vitest";
@@ -9,7 +9,8 @@ import { createContractChecker } from "./support/api-contract-check.js";
 async function fixture() {
   const contract = createContractChecker();
   const serverDir = mkdtempSync(path.join(tmpdir(), "churn-inbox-"));
-  const app = await buildServer({
+  let clock = 0;
+  const start = () => buildServer({
     host: "127.0.0.1", port: 4000, serverDir, frontendDist: path.join(serverDir, "no-frontend"),
     requestTimeoutMs: 500, releaseTimeoutMs: 500, searchTimeoutMs: 500, sessionTtlMs: 3_600_000,
     stateDir: path.join(serverDir, "state"), cookieSecure: "auto",
@@ -21,7 +22,14 @@ async function fixture() {
     qbittorrent: { url: "http://qbittorrent.test:8080" }, prowlarr: { url: "http://prowlarr.test:9696" },
     introdb: { url: "https://api.introdb.test", timeoutMs: 500 },
     vpn: { statusUrl: "http://vpn-status.test:8098", timeoutMs: 500 },
-  } as unknown as AppConfig, { onResponse: contract.check });
+  } as unknown as AppConfig, { onResponse: contract.check, inboxClock: () => clock });
+  let app = await start();
+  const file = path.join(serverDir, "state", "iphone-downloads.json");
+  const restart = async (corrupt = false) => {
+    await app.close();
+    if (corrupt) writeFileSync(file, "bad");
+    app = await start();
+  };
   onTestFinished(async () => {
     await app.close();
     rmSync(serverDir, { recursive: true, force: true });
@@ -39,7 +47,7 @@ async function fixture() {
     app.inject({ method: "POST", url, headers, payload: { phoneId, itemIds } });
   const inbox = (headers: ReturnType<typeof device>, received: string[] = []) =>
     app.inject({ method: "POST", url: url + "/inbox", headers, payload: { received } });
-  return { app, device, get, send, inbox, mac: device("a", "computer"), phone: device("a", "phone") };
+  return { app, restart, file, advance: (ms: number) => { clock += ms; }, device, get, send, inbox, mac: device("a", "computer"), phone: device("a", "phone") };
 }
 
 it("keeps each queue on the chosen paired phone of the same account", async () => {
@@ -73,4 +81,35 @@ it("does not lose concurrent sends or partially accept an oversized queue", asyn
   await Promise.all([send(mac, target, ["a"]), send(mac, target, ["b"])]);
   expect((await send(mac, target, Array.from({length: 50}, (_, i) => String(i)))).statusCode).toBe(409);
   expect((await inbox(phone)).json().requests).toHaveLength(2);
+});
+
+it("persists pending requests and receipts across restarts", async () => {
+  const { restart, phone, mac, send, inbox } = await fixture();
+  const target = (await inbox(phone)).json().phoneId;
+  await send(mac, target, ["a", "b"]);
+  await restart();
+  const entries = (await inbox(phone)).json().requests;
+  expect(entries).toHaveLength(2);
+  await inbox(phone, [entries[0].id]);
+  await restart();
+  expect((await inbox(phone)).json().requests).toEqual([entries[1]]);
+});
+
+it("leaves unreadable queue data alone and isolates the failure", async () => {
+  const { restart, file, phone, inbox } = await fixture();
+  await restart(true);
+  expect((await inbox(phone)).statusCode).toBe(503);
+  expect(readFileSync(file, "utf8")).toBe("bad");
+});
+
+it("expires outstanding requests after exactly two weeks", async () => {
+  const { advance, mac, send, phone, inbox } = await fixture();
+  const target = (await inbox(phone)).json().phoneId;
+  expect((await send(mac, target, [])).statusCode).toBe(400);
+  expect((await send(mac, target, Array.from({ length: 50 }, (_, i) => String(i)))).statusCode).toBe(204);
+  advance(14 * 86400_000 - 1);
+  expect((await send(mac, target, ["new"])).statusCode).toBe(409);
+  advance(1);
+  expect((await send(mac, target, ["new"])).statusCode).toBe(204);
+  expect((await inbox(phone)).json().requests).toEqual([{ id: expect.any(String), itemId: "new" }]);
 });
