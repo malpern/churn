@@ -4020,7 +4020,7 @@ describe("create requests", () => {
       }
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
         qbittorrentAdd = new URLSearchParams(String(init?.body));
-        return new Response("Ok.", { status: 200 });
+        return jsonResponse({ success_count: 1, pending_count: 0, failure_count: 0, added_torrent_ids: ["a".repeat(40)] });
       }
       if (url.includes("/movie/lookup")) return jsonResponse([movieLookup]);
       if (url.endsWith("/api/v3/movie")) {
@@ -4473,7 +4473,7 @@ describe("disk shares", () => {
       }
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
         adds.push(new URLSearchParams(String(init?.body)));
-        return new Response("Ok.", { status: 200 });
+        return jsonResponse({ success_count: 1, pending_count: 0, failure_count: 0, added_torrent_ids: ["a".repeat(40)] });
       }
       if (url.includes("sonarr.test") && url.endsWith("/api/v3/series")) {
         return jsonResponse([]);
@@ -4633,7 +4633,7 @@ describe("disk shares", () => {
         return jsonResponse([]);
       }
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
-        return new Response("Ok.", { status: 200 });
+        return jsonResponse({ success_count: 1, pending_count: 0, failure_count: 0, added_torrent_ids: ["a".repeat(40)] });
       }
       if (url.endsWith("/api/v3/movie/7")) {
         return jsonResponse({ ...movieLookup, id: 7 });
@@ -6286,7 +6286,7 @@ describe("show releases", () => {
         return jsonResponse([]);
       }
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
-        return new Response("Ok.", { status: 200 });
+        return jsonResponse({ success_count: 1, pending_count: 0, failure_count: 0, added_torrent_ids: ["a".repeat(40)] });
       }
       if (url.includes("sonarr.test") && url.endsWith("/api/v3/series/42") && init?.method !== "PUT" && init?.method !== "DELETE") {
         return jsonResponse(series);
@@ -6407,7 +6407,7 @@ describe("show releases", () => {
     installShowReleaseFetch((url, init) => {
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
         addBody = new URLSearchParams(String(init?.body));
-        return new Response("Ok.", { status: 200 });
+        return jsonResponse({ success_count: 1, pending_count: 0, failure_count: 0, added_torrent_ids: ["a".repeat(40)] });
       }
       return undefined;
     });
@@ -6446,7 +6446,7 @@ describe("show releases", () => {
     installShowReleaseFetch((url, init) => {
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
         addBody = new URLSearchParams(String(init?.body));
-        return new Response("Ok.", { status: 200 });
+        return jsonResponse({ success_count: 1, pending_count: 0, failure_count: 0, added_torrent_ids: ["a".repeat(40)] });
       }
       return undefined;
     });
@@ -6582,7 +6582,7 @@ describe("show releases", () => {
     installShowReleaseFetch((url, init) => {
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
         addBody = new URLSearchParams(String(init?.body));
-        return new Response("Ok.", { status: 200 });
+        return jsonResponse({ success_count: 1, pending_count: 0, failure_count: 0, added_torrent_ids: ["a".repeat(40)] });
       }
       return undefined;
     });

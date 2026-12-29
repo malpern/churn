@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 
 import type { AuthUser } from "./auth.js";
@@ -111,7 +111,12 @@ export interface GrabQuota {
   release(actorId: string, bytes: number): void;
 }
 
+type GrabClient = Pick<ReturnType<typeof createQbittorrentClient>,
+  "getDefaultSavePath" | "ensureCategory" | "getTorrents" | "addTorrent" | "addTags">;
+
 export interface DirectGrabOptions {
+  client?: GrabClient;
+  pause?: (ms: number) => Promise<void>;
   actor?: AuthUser;
   quota?: GrabQuota;
 }
@@ -274,7 +279,7 @@ export async function grabTorrentDirect(
     );
   }
 
-  const client = createQbittorrentClient(config.qbittorrent, config.requestTimeoutMs);
+  const client = options.client ?? createQbittorrentClient(config.qbittorrent, config.requestTimeoutMs);
   const category = directDownloadCategory(target.kind);
   const savePath = await resolveDownloadPath(client, category);
   const mediaTag = mediaDownloadTag(target.kind, target.arrId);
@@ -298,7 +303,11 @@ export async function grabTorrentDirect(
     // qBittorrent creates a missing category on add as well; creating it
     // first just makes that explicit, so a failure here must not stop the grab.
     await client.ensureCategory(category).catch(() => undefined);
-    await client.addTorrent({
+    // HTTP add accepts the URL before qBittorrent fetches it. The fetch
+    // can fail even after "Ok." or a pending response. Correlate by tag,
+    // since providers can rename a release or omit its info hash.
+    const ticket = /^https?:/i.test(url) ? "churn-request-" + randomUUID() : undefined;
+    const result = await client.addTorrent({
       url,
       savePath,
       category,
@@ -308,6 +317,7 @@ export async function grabTorrentDirect(
         mediaTag,
         ...(ownerTag ? [ownerTag] : []),
         ...(coversTag ? [coversTag] : []),
+        ...(ticket ? [ticket] : []),
       ],
       // The torrent downloads and seeds in the download folder, like an arr
       // grab. Once it finishes, churn has the arr import a copy into the
@@ -316,7 +326,29 @@ export async function grabTorrentDirect(
       contentLayout: "Original",
       autoTMM: false,
     });
+    if (ticket && !(result.added === 1 && !result.pending && !result.failed &&
+        result.torrentIds.some(id => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(id)))) {
+      const pause = options.pause ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
+      let found = false;
+      for (const delay of [0, 250, 500, 1000, 2000]) {
+        if (delay) await pause(delay);
+        let queue: QbittorrentTorrent[];
+        try {
+          queue = await client.getTorrents();
+        } catch {
+          break;
+        }
+        if (queue.some(t => splitTags(t.tags).includes(ticket) &&
+            !["error", "missingfiles"].includes((t.state ?? "").toLowerCase()))) {
+          found = true;
+          break;
+        }
+      }
+      if (!found) throw new ApiError(502, "download_unconfirmed",
+        "Churn couldn’t confirm this download. Check Downloads before trying another copy.");
+    }
   } catch (error) {
+    if (error instanceof ApiError && error.code === "download_unconfirmed") throw error;
     // qBittorrent reports a duplicate add as a failure. Re-check after the
     // failed add so a double click still behaves like the first click.
     const current = await findExistingTorrent(client, release, true);
@@ -396,7 +428,7 @@ async function resolveDownloadPath(
 }
 
 async function findExistingTorrent(
-  client: ReturnType<typeof createQbittorrentClient>,
+  client: GrabClient,
   release: DirectReleaseSource,
   allowTitleMatch: boolean,
 ): Promise<QbittorrentTorrent | undefined> {
@@ -434,7 +466,7 @@ function normalizeTitle(value: string | undefined): string {
 }
 
 async function tagExistingTorrent(
-  client: ReturnType<typeof createQbittorrentClient>,
+  client: GrabClient,
   torrent: QbittorrentTorrent,
   tags: string[],
 ): Promise<void> {
