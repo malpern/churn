@@ -1,3 +1,4 @@
+import path from "node:path";
 import type { AppConfig } from "./config.js";
 import {
   DIRECT_IMPORTED_TAG,
@@ -232,7 +233,7 @@ export function createDirectImporter(
 
     let files: DirectImportFile[];
     try {
-      const items = await previewFor(service, folder, link.kind, link.arrId);
+      const items = await previewFor(service, folder);
       files = importableFiles(items, link.kind, link.arrId);
       if (files.length === 0) {
         const reasons = items
@@ -285,27 +286,24 @@ export function createDirectImporter(
     return true;
   }
 
-  /**
-   * Preview for the grabbed title. The arr reads the title's library folder
-   * for that, and answers with an error while the folder does not exist yet,
-   * as for a show's first download. It is then asked without the title: it
-   * matches the files by name, and importableFiles keeps only files it
-   * matched to this title.
-   */
-  async function previewFor(
-    service: ArrServiceId,
-    folder: string,
-    kind: "movie" | "series",
-    arrId: number,
-  ): Promise<ServarrManualImportItem[]> {
-    try {
-      return await deps.preview(
-        service,
-        kind === "movie" ? { folder, movieId: arrId } : { folder, seriesId: arrId },
-      );
-    } catch {
-      return deps.preview(service, { folder });
+  // A series/movie ID can make the arr inspect the existing library instead
+  // of the download. Match the title locally, after restricting the paths.
+  async function previewFor(service: ArrServiceId, folder: string): Promise<ServarrManualImportItem[]> {
+    const root = path.posix.normalize(folder);
+    if (!path.posix.isAbsolute(root) || root === "/") return [];
+    const selected = (item: ServarrManualImportItem) => {
+      const file = item.path?.trim();
+      if (!file || !path.posix.isAbsolute(file) || file.split("/").includes("..")) return false;
+      const relative = path.posix.relative(root, file);
+      return relative !== ".." && !relative.startsWith("../");
+    };
+    // A single-file torrent can have its filename as content_path. Some
+    // versions accept only a directory. Never submit its siblings.
+    if (/\.(mkv|mp4|m4v|avi|ts|mov|webm)$/i.test(root)) {
+      return (await deps.preview(service, { folder: path.posix.dirname(root) }))
+        .filter(item => selected(item) && path.posix.normalize(item.path!.trim()) === root);
     }
+    return (await deps.preview(service, { folder: root })).filter(selected);
   }
 
   async function follow(hash: string, torrent: QbittorrentTorrent, state: ImportState): Promise<void> {
