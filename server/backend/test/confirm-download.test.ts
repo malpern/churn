@@ -26,8 +26,9 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
       if (adds && mode === "race" && polls === 1) return [{hash: "c".repeat(40), state: "downloading"}];
       if (adds && polls >= confirmAt) {
         const state = ["error", "missingFiles"].includes(mode) ? mode : "downloading";
-        const entry = { size: 42, tags: pending ? tags : "", state, hash: "b".repeat(40), name: "Renamed by provider" };
+        const entry = { size: 42, tags: mode === "untagged" || mode === "zero" ? "" : tags, state, hash: "b".repeat(40), name: "Renamed by provider" };
         if (mode === "meta" && polls === 1) return [{ ...entry, size: 0, state: "metaDL" }];
+        if (mode === "lateTags" && polls === 1) return [{ ...entry, tags: "" }];
         if (mode === "wrongID") return [{ ...entry, tags, hash: "d".repeat(40) }];
         if (mode === "zero") return [{ ...entry, infohash_v2: "0".repeat(64) }];
         if (mode === "placeholder" && polls === 9) return [{ tags }];
@@ -71,8 +72,8 @@ it("waits for this exact request and never sends a second one", async () => {
   expect(test.counts()).toEqual({ polls: 3, adds: 1 });
 });
 
-it("handles simultaneous adds by exact hash without accepting an unrelated title", async () => {
-  await expect(scenario(1, 1, "duplicate").run()).resolves.toMatchObject({ alreadyDownloading: true });
+it("does not turn rejection into success when a concurrent hash appears", async () => {
+  await expect(scenario(1, 1, "duplicate").run()).rejects.toMatchObject({ code: "qbittorrent_grab_failed" });
 });
 
 it("allows a queue read to fail and removes only its own temporary tag", async () => {
@@ -182,7 +183,7 @@ it("retains quota until a late ticket has an identity, owner and size", async ()
   expect(test.accounting).toEqual([42, -42]);
 });
 
-it.each([[1, "meta", 2], [0, "normal", 6]] as const)("holds storage for %s/%s", async (pending, mode, polls) => {
+it.each([[1, "meta", 2], [0, "meta", 2]] as const)("holds storage for %s/%s", async (pending, mode, polls) => {
   const test = scenario(1, pending, mode);
   await expect(test.run()).resolves.toMatchObject({alreadyDownloading: false});
   expect(test.accounting).toEqual([42]);
@@ -197,4 +198,11 @@ it("keeps checking a conflicting returned ID during reconciliation", async () =>
   await test.deferred[0]!();
   expect(test.counts().polls).toBe(13);
   expect(test.accounting).toEqual([42, -42]);
+});
+
+it("waits for the persistent ownership and import tags even on structured success", async () => {
+  const test = scenario(1, 0, "lateTags");
+  await expect(test.run()).resolves.toMatchObject({alreadyDownloading: false});
+  expect(test.counts().polls).toBe(2);
+  await expect(scenario(1, 0, "untagged").run()).rejects.toMatchObject({code: "download_unconfirmed"});
 });

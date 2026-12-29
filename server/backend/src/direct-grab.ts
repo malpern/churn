@@ -325,6 +325,12 @@ export async function grabTorrentDirect(
   }
 
   const ticket = /^https?:/i.test(url) ? "churn-request-" + randomUUID() : undefined;
+  const requestTags = [
+    DIRECT_DOWNLOAD_TAG, DIRECT_IMPORT_TAG, mediaTag,
+    ...(ownerTag ? [ownerTag] : []),
+    ...(coversTag ? [coversTag] : []),
+    ...(ticket ? [ticket] : []),
+  ];
   let needsReconciliation = false;
   let added: string | undefined;
   const identify = (queue: unknown) => {
@@ -332,8 +338,10 @@ export async function grabTorrentDirect(
     const matches = (t: QbittorrentTorrent) => added &&
       [t.hash, t.infohash_v1, t.infohash_v2].some(value => transferId(value) === added);
     // The advertised hash is not proof a pending URL fetched that torrent.
-    const submitted = ticket && entries.find(t => splitTags(t.tags).includes(ticket));
-    const exact = submitted || (added && entries.find(matches));
+    const exact = entries.find(t => {
+      const tags = splitTags(t.tags);
+      return requestTags.every(tag => tags.includes(tag));
+    });
     return exact && confirmedTransfer(exact) && (!added || matches(exact)) ? exact : undefined;
   };
   const accounted = (t: QbittorrentTorrent) => {
@@ -357,14 +365,7 @@ export async function grabTorrentDirect(
       url,
       savePath,
       category,
-      tags: [
-        DIRECT_DOWNLOAD_TAG,
-        DIRECT_IMPORT_TAG,
-        mediaTag,
-        ...(ownerTag ? [ownerTag] : []),
-        ...(coversTag ? [coversTag] : []),
-        ...(ticket ? [ticket] : []),
-      ],
+      tags: requestTags,
       // The torrent downloads and seeds in the download folder, like an arr
       // grab. Once it finishes, churn has the arr import a copy into the
       // library (direct-import.ts), so the library file can be renamed,
@@ -411,10 +412,13 @@ export async function grabTorrentDirect(
     }
   } catch (error) {
     if (error instanceof ApiError && error.code === "download_unconfirmed") throw error;
+    // Never turn a rejected URL into success based on another user's
+    // concurrent transfer. A magnet, unlike a URL, specifies its content.
+    if (ticket) throw directGrabError(error);
     // qBittorrent reports a duplicate add as a failure. Re-check after the
     // failed add so a double click still behaves like the first click.
-    const current = await findExistingTorrent(client, release, !ticket);
-    if (current && (ticket ? confirmedTransfer(current) : !["error", "missingfiles"].includes((current.state ?? "").toLowerCase()))) {
+    const current = await findExistingTorrent(client, release, true);
+    if (current && !["error", "missingfiles"].includes((current.state ?? "").toLowerCase())) {
       await tagExistingTorrent(client, current, missingTags(current, mediaTag, ownerTag, coversTag));
       return {
         title: release.title?.trim() || target.title,
