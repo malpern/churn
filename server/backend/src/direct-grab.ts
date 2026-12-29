@@ -288,6 +288,12 @@ function ticketCount(queue: unknown, ticket: string): number {
   return queue.filter(t => typeof t?.tags === "string" && splitTags(t.tags).includes(ticket)).length;
 }
 
+function rawMatches(queue: unknown, hashes: string[]): unknown[] {
+  if (!Array.isArray(queue)) return [];
+  return queue.filter(t => [t?.hash, t?.infohash_v1, t?.infohash_v2].some(value =>
+    typeof value === "string" && hashes.includes(transferId(value) ?? "")));
+}
+
 function matchesStaging(tags: string[], required: string[]): boolean {
   return required.every(tag => tags.includes(tag)) && tags.every(tag =>
     !tag.startsWith("churn-") || required.includes(tag) ||
@@ -388,6 +394,7 @@ export async function grabTorrentDirect(
   let needsReconciliation = false;
   let added: string | null | undefined;
   let ambiguous = false;
+  let observedHash: string | undefined;
   let authorizedHash: string | undefined;
   let transitionAttempted = false;
   const identify = (queue: unknown) => {
@@ -398,6 +405,15 @@ export async function grabTorrentDirect(
       return undefined;
     }
     if (holders === 0 && !transitionAttempted) return undefined;
+    if (holders && Array.isArray(queue)) {
+      const raw = queue.find(t => typeof t?.tags === "string" && splitTags(t.tags).includes(ticket));
+      const seen = typeof raw?.hash === "string" ? transferId(raw.hash) : undefined;
+      if (seen && observedHash && seen !== observedHash) {
+        ambiguous = true;
+        return undefined;
+      }
+      observedHash ??= seen;
+    }
     const entries = queueEntries(queue);
     // The advertised hash is not proof a pending URL fetched that torrent.
     const candidates = entries.filter(t => holders ? splitTags(t.tags).includes(ticket) :
@@ -419,6 +435,10 @@ export async function grabTorrentDirect(
     if (!matchesStaging(tags, staged ? requestTags : requestTags.filter(t => t !== DIRECT_PENDING_TAG && t !== ticket))) return undefined;
     const ids = [exact.hash, exact.infohash_v1, exact.infohash_v2].map(transferId);
     if ((advertised && !ids.includes(advertised)) || (added && !ids.includes(added))) return undefined;
+    if (rawMatches(queue, ids.filter((id): id is string => !!id)).length !== 1) {
+      ambiguous = true;
+      return undefined;
+    }
     return confirmedTransfer(exact) ? exact : undefined;
   };
   let enabled = false;
@@ -574,8 +594,8 @@ export async function grabTorrentDirect(
       // Once authorization begins the ticket itself is also a safety gate.
       // Never strip it from an uncertain transfer as a housekeeping action.
       if (!ticket || options.signal?.aborted) return;
-      if (!enabled && needsReconciliation) {
-        if (authorizedHash || ambiguous) return;
+      {
+        if ((!enabled && authorizedHash) || ambiguous) return;
         const raw = await client.getTorrents(Math.min(1200, config.requestTimeoutMs)).catch(() => undefined);
         if (!Array.isArray(raw) || ticketCount(raw, ticket) !== 0) return;
       }
@@ -708,19 +728,20 @@ async function findExistingTorrent(
   if (magnet && (!/^magnet:\?/i.test(source) || !topics.length || !hashes.length ||
       topics.some(topic => !magnetTopic(topic)))) throw conflict();
   if (new Set(hashes).size !== new Set(hashes.map(id => id.length)).size) throw conflict();
-  let torrents: QbittorrentTorrent[];
+  let raw: unknown;
   try {
-    torrents = queueEntries(await client.getTorrents());
+    raw = await client.getTorrents();
   } catch {
     return undefined;
   }
 
+  const torrents = queueEntries(raw);
   if (hashes.length) {
     const matches = torrents.filter(t => {
       const ids = [t.hash, t.infohash_v1, t.infohash_v2].map(transferId);
       return hashes.some(hash => ids.includes(hash));
     });
-    if (matches.length > 1) throw conflict();
+    if (matches.length > 1 || rawMatches(raw, hashes).length !== matches.length) throw conflict();
     const match = matches[0];
     if (match && hashes.length > 1) {
       const ids = [match.hash, match.infohash_v1, match.infohash_v2].map(transferId);
@@ -817,12 +838,12 @@ export async function recoverPendingImport(
   const queue = queueEntries(raw);
   const matches = queue.filter(t => [t.hash, t.infohash_v1, t.infohash_v2].some(h => transferId(h) === id));
   const one = matches[0];
-  if (matches.length !== 1 || !one || !confirmedTransfer(one) ||
+  if (rawMatches(raw, [id]).length !== 1 || matches.length !== 1 || !one || !confirmedTransfer(one) ||
       one.category !== directDownloadCategory(media.kind)) throw refused();
   const hash = transferId(one.hash);
   const tags = splitTags(one.tags);
   const tickets = tags.filter(tag => tag.startsWith("churn-request-"));
-  if (!hash || tickets.length > 1 ||
+  if (!hash || rawMatches(raw, [hash, id]).length !== 1 || tickets.length > 1 ||
       (tickets.length && ticketCount(raw, tickets[0]!) !== 1)) throw refused();
   const required = [DIRECT_DOWNLOAD_TAG, DIRECT_PENDING_TAG, expected.media, ...tickets];
   if (expected.owner !== "-") required.push(expected.owner);
@@ -834,7 +855,7 @@ export async function recoverPendingImport(
     const rows = queueEntries(snapshot).filter(t =>
       [t.hash, t.infohash_v1, t.infohash_v2].some(h => transferId(h) === id || transferId(h) === hash));
     const current = rows[0];
-    if (rows.length !== 1 || !current || transferId(current.hash) !== hash ||
+    if (rawMatches(snapshot, [id, hash]).length !== 1 || rows.length !== 1 || !current || transferId(current.hash) !== hash ||
         ![current.hash, current.infohash_v1, current.infohash_v2].some(h => transferId(h) === id) ||
         !confirmedTransfer(current) || current.category !== one.category) throw refused();
     const observed = splitTags(current.tags);

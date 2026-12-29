@@ -36,6 +36,12 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
       if (adds && !verifying) polls++;
       verifying = false;
       if (mode === "malformed" && polls >= 8) return {} as never;
+      if (mode.startsWith("malformedMatch")) {
+        const one = {hash: "b".repeat(40), state: "downloading", category: "churn-tv",
+          tags: "churn-direct,churn-import,churn-series-1,churn-user-0123456789abcdef,churn-covers-s28-e1"};
+        const rows = [one, {...one, name: 42 as never}];
+        return mode.endsWith("reverse") ? rows.reverse() : rows;
+      }
       if (mode.startsWith("existing")) return [{hash: "b".repeat(40), state: "downloading",
         category: mode === "existingWrong" ? "tv" : "churn-tv",
         tags: "churn-direct,churn-import,churn-series-1,churn-user-0123456789abcdef,churn-covers-s28-e1" +
@@ -66,6 +72,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
         if (mode === "meta" && polls === 1) return [{ ...entry, size: 0, state: "metaDL" }];
         if (mode === "lateTags" && polls === 1) return [{ ...entry, tags: "" }];
         if (mode === "badTwin" || (mode === "lateTwin" && polls === 2)) return [entry, {...entry, hash: "d".repeat(40), name: 2 as never}];
+        if (mode === "swapped" && polls === 1) return [{...entry, hash: "d".repeat(40), state: 5 as never}];
         if (mode === "wrongID") return [{ ...entry, tags, hash: "d".repeat(40) }];
         if (mode === "two" || mode === "reverse" || (polls === 1 && mode.startsWith("brief"))) {
           const rows = [entry, { ...entry, hash: "d".repeat(40) }];
@@ -90,11 +97,11 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
       adds++;
       ticket = input.tags?.find(t => t.startsWith("churn-request-"));
       tags = (input.tags ?? []).filter(t => mode !== "lostMarker" || t !== "churn-unverified").join(",");
-      if (mode === "unsafe") tags = tags.replace("churn-unverified", "churn-import");
+      if (mode === "unsafe" || mode === "unsafeReject") tags = tags.replace("churn-unverified", "churn-import");
       if (mode === "unauthorized" || mode === "http") throw new UpstreamError("qbittorrent", mode, "Rejected");
       if (mode === "duplicate") throw new UpstreamError("qbittorrent", "http", "Rejected");
       if (mode === "invalid") throw new UpstreamError("qbittorrent", "invalid_response", "Invalid response");
-      if (mode === "failure") return { added: 0, pending: 0, failed: 1, torrentIds: [] };
+      if (mode === "failure" || mode === "unsafeReject") return { added: 0, pending: 0, failed: 1, torrentIds: [] };
       if (mode === "lost") throw new Error("connection lost");
       return { added: 1 - pending, pending, failed: 0, torrentIds: pending ? [] : [mode === "zero" ? "0".repeat(64) : "b".repeat(40)] };
     },
@@ -107,7 +114,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
     },
   };
   const run = () => grabTorrentDirect(config,
-    { size: 42, infoHash: mode === "badListing" ? "xyz" : mode === "zeroListing" ? "0".repeat(40) : mode === "magnet:zeros" ? "0".repeat(40) : mode === "lost" || mode.startsWith("brief") ? undefined : mode.startsWith("magnet:") || ["incomplete", "different"].includes(mode) ? "c".repeat(40) : "b".repeat(40), title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: mode === "ftp" ? "ftp://test.invalid/release" : mode.startsWith("invalidTopic:") ? "magnet:?xt=" + mode.slice(13) : mode.startsWith("magnet:conflict") ? "magnet:?xt=urn:btih:" + "a".repeat(40) + "&xt=urn:btih:" + "b".repeat(40) : mode === "magnet:btmh" ? "magnet:?xt=urn:btmh:1220" + "a".repeat(64) : mode.startsWith("magnet:") ? "magnet:?xt=urn:btih:" + "c".repeat(40) : "https://prowlarr.test/1/download?link=example" },
+    { size: 42, infoHash: mode === "badListing" ? "xyz" : mode === "zeroListing" ? "0".repeat(40) : mode === "magnet:zeros" ? "0".repeat(40) : mode === "lost" || mode === "swapped" || mode.startsWith("brief") ? undefined : mode.startsWith("magnet:") || ["incomplete", "different"].includes(mode) ? "c".repeat(40) : "b".repeat(40), title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: mode === "ftp" ? "ftp://test.invalid/release" : mode.startsWith("invalidTopic:") ? "magnet:?xt=" + mode.slice(13) : mode.startsWith("magnet:conflict") ? "magnet:?xt=urn:btih:" + "a".repeat(40) + "&xt=urn:btih:" + "b".repeat(40) : mode === "magnet:btmh" ? "magnet:?xt=urn:btmh:1220" + "a".repeat(64) : mode.startsWith("magnet:") ? "magnet:?xt=urn:btih:" + "c".repeat(40) : "https://prowlarr.test/1/download?link=example" },
     { kind: "series", arrId: 1, title: "South Park", coverage: { seasonNumbers: [28], episodeNumbers: [1] } },
     { client, actor: { id: "sam", name: "Sam", isAdmin: false },
       quota: { reserve: async (_, n) => { accounting.push(n); }, release: (_, n) => { accounting.push(-n); } },
@@ -124,7 +131,7 @@ it.each([0, 1])("does not report a rejected remote link as grabbed (pending %i)"
 it("waits for this exact request and never sends a second one", async () => {
   const test = scenario(3);
   await expect(test.run()).resolves.toMatchObject({ alreadyDownloading: false });
-  expect(test.counts()).toEqual({ polls: 3, adds: 1 });
+  expect(test.counts()).toEqual({ polls: 4, adds: 1 });
 });
 
 it("does not turn rejection into success when a concurrent hash appears", async () => {
@@ -148,7 +155,7 @@ it.each(["error", "missingFiles"])("does not confirm a ticket in %s", async stat
 it("confirms a lost add response by ticket without a hash", async () => {
   const test = scenario(2, 1, "lost");
   await expect(test.run()).resolves.toMatchObject({ alreadyDownloading: false });
-  expect(test.counts()).toEqual({ polls: 2, adds: 1 });
+  expect(test.counts()).toEqual({ polls: 3, adds: 1 });
 });
 
 it("stops polling when the deadline passes during a wait", async () => {
@@ -177,7 +184,7 @@ it("covers the full confirmation window and cleans up a late transfer independen
   expect(late.accounting).toEqual([42]);
   await late.deferred[0]!();
   expect(late.accounting).toEqual([42, -42]);
-  expect(late.counts().polls).toBe(9);
+  expect(late.counts().polls).toBe(10);
   expect(late.removed).toEqual([late.ticket()]);
 });
 
@@ -227,7 +234,7 @@ it.each(["noState", "noHash", "badHash"])("requires a healthy identified submiss
 it("waits for the ticket despite a concurrent advertised hash", async () => {
   const test = scenario(1, 1, "race");
   await expect(test.run()).resolves.toMatchObject({alreadyDownloading: false});
-  expect(test.counts().polls).toBe(2);
+  expect(test.counts().polls).toBe(3);
 });
 
 it("does not match an unrelated torrent through a zero v2 placeholder", async () => {
@@ -238,11 +245,11 @@ it("retains quota until a late ticket has an identity, owner and size", async ()
   const test = scenario(9, 1, "placeholder");
   await expect(test.run()).rejects.toMatchObject({ code: "download_unconfirmed" });
   await test.deferred[0]!();
-  expect(test.counts().polls).toBe(10);
+  expect(test.counts().polls).toBe(11);
   expect(test.accounting).toEqual([42, -42]);
 });
 
-it.each([[1, "meta", 2], [0, "meta", 2]] as const)("holds storage for %s/%s", async (pending, mode, polls) => {
+it.each([[1, "meta", 3], [0, "meta", 3]] as const)("holds storage for %s/%s", async (pending, mode, polls) => {
   const test = scenario(1, pending, mode);
   await expect(test.run()).resolves.toMatchObject({alreadyDownloading: false});
   expect(test.accounting).toEqual([42]);
@@ -262,14 +269,14 @@ it("refuses conflicting IDs without double charging the user", async () => {
 it("waits for the persistent ownership and import tags even on structured success", async () => {
   const test = scenario(1, 0, "lateTags");
   await expect(test.run()).resolves.toMatchObject({alreadyDownloading: false});
-  expect(test.counts().polls).toBe(2);
+  expect(test.counts().polls).toBe(3);
   await expect(scenario(1, 0, "untagged").run()).rejects.toMatchObject({code: "download_unconfirmed"});
 });
 
 it("releases a definitive structured rejection immediately", async () => {
   const test = scenario(1, 0, "failure");
   await expect(test.run()).rejects.toMatchObject({code: "qbittorrent_grab_failed"});
-  expect(test.counts().polls).toBe(0);
+  expect(test.counts().polls).toBe(1); // Cleanup verifies ticket absence.
   expect(test.deferred).toHaveLength(0);
   expect(test.accounting).toEqual([42, -42]);
 });
@@ -495,4 +502,11 @@ it("cancels pending verification and drains work when the server closes", async 
   expect(finished).toBe(false);
   await app.close();
   expect(finished).toBe(true);
+});
+
+it.each(["unsafeReject", "swapped", "malformedMatch", "malformedMatch-reverse"])("never accepts a contradictory identity %s", async mode => {
+  const test = scenario(1, 1, mode);
+  await expect(test.run()).rejects.toBeDefined();
+  if (test.deferred.length) await test.deferred[0]!();
+  expect(test.importable()).toBe(false);
 });
