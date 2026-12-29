@@ -204,3 +204,23 @@ it("rejects malformed UUIDs of the right length", async () => {
   const { inbox, phone } = await fixture();
   expect((await inbox(phone, ["x".repeat(36)])).statusCode).toBe(400);
 });
+
+it("rejects damaged phone identifiers and preserves the file", async () => {
+  const { restart, file, phone, inbox } = await fixture();
+  const invalid = JSON.stringify([{ id: "", device: "d", userId: "a", requests: [], seen: 1 }]);
+  await restart(invalid);
+  expect((await inbox(phone)).statusCode).toBe(503);
+  expect(readFileSync(file, "utf8")).toBe(invalid);
+});
+
+it("hides a stale phone until it checks in again without losing fresh requests", async () => {
+  const { phone, inbox, advance, mac, send, get } = await fixture();
+  const target = (await inbox(phone)).json().phoneId;
+  advance(29 * 86400_000);
+  expect((await send(mac, target, ["x"])).statusCode).toBe(204);
+  advance(86400_000);
+  expect((await get(mac)).json().phones).toEqual([]);
+  expect((await send(mac, target, ["y"])).statusCode).toBe(404);
+  expect((await inbox(phone)).json().requests).toEqual([{ id: expect.any(String), itemId: "x" }]);
+  expect((await get(mac)).json().phones[0].id).toBe(target);
+});

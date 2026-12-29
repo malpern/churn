@@ -19,6 +19,7 @@ interface Phone {
   id: string;
   userId: string;
   device: string;
+  seen: number;
   requests: RequestEntry[];
 }
 
@@ -31,7 +32,7 @@ export function registerIPhoneDownloads(app: FastifyInstance, sessions: SessionS
   let available = true;
   try {
     const data = JSON.parse(readFileSync(file, "utf8"));
-    if (!Array.isArray(data) || !data.every(p => typeof p?.id === "string" &&
+    if (!Array.isArray(data) || !data.every(p => receipt(p?.id) && Number.isFinite(p.seen) &&
       typeof p.device === "string" && typeof p.userId === "string" && Array.isArray(p.requests) && p.requests.length <= 50 &&
       p.requests.every((r: RequestEntry) => receipt(r?.id) && movieId(r.itemId)
         && Number.isFinite(r.created))
@@ -49,6 +50,9 @@ export function registerIPhoneDownloads(app: FastifyInstance, sessions: SessionS
     }
   }
   const lifetime = 14 * 86400_000;
+  // An offline sign-out cannot revoke its pairing immediately. Stop
+  // offering idle destinations until they check in again.
+  const recent = (p: Phone) => now() - p.seen < 30 * 86400_000;
   function active(p: Phone) {
     const record = sessions.getByDevice(p.device);
     return record?.kind === "device" && record.deviceKind === "phone" && record.user.id === p.userId;
@@ -95,7 +99,7 @@ export function registerIPhoneDownloads(app: FastifyInstance, sessions: SessionS
     check(auth, "computer");
     await pending;
     check(auth, "computer");
-    return { phones: phones.filter(p => p.userId === auth.user.id && active(p)).map(p => ({
+    return { phones: phones.filter(p => p.userId === auth.user.id && active(p) && recent(p)).map(p => ({
       id: p.id, name: sessions.getByDevice(p.device)?.deviceName || "iPhone",
     })) };
   });
@@ -111,7 +115,7 @@ export function registerIPhoneDownloads(app: FastifyInstance, sessions: SessionS
     }
     await edit(next => {
       check(auth, "computer");
-      const phone = next.find(p => p.id === body?.phoneId && p.userId === auth.user.id);
+      const phone = next.find(p => p.id === body?.phoneId && p.userId === auth.user.id && recent(p));
       if (!phone) throw new ApiError(404, "not_found", "Choose a signed-in iPhone");
       for (const itemId of ids) {
         const existing = phone.requests.find(r => r.itemId === itemId);
@@ -142,9 +146,10 @@ export function registerIPhoneDownloads(app: FastifyInstance, sessions: SessionS
       check(auth, "phone");
       let phone = next.find(p => p.device === auth.deviceId && p.userId === auth.user.id);
       if (!phone) {
-        phone = { id: randomUUID(), userId: auth.user.id, device: auth.deviceId, requests: [] };
+        phone = { id: randomUUID(), userId: auth.user.id, device: auth.deviceId, seen: now(), requests: [] };
         next.push(phone);
       }
+      if (now() - phone.seen >= 3600_000) phone.seen = now();
       phone.requests = phone.requests.filter(r => !received.includes(r.id));
       return { phoneId: phone.id, requests: phone.requests.map(({ id, itemId }) => ({ id, itemId })) };
     });
