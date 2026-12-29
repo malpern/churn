@@ -831,14 +831,14 @@ it("retires a failed preparation after three throwing marker writes",async () =>
   expect(fake.started).toHaveLength(0);
 });
 
-it.each(["tracked","round","pack","joined","history","replaced","prepared","deleted","unrelated","newId","legacyPrepared","legacyReplaced","legacyDeleted"])("resumes a verified dispatch after restart: %s",async mode => {
+it.each(["tracked","round","pack","joined","twice","outage","moved","history","replaced","prepared","deleted","unrelated","newId","legacyPrepared","legacyReplaced","legacyDeleted"])("resumes a verified dispatch after restart: %s",async mode => {
   const settings = config();
   let t = mode === "round" ? 1500 : 1000, landed = false, sends = 0, queries = 0, outage = false;
   let tags:string[] = [];
-  const pack = mode === "pack" || mode === "joined";
-  let repairing = false;
+  const pack = ["pack","joined","twice","outage"].includes(mode);
+  let missing = 0, moved = false;
   const payloads:DirectImportFile[][] = [];
-  const row = () => torrent({...(pack ? {content_path:"/data/churn-tv/Pack"} : {}),category:"churn-tv",tags:tags.join(",")});
+  const row = () => torrent({...(moved ? {content_path:"/data/churn-tv/Other.mkv"} : {}),...(pack ? {content_path:"/data/churn-tv/Pack"} : {}),category:"churn-tv",tags:tags.join(",")});
   const client = {
     getTorrents:async () => [row()],
     addTags:async (_:string[],added:string[]) => {tags.push(...added);},
@@ -854,16 +854,21 @@ it.each(["tracked","round","pack","joined","history","replaced","prepared","dele
     await recoverPendingImport(client,{hash:HASH,media,owner:"-",coverage:"-"},settings.stateDir);
   }
   await verify("first");
+  if (mode === "moved") {
+    moved = true;
+    await expect(recoverPendingImport(client,{hash:HASH,media:"churn-series-3",owner:"-",coverage:"-"},settings.stateDir)).rejects.toThrow();
+    return;
+  }
   const fake = fakes({
     ...(pack ? {fileNames:async () => ["Pack/a.mkv","Pack/b.mkv"]} : {}),
-    preview:async () => pack ? (mode === "joined"
+    preview:async () => outage ? [] : pack ? (mode === "joined"
       ? [{...episodeItem,path:"/data/churn-tv/Pack/a.mkv",episodes:[{id:12},{id:13}]}]
       : [12,13].map((id,i) => ({...episodeItem,path:"/data/churn-tv/Pack/"+(i ? "b" : "a")+".mkv",episodes:[{id}]}))) : tags.includes("churn-series-9") ? [{...episodeItem,series:{id:9},episodes:[{id:18}]}] : [episodeItem],
-    queue:async () => outage ? [] : [row()],
+    queue:async () => outage && mode !== "outage" ? [] : [row()],
     addTags:async (_,added) => {tags.push(...added); if(["prepared","legacyPrepared"].includes(mode) && t === 1000) outage = true;},
     removeTags:async (_,removed) => {tags = tags.filter(t => !removed.includes(t));},
     start:async (_,files) => { payloads.push(files); sends++; if(mode === "history" || ["replaced","legacyReplaced"].includes(mode)) throw new Error("lost"); return {id:99}; },
-    fileIds:async target => pack ? new Map(target.episodeIds.map(id=>[id,landed && !(repairing && id === 13) ? id+50 : undefined])) : target.arrId === 9 ? new Map([[18,undefined]]) : new Map([[12,landed ? 77 : undefined]]),
+    fileIds:async target => pack ? new Map(target.episodeIds.map(id=>[id,landed && id !== missing ? id+50 : undefined])) : target.arrId === 9 ? new Map([[18,undefined]]) : new Map([[12,landed ? 77 : undefined]]),
     command:async (_,id) => {queries++; return {id,status:landed ? "completed" : "queued"};},
     commands:async () => [],
     history:async () => landed ? (pack ? [12,13] : [12]).map(episodeId=>({seriesId:3,episodeId,eventType:"downloadFolderImported",downloadId:mode === "unrelated" ? "d".repeat(40) : HASH,date:new Date(mode === "round" ? 1000 : t).toISOString()})) : []
@@ -894,10 +899,23 @@ it.each(["tracked","round","pack","joined","history","replaced","prepared","dele
   await poll();
   if(pack) {
     expect(tags).not.toContain("churn-import-failed");
-    repairing = true;
+    missing = 13;
+    outage = mode === "outage";
     await verify("second");
     await poll();
-    expect(payloads.slice(1).flatMap(files => files.flatMap(f => f.episodeIds))).toEqual(mode === "joined" ? [] : [13]);
+    if(mode === "outage") {
+      outage = false;
+      await verify("third");
+      await poll();
+    }
+    if(mode === "twice") {
+      missing = 0;
+      await poll();
+      missing = 12;
+      await verify("third");
+      await poll();
+    }
+    expect(payloads.slice(1).flatMap(files => files.flatMap(f => f.episodeIds))).toEqual(mode === "joined" ? [] : mode === "twice" ? [13,12] : [13]);
     return;
   }
   if (mode === "unrelated") {

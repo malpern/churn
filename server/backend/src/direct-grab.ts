@@ -1,4 +1,4 @@
-import { readFileSync, renameSync, mkdirSync, writeFileSync } from "node:fs";
+import { lstatSync, readFileSync, renameSync, mkdirSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 
@@ -1052,7 +1052,12 @@ export async function recoverPendingImport(
   const required = [DIRECT_DOWNLOAD_TAG, expected.media, ...tickets];
   if (tags.includes(DIRECT_PENDING_TAG)) required.push(DIRECT_PENDING_TAG);
   else if (!tickets.length && !resumable && !validImportPermission(one, false)) throw refused();
-  if (tags.includes(commitTag) && (approved(stateDir, one) || !validImportPermission(one))) throw refused();
+  // Recovery may create a missing receipt, never authorize a move or
+  // overwrite an existing receipt, even if that receipt cannot be read.
+  for (const marker of new Set([...prior,replacement])) {
+    if (lstatSync(receipt(stateDir,marker),{throwIfNoEntry:false})) throw refused();
+  }
+  if (tags.includes(commitTag) && !validImportPermission(one)) throw refused();
   if (expected.owner !== "-") required.push(expected.owner);
   if (expected.coverage !== "-") required.push(expected.coverage);
   if (!matchesStaging(tags, required) || tags.includes(DIRECT_IMPORTED_TAG)) throw refused();

@@ -237,7 +237,7 @@ export function createDirectImporter(
 
   // Rollback can clear the preparation journal. The retry budget for
   // this exact request survives that transition and a process restart.
-  const repair = (row:QbittorrentTorrent) => path.join(config.stateDir,"import-journal","repair-" + metadata(row));
+  const repair = (row:QbittorrentTorrent) => path.join(config.stateDir,"import-journal","repair-" + digest(normalizeInfoHash(row.hash)));
   const budget = (row:QbittorrentTorrent) => path.join(config.stateDir,"import-retries",metadata(row));
   function retryState(row:QbittorrentTorrent): ImportState {
     const file = budget(row);
@@ -626,7 +626,16 @@ export function createDirectImporter(
           await deps.removeTags(hash,[DIRECT_IMPORT_FAILED_TAG]);
           if (!stillAuthorized(original,await deps.queue())) return;
         }
-        persist(original,{...saved,command:undefined,completed:true});
+        let completedTarget = target;
+        if (existsSync(repair(original))) {
+          const prior = JSON.parse(readFileSync(repair(original),"utf8")) as Journal;
+          if (!prior.completed || !prior.target) throw new Error("invalid repair record");
+          if (target.service === "sonarr" && prior.target.service === target.service && prior.target.arrId === target.arrId) {
+            completedTarget = {...target,episodeIds:[...new Set([...prior.target.episodeIds,...target.episodeIds])]};
+          }
+        }
+        persist(original,{...saved,target:completedTarget,command:undefined,completed:true});
+        rmSync(repair(original),{force:true});
         rmSync(budget(original),{force:true});
         log(`direct import: ${original.name ?? hash} is in the library`);
         return;
