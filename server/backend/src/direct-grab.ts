@@ -191,7 +191,13 @@ export function isDirectDownloadTorrent(torrent: QbittorrentTorrent): boolean {
 /** Status line for a finished direct download that is not playable yet. */
 const receiptPresent = Symbol("verified transfer");
 export function withImportStatus(torrents: QbittorrentTorrent[], dir: string): QbittorrentTorrent[] {
-  return queueEntries(torrents).map(row => boundTicket(row) ? {...row, [receiptPresent]: approved(dir, row)} : row);
+  return queueEntries(torrents).map(row => {
+    const ticket = boundTicket(row);
+    if (!ticket) return row;
+    const verified = approved(dir,row) && !ticketCount(torrents,ticket) &&
+      rawMatches(torrents,identities(row)).length === 1;
+    return {...row,[receiptPresent]:verified};
+  });
 }
 
 export function finishedDirectDownloadMessage(
@@ -324,7 +330,7 @@ function rawMatches(queue: unknown, hashes: string[]): unknown[] {
 // v2 handle must never stand in for a missing v1 identity.
 const permissionPrefix = "churn-import-v1-";
 const commitTag = "churn-verified-v1";
-function boundTicket(row: QbittorrentTorrent): string | undefined {
+export function boundTicket(row: QbittorrentTorrent): string | undefined {
   const marker = splitTags(row.tags).find(t => t.startsWith(permissionPrefix));
   return marker ? "churn-request-" + marker.slice(permissionPrefix.length + 2, -65) : undefined;
 }

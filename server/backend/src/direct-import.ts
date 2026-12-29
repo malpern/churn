@@ -9,7 +9,7 @@ import {
   DIRECT_IMPORTED_TAG,
   DIRECT_IMPORT_FAILED_TAG,
   hasImportMarker,
-  validImportPermission, stillAuthorized, approved, importMetadata,
+  validImportPermission, stillAuthorized, approved, importMetadata, boundTicket,
   isDirectDownloadTorrent,
   parseMediaDownloadTag,
 } from "./direct-grab.js";
@@ -219,6 +219,9 @@ export function createDirectImporter(
   interface Journal {
     dispatch: string;
     metadata: string;
+    ticket?: string;
+    command?: {id:number; startedAt:number};
+    completed?: boolean;
     infohash_v1?: string;
     infohash_v2?: string;
     recorded:number;
@@ -243,9 +246,30 @@ export function createDirectImporter(
     const sources = files?.flatMap(f => (f.episodeIds ?? (f.movieId ? [f.movieId] : [])).map(id =>
       [id,digest(f.path)] as [number,string]));
     const dispatch = randomUUID();
-    persist(row,{dispatch,metadata:metadata(row),recorded:now(),target,sources,
+    persist(row,{dispatch,metadata:metadata(row),ticket:boundTicket(row),recorded:now(),target,sources,
       before:before ? [...before].map(([id, old]) => [id, old ?? null]) : undefined});
     return dispatch;
+  }
+
+  // A new, independently approved request for the same transfer inherits
+  // outstanding evidence, never a fresh dispatch. Only an unsent preparation
+  // may be discarded. A timeout still needs the operator's history check.
+  async function restoreJournal(row: QbittorrentTorrent): Promise<Journal | undefined> {
+    if (!existsSync(journal(row))) return;
+    const entry = JSON.parse(readFileSync(journal(row),"utf8")) as Journal;
+    const ticket = boundTicket(row);
+    if (entry.metadata !== metadata(row) && ticket && entry.ticket && entry.ticket !== ticket &&
+        compatible({...row,infohash_v1:entry.infohash_v1,infohash_v2:entry.infohash_v2},row) &&
+        deps.queue && stillAuthorized(row,await deps.queue(),false) && approved(config.stateDir,row,true)) {
+      if (!entry.target) {
+        rmSync(journal(row));
+        return;
+      }
+      const media = "churn-" + (entry.target.service === "radarr" ? "movie" : "series") + "-" + entry.target.arrId;
+      if (!splitTags(row.tags).includes(media)) throw new Error("transfer target changed");
+      persist(row,{...entry,ticket,metadata:metadata(row)});
+    }
+    return readJournal(row);
   }
 
   function readJournal(row: QbittorrentTorrent): Journal | undefined {
@@ -294,9 +318,7 @@ export function createDirectImporter(
       if (!approved(config.stateDir,torrent)) continue;
       const previous = states.get(hash);
       if (previous && !compatible(previous.original, torrent)) {
-        if (previous.running) {
-          await reconcileUncertain(hash, previous.original);
-        }
+        // The journal is authoritative even when the in-memory row is stale.
         states.delete(hash);
       } else if (previous) {
         previous.original = torrent;
@@ -304,15 +326,28 @@ export function createDirectImporter(
       }
       const state = states.get(hash);
       try {
-        const entry = readJournal(torrent);
+        const entry = await restoreJournal(torrent);
         if (entry && (entry.infohash_v1 !== torrent.infohash_v1 || entry.infohash_v2 !== torrent.infohash_v2)) {
           persist(torrent,entry);
         }
-        if (state?.running) {
-          if (entry?.dispatch === state.running.dispatch) await follow(hash, torrent, state);
-          else states.delete(hash);
+        if (entry?.completed) {
+          states.delete(hash);
+          if (!splitTags(torrent.tags).includes(DIRECT_IMPORTED_TAG) && deps.queue &&
+              stillAuthorized(torrent,await deps.queue(),false)) {
+            await deps.addTags(hash,[DIRECT_IMPORTED_TAG]);
+          }
           continue;
         }
+        if (entry?.command && entry.target && entry.before) {
+          const tracking = state ?? {original:torrent,attempts:0,nextTryAt:0};
+          tracking.running = {dispatch:entry.dispatch,original:torrent,service:entry.target.service,
+            commandId:entry.command.id,startedAt:entry.command.startedAt,target:entry.target,
+            before:new Map(entry.before.map(([id,old]) => [id,old ?? undefined]))};
+          states.set(hash,tracking);
+          await follow(hash,torrent,tracking);
+          continue;
+        }
+        if (state?.running) states.delete(hash);
         if (entry) {
           if (entry.acceptedUntil && now() < entry.acceptedUntil) continue;
           if (entry.target && entry.before) await retryStatus(hash, torrent);
@@ -457,7 +492,11 @@ export function createDirectImporter(
       log(`direct import: sent ${name} to ${service}`);
       return true;
     }
-    state.running = { dispatch, original: torrent, service, commandId: command.id, startedAt: now(), target, before };
+    const startedAt = now();
+    const record = readJournal(torrent);
+    if (!record || record.dispatch !== dispatch) return true;
+    persist(torrent,{...record,command:{id:command.id,startedAt}});
+    state.running = { dispatch, original: torrent, service, commandId: command.id, startedAt, target, before };
     states.set(hash, state);
     log(`direct import: sent ${name} to ${service} (${files.length} file${files.length === 1 ? "" : "s"})`);
     return true;
@@ -490,12 +529,13 @@ export function createDirectImporter(
 
   async function reconcileUncertain(hash: string, original: QbittorrentTorrent): Promise<void> {
     // Keep the pre-dispatch evidence, including its original timestamp.
+    const record = readJournal(original);
+    if (record?.command) persist(original,{...record,command:undefined});
     states.delete(hash);
     await retryStatus(hash, original);
   }
 
   async function retryStatus(hash: string, original: QbittorrentTorrent) {
-    const file = journal(original);
     try {
       const saved = readJournal(original);
       if (!saved?.before || !saved.target) return;
@@ -531,7 +571,7 @@ export function createDirectImporter(
           await deps.removeTags(hash,[DIRECT_IMPORT_FAILED_TAG]);
           if (!stillAuthorized(original,await deps.queue())) return;
         }
-        rmSync(file);
+        persist(original,{...saved,command:undefined,completed:true});
         return;
       }
       if (!marked(rows) && stillAuthorized(original, rows)) {
@@ -575,7 +615,9 @@ export function createDirectImporter(
             rows = await deps.queue();
           }
           if (!stillAuthorized(running.original,rows)) return reconcile();
-          rmSync(journal(running.original));
+          const saved = readJournal(running.original);
+          if (!saved || saved.dispatch !== running.dispatch) return;
+          persist(running.original,{...saved,command:undefined,completed:true});
           states.delete(hash);
           log(`direct import: ${name} is in the library`);
         } catch { return reconcile(); }
@@ -658,7 +700,7 @@ export function createDirectImporter(
         !splitTags(row.tags).includes(media) || !approved(config.stateDir,row) ||
         !stillAuthorized(row,withoutFailure(rows))) throw refuse();
     const saved = readJournal(row);
-    if (!saved?.target || !saved.before?.length || !Number.isFinite(saved.recorded) ||
+    if (saved?.completed || saved?.command || !saved?.target || !saved.before?.length || !Number.isFinite(saved.recorded) ||
         now() - saved.recorded < timeoutMs || (saved.acceptedUntil ?? 0) > now()) throw refuse();
     const target = saved.target;
     if (media !== "churn-" + (target.service === "radarr" ? "movie" : "series") + "-" + target.arrId) throw refuse();

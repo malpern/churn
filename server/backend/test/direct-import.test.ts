@@ -822,3 +822,59 @@ it("retires a failed preparation after three throwing marker writes",async () =>
   expect(reads).toBe(before);
   expect(fake.started).toHaveLength(0);
 });
+
+it.each(["tracked","history","replaced","prepared"])("resumes a verified dispatch after restart: %s",async mode => {
+  const settings = config();
+  let t = 1000, landed = false, sends = 0, queries = 0, outage = false;
+  let tags:string[] = [];
+  const row = () => torrent({category:"churn-tv",tags:tags.join(",")});
+  const client = {
+    getTorrents:async () => [row()],
+    addTags:async (_:string[],added:string[]) => {tags.push(...added);},
+    removeTags:async (_:string[],removed:string[]) => {tags = tags.filter(t => !removed.includes(t));}
+  };
+  async function verify(ticket:string) {
+    tags = ["churn-direct","churn-series-3","churn-request-"+ticket,"churn-unverified"];
+    await recoverPendingImport(client,{hash:HASH,media:"churn-series-3",owner:"-",coverage:"-"},settings.stateDir);
+  }
+  await verify("first");
+  const fake = fakes({
+    queue:async () => outage ? [] : [row()],
+    addTags:async (_,added) => {tags.push(...added); if(mode === "prepared" && t === 1000) outage = true;},
+    removeTags:async (_,removed) => {tags = tags.filter(t => !removed.includes(t));},
+    start:async () => { sends++; if(mode === "history" || mode === "replaced") throw new Error("lost"); return {id:99}; },
+    fileIds:async () => new Map([[12,landed ? 77 : undefined]]),
+    command:async (_,id) => {queries++; return {id,status:landed ? "completed" : "queued"};},
+    commands:async () => [],
+    history:async () => landed ? [{seriesId:3,episodeId:12,eventType:"downloadFolderImported",downloadId:HASH,date:new Date(t).toISOString()}] : []
+  });
+  const make = () => createDirectImporter(settings,{deps:fake.deps,now:()=>t});
+  const poll = () => make().poll([row()]);
+  await poll();
+  t += 1000;
+  if(mode === "replaced" || mode === "prepared") {
+    outage = false;
+    await verify("second");
+    await poll();
+    if(mode === "replaced") {
+      expect(sends).toBe(1);
+      t += 7200000;
+      await make().authorizeRetry(HASH,"churn-series-3");
+    }
+    await poll();
+    expect(sends).toBe(mode === "prepared" ? 1 : 2);
+    return;
+  }
+  if(mode === "tracked") {
+    await poll();
+    expect(queries).toBe(1);
+    expect(tags).not.toContain("churn-import-failed");
+  }
+  landed = true;
+  await poll();
+  expect(tags).not.toContain("churn-import-failed");
+  tags = tags.filter(t => t !== "churn-imported");
+  await poll();
+  expect(tags).toContain("churn-imported");
+  expect(sends).toBe(1);
+});
