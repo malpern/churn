@@ -112,6 +112,7 @@ function compatible(original: QbittorrentTorrent, current: QbittorrentTorrent): 
 }
 
 interface ImportState {
+  selection?: string;
   original: QbittorrentTorrent;
   attempts: number;
   nextTryAt: number;
@@ -259,19 +260,23 @@ export function createDirectImporter(
   // this exact request survives that transition and a process restart.
   const repair = (row:QbittorrentTorrent) => path.join(records,"repair-" + recordId(row));
   const budget = (row:QbittorrentTorrent) => path.join(config.stateDir,"import-retries",metadata(row));
+  function selectionKey(allowed:Set<string>, files:DirectImportFile[]) {
+    return digest(JSON.stringify([[...allowed].sort(),files.map(file =>
+      JSON.stringify([file.path,file.movieId,[...(file.episodeIds ?? [])].sort()])).sort()]));
+  }
   function retryState(row:QbittorrentTorrent): ImportState {
     const file = budget(row);
     const saved = existsSync(file) ? JSON.parse(readFileSync(file,"utf8")) : {attempts:0,nextTryAt:0};
     if (!Number.isSafeInteger(saved.attempts) || saved.attempts < 0 || !Number.isFinite(saved.nextTryAt)) {
       throw new Error("invalid retry state");
     }
-    return {original:row,attempts:saved.attempts,nextTryAt:saved.nextTryAt};
+    return {original:row,selection:saved.selection,attempts:saved.attempts,nextTryAt:saved.nextTryAt};
   }
 
   function saveBudget(state:ImportState) {
     const file = budget(state.original);
     mkdirSync(path.dirname(file),{recursive:true});
-    writeFileSync(file + ".tmp",JSON.stringify({attempts:state.attempts,nextTryAt:state.nextTryAt}),{mode:0o600,flush:true});
+    writeFileSync(file + ".tmp",JSON.stringify({selection:state.selection,attempts:state.attempts,nextTryAt:state.nextTryAt}),{mode:0o600,flush:true});
     renameSync(file + ".tmp",file);
   }
 
@@ -338,12 +343,12 @@ export function createDirectImporter(
           throw new Error("invalid replacement");
         }
         const files = await deps.fileIds(entry.target).catch(error => {
-          if (!sameTarget && error instanceof UpstreamError && error.status === 404) return new Map<number,number>();
+          if (!sameTarget && error instanceof UpstreamError && error.status === 404) return null;
           throw error;
         });
         const wanted = entry.target.service === "radarr" ? [entry.target.arrId] : entry.target.episodeIds;
-        if (!wanted.length || (sameTarget && wanted.some(id => !files.has(id)))) throw new Error("missing target");
-        const removed = wanted.every(id => files.get(id) === undefined);
+        if (!wanted.length || (files && wanted.some(id => !files.has(id)))) throw new Error("missing target");
+        const removed = !files || wanted.every(id => files.get(id) === undefined);
         if (!sameTarget && !removed) {
           if (stillAuthorized(row,await deps.queue(),false)) {
             log("direct import: prior target still present for "+row.hash+"; verify the old mapping before retry-uncertain-import");
@@ -351,7 +356,7 @@ export function createDirectImporter(
           }
           throw new Error("old target still present");
         }
-        if (removed || wanted.some(id => files.get(id) === undefined) || entry.target.service === "sonarr") {
+        if (!files || removed || wanted.some(id => files.get(id) === undefined) || entry.target.service === "sonarr") {
           // The next preview must independently identify the verified new
           // target before it can send a command.
           if (!stillAuthorized(row,await deps.queue(),false)) throw new Error("transfer changed");
@@ -360,8 +365,10 @@ export function createDirectImporter(
           renameSync(journal(row),repair(row));
           return;
         }
-      } else if (!sameTarget) throw new Error("outstanding target changed");
-      persist(row,{...entry,ticket,metadata:metadata(row),previewReplacement:!entry.completed && entry.target.service === "sonarr"});
+      }
+      // Keep tracking the exact dispatched target, even if the replacement
+      // refers to another title. A completion must then pass a new preview.
+      persist(row,{...entry,ticket,metadata:metadata(row),previewReplacement:!entry.completed && (!sameTarget || entry.target.service === "sonarr")});
     }
     return readJournal(row);
   }
@@ -537,6 +544,11 @@ export function createDirectImporter(
       if (!baseline.length || baseline.length !== before.size || baseline.some(id => !before.has(id))) {
         throw new Error("incomplete file IDs for selected targets");
       }
+      if (state.selection && (state.selection !== selectionKey(allowed,files) ||
+          [...before.values()].some(id => id !== undefined))) {
+        await giveUp(hash,torrent,name,"authorized selection changed");
+        return false;
+      }
       if (existsSync(repair(torrent))) {
         const ids = (file:DirectImportFile) => file.episodeIds ?? (file.movieId ? [file.movieId] : []);
         const prior = JSON.parse(readFileSync(repair(torrent),"utf8")) as Journal;
@@ -605,7 +617,7 @@ export function createDirectImporter(
         await untag(hash,torrent);
         return false;
       }
-      if (existsSync(repair(torrent))) {
+      if (state.selection || existsSync(repair(torrent))) {
         const current = await deps.fileIds(target);
         const finalRows = await deps.queue();
         if ([...before.keys()].some(id => !current.has(id) || current.get(id) !== undefined) ||
@@ -874,16 +886,16 @@ export function createDirectImporter(
     if (existsSync(journal(row)) && boundTicket(row)) {
       const prior = JSON.parse(readFileSync(journal(row),"utf8")) as Journal;
       const old = prior.target;
-      if (prior.completed && old && prior.ticket !== boundTicket(row) &&
+      if (prior.completed && old && (prior.previewReplacement || prior.ticket !== boundTicket(row)) &&
           old.arrId !== link.arrId && old.service === (link.kind === "movie" ? "radarr" : "sonarr")) {
         if (!compatible({...row,infohash_v1:prior.infohash_v1,infohash_v2:prior.infohash_v2},row) ||
             !stillAuthorized(row,withoutFailure(rows),false)) throw refuse();
         const files = await deps.fileIds(old).catch(error => {
-          if (error instanceof UpstreamError && error.status === 404) return new Map<number,number>();
+          if (error instanceof UpstreamError && error.status === 404) return null;
           throw error;
         });
         const wanted = old.service === "radarr" ? [old.arrId] : old.episodeIds;
-        if (!wanted.length || wanted.some(id => files.get(id) !== undefined)) throw refuse();
+        if (!wanted.length || (files && wanted.some(id => !files.has(id) || files.get(id) !== undefined))) throw refuse();
         const latest = await deps.queue();
         if (!stillAuthorized(row,withoutFailure(latest),false) ||
             !latest.some(t => transferKey(t) === transferKey(row) && splitTags(t.tags).includes(DIRECT_IMPORT_FAILED_TAG))) throw refuse();
@@ -906,7 +918,8 @@ export function createDirectImporter(
       const commands = await deps.commands(link.kind === "movie" ? "radarr" : "sonarr");
       if (!Array.isArray(commands) || commands.some(c => !c.name || (c.name.toLowerCase().includes("manualimport") &&
           !["completed","failed","aborted","cancelled"].includes(c.status?.toLowerCase() ?? "")))) throw refuse();
-      if (!existsSync(budget(row))) {
+      let selection:string|undefined;
+      if (!existsSync(budget(row)) || retryState(row).selection) {
         // A legacy timeout may have imported files despite the failure tag.
         // Independently preview the current selection and require all of its
         // targets to be known, absent, and free of matching import history.
@@ -919,6 +932,7 @@ export function createDirectImporter(
         const episodeIds = [...new Set(selected.flatMap(f => f.episodeIds ?? []))];
         const required = link.kind === "movie" ? [link.arrId] : episodeIds;
         if (!selected.length || !required.length) throw refuse();
+        selection = selectionKey(allowed,selected);
         const files = await deps.fileIds({service,arrId:link.arrId,episodeIds});
         if (required.some(id => !files.has(id) || files.get(id) !== undefined)) throw refuse();
         const history = await deps.history(service,new Date(0).toISOString());
@@ -929,16 +943,17 @@ export function createDirectImporter(
       const latest = await deps.queue();
       if (!stillAuthorized(row,withoutFailure(latest),false) ||
           !latest.some(t => compatible(row,t) && splitTags(t.tags).includes(DIRECT_IMPORT_FAILED_TAG))) throw refuse();
+      if (selection) saveBudget({original:row,selection,attempts:0,nextTryAt:0});
       await deps.removeTags(hash,[DIRECT_IMPORT_FAILED_TAG]);
       if (!stillAuthorized(row,await deps.queue(),false) || existsSync(journal(row))) throw refuse();
-      rmSync(budget(row),{force:true});
+      if (!selection) rmSync(budget(row),{force:true});
       return;
     }
     if (!stillAuthorized(row,withoutFailure(rows))) throw refuse();
     if (saved?.completed || saved?.command || !saved?.target || !saved.before?.length || !Number.isFinite(saved.recorded) ||
         now() - saved.recorded < timeoutMs || (saved.acceptedUntil ?? 0) > now()) throw refuse();
     const target = saved.target;
-    if (media !== "churn-" + (target.service === "radarr" ? "movie" : "series") + "-" + target.arrId) throw refuse();
+    if (!saved.previewReplacement && media !== "churn-" + (target.service === "radarr" ? "movie" : "series") + "-" + target.arrId) throw refuse();
     const commands = await deps.commands(target.service);
     if (!Array.isArray(commands) || commands.some(c => !c.name ||
         (c.name.toLowerCase().includes("manualimport") && !["completed","failed","aborted","cancelled"].includes(c.status?.toLowerCase() ?? "")))) throw refuse();

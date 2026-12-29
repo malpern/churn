@@ -832,7 +832,7 @@ it("retires a failed preparation after three throwing marker writes",async () =>
   expect(fake.started).toHaveLength(0);
 });
 
-it.each(["lateDeselect","pendingExpansion","vanished","tracked","round","pack","joined","twice","outage","retarget","exhaust","incomplete","expanded","mixed","moved","history","replaced","prepared","deleted","unrelated","newId","legacyPrepared","legacyReplaced","legacyDeleted"])("resumes a verified dispatch after restart: %s",async mode => {
+it.each(["runningSwitch","lostSwitch","lateDeselect","pendingExpansion","vanished","tracked","round","pack","joined","twice","outage","retarget","exhaust","incomplete","expanded","mixed","moved","history","replaced","prepared","deleted","unrelated","newId","legacyPrepared","legacyReplaced","legacyDeleted"])("resumes a verified dispatch after restart: %s",async mode => {
   const settings = config();
   let t = mode === "round" ? 1500 : 1000, landed = false, sends = 0, queries = 0, outage = false;
   let tags:string[] = [];
@@ -850,7 +850,7 @@ it.each(["lateDeselect","pendingExpansion","vanished","tracked","round","pack","
       tags = ["churn-direct","churn-series-3","churn-import"];
       return;
     }
-    const media = (ticket === "second" && mode === "newId" || ticket === "third" && mode === "retarget") ? "churn-series-9" : "churn-series-3";
+    const media = (ticket === "second" && ["newId","runningSwitch","lostSwitch"].includes(mode) || ticket === "third" && mode === "retarget") ? "churn-series-9" : "churn-series-3";
     tags = ["churn-direct",media,"churn-request-"+ticket,"churn-unverified"];
     await recoverPendingImport(client,{hash:HASH,media,owner:"-",coverage:"-"},settings.stateDir);
   }
@@ -868,7 +868,7 @@ it.each(["lateDeselect","pendingExpansion","vanished","tracked","round","pack","
     queue:async () => outage && mode !== "outage" && mode !== "retarget" ? [] : [row()],
     addTags:async (_,added) => {tags.push(...added); if(["prepared","legacyPrepared"].includes(mode) && t === 1000) outage = true;},
     removeTags:async (_,removed) => {tags = tags.filter(t => !removed.includes(t));},
-    start:async (_,files) => { payloads.push(files); sends++; if(mode === "history" || ["replaced","legacyReplaced"].includes(mode)) throw new Error("lost"); return {id:99}; },
+    start:async (_,files) => { payloads.push(files); sends++; if(mode === "lostSwitch" || mode === "history" || ["replaced","legacyReplaced"].includes(mode)) throw new Error("lost"); return {id:99}; },
     fileIds:async target => pack ? new Map(target.episodeIds.map(id=>[id,landed && id !== missing && !(mode === "mixed" && id === 13) && id !== 14 ? id+50 : undefined])) : target.arrId === 9 ? new Map([[18,undefined]]) : new Map([[12,landed ? 77 : undefined]]),
     command:async (_,id) => {queries++; return {id,status:landed ? "completed" : "queued"};},
     commands:async () => [],
@@ -889,6 +889,21 @@ it.each(["lateDeselect","pendingExpansion","vanished","tracked","round","pack","
     }
     await poll();
     expect(sends).toBe(["prepared","legacyPrepared"].includes(mode) ? 1 : 2);
+    return;
+  }
+  if (mode === "runningSwitch" || mode === "lostSwitch") {
+    await verify("second");
+    await poll();
+    expect(sends).toBe(1);
+    if (mode === "runningSwitch") expect(queries).toBe(1);
+    else expect(tags).toContain("churn-import-failed");
+    landed = true;
+    for (let i=0;i<4;i++) await poll();
+    expect(tags).toContain("churn-import-failed");
+    landed = false;
+    await make().authorizeRetry(HASH,"churn-series-9");
+    await poll();
+    expect(sends).toBe(2);
     return;
   }
   if(mode === "pendingExpansion") {
@@ -968,6 +983,8 @@ it.each(["lateDeselect","pendingExpansion","vanished","tracked","round","pack","
       await poll();
       await poll();
       expect(tags).toContain("churn-import-failed");
+      await expect(make().authorizeRetry(HASH,"churn-series-9")).rejects.toThrow();
+      fake.deps.fileIds = async () => new Map([[13,undefined]]);
       await expect(make().authorizeRetry(HASH,"churn-series-9")).rejects.toThrow();
       fake.deps.fileIds = async target => target.arrId === 9 ? new Map([[18,undefined]]) : new Map([[12,undefined],[13,undefined]]);
       await make().authorizeRetry(HASH,"churn-series-9");
@@ -1055,9 +1072,9 @@ it("does not discard newly disclosed aliases between the last two reads",async (
   expect(fake.started).toHaveLength(0);
 });
 
-it.each(["legacy","corrected"])("allows checked recovery without a retry budget: %s",async mode => {
+it.each(["legacy","corrected","reselected","existing"])("allows checked recovery without a retry budget: %s",async mode => {
   const settings = config();
-  let row = mode === "legacy" ? torrent({tags:torrent().tags+",churn-import-failed"}) : torrent({content_path:undefined});
+  let row = mode !== "corrected" ? torrent({tags:torrent().tags+",churn-import-failed"}) : torrent({content_path:undefined});
   const fake = fakes({
     queue:async () => [row],
     addTags:async (_,tags) => {row = {...row,tags:row.tags+","+tags.join(",")};},
@@ -1069,6 +1086,15 @@ it.each(["legacy","corrected"])("allows checked recovery without a retry budget:
   expect(row.tags).toContain("churn-import-failed");
   row = {...row,content_path:torrent().content_path};
   await run().authorizeRetry(HASH,"churn-series-3");
+  if (mode === "reselected" || mode === "existing") {
+    if (mode === "reselected") fake.deps.preview = async () => [{...episodeItem,episodes:[{id:13}]}];
+    else fake.finish(17);
+    fake.deps.fileIds = async target => new Map(target.episodeIds.map(id=>[id,mode === "existing" ? 17 : undefined]));
+    await run().poll([row]);
+    expect(fake.started).toHaveLength(0);
+    expect(row.tags).toContain("churn-import-failed");
+    return;
+  }
   await run().poll([row]);
   expect(fake.started).toHaveLength(1);
 });
