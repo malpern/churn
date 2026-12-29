@@ -546,11 +546,6 @@ export function createDirectImporter(
       if (!baseline.length || baseline.length !== before.size || baseline.some(id => !before.has(id))) {
         throw new Error("incomplete file IDs for selected targets");
       }
-      if (state.selection && (state.selection !== selectionKey(allowed,files) ||
-          [...before.values()].some(id => id !== undefined))) {
-        await giveUp(hash,torrent,name,"authorized selection changed");
-        return false;
-      }
       if (existsSync(repair(torrent))) {
         const ids = (file:DirectImportFile) => file.episodeIds ?? (file.movieId ? [file.movieId] : []);
         const prior = JSON.parse(readFileSync(repair(torrent),"utf8")) as Journal;
@@ -579,6 +574,11 @@ export function createDirectImporter(
         }
         target.episodeIds = target.episodeIds.filter(id => selected.has(id));
         before = new Map([...before].filter(([id]) => selected.has(id)));
+      }
+      if (state.selection && (state.selection !== selectionKey(allowed,files) ||
+          [...before.values()].some(id => id !== undefined))) {
+        await giveUp(hash,torrent,name,"authorized selection changed");
+        return false;
       }
       if (!deps.queue) return false;
       const verified = await deps.queue();

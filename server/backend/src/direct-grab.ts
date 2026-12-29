@@ -200,9 +200,9 @@ export function withImportStatus(torrents: QbittorrentTorrent[], dir: string): Q
   }
   return queueEntries(torrents).map(row => {
     const ticket = boundTicket(row);
-    if (!ticket) return row;
+    if (!ticket && !hasImportMarker(row)) return row;
     const ids = identities(row);
-    const verified = !tickets.has(ticket) && ids.length > 0 && ids.every(id => counts.get(id) === 1) && approved(dir,row);
+    const verified = (!ticket || !tickets.has(ticket)) && ids.length > 0 && ids.every(id => counts.get(id) === 1) && approved(dir,row);
     return {...row,[receiptPresent]:verified};
   });
 }
@@ -218,7 +218,7 @@ export function finishedDirectDownloadMessage(
   if (tags.includes(DIRECT_IMPORT_FAILED_TAG)) {
     return `Download finished, but ${arrName} could not import it into the library.`;
   }
-  if ((boundTicket(torrent) && !torrent[receiptPresent]) || tags.includes(DIRECT_PENDING_TAG) || tags.some(tag => tag.startsWith("churn-request-")) ||
+  if (torrent[receiptPresent] === false || (boundTicket(torrent) && !torrent[receiptPresent]) || tags.includes(DIRECT_PENDING_TAG) || tags.some(tag => tag.startsWith("churn-request-")) ||
       (hasImportMarker(torrent) && !validImportPermission(torrent))) {
     return "Download finished, but Churn has not verified it for import. Check Downloads.";
   }
@@ -396,7 +396,25 @@ function publish(file:string, location:Location|string[]) {
   } finally { rmSync(staging,{force:true}); }
 }
 
-function approve(dir:string, marker:string, location:Location) {
+function checkLocation(dir:string,row:QbittorrentTorrent,location:Location,pin:boolean) {
+  for (const id of [...new Set(identities(row))].sort()) {
+    const file = receipt(dir,"identity-"+id);
+    const verify = (name:string,content:boolean) => {
+      if (!lstatSync(name,{throwIfNoEntry:false})) {
+        if (!pin) return;
+        try { publish(name,location); }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+      }
+      const saved = JSON.parse(readFileSync(name,"utf8")) as Location;
+      if (saved.root !== location.root || ((content || saved.content) && saved.content !== location.content))
+        throw new Error("Import location changed");
+    };
+    verify(file,false);
+    if (location.content) verify(file+".content",true);
+  }
+}
+function approve(dir:string, marker:string, location:Location,row:QbittorrentTorrent) {
+  checkLocation(dir,row,location,true);
   publish(receipt(dir,marker),location);
 }
 
@@ -405,7 +423,7 @@ function approve(dir:string, marker:string, location:Location) {
 const legacyFile = (dir:string) => path.join(dir,"verified-imports","legacy-v1.json");
 function legacyKey(row:QbittorrentTorrent) {
   return createHash("sha256").update(JSON.stringify([transferId(row.hash),row.category,
-    row.save_path,row.content_path,importMetadata(row)])).digest("hex");
+    row.save_path, row.state === "metaDL" || row.state === "forcedMetaDL" ? null : row.content_path || null,importMetadata(row)])).digest("hex");
 }
 export function migrateLegacyImports(dir:string, rows:QbittorrentTorrent[]) {
   const file = legacyFile(dir);
@@ -425,7 +443,14 @@ export function approved(dir:string, row:QbittorrentTorrent, pin = false): boole
     try {
       const grants = JSON.parse(readFileSync(legacyFile(dir),"utf8"));
       if (!Array.isArray(grants)) return false;
-      if (grants.includes(legacyKey(row))) return true;
+      const granted = (key:string) => {
+        if (grants.includes(key)) return true;
+        const file = receipt(dir,"backfill-"+key);
+        if (!lstatSync(file,{throwIfNoEntry:false})) return false;
+        const [source] = JSON.parse(readFileSync(file,"utf8"));
+        return grants.includes(source);
+      };
+      if (granted(legacyKey(row))) return true;
       // Metadata may finish after migration. Pin the first verified path
       // under the original save directory, just as for a new magnet.
       const pending = legacyKey({...row,content_path:undefined});
@@ -445,6 +470,7 @@ export function approved(dir:string, row:QbittorrentTorrent, pin = false): boole
     const saved = JSON.parse(readFileSync(receipt(dir,marker),"utf8")) as Location;
     const location = verifiedLocation(row, saved.root);
     if (!location || (saved.content && location.content !== saved.content)) return false;
+    checkLocation(dir,row,location,pin);
     if (!saved.content) {
       const file = receipt(dir,marker) + ".content";
       if (lstatSync(file,{throwIfNoEntry:false})) {
@@ -563,9 +589,14 @@ export async function grabTorrentDirect(
     if (!valid(torrent, missing)) throw refuse();
     if (missing.length) {
       const hash = transferId(torrent.hash)!;
+      // Bind the transition before writing tags so a restart between
+      // the write and its read-back does not orphan the legacy transfer.
+      const expected = {...torrent,tags:[...splitTags(torrent.tags),...missing].join(",")};
+      const transition = receipt(config.stateDir,"backfill-"+legacyKey(expected));
+      if (!lstatSync(transition,{throwIfNoEntry:false})) publish(transition,[legacyKey(torrent)]);
       await client.addTags([hash], missing).catch(() => { throw refuse(); });
       const updated = await findExistingTorrent(client, release, false);
-      if (!updated || transferId(updated.hash) !== hash || !valid(updated, []) ||
+      if (!updated || transferId(updated.hash) !== hash || !approved(config.stateDir,updated) || !valid(updated, []) ||
           !missing.every(t => splitTags(updated.tags).includes(t))) throw refuse();
     }
   };
@@ -725,7 +756,7 @@ export async function grabTorrentDirect(
         }
       }
       if (!validImportPermission(latest) || !splitTags(latest.tags).includes(permission(latest, ticket))) return false;
-      approve(config.stateDir, permission(latest, ticket), verifiedLocation(latest,savePath)!);
+      approve(config.stateDir, permission(latest, ticket), verifiedLocation(latest,savePath)!,latest);
       enabled = true;
       return true;
     } catch {
@@ -1091,6 +1122,7 @@ export async function recoverPendingImport(
   const root = path.posix.join(base, directDownloadCategory(media.kind));
   const location = verifiedLocation(one,root);
   if (!location) throw refused();
+  try { checkLocation(stateDir,one,location,false); } catch { throw refused(); }
   const hash = transferId(one.hash);
   const tags = splitTags(one.tags);
   const tickets = tags.filter(tag => tag.startsWith("churn-request-"));
@@ -1163,7 +1195,7 @@ export async function recoverPendingImport(
     try {
       await client.addTags([hash], [commitTag]);
       await verify(false, true);
-      approve(stateDir, replacement, location);
+      approve(stateDir, replacement, location,one);
     } catch (error) {
       if (!lstatSync(receipt(stateDir,replacement),{throwIfNoEntry:false})) await client.removeTags([hash], [commitTag]).catch(() => {});
       throw error;

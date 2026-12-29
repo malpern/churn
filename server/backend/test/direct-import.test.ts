@@ -1,6 +1,6 @@
 import { UpstreamError } from "../src/errors.js";
 import { importState } from "./import-state.js";
-import { recoverPendingImport, withImportStatus, finishedDirectDownloadMessage } from "../src/direct-grab.js";
+import { approved, migrateLegacyImports, recoverPendingImport, withImportStatus, finishedDirectDownloadMessage } from "../src/direct-grab.js";
 import { describe, expect, it } from "vitest";
 
 import type { AppConfig } from "../src/config.js";
@@ -840,11 +840,11 @@ it("retires a failed preparation after three throwing marker writes",async () =>
   expect(fake.started).toHaveLength(0);
 });
 
-it.each(["runningSwitch","lostSwitch","lateDeselect","pendingExpansion","vanished","tracked","round","pack","joined","twice","outage","retarget","exhaust","incomplete","expanded","mixed","moved","history","replaced","prepared","deleted","unrelated","newId","legacyPrepared","legacyReplaced","legacyDeleted"])("resumes a verified dispatch after restart: %s",async mode => {
+it.each(["forgotten","repairLost","runningSwitch","lostSwitch","lateDeselect","pendingExpansion","vanished","tracked","round","pack","joined","twice","outage","retarget","exhaust","incomplete","expanded","mixed","moved","history","replaced","prepared","deleted","unrelated","newId","legacyPrepared","legacyReplaced","legacyDeleted"])("resumes a verified dispatch after restart: %s",async mode => {
   const settings = config();
   let t = mode === "round" ? 1500 : 1000, landed = false, sends = 0, queries = 0, outage = false;
   let tags:string[] = [];
-  const pack = ["lateDeselect","pack","joined","twice","outage","retarget","exhaust","incomplete","expanded","mixed","pendingExpansion"].includes(mode);
+  const pack = ["repairLost","lateDeselect","pack","joined","twice","outage","retarget","exhaust","incomplete","expanded","mixed","pendingExpansion"].includes(mode);
   let missing = 0, moved = false;
   const payloads:DirectImportFile[][] = [];
   const row = () => torrent({...(moved ? {content_path:"/data/churn-tv/Other.mkv"} : {}),...(pack ? {content_path:"/data/churn-tv/Pack"} : {}),category:"churn-tv",tags:tags.join(",")});
@@ -876,11 +876,11 @@ it.each(["runningSwitch","lostSwitch","lateDeselect","pendingExpansion","vanishe
     queue:async () => outage && mode !== "outage" && mode !== "retarget" ? [] : [row()],
     addTags:async (_,added) => {tags.push(...added); if(["prepared","legacyPrepared"].includes(mode) && t === 1000) outage = true;},
     removeTags:async (_,removed) => {tags = tags.filter(t => !removed.includes(t));},
-    start:async (_,files) => { payloads.push(files); sends++; if(mode === "lostSwitch" || mode === "history" || ["replaced","legacyReplaced"].includes(mode)) throw new Error("lost"); return {id:99}; },
+    start:async (_,files) => { payloads.push(files); sends++; if((mode === "repairLost" && sends === 2) || mode === "lostSwitch" || mode === "history" || ["replaced","legacyReplaced"].includes(mode)) throw new Error("lost"); return {id:99}; },
     fileIds:async target => pack ? new Map(target.episodeIds.map(id=>[id,landed && id !== missing && !(mode === "mixed" && id === 13) && id !== 14 ? id+50 : undefined])) : target.arrId === 9 ? new Map([[18,undefined]]) : new Map([[12,landed ? 77 : undefined]]),
     command:async (_,id) => {queries++; return {id,status:landed ? "completed" : "queued"};},
     commands:async () => [],
-    history:async () => landed ? (pack ? [12,13] : [12]).map(episodeId=>({seriesId:3,episodeId,eventType:"downloadFolderImported",downloadId:mode === "unrelated" ? "d".repeat(40) : HASH,date:new Date(mode === "round" ? 1000 : t).toISOString()})) : []
+    history:async () => landed ? (mode === "repairLost" && missing ? [] : pack ? [12,13] : [12]).map(episodeId=>({seriesId:3,episodeId,eventType:"downloadFolderImported",downloadId:mode === "unrelated" ? "d".repeat(40) : HASH,date:new Date(mode === "round" ? 1000 : t).toISOString()})) : []
   });
   const make = () => createDirectImporter(settings,{deps:fake.deps,now:()=>t});
   const poll = () => make().poll([row()]);
@@ -897,6 +897,12 @@ it.each(["runningSwitch","lostSwitch","lateDeselect","pendingExpansion","vanishe
     }
     await poll();
     expect(sends).toBe(["prepared","legacyPrepared"].includes(mode) ? 1 : 2);
+    return;
+  }
+  if (mode === "forgotten") {
+    tags=["churn-unverified","churn-direct","churn-series-3"];
+    moved=true;
+    await expect(recoverPendingImport(client,{hash:HASH,media:"churn-series-3",owner:"-",coverage:"-"},settings.stateDir)).rejects.toThrow();
     return;
   }
   if (mode === "runningSwitch" || mode === "lostSwitch") {
@@ -939,6 +945,19 @@ it.each(["runningSwitch","lostSwitch","lateDeselect","pendingExpansion","vanishe
     await poll();
     expect(queries).toBe(1);
     expect(tags).not.toContain("churn-import-failed");
+  }
+  if (mode === "repairLost") {
+    landed = true;
+    await poll();
+    missing=13;
+    await verify("second");
+    await poll();
+    expect(sends).toBe(2);
+    t+=7200000;
+    await make().authorizeRetry(HASH,"churn-series-3");
+    await poll();
+    expect(payloads[2]?.map(f=>f.episodeIds)).toEqual([[13]]);
+    return;
   }
   landed = true;
   await poll();
@@ -1164,6 +1183,7 @@ it.each(["history","library","missing"])("refuses unproven legacy retry: %s",asy
     fileIds:async () => mode === "missing" ? new Map() : new Map([[12,mode === "library" ? 17 : undefined]]),
     removeTags:async (_,tags) => {row = {...row,tags:row.tags!.split(",").filter(t => !tags.includes(t)).join(",")};}
   });
+  migrateLegacyImports(settings.stateDir,[row]);
   await expect(createDirectImporter(settings,{deps:fake.deps,now:()=>5000}).authorizeRetry(HASH,"churn-series-3")).rejects.toThrow();
   expect(row.tags).toContain("churn-import-failed");
 });
@@ -1239,4 +1259,11 @@ it.each(["wrongId","wrongType","wrongDate"])("refuses reused command after resta
   await poll();
   expect(fake.started).toHaveLength(1);
   expect(row.tags).toContain("churn-import-failed");
+});
+
+it.each(["","/data/churn-tv/temporary"])("pins final legacy metadata after %s", async content_path=>{
+  const settings=config();
+  migrateLegacyImports(settings.stateDir,[torrent({state:"metaDL",content_path})]);
+  expect(approved(settings.stateDir,torrent(),true)).toBe(true);
+  expect(approved(settings.stateDir,torrent({content_path:"/data/churn-tv/other.mkv"}),true)).toBe(false);
 });

@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { AppConfig } from "../src/config.js";
 import {
-  boundTicket,
+  approved, boundTicket,
   DIRECT_MOVIE_CATEGORY,
   DIRECT_TV_CATEGORY,
   grabTorrentDirect,
@@ -185,7 +185,9 @@ describe("direct grab media tags", () => {
 
   it.each([true, false])("backfills only the missing media tag and leaves an existing owner alone %s", async owned => {
     const test = download("churn-direct,churn-import" + (owned ? ",churn-user-0123456789abcdef" : ""));
-    const result = await grabTorrentDirect(config(), release, movie, {...timing, client: test.client, ...(owned ? {actor} : {})});
+    const settings = config();
+    const result = await grabTorrentDirect(settings, release, movie, {...timing, client: test.client, ...(owned ? {actor} : {})});
+    expect(approved(settings.stateDir,(await test.client.getTorrents())[0]!)).toBe(true);
     expect(result.alreadyDownloading).toBe(true);
     expect(test.client.addTags).toHaveBeenCalledWith([release.infoHash], ["churn-movie-7"]);
     expect(test.client.addTorrent).not.toHaveBeenCalled();
