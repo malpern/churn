@@ -712,7 +712,12 @@ export function createDirectImporter(
       }
       const final = await deps.queue();
       if (!stillAuthorized(torrent,final)) return false;
-      torrent = {...final.find(t=>normalizeInfoHash(t?.hash) === hash)!};
+      const last = final.find(t=>normalizeInfoHash(t?.hash) === hash)!;
+      if (state.selection && aliases(last).some(id=>!aliases(torrent).includes(id))) {
+        await untag(hash,last);
+        return false;
+      }
+      torrent = {...last};
       if (!approved(config.stateDir,torrent,true) || readJournal(torrent)?.dispatch !== preparation ||
           retryState(torrent).selection !== state.selection || (!state.selection && unresolved(torrent))) return false;
       state.original = torrent;

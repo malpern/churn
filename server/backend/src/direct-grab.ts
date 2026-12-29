@@ -437,8 +437,8 @@ export function migrateLegacyImports(dir:string, rows:QbittorrentTorrent[]) {
   const file = legacyFile(dir);
   if (lstatSync(file,{throwIfNoEntry:false})) return;
   if (!Array.isArray(rows) || queueEntries(rows).length !== rows.length ||
-      rows.some(row=> !transferId(row.hash) || typeof row.tags !== "string" ||
-        typeof row.category !== "string" || !row.save_path || typeof row.save_path !== "string"))
+      rows.some(row=>typeof row.tags !== "string" || (isDirectDownloadTorrent(row) &&
+        (!transferId(row.hash) || typeof row.category !== "string" || !row.save_path || typeof row.save_path !== "string"))))
     throw new ApiError(503,"queue_unavailable","Incomplete migration snapshot. Retry when Downloads is available.");
   const eligible = queueEntries(rows).filter(row => transferId(row.hash) && !boundTicket(row) &&
     isDirectDownloadTorrent(row) && validImportPermission(row) &&
@@ -449,7 +449,7 @@ export function migrateLegacyImports(dir:string, rows:QbittorrentTorrent[]) {
     const prefix = tags.includes(DIRECT_IMPORTED_TAG) ? "sent:" : tags.includes(DIRECT_IMPORT_FAILED_TAG) ? "failed:" : "";
     const known = (["infohash_v1","infohash_v2"] as const).flatMap(field=>
       transferId(row[field]) ? [field+":"+transferId(row.hash)+":"+transferId(row[field])] : []);
-    return [...known,prefix+legacyKey(row),...(prefix ? identities(row).map(id=>"uncertain:"+id) : [])];
+    return [...known,...identities(row).map(id=>"granted:"+id),prefix+legacyKey(row),...(prefix ? identities(row).map(id=>"uncertain:"+id) : [])];
   });
   try { publish(file,grants); }
   catch(error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
@@ -1206,7 +1206,8 @@ export async function recoverPendingImport(
     // Operator verified a legacy transfer omitted from the startup snapshot.
     // Keep the original snapshot immutable. Never rebind an approved transfer.
     if (prior.length || !validImportPermission(one) || approved(stateDir,one) ||
-        legacyOutstanding(stateDir,one) || !location.content) throw refused();
+        legacyOutstanding(stateDir,one) || !location.content ||
+        identities(one).some(id=>JSON.parse(readFileSync(legacyFile(stateDir),"utf8")).includes("granted:"+id))) throw refused();
     required.push(DIRECT_IMPORT_TAG);
   }
   // Recovery may create a missing receipt, never authorize a move or
