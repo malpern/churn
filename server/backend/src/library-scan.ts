@@ -1,6 +1,6 @@
 import { seasonRangeFromTitle } from "./activity.js";
 import type { AppConfig } from "./config.js";
-import { isDirectDownloadTorrent, isExecutableFilename, migrateDirectDownloadCategories } from "./direct-grab.js";
+import { migrateLegacyImports, isDirectDownloadTorrent, isExecutableFilename, migrateDirectDownloadCategories } from "./direct-grab.js";
 import {
   createDirectImporter,
   isImportedDirectDownload,
@@ -269,6 +269,7 @@ export function createLibraryScanWatcher(
     const current = now();
     await recategorizeDirect(torrents, current);
     try {
+      if (config.stateDir) migrateLegacyImports(config.stateDir,torrents);
       // An empty or unavailable file list is not clearance to import.
       // Retry on the next poll, including when removal of a bad payload failed.
       await importer.poll(torrents.filter((torrent) => {

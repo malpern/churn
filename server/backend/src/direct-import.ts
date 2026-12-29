@@ -9,7 +9,7 @@ import {
   DIRECT_IMPORTED_TAG,
   DIRECT_IMPORT_FAILED_TAG,
   hasImportMarker,
-  validImportPermission, stillAuthorized, approved, importMetadata, boundTicket,
+  migrateLegacyImports, validImportPermission, stillAuthorized, approved, importMetadata, boundTicket,
   isDirectDownloadTorrent,
   parseMediaDownloadTag,
 } from "./direct-grab.js";
@@ -221,6 +221,7 @@ export function createDirectImporter(
     dispatch: string;
     metadata: string;
     ticket?: string;
+    selection?:string;
     previewReplacement?: boolean;
     command?: {id:number; startedAt:number};
     completed?: boolean;
@@ -294,11 +295,11 @@ export function createDirectImporter(
     renameSync(file + ".tmp",file);
   }
 
-  function remember(row: QbittorrentTorrent, target?:DirectImportTarget, before?:DirectImportFileIds, files?:DirectImportFile[]) {
+  function remember(row: QbittorrentTorrent, target?:DirectImportTarget, before?:DirectImportFileIds, files?:DirectImportFile[],selection?:string) {
     const sources = files?.flatMap(f => (f.episodeIds ?? (f.movieId ? [f.movieId] : [])).map(id =>
       [id,digest(f.path)] as [number,string]));
     const dispatch = randomUUID();
-    persist(row,{dispatch,metadata:metadata(row),ticket:boundTicket(row),recorded:now(),target,sources,
+    persist(row,{dispatch,selection,metadata:metadata(row),ticket:boundTicket(row),recorded:now(),target,sources,
       before:before ? [...before].map(([id, old]) => [id, old ?? null]) : undefined});
     return dispatch;
   }
@@ -401,6 +402,7 @@ export function createDirectImporter(
   }
 
   async function poll(torrents: QbittorrentTorrent[]): Promise<void> {
+    migrateLegacyImports(config.stateDir,torrents);
     if (!torrents.some(isImportedDirectDownload)) return;
     const guard = claim();
     if (!guard) return;
@@ -633,7 +635,7 @@ export function createDirectImporter(
         torrent = {...finalRows.find(t => normalizeInfoHash(t.hash) === hash)!};
       }
       if (readJournal(torrent)?.dispatch !== preparation) return false;
-      dispatch = remember(torrent, target, before, files);
+      dispatch = remember(torrent, target, before, files,selectionKey(allowed,files));
     } catch {
       // The preparation journal is still present. Reconcile next poll.
       return false;
@@ -805,6 +807,15 @@ export function createDirectImporter(
         return;
       }
       const saved = readJournal(running.original);
+      const members = command.body?.files;
+      if (command.id !== running.commandId || command.name?.toLowerCase() !== "manualimport" ||
+          (command.queued != null && !(Math.abs(Date.parse(command.queued)-running.startedAt) <= 60000)) ||
+          (members != null && (!Array.isArray(members) || !members.length || members.some(file =>
+            !file.path || !saved?.sources?.some(([,source]) => digest(file.path!) === source) ||
+            (file.downloadId && !aliases(running.original).includes(normalizeInfoHash(file.downloadId))))))) {
+        await reconcileUncertain(hash,running.original);
+        return;
+      }
       const history = saved && await deps.history?.(running.service,
         new Date(Math.floor(saved.recorded/1000)*1000).toISOString()).catch(() => undefined);
       if (!saved || !history || conflicts(running.original,saved,history)) {
@@ -954,6 +965,7 @@ export function createDirectImporter(
         now() - saved.recorded < timeoutMs || (saved.acceptedUntil ?? 0) > now()) throw refuse();
     const target = saved.target;
     if (!saved.previewReplacement && media !== "churn-" + (target.service === "radarr" ? "movie" : "series") + "-" + target.arrId) throw refuse();
+    if (!saved.selection || saved.before.some(([,old])=>old !== null)) throw refuse();
     const commands = await deps.commands(target.service);
     if (!Array.isArray(commands) || commands.some(c => !c.name ||
         (c.name.toLowerCase().includes("manualimport") && !["completed","failed","aborted","cancelled"].includes(c.status?.toLowerCase() ?? "")))) throw refuse();
@@ -967,11 +979,11 @@ export function createDirectImporter(
         !latest.some(t => transferKey(t) === transferKey(row) && splitTags(t.tags).includes(DIRECT_IMPORT_FAILED_TAG))) throw refuse();
     await deps.removeTags(hash,[DIRECT_IMPORT_FAILED_TAG]);
     if (!stillAuthorized(row,await deps.queue())) throw refuse();
+    saveBudget({original:row,attempts:0,nextTryAt:0,selection:saved.selection});
     // The dispatch journal remains authoritative until both tag removals
     // are confirmed. Any interruption before unlink restores the warning.
     await deps.removeTags(hash,[DIRECT_IMPORTED_TAG]);
     if (!stillAuthorized(row,await deps.queue(),false)) throw refuse();
-    rmSync(budget(row),{force:true});
     rmSync(journal(row));
   }
 

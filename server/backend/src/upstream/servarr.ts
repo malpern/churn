@@ -348,6 +348,8 @@ export interface ServarrManualImportItem {
 
 /** A queued or finished arr command. */
 export interface ServarrCommand {
+  queued?: string;
+  body?: { files?: {path?:string; downloadId?:string}[] };
   id?: number;
   name?: string;
   /** queued, started, completed, failed, aborted or cancelled. */

@@ -387,7 +387,7 @@ function verifiedLocation(row:QbittorrentTorrent, root:string): Location | undef
 
 // Never replace a competing receipt. A late content pin is a separate,
 // equally immutable record bound to the original approval.
-function publish(file:string, location:Location) {
+function publish(file:string, location:Location|string[]) {
   const staging = file + "." + randomUUID();
   mkdirSync(path.dirname(file), {recursive:true});
   try {
@@ -400,10 +400,44 @@ function approve(dir:string, marker:string, location:Location) {
   publish(receipt(dir,marker),location);
 }
 
+// Snapshot pre-upgrade imports once, before the first new grab or scan.
+// Subsequent changes to authority tags or location cannot create a legacy grant.
+const legacyFile = (dir:string) => path.join(dir,"verified-imports","legacy-v1.json");
+function legacyKey(row:QbittorrentTorrent) {
+  return createHash("sha256").update(JSON.stringify([transferId(row.hash),row.category,
+    row.save_path,row.content_path,importMetadata(row)])).digest("hex");
+}
+export function migrateLegacyImports(dir:string, rows:QbittorrentTorrent[]) {
+  const file = legacyFile(dir);
+  if (lstatSync(file,{throwIfNoEntry:false})) return;
+  const eligible = queueEntries(rows).filter(row => transferId(row.hash) && !boundTicket(row) &&
+    isDirectDownloadTorrent(row) && validImportPermission(row) &&
+    !splitTags(row.tags).some(t=>t===DIRECT_PENDING_TAG || t.startsWith("churn-request-")) &&
+    rawMatches(rows,identities(row)).length === 1);
+  try { publish(file,eligible.map(legacyKey)); }
+  catch(error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+}
+
 export function approved(dir:string, row:QbittorrentTorrent, pin = false): boolean {
   const marker = splitTags(row.tags).find(tag => tag.startsWith(permissionPrefix));
   if (!validImportPermission(row)) return false;
-  if (!marker) return true;
+  if (!marker) {
+    try {
+      const grants = JSON.parse(readFileSync(legacyFile(dir),"utf8"));
+      if (!Array.isArray(grants)) return false;
+      if (grants.includes(legacyKey(row))) return true;
+      // Metadata may finish after migration. Pin the first verified path
+      // under the original save directory, just as for a new magnet.
+      const pending = legacyKey({...row,content_path:undefined});
+      if (!grants.includes(pending) || !row.save_path) return false;
+      const location = verifiedLocation(row,row.save_path);
+      if (!location?.content) return false;
+      const file = receipt(dir,"legacy-"+pending);
+      if (lstatSync(file,{throwIfNoEntry:false})) return JSON.parse(readFileSync(file,"utf8")).content === location.content;
+      if (pin) publish(file,location);
+      return true;
+    } catch { return false; }
+  }
   const tags = splitTags(row.tags);
   if (!isDirectDownloadTorrent(row) || tags.includes(DIRECT_PENDING_TAG) ||
       tags.some(tag => tag.startsWith("churn-request-"))) return false;
@@ -535,7 +569,7 @@ export async function grabTorrentDirect(
           !missing.every(t => splitTags(updated.tags).includes(t))) throw refuse();
     }
   };
-  const existing = await findExistingTorrent(client, release, false);
+  const existing = await findExistingTorrent(client, release, false, config.stateDir);
   if (existing) {
     await validateExisting(existing);
     return {
@@ -932,6 +966,7 @@ async function findExistingTorrent(
   client: GrabClient,
   release: DirectReleaseSource,
   allowTitleMatch: boolean,
+  migrationDir?:string,
 ): Promise<QbittorrentTorrent | undefined> {
   const source = directDownloadSource(release) ?? "";
   const magnet = /^magnet:/i.test(source);
@@ -952,8 +987,10 @@ async function findExistingTorrent(
   try {
     raw = await client.getTorrents();
   } catch {
+    if (migrationDir) throw new ApiError(503,"queue_unavailable","Cannot verify Downloads right now.");
     return undefined;
   }
+  if (migrationDir && Array.isArray(raw)) migrateLegacyImports(migrationDir,raw);
 
   const torrents = queueEntries(raw);
   const unique = (match?:QbittorrentTorrent) => {
@@ -1043,6 +1080,7 @@ export async function recoverPendingImport(
   if (!id || !media || !MEDIA_TAG_PATTERN.test(expected.media) || (expected.owner !== "-" && !OWNER_TAG_PATTERN.test(expected.owner)) ||
       (expected.coverage !== "-" && !COVERAGE_TAG_PATTERN.test(expected.coverage))) throw refused();
   const raw = await client.getTorrents();
+  migrateLegacyImports(stateDir,raw);
   const queue = queueEntries(raw);
   const matches = queue.filter(t => [t.hash, t.infohash_v1, t.infohash_v2].some(h => transferId(h) === id));
   const one = matches[0];

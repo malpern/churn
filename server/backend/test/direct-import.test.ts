@@ -74,7 +74,7 @@ function fakes(overrides: Partial<DirectImporterDeps> = {}) {
     },
     command: async (_service, id): Promise<ServarrCommand> => {
       calls.push(`command ${id}`);
-      return { id, status };
+      return { id, name:"ManualImport", status };
     },
     fileIds: async (target): Promise<DirectImportFileIds> =>
       new Map((target.service === "radarr" ? [target.arrId] : target.episodeIds).map((id) => [id, fileId])),
@@ -673,7 +673,7 @@ start:async () => ({})});
   expect(fake.calls).not.toContain("add aaaa churn-import-failed");
 });
 
-it.each(["safe","history","active","changed","otherEpisode"])("manual retry after restart requires independent evidence: %s", async mode => {
+it.each(["safe","history","active","changed","otherEpisode","newPreview","newFile"])("manual retry after restart requires independent evidence: %s", async mode => {
   const settings = config();
   let row = torrent(), time = 1000, sends = 0;
   const fake = fakes({
@@ -689,9 +689,17 @@ it.each(["safe","history","active","changed","otherEpisode"])("manual retry afte
   time += 3 * 3600000;
   if (mode === "changed") fake.finish(17);
   const restarted = make();
-  if (mode === "safe" || mode === "otherEpisode") {
+  if (["safe","otherEpisode","newPreview","newFile"].includes(mode)) {
     await restarted.authorizeRetry(HASH, "churn-series-3");
     expect(row.tags).not.toContain("churn-imported");
+    if (mode === "newPreview" || mode === "newFile") {
+      if (mode === "newPreview") fake.deps.preview = async () => [{...episodeItem,episodes:[{id:13}]}];
+      else fake.finish(21);
+      await make().poll([row]);
+      expect(sends).toBe(1);
+      expect(row.tags).toContain("churn-import-failed");
+      return;
+    }
     await make().poll([row]);
     expect(sends).toBe(2);
   } else {
@@ -1046,7 +1054,7 @@ it("keeps the retry deadline and three-attempt limit across restarts",async () =
     queue:async () => [row],
     addTags:async (_,tags) => {row = {...row,tags:row.tags+","+tags.join(",")};},
     removeTags:async (_,tags) => {row = {...row,tags:row.tags!.split(",").filter(tag => !tags.includes(tag)).join(",")};},
-    command:async () => ({id:77,status:"failed"})
+    command:async () => ({id:77,name:"ManualImport",status:"failed"})
   });
   const poll = () => createDirectImporter(settings,{deps:fake.deps,now:()=>t,retryMs:1000}).poll([row]);
   for (let i=0;i<5;i++) {
@@ -1203,4 +1211,32 @@ it("does not let concurrent recovery overwrite the first verified path",async ()
   };
   const results = await Promise.allSettled([recover("a.mkv"),recover("b.mkv")]);
   expect(results.filter(r => r.status === "fulfilled")).toHaveLength(1);
+});
+
+it("refuses legacy tags added to a staged transfer", async () => {
+  const settings = config();
+  let row = torrent({tags:"churn-direct,churn-series-3,churn-request-one,churn-unverified",category:"churn-tv"});
+  const fake = fakes({queue:async()=>[row],addTags:async(_,tags)=>{row={...row,tags:row.tags+","+tags.join(",")}}});
+  const run = () => createDirectImporter(settings,{deps:fake.deps}).poll([row]);
+  await run();
+  row = torrent({category:"churn-tv"});
+  await run();
+  expect(fake.started).toHaveLength(0);
+});
+it.each(["wrongId","wrongType","wrongDate"])("refuses reused command after restart: %s",async mode=>{
+  const settings = config();
+  let row=torrent(),t=500000;
+  const fake=fakes({
+    queue:async()=>[row],
+    addTags:async(_,tags)=>{row={...row,tags:row.tags+","+tags.join(",")}},
+    removeTags:async(_,tags)=>{row={...row,tags:row.tags!.split(",").filter(tag=>!tags.includes(tag)).join(",")}},
+    command:async()=>({id:mode==="wrongId"?15:77,name:mode==="wrongType"?"RefreshSeries":"ManualImport",queued:new Date(mode==="wrongDate"?0:t).toISOString(),status:"completed"})
+  });
+  const poll=()=>createDirectImporter(settings,{deps:fake.deps,now:()=>t}).poll([row]);
+  await poll();
+  await poll();
+  t+=7200000;
+  await poll();
+  expect(fake.started).toHaveLength(1);
+  expect(row.tags).toContain("churn-import-failed");
 });
