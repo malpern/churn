@@ -628,6 +628,31 @@ it("continues following a hybrid when an additional identity appears",async () =
 	expect(fake.calls.at(-1)).toBe("remove aaaa churn-imported");
 });
 
+it("limits uncertain checks while fresh imports start",async()=>{
+	const cfg=config();
+	const rows=Array.from("abcdef",c=>torrent({hash:c.repeat(40)}));
+	let sends=0,reads=0,t=0;
+	const fake=fakes({
+		queue:async()=>rows,
+		addTags:async(hash,tags)=>{
+			const i=rows.findIndex(r=>r.hash===hash);
+			rows[i]=adding(rows[i]!,tags);
+		},
+		fileIds:async()=>{reads++;return new Map([[12,undefined]]);},
+		start:async()=>{sends++;throw Error("lost");}
+	});
+	const poll=()=>restart(cfg,fake,()=>t).poll(rows);
+	await poll();
+	await poll();
+	t+=60000;
+	await poll();
+	expect(sends).toBe(6);
+	t+=60000;
+	reads=0;
+	await poll();
+	expect(reads).toBe(2);
+});
+
 it("retries an uncertain status write across restart without a second dispatch", async () => {
 	const cfg = config();
 	let row = torrent(), sends = 0, outage = false;
@@ -641,6 +666,12 @@ it("retries an uncertain status write across restart without a second dispatch",
 	outage = false;
 	await make().poll([row]);
 	expect(row.tags).toContain(FAILED);
+	let reads=0;
+	fake.deps.queue=async()=>{reads++;return [row];};
+	await make().poll([row]);
+	const first=reads;
+	await make().poll([row]);
+	expect(reads).toBe(first);
 	expect(sends).toBe(1);
 });
 
@@ -1077,6 +1108,7 @@ it.each(["aliasUncertain","commandRepair","lateSent","aliasAfter","ambiguousSent
 		if (mode === "runningSwitch") expect(queries).toBe(1);
 		else expect(tags).toContain(FAILED);
 		landed = true;
+		t+=15000;
 		for (let i=0;i<6;i++) await poll();
 		expect(tags).not.toContain(SENT);
 		expect(tags).toContain(FAILED);
@@ -1504,6 +1536,10 @@ it.each([SENT,FAILED])("preserves legacy completion when a marker disappears: %s
 	row=torrent();
 	await poll();
 	expect(fake.started).toHaveLength(0);
+	await restart(cfg,fake,()=>0).authorizeRetry(HASH,SERIES);
+	await poll();
+	await poll();
+	expect(fake.started).toHaveLength(1);
 });
 
 it("keeps a migrated tv grant after category repair",()=>{

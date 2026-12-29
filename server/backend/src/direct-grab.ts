@@ -300,53 +300,53 @@ export function parseCoverageTag(tags: string | undefined): DownloadCoverage | u
 }
 
 const usableStates = new Set([
-  "uploading", "stalledUP", "pausedUP", "stoppedUP", "queuedUP", "checkingUP", "forcedUP",
-  "allocating", "downloading", "metaDL", "forcedMetaDL", "pausedDL", "stoppedDL", "queuedDL",
-  "stalledDL", "checkingDL", "forcedDL", "checkingResumeData", "moving",
+	"uploading", "stalledUP", "pausedUP", "stoppedUP", "queuedUP", "checkingUP", "forcedUP",
+	"allocating", "downloading", "metaDL", "forcedMetaDL", "pausedDL", "stoppedDL", "queuedDL",
+	"stalledDL", "checkingDL", "forcedDL", "checkingResumeData", "moving",
 ]);
 
 function transferId(value: string | undefined): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const id = normalizeInfoHash(value);
-  return /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(id) && !/^0+$/.test(id) ? id : undefined;
+	if (typeof value !== "string") return undefined;
+	const id = normalizeInfoHash(value);
+	return /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(id) && !/^0+$/.test(id) ? id : undefined;
 }
 
 function confirmedTransfer(torrent: Torrent): boolean {
-  return usableStates.has(torrent.state ?? "") &&
-    [torrent.hash, torrent.infohash_v1, torrent.infohash_v2].some(transferId);
+	return usableStates.has(torrent.state ?? "") &&
+		[torrent.hash, torrent.infohash_v1, torrent.infohash_v2].some(transferId);
 }
 
 export function queueEntries(value: unknown): Torrent[] {
-  if (!Array.isArray(value)) return [];
-  return value.filter(t => t && typeof t === "object" &&
-    [t.hash, t.infohash_v1, t.infohash_v2, t.state, t.tags, t.name].every(field =>
-      field == null || typeof field === "string"));
+	if (!Array.isArray(value)) return [];
+	return value.filter(t => t && typeof t === "object" &&
+		[t.hash, t.infohash_v1, t.infohash_v2, t.state, t.tags, t.name].every(field =>
+			field == null || typeof field === "string"));
 }
 
 // Count ticket holders before decoding any optional fields. A malformed
 // sibling must not make an ambiguous submission appear unique.
 function ticketCount(queue: unknown, ticket: string): number {
-  if (!Array.isArray(queue)) return 0;
-  return queue.filter(t => typeof t?.tags === "string" && splitTags(t.tags).includes(ticket)).length;
+	if (!Array.isArray(queue)) return 0;
+	return queue.filter(t => typeof t?.tags === "string" && splitTags(t.tags).includes(ticket)).length;
 }
 
 // qBittorrent's primary handle can be a truncated v2 digest. Only the
 // algorithm-specific fields can disprove a different-version listing.
 function aliasConflict(row: Torrent, listing?: string): boolean {
-  if (!listing) return false;
-  const explicit = transferId(listing.length === 40 ? row.infohash_v1 : row.infohash_v2);
-  if (explicit) return explicit !== listing;
-  return listing.length === 40 && transferId(row.hash) === listing && !!transferId(row.infohash_v2);
+	if (!listing) return false;
+	const explicit = transferId(listing.length === 40 ? row.infohash_v1 : row.infohash_v2);
+	if (explicit) return explicit !== listing;
+	return listing.length === 40 && transferId(row.hash) === listing && !!transferId(row.infohash_v2);
 }
 
 function identities(row: Torrent): string[] {
-  return [row.hash, row.infohash_v1, row.infohash_v2].map(transferId).filter((id): id is string => !!id);
+	return [row.hash, row.infohash_v1, row.infohash_v2].map(transferId).filter((id): id is string => !!id);
 }
 
 function rawMatches(queue: unknown, hashes: string[]): unknown[] {
-  if (!Array.isArray(queue)) return [];
-  return queue.filter(t => [t?.hash, t?.infohash_v1, t?.infohash_v2].some(value =>
-    typeof value === "string" && hashes.includes(transferId(value) ?? "")));
+	if (!Array.isArray(queue)) return [];
+	return queue.filter(t => [t?.hash, t?.infohash_v1, t?.infohash_v2].some(value =>
+		typeof value === "string" && hashes.includes(transferId(value) ?? "")));
 }
 
 // For new transfers the import permission itself commits to the fields
@@ -357,38 +357,38 @@ function rawMatches(queue: unknown, hashes: string[]): unknown[] {
 const permissionPrefix = "churn-import-v1-";
 const commitTag = "churn-verified-v1";
 export function boundTicket(row: Torrent): string | undefined {
-  const marker = splitTags(row.tags).find(t => t.startsWith(permissionPrefix));
-  return marker ? "churn-request-" + marker.slice(permissionPrefix.length + 2, -65) : undefined;
+	const marker = splitTags(row.tags).find(t => t.startsWith(permissionPrefix));
+	return marker ? "churn-request-" + marker.slice(permissionPrefix.length + 2, -65) : undefined;
 }
 function permission(row: Torrent, ticket: string, pinned?: number): string {
-  const primary = transferId(row.hash);
-  const v2 = transferId(row.infohash_v2) ?? (primary?.length === 64 ? primary : null);
-  const v1 = transferId(row.infohash_v1) ?? (!v2 && primary?.length === 40 ? primary : null);
-  const metadata = splitTags(row.tags).filter(t => /^churn-(movie|series|user|covers)-/.test(t)).sort();
-  // A newly disclosed hybrid alias is harmless if the original algorithm
-  // still explicitly identifies this transfer. Pin all known identities.
-  const mask = pinned ?? ((v1 ? 1 : 0) | (v2 ? 2 : 0));
-  const fields = [ticket, primary, row.category, mask & 1 ? v1 : null, mask & 2 ? v2 : null, metadata];
-  return permissionPrefix + mask + "-" + ticket.slice("churn-request-".length) + "-" + createHash("sha256").update(JSON.stringify(fields)).digest("hex");
+	const primary = transferId(row.hash);
+	const v2 = transferId(row.infohash_v2) ?? (primary?.length === 64 ? primary : null);
+	const v1 = transferId(row.infohash_v1) ?? (!v2 && primary?.length === 40 ? primary : null);
+	const metadata = splitTags(row.tags).filter(t => /^churn-(movie|series|user|covers)-/.test(t)).sort();
+	// A newly disclosed hybrid alias is harmless if the original algorithm
+	// still explicitly identifies this transfer. Pin all known identities.
+	const mask = pinned ?? ((v1 ? 1 : 0) | (v2 ? 2 : 0));
+	const fields = [ticket, primary, row.category, mask & 1 ? v1 : null, mask & 2 ? v2 : null, metadata];
+	return permissionPrefix + mask + "-" + ticket.slice("churn-request-".length) + "-" + createHash("sha256").update(JSON.stringify(fields)).digest("hex");
 }
 export function hasImportMarker(row: Torrent): boolean {
-  return splitTags(row.tags).some(t => t === DIRECT_IMPORT_TAG || t.startsWith(permissionPrefix));
+	return splitTags(row.tags).some(t => t === DIRECT_IMPORT_TAG || t.startsWith(permissionPrefix));
 }
 export function validImportPermission(row: Torrent, legacy = true): boolean {
-  const tags = splitTags(row.tags);
-  const targets = tags.filter(t=>/^churn-(movie|series)-/.test(t));
-  // A legacy unbound magnet can still be linked by an explicit grab.
-  // Dispatch and operator recovery both require the actual media tag.
-  if (targets.length > 1 || targets.some(t=>!MEDIA_TAG_PATTERN.test(t))) return false;
-  for (const [prefix, pattern] of [["churn-user-",OWNER_TAG_PATTERN],["churn-covers-",COVERAGE_TAG_PATTERN]] as const) {
-    const values=tags.filter(t=>t.startsWith(prefix));
-    if (values.length>1 || values.some(t=>!pattern.test(t))) return false;
-  }
-  const markers = tags.filter(t => t.startsWith(permissionPrefix));
-  if (!markers.length) return legacy && tags.includes(DIRECT_IMPORT_TAG) && !tags.includes(commitTag);
-  const mask = Number(markers[0]![permissionPrefix.length]);
-  return (!legacy || tags.includes(commitTag)) && markers.length === 1 && mask >= 1 && mask <= 3 &&
-    !!boundTicket(row)?.startsWith("churn-request-") && markers[0] === permission(row, boundTicket(row)!, mask);
+	const tags = splitTags(row.tags);
+	const targets = tags.filter(t=>/^churn-(movie|series)-/.test(t));
+	// A legacy unbound magnet can still be linked by an explicit grab.
+	// Dispatch and operator recovery both require the actual media tag.
+	if (targets.length > 1 || targets.some(t=>!MEDIA_TAG_PATTERN.test(t))) return false;
+	for (const [prefix, pattern] of [["churn-user-",OWNER_TAG_PATTERN],["churn-covers-",COVERAGE_TAG_PATTERN]] as const) {
+		const values=tags.filter(t=>t.startsWith(prefix));
+		if (values.length>1 || values.some(t=>!pattern.test(t))) return false;
+	}
+	const markers = tags.filter(t => t.startsWith(permissionPrefix));
+	if (!markers.length) return legacy && tags.includes(DIRECT_IMPORT_TAG) && !tags.includes(commitTag);
+	const mask = Number(markers[0]![permissionPrefix.length]);
+	return (!legacy || tags.includes(commitTag)) && markers.length === 1 && mask >= 1 && mask <= 3 &&
+		!!boundTicket(row)?.startsWith("churn-request-") && markers[0] === permission(row, boundTicket(row)!, mask);
 }
 
 // A transfer may retain the commit tag after an interrupted write or
@@ -396,55 +396,55 @@ export function validImportPermission(row: Torrent, legacy = true): boolean {
 // Its name is derived locally, never a path supplied by the client.
 const statEntry=(file:string)=>lstatSync(file,{throwIfNoEntry:false});
 function receipt(dir: string, marker: string): string {
-  return path.join(dir, "verified-imports", createHash("sha256").update(marker).digest("hex"));
+	return path.join(dir, "verified-imports", createHash("sha256").update(marker).digest("hex"));
 }
 interface Location { root:string; content?:string }
 
 const provisional=(row:Torrent)=>row.has_metadata===false || row.state==="metaDL" || row.state==="forcedMetaDL";
 function verifiedLocation(row:Torrent, root:string): Location | undefined {
-  if (!root || !path.posix.isAbsolute(root) || path.posix.resolve(root) === "/" || root.split("/").includes("..")) return;
-  const expected = path.posix.resolve(root);
-  if (row.save_path && (typeof row.save_path !== "string" || !path.posix.isAbsolute(row.save_path) ||
-      path.posix.resolve(row.save_path) !== expected || row.save_path.split("/").includes(".."))) return;
-  const content = row.content_path;
-  if (!content) return {root:expected};
-  if (typeof content !== "string" || !path.posix.isAbsolute(content) || content.split("/").includes("..") ||
-      (path.posix.resolve(content) !== expected && !path.posix.resolve(content).startsWith(expected + "/"))) return;
-  if (provisional(row)) return {root:expected};
-  return {root:expected, content:path.posix.resolve(content)};
+	if (!root || !path.posix.isAbsolute(root) || path.posix.resolve(root) === "/" || root.split("/").includes("..")) return;
+	const expected = path.posix.resolve(root);
+	if (row.save_path && (typeof row.save_path !== "string" || !path.posix.isAbsolute(row.save_path) ||
+			path.posix.resolve(row.save_path) !== expected || row.save_path.split("/").includes(".."))) return;
+	const content = row.content_path;
+	if (!content) return {root:expected};
+	if (typeof content !== "string" || !path.posix.isAbsolute(content) || content.split("/").includes("..") ||
+			(path.posix.resolve(content) !== expected && !path.posix.resolve(content).startsWith(expected + "/"))) return;
+	if (provisional(row)) return {root:expected};
+	return {root:expected, content:path.posix.resolve(content)};
 }
 
 // Never replace a competing receipt. A late content pin is a separate,
 // equally immutable record bound to the original approval.
 function publish(file:string, location:Location|string[]) {
-  const staging = file + "." + randomUUID();
-  mkdirSync(path.dirname(file), {recursive:true});
-  try {
-    writeFileSync(staging,JSON.stringify(location),{flag:"wx",mode:0o600,flush:true});
-    linkSync(staging,file);
-  } finally { rmSync(staging,{force:true}); }
+	const staging = file + "." + randomUUID();
+	mkdirSync(path.dirname(file), {recursive:true});
+	try {
+		writeFileSync(staging,JSON.stringify(location),{flag:"wx",mode:0o600,flush:true});
+		linkSync(staging,file);
+	} finally { rmSync(staging,{force:true}); }
 }
 
 function checkLocation(dir:string,row:Torrent,location:Location,pin:boolean) {
-  for (const id of [...new Set(identities(row))].sort()) {
-    const file = receipt(dir,"identity-"+id);
-    const verify = (name:string,content:boolean) => {
-      if (!statEntry(name)) {
-        if (!pin) return;
-        try { publish(name,location); }
-        catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
-      }
-      const saved = JSON.parse(readFileSync(name,"utf8")) as Location;
-      if (saved.root !== location.root || (location.content && (content || saved.content) && saved.content !== location.content))
-        throw new Error("Import location changed");
-    };
-    verify(file,false);
-    if (location.content) verify(file+".content",true);
-  }
+	for (const id of [...new Set(identities(row))].sort()) {
+		const file = receipt(dir,"identity-"+id);
+		const verify = (name:string,content:boolean) => {
+			if (!statEntry(name)) {
+				if (!pin) return;
+				try { publish(name,location); }
+				catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+			}
+			const saved = JSON.parse(readFileSync(name,"utf8")) as Location;
+			if (saved.root !== location.root || (location.content && (content || saved.content) && saved.content !== location.content))
+				throw new Error("Import location changed");
+		};
+		verify(file,false);
+		if (location.content) verify(file+".content",true);
+	}
 }
 function approve(dir:string, marker:string, location:Location,row:Torrent) {
-  checkLocation(dir,row,location,true);
-  publish(receipt(dir,marker),location);
+	checkLocation(dir,row,location,true);
+	publish(receipt(dir,marker),location);
 }
 
 // Snapshot pre-upgrade imports once, before the first new grab or scan.
@@ -452,173 +452,173 @@ function approve(dir:string, marker:string, location:Location,row:Torrent) {
 const legacyFile = (dir:string) => path.join(dir,"verified-imports","legacy-v1.json");
 const legacyGrants = (dir:string):string[] => JSON.parse(readFileSync(legacyFile(dir),"utf8"));
 function legacyKey(row:Torrent) {
-  const location=verifiedLocation(row,row.save_path ?? "");
-  return createHash("sha256").update(JSON.stringify([transferId(row.hash),LEGACY_DIRECT_CATEGORIES[row.category ?? ""] ?? row.category,
-    location?.root ?? row.save_path, location ? location.content : row.content_path,importMetadata(row)])).digest("hex");
+	const location=verifiedLocation(row,row.save_path ?? "");
+	return createHash("sha256").update(JSON.stringify([transferId(row.hash),LEGACY_DIRECT_CATEGORIES[row.category ?? ""] ?? row.category,
+		location?.root ?? row.save_path, location ? location.content : row.content_path,importMetadata(row)])).digest("hex");
 }
 export const failureReceipt=(dir:string,row:Torrent)=>receipt(dir,"failed-"+legacyKey(row));
 export function migrateLegacyImports(dir:string,rows:Torrent[],initialOnly=false) {
-  const file = legacyFile(dir);
-  if (statEntry(file)) {
-    if(initialOnly) return;
-    for(const row of queueEntries(rows)) {
-      if(boundTicket(row) || !isDirectDownloadTorrent(row) ||
-        !splitTags(row.tags).some(t=>t===DIRECT_IMPORTED_TAG||t===DIRECT_IMPORT_FAILED_TAG)) continue;
-      if(!splitTags(row.tags).includes(DIRECT_IMPORTED_TAG) && statEntry(failureReceipt(dir,row))) continue;
-      const digest=createHash("sha256").update(transferId(row.hash) ?? "").digest("hex");
-      if(statEntry(path.join(dir,"import-journal",digest))) continue;
-      for(const id of identities(row)) {
-        const name=receipt(dir,"prior-"+id);
-        if(!statEntry(name)) publish(name,[id]);
-      }
-    }
-    return;
-  }
-  if (!Array.isArray(rows) || queueEntries(rows).length !== rows.length ||
-      rows.some(row=>typeof row.tags !== "string" || (isDirectDownloadTorrent(row) &&
-        (!transferId(row.hash) || typeof row.category !== "string" || !row.save_path || typeof row.save_path !== "string"))))
-    throw new ApiError(503,"queue_unavailable","Incomplete migration snapshot. Retry when Downloads is available.");
-  const grants = rows.filter(isDirectDownloadTorrent).flatMap(row => {
-    const tags = splitTags(row.tags);
-    const prefix = tags.includes(DIRECT_IMPORTED_TAG) ? "sent:" : tags.includes(DIRECT_IMPORT_FAILED_TAG) ? "failed:" : "";
-    const pending=prefix ? identities(row).map(id=>"uncertain:"+id) : [];
-    if(boundTicket(row) || !validImportPermission(row) || rawMatches(rows,identities(row)).length!==1 ||
-       tags.some(t=>t===DIRECT_PENDING_TAG || t.startsWith("churn-request-"))) return pending;
-    const known = (["infohash_v1","infohash_v2"] as const).flatMap(field=>
-      transferId(row[field]) ? [field+":"+transferId(row.hash)+":"+transferId(row[field])] : []);
-    return [...known,...identities(row).map(id=>"granted:"+id),prefix+legacyKey(row),...pending];
-  });
-  try { publish(file,grants); }
-  catch(error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+	const file = legacyFile(dir);
+	if (statEntry(file)) {
+		if(initialOnly) return;
+		for(const row of queueEntries(rows)) {
+			if(boundTicket(row) || !isDirectDownloadTorrent(row) ||
+				!splitTags(row.tags).some(t=>t===DIRECT_IMPORTED_TAG||t===DIRECT_IMPORT_FAILED_TAG)) continue;
+			if(!splitTags(row.tags).includes(DIRECT_IMPORTED_TAG) && statEntry(failureReceipt(dir,row))) continue;
+			const digest=createHash("sha256").update(transferId(row.hash) ?? "").digest("hex");
+			if(statEntry(path.join(dir,"import-journal",digest))) continue;
+			for(const id of identities(row)) {
+				const name=receipt(dir,"prior-"+id);
+				if(!statEntry(name)) publish(name,[id]);
+			}
+		}
+		return;
+	}
+	if (!Array.isArray(rows) || queueEntries(rows).length !== rows.length ||
+			rows.some(row=>typeof row.tags !== "string" || (isDirectDownloadTorrent(row) &&
+				(!transferId(row.hash) || typeof row.category !== "string" || !row.save_path || typeof row.save_path !== "string"))))
+		throw new ApiError(503,"queue_unavailable","Incomplete migration snapshot. Retry when Downloads is available.");
+	const grants = rows.filter(isDirectDownloadTorrent).flatMap(row => {
+		const tags = splitTags(row.tags);
+		const prefix = tags.includes(DIRECT_IMPORTED_TAG) ? "sent:" : tags.includes(DIRECT_IMPORT_FAILED_TAG) ? "failed:" : "";
+		const pending=prefix ? identities(row).map(id=>"uncertain:"+id) : [];
+		if(boundTicket(row) || !validImportPermission(row) || rawMatches(rows,identities(row)).length!==1 ||
+			 tags.some(t=>t===DIRECT_PENDING_TAG || t.startsWith("churn-request-"))) return pending;
+		const known = (["infohash_v1","infohash_v2"] as const).flatMap(field=>
+			transferId(row[field]) ? [field+":"+transferId(row.hash)+":"+transferId(row[field])] : []);
+		return [...known,...identities(row).map(id=>"granted:"+id),prefix+legacyKey(row),...pending];
+	});
+	try { publish(file,grants); }
+	catch(error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
 }
 
 export function legacyOutstanding(dir:string,row:Torrent,all=false) {
-  const grants = legacyGrants(dir);
-  return identities(row)[all?"every":"some"](id=>grants.includes("uncertain:"+id)||!!statEntry(receipt(dir,"prior-"+id)));
+	const grants = legacyGrants(dir);
+	return identities(row)[all?"every":"some"](id=>grants.includes("uncertain:"+id)||!!statEntry(receipt(dir,"prior-"+id)));
 }
 
 function recovery(dir:string,row:Torrent,pin:boolean) {
-  const media=parseMediaDownloadTag(row.tags);
-  const id=transferId(row.hash), v2=transferId(row.infohash_v2);
-  if(!id || !media || row.category!==directDownloadCategory(media.kind)) return false;
-  if(aliasConflict(row,id) && (transferId(row.infohash_v1) || !v2?.startsWith(id))) return false;
-  const location=verifiedLocation(row,path.posix.join(DEFAULT_DOWNLOAD_ROOT,row.category));
-  if(!location?.content) return false;
-  checkLocation(dir,row,location,pin);
-  for(const field of ["infohash_v1","infohash_v2"] as const) {
-    const file=receipt(dir,field+"-"+legacyKey(row)), id=transferId(row[field]);
-    if(statEntry(file)) {
-      if(!id || JSON.parse(readFileSync(file,"utf8"))[0]!==id) return false;
-    } else if(pin && id) publish(file,[id]);
-  }
-  return true;
+	const media=parseMediaDownloadTag(row.tags);
+	const id=transferId(row.hash), v2=transferId(row.infohash_v2);
+	if(!id || !media || row.category!==directDownloadCategory(media.kind)) return false;
+	if(aliasConflict(row,id) && (transferId(row.infohash_v1) || !v2?.startsWith(id))) return false;
+	const location=verifiedLocation(row,path.posix.join(DEFAULT_DOWNLOAD_ROOT,row.category));
+	if(!location?.content) return false;
+	checkLocation(dir,row,location,pin);
+	for(const field of ["infohash_v1","infohash_v2"] as const) {
+		const file=receipt(dir,field+"-"+legacyKey(row)), id=transferId(row[field]);
+		if(statEntry(file)) {
+			if(!id || JSON.parse(readFileSync(file,"utf8"))[0]!==id) return false;
+		} else if(pin && id) publish(file,[id]);
+	}
+	return true;
 }
 export function canRecoverLegacy(dir:string,row:Torrent) {
-  const grants=legacyGrants(dir);
-  return !boundTicket(row) && legacyOutstanding(dir,row) &&
-    !identities(row).some(id=>grants.includes("granted:"+id)) && recovery(dir,row,false);
+	const grants=legacyGrants(dir);
+	return !boundTicket(row) && legacyOutstanding(dir,row) &&
+		!identities(row).some(id=>grants.includes("granted:"+id)) && recovery(dir,row,false);
 }
 export function recordLegacyRetry(dir:string,row:Torrent,late=false) {
-  if(late) {
-    if(!recovery(dir,row,true)) throw Error("Legacy identity changed");
-    publish(receipt(dir,"recovered-"+legacyKey(row)),[legacyKey(row)]);
-    return;
-  }
-  if (boundTicket(row)) return;
-  const file = receipt(dir,"retry-"+legacyKey(row));
-  if (!statEntry(file)) publish(file,[legacyKey(row)]);
+	if(late) {
+		if(!recovery(dir,row,true)) throw Error("Legacy identity changed");
+		publish(receipt(dir,"recovered-"+legacyKey(row)),[legacyKey(row)]);
+		return;
+	}
+	if (boundTicket(row)) return;
+	const file = receipt(dir,"retry-"+legacyKey(row));
+	if (!statEntry(file)) publish(file,[legacyKey(row)]);
 }
 
-export function approved(dir:string, row:Torrent, pin = false): boolean {
-  const marker = splitTags(row.tags).find(tag => tag.startsWith(permissionPrefix));
-  if (!validImportPermission(row)) return false;
-  if (!marker) {
-    try {
-      const grants = legacyGrants(dir);
-      if (!Array.isArray(grants)) return false;
-      for (const field of ["infohash_v1","infohash_v2"] as const) {
-        const prefix=field+":"+transferId(row.hash)+":";
-        if (grants.some(key=>key.startsWith(prefix) && key!==prefix+transferId(row[field]))) return false;
-      }
-      const granted = (key:string) => {
-        const sent = grants.includes("sent:"+key);
-        if (sent || grants.includes("failed:"+key)) {
-          if (splitTags(row.tags).includes(sent ? DIRECT_IMPORTED_TAG : DIRECT_IMPORT_FAILED_TAG)) return true;
-          const allowed = receipt(dir,"retry-"+legacyKey(row));
-          return statEntry(allowed) !== undefined &&
-            JSON.parse(readFileSync(allowed,"utf8"))[0] === legacyKey(row);
-        }
-        if (grants.includes(key)) return true;
-        const file = receipt(dir,"backfill-"+key);
-        if (!statEntry(file)) return false;
-        const [source] = JSON.parse(readFileSync(file,"utf8"));
-        return grants.includes(source);
-      };
-      if (granted(legacyKey(row))) return true;
-      const recovered=receipt(dir,"recovered-"+legacyKey(row));
-      if (statEntry(recovered)) return JSON.parse(readFileSync(recovered,"utf8"))[0]===legacyKey(row) && recovery(dir,row,pin);
-      // Metadata may finish after migration. Pin the first verified path
-      // under the original save directory, just as for a new magnet.
-      const pending = legacyKey({...row,content_path:undefined});
-      if (!granted(pending) || !row.save_path) return false;
-      const location = verifiedLocation(row,row.save_path);
-      if (!location?.content) return false;
-      const file = receipt(dir,"legacy-"+pending);
-      if (statEntry(file)) return JSON.parse(readFileSync(file,"utf8")).content === location.content;
-      if (pin) publish(file,location);
-      return true;
-    } catch { return false; }
-  }
-  const tags = splitTags(row.tags);
-  if (!isDirectDownloadTorrent(row) || tags.includes(DIRECT_PENDING_TAG) ||
-      tags.some(tag => tag.startsWith("churn-request-"))) return false;
-  try {
-    const saved = JSON.parse(readFileSync(receipt(dir,marker),"utf8")) as Location;
-    const location = verifiedLocation(row, saved.root);
-    if (!location || (saved.content && location.content !== saved.content)) return false;
-    checkLocation(dir,row,location,pin);
-    if (!saved.content) {
-      const file = receipt(dir,marker) + ".content";
-      if (statEntry(file)) {
-        const pinned = JSON.parse(readFileSync(file,"utf8")) as Location;
-        return !!pinned.content && pinned.root === saved.root && pinned.content === location.content;
-      }
-      if (pin && location.content) publish(file,location);
-    }
-    return true;
-  } catch { return false; }
+export function approved(dir:string, row:Torrent, pin = false, operator=false): boolean {
+	const marker = splitTags(row.tags).find(tag => tag.startsWith(permissionPrefix));
+	if (!validImportPermission(row)) return false;
+	if (!marker) {
+		try {
+			const grants = legacyGrants(dir);
+			if (!Array.isArray(grants)) return false;
+			for (const field of ["infohash_v1","infohash_v2"] as const) {
+				const prefix=field+":"+transferId(row.hash)+":";
+				if (grants.some(key=>key.startsWith(prefix) && key!==prefix+transferId(row[field]))) return false;
+			}
+			const granted = (key:string) => {
+				const sent = grants.includes("sent:"+key);
+				if (sent || grants.includes("failed:"+key)) {
+					if (operator || splitTags(row.tags).includes(sent ? DIRECT_IMPORTED_TAG : DIRECT_IMPORT_FAILED_TAG)) return true;
+					const allowed = receipt(dir,"retry-"+legacyKey(row));
+					return statEntry(allowed) !== undefined &&
+						JSON.parse(readFileSync(allowed,"utf8"))[0] === legacyKey(row);
+				}
+				if (grants.includes(key)) return true;
+				const file = receipt(dir,"backfill-"+key);
+				if (!statEntry(file)) return false;
+				const [source] = JSON.parse(readFileSync(file,"utf8"));
+				return grants.includes(source);
+			};
+			if (granted(legacyKey(row))) return true;
+			const recovered=receipt(dir,"recovered-"+legacyKey(row));
+			if (statEntry(recovered)) return JSON.parse(readFileSync(recovered,"utf8"))[0]===legacyKey(row) && recovery(dir,row,pin);
+			// Metadata may finish after migration. Pin the first verified path
+			// under the original save directory, just as for a new magnet.
+			const pending = legacyKey({...row,content_path:undefined});
+			if (!granted(pending) || !row.save_path) return false;
+			const location = verifiedLocation(row,row.save_path);
+			if (!location?.content) return false;
+			const file = receipt(dir,"legacy-"+pending);
+			if (statEntry(file)) return JSON.parse(readFileSync(file,"utf8")).content === location.content;
+			if (pin) publish(file,location);
+			return true;
+		} catch { return false; }
+	}
+	const tags = splitTags(row.tags);
+	if (!isDirectDownloadTorrent(row) || tags.includes(DIRECT_PENDING_TAG) ||
+			tags.some(tag => tag.startsWith("churn-request-"))) return false;
+	try {
+		const saved = JSON.parse(readFileSync(receipt(dir,marker),"utf8")) as Location;
+		const location = verifiedLocation(row, saved.root);
+		if (!location || (saved.content && location.content !== saved.content)) return false;
+		checkLocation(dir,row,location,pin);
+		if (!saved.content) {
+			const file = receipt(dir,marker) + ".content";
+			if (statEntry(file)) {
+				const pinned = JSON.parse(readFileSync(file,"utf8")) as Location;
+				return !!pinned.content && pinned.root === saved.root && pinned.content === location.content;
+			}
+			if (pin && location.content) publish(file,location);
+		}
+		return true;
+	} catch { return false; }
 }
 
 // The original scan may be filtered, or the preview may have taken
 // several seconds. Compare legacy and versioned transfers alike.
 export function importMetadata(entry: Torrent): string {
-  return splitTags(entry.tags).filter(t => /^churn-(movie|series|user|covers)-/.test(t) ||
-    t.startsWith(permissionPrefix) || [DIRECT_DOWNLOAD_TAG, DIRECT_IMPORT_TAG, commitTag].includes(t)).sort().join(",");
+	return splitTags(entry.tags).filter(t => /^churn-(movie|series|user|covers)-/.test(t) ||
+		t.startsWith(permissionPrefix) || [DIRECT_DOWNLOAD_TAG, DIRECT_IMPORT_TAG, commitTag].includes(t)).sort().join(",");
 }
 
 export function stillAuthorized(row: Torrent, queue: Torrent[], marked = true): boolean {
-  const ticket = boundTicket(row);
-  if (!Array.isArray(queue) || (ticket && ticketCount(queue, ticket))) return false;
-  const hash = transferId(row.hash);
-  if (!hash) return false;
-  const matches = queueEntries(queue).filter(t => transferId(t.hash) === hash);
-  const current = matches[0];
-  if (matches.length !== 1 || !current || !parseMediaDownloadTag(current.tags) || !isDirectDownloadTorrent(current) || !validImportPermission(current) ||
-      importMetadata(row) !== importMetadata(current) || current.category !== row.category ||
-      current.content_path !== row.content_path || current.save_path !== row.save_path ||
-      !["uploading","stalledUP","pausedUP","stoppedUP","queuedUP","forcedUP"].includes(current.state ?? "") || current.progress !== 1 ||
-      [row.infohash_v1, row.infohash_v2].map(transferId).some(id =>
-        id && (!identities(current).includes(id) || aliasConflict(current, id))) ||
-      rawMatches(queue, [...identities(row), ...identities(current)]).length !== 1) return false;
-  const tags = splitTags(current.tags);
-  return tags.includes(DIRECT_IMPORTED_TAG) === marked && !tags.includes(DIRECT_IMPORT_FAILED_TAG) &&
-    !tags.includes(DIRECT_PENDING_TAG) && !tags.some(tag => tag.startsWith("churn-request-"));
+	const ticket = boundTicket(row);
+	if (!Array.isArray(queue) || (ticket && ticketCount(queue, ticket))) return false;
+	const hash = transferId(row.hash);
+	if (!hash) return false;
+	const matches = queueEntries(queue).filter(t => transferId(t.hash) === hash);
+	const current = matches[0];
+	if (matches.length !== 1 || !current || !parseMediaDownloadTag(current.tags) || !isDirectDownloadTorrent(current) || !validImportPermission(current) ||
+			importMetadata(row) !== importMetadata(current) || current.category !== row.category ||
+			current.content_path !== row.content_path || current.save_path !== row.save_path ||
+			!["uploading","stalledUP","pausedUP","stoppedUP","queuedUP","forcedUP"].includes(current.state ?? "") || current.progress !== 1 ||
+			[row.infohash_v1, row.infohash_v2].map(transferId).some(id =>
+				id && (!identities(current).includes(id) || aliasConflict(current, id))) ||
+			rawMatches(queue, [...identities(row), ...identities(current)]).length !== 1) return false;
+	const tags = splitTags(current.tags);
+	return tags.includes(DIRECT_IMPORTED_TAG) === marked && !tags.includes(DIRECT_IMPORT_FAILED_TAG) &&
+		!tags.includes(DIRECT_PENDING_TAG) && !tags.some(tag => tag.startsWith("churn-request-"));
 }
 
 function matchesStaging(tags: string[], required: string[]): boolean {
-  return required.every(tag => tags.includes(tag)) && tags.every(tag =>
-    !tag.startsWith("churn-") || required.includes(tag) ||
-    tag === commitTag || tag === DIRECT_IMPORT_TAG || tag.startsWith(permissionPrefix) || tag === DIRECT_IMPORTED_TAG);
+	return required.every(tag => tags.includes(tag)) && tags.every(tag =>
+		!tag.startsWith("churn-") || required.includes(tag) ||
+		tag === commitTag || tag === DIRECT_IMPORT_TAG || tag.startsWith(permissionPrefix) || tag === DIRECT_IMPORTED_TAG);
 }
 
 function splitTags(tags: string | undefined): string[] {
@@ -686,218 +686,218 @@ export async function grabTorrentDirect(
         matchesStaging([...persisted, ...additions], expected.concat(additions.filter(t => OWNER_TAG_PATTERN.test(t)))) &&
         (hasImportMarker(entry) ? validImportPermission(entry) : persisted.includes(DIRECT_IMPORTED_TAG));
     };
-    const missing = /^magnet:/i.test(url) ? missingTags(torrent, mediaTag, ownerTag, coversTag) : [];
-    // A legacy import can be in flight even after its marker disappears.
-    // Never change a bound title's owner or coverage from a second grab.
-    if (missing.length && ((hasOwnerTag(torrent.tags) && (!ownerTag || !splitTags(torrent.tags).includes(ownerTag))) || parseMediaDownloadTag(torrent.tags) ||
-        splitTags(torrent.tags).some(t => t.startsWith(permissionPrefix) || t === DIRECT_IMPORTED_TAG))) throw refuse();
-    if (!hasImportMarker(torrent) || !approved(config.stateDir,torrent)) throw refuse();
-    if (!valid(torrent, missing)) throw refuse();
-    if (missing.length) {
-      const hash = transferId(torrent.hash)!;
-      if (!locked) {
-        const guard=claim(config.stateDir,"bind-"+hash);
-        if (!guard) throw refuse();
-        try {
-          const fresh=await findExistingTorrent(client,release,false,config.stateDir);
-          if (!fresh || transferId(fresh.hash)!==hash) throw refuse();
-          return await validateExisting(fresh,true);
-        } finally { guard.close(); }
-      }
-      // Bind the transition before writing tags so a restart between
-      // the write and its read-back does not orphan the legacy transfer.
-      const expected = {...torrent,tags:[...splitTags(torrent.tags),...missing].join(",")};
-      const transition = receipt(config.stateDir,"backfill-"+legacyKey(expected));
-      if (!statEntry(transition)) {
-        const grants = legacyGrants(config.stateDir);
-        const key = legacyKey(torrent);
-        publish(transition,[grants.includes(key) ? key : legacyKey({...torrent,content_path:undefined})]);
-      }
-      await client.addTags([hash], missing).catch(() => { throw refuse(); });
-      const updated = await findExistingTorrent(client, release, false);
-      if (!updated || transferId(updated.hash) !== hash || !approved(config.stateDir,updated) || !valid(updated, []) ||
-          !missing.every(t => splitTags(updated.tags).includes(t))) throw refuse();
-    }
-    return { title:release.title?.trim() || target.title,savePath,alreadyDownloading:true,
-      otherOwner:!!ownerTag && splitTags(torrent.tags).some(t=>OWNER_TAG_PATTERN.test(t)&&t!==ownerTag) };
-  };
-  const existing = await findExistingTorrent(client, release, false, config.stateDir);
-  if (existing) return validateExisting(existing);
+		const missing = /^magnet:/i.test(url) ? missingTags(torrent, mediaTag, ownerTag, coversTag) : [];
+		// A legacy import can be in flight even after its marker disappears.
+		// Never change a bound title's owner or coverage from a second grab.
+		if (missing.length && ((hasOwnerTag(torrent.tags) && (!ownerTag || !splitTags(torrent.tags).includes(ownerTag))) || parseMediaDownloadTag(torrent.tags) ||
+				splitTags(torrent.tags).some(t => t.startsWith(permissionPrefix) || t === DIRECT_IMPORTED_TAG))) throw refuse();
+		if (!hasImportMarker(torrent) || !approved(config.stateDir,torrent)) throw refuse();
+		if (!valid(torrent, missing)) throw refuse();
+		if (missing.length) {
+			const hash = transferId(torrent.hash)!;
+			if (!locked) {
+				const guard=claim(config.stateDir,"bind-"+hash);
+				if (!guard) throw refuse();
+				try {
+					const fresh=await findExistingTorrent(client,release,false,config.stateDir);
+					if (!fresh || transferId(fresh.hash)!==hash) throw refuse();
+					return await validateExisting(fresh,true);
+				} finally { guard.close(); }
+			}
+			// Bind the transition before writing tags so a restart between
+			// the write and its read-back does not orphan the legacy transfer.
+			const expected = {...torrent,tags:[...splitTags(torrent.tags),...missing].join(",")};
+			const transition = receipt(config.stateDir,"backfill-"+legacyKey(expected));
+			if (!statEntry(transition)) {
+				const grants = legacyGrants(config.stateDir);
+				const key = legacyKey(torrent);
+				publish(transition,[grants.includes(key) ? key : legacyKey({...torrent,content_path:undefined})]);
+			}
+			await client.addTags([hash], missing).catch(() => { throw refuse(); });
+			const updated = await findExistingTorrent(client, release, false);
+			if (!updated || transferId(updated.hash) !== hash || !approved(config.stateDir,updated) || !valid(updated, []) ||
+					!missing.every(t => splitTags(updated.tags).includes(t))) throw refuse();
+		}
+		return { title:release.title?.trim() || target.title,savePath,alreadyDownloading:true,
+			otherOwner:!!ownerTag && splitTags(torrent.tags).some(t=>OWNER_TAG_PATTERN.test(t)&&t!==ownerTag) };
+	};
+	const existing = await findExistingTorrent(client, release, false, config.stateDir);
+	if (existing) return validateExisting(existing);
 
-  const magnet = /^magnet:/i.test(url);
-  const topics = magnet ? new URL(url).searchParams.getAll("xt").map(magnetTopic) : [];
-  const ticket = "churn-request-" + randomUUID();
-  const requestTags = [
-    DIRECT_DOWNLOAD_TAG, DIRECT_PENDING_TAG, mediaTag,
-    ...(ownerTag ? [ownerTag] : []),
-    ...(coversTag ? [coversTag] : []),
-    ticket,
-  ];
-  let needsReconciliation = false;
-  let added: string | null | undefined;
-  let ambiguous = false;
-  const observedIDs = new Map<string, string>();
-  const supplied = [...topics, advertised].filter((id): id is string => !!id);
-  let authorizedHash: string | undefined;
-  let transitionAttempted = false;
-  let pinnedContent: string | undefined;
-  const identify = (queue: unknown) => {
-    if (ambiguous || added === null) return undefined;
-    const known = added ? [...supplied, added] : supplied;
-    if (rawMatches(queue, known).length > 1) {
-      ambiguous = true;
-      return undefined;
-    }
-    const holders = ticketCount(queue, ticket);
-    if (holders > 1) {
-      ambiguous = true;
-      return undefined;
-    }
-    if (holders === 0 && !transitionAttempted) return undefined;
-    // Pin every usable identity before optional fields can hide an
-    // ambiguous row. Recheck aliases kept from prior snapshots as well.
-    if (Array.isArray(queue)) {
-      const raw = queue.find(t => holders
-        ? typeof t?.tags === "string" && splitTags(t.tags).includes(ticket)
-        : typeof t?.hash === "string" && transferId(t.hash) === authorizedHash);
-      for (const field of ["hash", "infohash_v1", "infohash_v2"]) {
-        const seen = typeof raw?.[field] === "string" ? transferId(raw[field]) : undefined;
-        if (raw && observedIDs.has(field) && observedIDs.get(field) !== seen) ambiguous = true;
-        if (seen) observedIDs.set(field, seen);
-      }
-      for (const id of supplied) {
-        const alias = observedIDs.get(id.length === 40 ? "infohash_v1" : "infohash_v2");
-        if (alias && alias !== id) ambiguous = true;
-      }
-      if (rawMatches(queue, [...known, ...observedIDs.values()]).length > 1) ambiguous = true;
-      if (ambiguous) return undefined;
-    }
-    const entries = queueEntries(queue);
-    // The advertised hash is not proof a pending URL fetched that torrent.
-    const candidates = entries.filter(t => holders ? splitTags(t.tags).includes(ticket) :
-      transitionAttempted && transferId(t.hash) === authorizedHash);
-    if (candidates.length !== 1) return undefined;
-    const exact = candidates[0]!;
-    const location = verifiedLocation(exact,savePath);
-    if (!location || (pinnedContent && pinnedContent !== location.content)) { ambiguous = true; return undefined; }
-    pinnedContent = location.content;
-    if (exact.category !== category) return undefined;
-    const tags = splitTags(exact.tags);
-    const hash = transferId(exact.hash);
-    if (!hash) return undefined;
-    if (authorizedHash && hash !== authorizedHash) {
-      ambiguous = true;
-      return undefined;
-    }
-    const staged = tags.includes(DIRECT_PENDING_TAG) || holders === 1;
-    if ((staged && tags.includes(commitTag)) || tags.includes(DIRECT_IMPORTED_TAG)) return undefined;
-    const markers = tags.filter(t => t.startsWith(permissionPrefix));
-    const strengthening = transitionAttempted && !staged && !tags.includes(commitTag) &&
-      hash === authorizedHash && markers.length === 2 && new Set(markers).size === 2 &&
-      markers.includes(permission(exact,ticket)) &&
-      markers.every(marker => [1,2,3].some(mask=>marker===permission(exact,ticket,mask)));
-    if (!strengthening && hasImportMarker(exact) && (!validImportPermission(exact, false) || boundTicket(exact) !== ticket)) return undefined;
-    if (!strengthening && transitionAttempted && (!validImportPermission(exact, false) || hash !== authorizedHash)) return undefined;
-    const required = transitionAttempted ? requestTags.filter(t =>
-      (t !== DIRECT_PENDING_TAG && t !== ticket) || tags.includes(t)) : requestTags;
-    if (!matchesStaging(tags, required)) return undefined;
-    const ids = [exact.hash, exact.infohash_v1, exact.infohash_v2].map(transferId);
-    if (aliasConflict(exact, advertised) || topics.some(topic => aliasConflict(exact, topic))) {
-      ambiguous = true;
-      return undefined;
-    }
-    if (topics.some(topic => !topic || !ids.includes(topic)) ||
-        (advertised && !ids.includes(advertised)) || (added && !ids.includes(added))) return undefined;
-    if (rawMatches(queue, ids.filter((id): id is string => !!id)).length !== 1) {
-      ambiguous = true;
-      return undefined;
-    }
-    return confirmedTransfer(exact) ? exact : undefined;
-  };
-  let enabled = false;
+	const magnet = /^magnet:/i.test(url);
+	const topics = magnet ? new URL(url).searchParams.getAll("xt").map(magnetTopic) : [];
+	const ticket = "churn-request-" + randomUUID();
+	const requestTags = [
+		DIRECT_DOWNLOAD_TAG, DIRECT_PENDING_TAG, mediaTag,
+		...(ownerTag ? [ownerTag] : []),
+		...(coversTag ? [coversTag] : []),
+		ticket,
+	];
+	let needsReconciliation = false;
+	let added: string | null | undefined;
+	let ambiguous = false;
+	const observedIDs = new Map<string, string>();
+	const supplied = [...topics, advertised].filter((id): id is string => !!id);
+	let authorizedHash: string | undefined;
+	let transitionAttempted = false;
+	let pinnedContent: string | undefined;
+	const identify = (queue: unknown) => {
+		if (ambiguous || added === null) return undefined;
+		const known = added ? [...supplied, added] : supplied;
+		if (rawMatches(queue, known).length > 1) {
+			ambiguous = true;
+			return undefined;
+		}
+		const holders = ticketCount(queue, ticket);
+		if (holders > 1) {
+			ambiguous = true;
+			return undefined;
+		}
+		if (holders === 0 && !transitionAttempted) return undefined;
+		// Pin every usable identity before optional fields can hide an
+		// ambiguous row. Recheck aliases kept from prior snapshots as well.
+		if (Array.isArray(queue)) {
+			const raw = queue.find(t => holders
+				? typeof t?.tags === "string" && splitTags(t.tags).includes(ticket)
+				: typeof t?.hash === "string" && transferId(t.hash) === authorizedHash);
+			for (const field of ["hash", "infohash_v1", "infohash_v2"]) {
+				const seen = typeof raw?.[field] === "string" ? transferId(raw[field]) : undefined;
+				if (raw && observedIDs.has(field) && observedIDs.get(field) !== seen) ambiguous = true;
+				if (seen) observedIDs.set(field, seen);
+			}
+			for (const id of supplied) {
+				const alias = observedIDs.get(id.length === 40 ? "infohash_v1" : "infohash_v2");
+				if (alias && alias !== id) ambiguous = true;
+			}
+			if (rawMatches(queue, [...known, ...observedIDs.values()]).length > 1) ambiguous = true;
+			if (ambiguous) return undefined;
+		}
+		const entries = queueEntries(queue);
+		// The advertised hash is not proof a pending URL fetched that torrent.
+		const candidates = entries.filter(t => holders ? splitTags(t.tags).includes(ticket) :
+			transitionAttempted && transferId(t.hash) === authorizedHash);
+		if (candidates.length !== 1) return undefined;
+		const exact = candidates[0]!;
+		const location = verifiedLocation(exact,savePath);
+		if (!location || (pinnedContent && pinnedContent !== location.content)) { ambiguous = true; return undefined; }
+		pinnedContent = location.content;
+		if (exact.category !== category) return undefined;
+		const tags = splitTags(exact.tags);
+		const hash = transferId(exact.hash);
+		if (!hash) return undefined;
+		if (authorizedHash && hash !== authorizedHash) {
+			ambiguous = true;
+			return undefined;
+		}
+		const staged = tags.includes(DIRECT_PENDING_TAG) || holders === 1;
+		if ((staged && tags.includes(commitTag)) || tags.includes(DIRECT_IMPORTED_TAG)) return undefined;
+		const markers = tags.filter(t => t.startsWith(permissionPrefix));
+		const strengthening = transitionAttempted && !staged && !tags.includes(commitTag) &&
+			hash === authorizedHash && markers.length === 2 && new Set(markers).size === 2 &&
+			markers.includes(permission(exact,ticket)) &&
+			markers.every(marker => [1,2,3].some(mask=>marker===permission(exact,ticket,mask)));
+		if (!strengthening && hasImportMarker(exact) && (!validImportPermission(exact, false) || boundTicket(exact) !== ticket)) return undefined;
+		if (!strengthening && transitionAttempted && (!validImportPermission(exact, false) || hash !== authorizedHash)) return undefined;
+		const required = transitionAttempted ? requestTags.filter(t =>
+			(t !== DIRECT_PENDING_TAG && t !== ticket) || tags.includes(t)) : requestTags;
+		if (!matchesStaging(tags, required)) return undefined;
+		const ids = [exact.hash, exact.infohash_v1, exact.infohash_v2].map(transferId);
+		if (aliasConflict(exact, advertised) || topics.some(topic => aliasConflict(exact, topic))) {
+			ambiguous = true;
+			return undefined;
+		}
+		if (topics.some(topic => !topic || !ids.includes(topic)) ||
+				(advertised && !ids.includes(advertised)) || (added && !ids.includes(added))) return undefined;
+		if (rawMatches(queue, ids.filter((id): id is string => !!id)).length !== 1) {
+			ambiguous = true;
+			return undefined;
+		}
+		return confirmedTransfer(exact) ? exact : undefined;
+	};
+	let enabled = false;
 
-  const enableImport = async (transfer: Torrent, timeout = 1200) => {
+	const enableImport = async (transfer: Torrent, timeout = 1200) => {
 
-    // Only remove the staging marker from the verified transfer. Deleting
-    // the correlation tag alone must never authorize a failed submission.
-    const hash = transferId(transfer.hash);
-    if (!hash || timeout <= 0 || options.signal?.aborted) return false;
-    try {
-      const clock = options.monotonic ?? (() => performance.now());
-      const end = clock() + Math.min(timeout, 1200, config.requestTimeoutMs);
-      const tags = splitTags(transfer.tags);
-      const budget = () => {
-        const left = Math.floor(end - clock());
-        if (left <= 0 || options.signal?.aborted) throw new Error("Confirmation deadline reached");
-        return left;
-      };
-      let latest = transfer;
-      const verify = async (staged: boolean, committed = false) => {
-        const current = identify(await client.getTorrents(budget()));
-        if (!current || transferId(current.hash) !== hash) return false;
-        if (accounted(current)) releaseStorage();
-        if (clock() > end || options.signal?.aborted) return false;
-        latest = current;
-        const observed = splitTags(current.tags);
-        return (observed.includes(DIRECT_PENDING_TAG) || observed.includes(ticket)) === staged &&
-          validImportPermission(current, committed);
-      };
-      authorizedHash = hash;
-      if (tags.includes(DIRECT_PENDING_TAG) || tags.includes(ticket)) {
-        if (!validImportPermission(transfer, false)) {
-          await client.addTags([hash], [permission(transfer, ticket)], budget());
-          if (!await verify(true)) return false;
-        }
-        const timeLeft = budget();
-        transitionAttempted = true;
-        await client.removeTags([hash], [DIRECT_PENDING_TAG, ticket].filter(tag => tags.includes(tag)), timeLeft);
-        if (!await verify(false)) return false;
-      }
-      // The binding alone never authorizes import. Commit only after
-      // checking the entire queue following removal of the staging tags.
-      if (!tags.includes(commitTag)) {
-        // A hybrid can reveal a second algorithm while staging. Persist
-        // the stronger binding before enabling dispatch.
-        const full = permission(latest, ticket);
-        const previous = splitTags(latest.tags).filter(t => t.startsWith(permissionPrefix));
-        if (!previous.includes(full) || previous.length > 1) {
-          if (!previous.includes(full)) await client.addTags([hash], [full], budget());
-          await client.removeTags([hash], previous.filter(marker=>marker!==full), budget());
-          if (!await verify(false) || !splitTags(latest.tags).includes(full)) return false;
-        }
-        let committed = false;
-        try {
-          await client.addTags([hash], [commitTag], budget());
-          committed = await verify(false, true) && splitTags(latest.tags).includes(permission(latest, ticket));
-          if (!committed) return false;
-        } finally {
-          if (!committed) await client.removeTags([hash], [commitTag], 500).catch(() => {});
-        }
-      }
-      if (!validImportPermission(latest) || !splitTags(latest.tags).includes(permission(latest, ticket))) return false;
-      approve(config.stateDir, permission(latest, ticket), verifiedLocation(latest,savePath)!,latest);
-      enabled = true;
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  // Activity depends on the tag parser. Resolve it after module initialization.
-  const {isActiveTorrent} = await import("./qbittorrent-activity.js");
-  const accounted = (t: Torrent) => {
-    if (!options.quota || !ownerTag || bytes <= 0) return true;
-    const tags = splitTags(t.tags);
-    if (!tags.includes(ownerTag) || typeof t.size !== "number" || !Number.isFinite(t.size) || t.size <= 0) return false;
-    return isActiveTorrent(t) || (t.progress === 1 && tags.includes(DIRECT_IMPORTED_TAG) &&
-      !tags.includes(DIRECT_IMPORT_FAILED_TAG));
-  };
-  const charged = (queue: unknown) => queueEntries(queue).some(t =>
-    (splitTags(t.tags).includes(ticket) || (enabled && transferId(t.hash) === authorizedHash)) && [t.hash, t.infohash_v1, t.infohash_v2].some(transferId) && accounted(t));
-  let released = false;
-  const releaseStorage = () => {
-    if (!released && options.quota && options.actor) options.quota.release(options.actor.id, bytes);
-    released = true;
-  };
+		// Only remove the staging marker from the verified transfer. Deleting
+		// the correlation tag alone must never authorize a failed submission.
+		const hash = transferId(transfer.hash);
+		if (!hash || timeout <= 0 || options.signal?.aborted) return false;
+		try {
+			const clock = options.monotonic ?? (() => performance.now());
+			const end = clock() + Math.min(timeout, 1200, config.requestTimeoutMs);
+			const tags = splitTags(transfer.tags);
+			const budget = () => {
+				const left = Math.floor(end - clock());
+				if (left <= 0 || options.signal?.aborted) throw new Error("Confirmation deadline reached");
+				return left;
+			};
+			let latest = transfer;
+			const verify = async (staged: boolean, committed = false) => {
+				const current = identify(await client.getTorrents(budget()));
+				if (!current || transferId(current.hash) !== hash) return false;
+				if (accounted(current)) releaseStorage();
+				if (clock() > end || options.signal?.aborted) return false;
+				latest = current;
+				const observed = splitTags(current.tags);
+				return (observed.includes(DIRECT_PENDING_TAG) || observed.includes(ticket)) === staged &&
+					validImportPermission(current, committed);
+			};
+			authorizedHash = hash;
+			if (tags.includes(DIRECT_PENDING_TAG) || tags.includes(ticket)) {
+				if (!validImportPermission(transfer, false)) {
+					await client.addTags([hash], [permission(transfer, ticket)], budget());
+					if (!await verify(true)) return false;
+				}
+				const timeLeft = budget();
+				transitionAttempted = true;
+				await client.removeTags([hash], [DIRECT_PENDING_TAG, ticket].filter(tag => tags.includes(tag)), timeLeft);
+				if (!await verify(false)) return false;
+			}
+			// The binding alone never authorizes import. Commit only after
+			// checking the entire queue following removal of the staging tags.
+			if (!tags.includes(commitTag)) {
+				// A hybrid can reveal a second algorithm while staging. Persist
+				// the stronger binding before enabling dispatch.
+				const full = permission(latest, ticket);
+				const previous = splitTags(latest.tags).filter(t => t.startsWith(permissionPrefix));
+				if (!previous.includes(full) || previous.length > 1) {
+					if (!previous.includes(full)) await client.addTags([hash], [full], budget());
+					await client.removeTags([hash], previous.filter(marker=>marker!==full), budget());
+					if (!await verify(false) || !splitTags(latest.tags).includes(full)) return false;
+				}
+				let committed = false;
+				try {
+					await client.addTags([hash], [commitTag], budget());
+					committed = await verify(false, true) && splitTags(latest.tags).includes(permission(latest, ticket));
+					if (!committed) return false;
+				} finally {
+					if (!committed) await client.removeTags([hash], [commitTag], 500).catch(() => {});
+				}
+			}
+			if (!validImportPermission(latest) || !splitTags(latest.tags).includes(permission(latest, ticket))) return false;
+			approve(config.stateDir, permission(latest, ticket), verifiedLocation(latest,savePath)!,latest);
+			enabled = true;
+			return true;
+		} catch {
+			return false;
+		}
+	};
+	// Activity depends on the tag parser. Resolve it after module initialization.
+	const {isActiveTorrent} = await import("./qbittorrent-activity.js");
+	const accounted = (t: Torrent) => {
+		if (!options.quota || !ownerTag || bytes <= 0) return true;
+		const tags = splitTags(t.tags);
+		if (!tags.includes(ownerTag) || typeof t.size !== "number" || !Number.isFinite(t.size) || t.size <= 0) return false;
+		return isActiveTorrent(t) || (t.progress === 1 && tags.includes(DIRECT_IMPORTED_TAG) &&
+			!tags.includes(DIRECT_IMPORT_FAILED_TAG));
+	};
+	const charged = (queue: unknown) => queueEntries(queue).some(t =>
+		(splitTags(t.tags).includes(ticket) || (enabled && transferId(t.hash) === authorizedHash)) && [t.hash, t.infohash_v1, t.infohash_v2].some(transferId) && accounted(t));
+	let released = false;
+	const releaseStorage = () => {
+		if (!released && options.quota && options.actor) options.quota.release(options.actor.id, bytes);
+		released = true;
+	};
   const bytes = release.size ?? 0;
   if (options.quota && options.actor) {
     await options.quota.reserve(options.actor, bytes);
@@ -933,46 +933,46 @@ export async function grabTorrentDirect(
           (error.kind === "http" && (error.status ?? 400) < 500 && error.status !== 408))) throw error;
       return undefined;
     });
-    {
-      if (result && result.failed > 0 && !result.added && !result.pending) {
-        throw new UpstreamError("qbittorrent", "http", "qBittorrent rejected that torrent");
-      }
-      // Undefined means the legacy or pending response supplied no ID.
-      // Null means the response supplied contradictory or invalid IDs.
-      if (result && (result.added + result.pending !== 1 || result.failed !== 0)) {
-        added = null;
-      } else if (result && result.torrentIds.length > 0) {
-        added = result.torrentIds.length === 1 ? transferId(result.torrentIds[0]) ?? null : null;
-      }
-      const pause = options.pause ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
-      const now = options.monotonic ?? (() => performance.now());
-      const deadline = now() + 6500;
-      let found = false;
-      for (const delay of [0, 250, 500, 1000, 1000, 1000, 1000, 1500]) {
-        const budget = Math.floor(deadline - now());
-        if (budget <= 0) break;
-        const wait = Math.min(delay, Math.max(0, budget - 500));
-        if (wait) await pause(wait);
-        let queue: Torrent[];
-        try {
-          const left = Math.floor(deadline - now());
-          if (left <= 0) break;
-          queue = await client.getTorrents(Math.min(left, 1200, config.requestTimeoutMs));
-        } catch {
-          continue;
-        }
-        if (charged(queue)) releaseStorage();
-        const exact = identify(queue);
-        if (exact && await enableImport(exact, Math.floor(deadline - now()))) {
-          needsReconciliation = !released;
-          found = true;
-          break;
-        }
-      }
-      if (!found) needsReconciliation = true;
-      if (!found) throw new ApiError(502, "download_unconfirmed",
-        "Churn couldn’t confirm this download. Check Downloads before trying another copy.");
-    }
+		{
+			if (result && result.failed > 0 && !result.added && !result.pending) {
+				throw new UpstreamError("qbittorrent", "http", "qBittorrent rejected that torrent");
+			}
+			// Undefined means the legacy or pending response supplied no ID.
+			// Null means the response supplied contradictory or invalid IDs.
+			if (result && (result.added + result.pending !== 1 || result.failed !== 0)) {
+				added = null;
+			} else if (result && result.torrentIds.length > 0) {
+				added = result.torrentIds.length === 1 ? transferId(result.torrentIds[0]) ?? null : null;
+			}
+			const pause = options.pause ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
+			const now = options.monotonic ?? (() => performance.now());
+			const deadline = now() + 6500;
+			let found = false;
+			for (const delay of [0, 250, 500, 1000, 1000, 1000, 1000, 1500]) {
+				const budget = Math.floor(deadline - now());
+				if (budget <= 0) break;
+				const wait = Math.min(delay, Math.max(0, budget - 500));
+				if (wait) await pause(wait);
+				let queue: Torrent[];
+				try {
+					const left = Math.floor(deadline - now());
+					if (left <= 0) break;
+					queue = await client.getTorrents(Math.min(left, 1200, config.requestTimeoutMs));
+				} catch {
+					continue;
+				}
+				if (charged(queue)) releaseStorage();
+				const exact = identify(queue);
+				if (exact && await enableImport(exact, Math.floor(deadline - now()))) {
+					needsReconciliation = !released;
+					found = true;
+					break;
+				}
+			}
+			if (!found) needsReconciliation = true;
+			if (!found) throw new ApiError(502, "download_unconfirmed",
+				"Churn couldn’t confirm this download. Check Downloads before trying another copy.");
+		}
   } catch (error) {
     if (error instanceof ApiError && error.code === "download_unconfirmed") throw error;
     // Never turn a rejected URL into success based on another user's
@@ -984,50 +984,50 @@ export async function grabTorrentDirect(
     if (current) return await validateExisting(current);
     throw directGrabError(error);
   } finally {
-    const cleanup = async () => {
-      releaseStorage();
-      // Once authorization begins the ticket itself is also a safety gate.
-      // Never strip it from an uncertain transfer as a housekeeping action.
-      if (!enabled || ambiguous || options.signal?.aborted) return;
-      const raw = await client.getTorrents(Math.min(1200, config.requestTimeoutMs)).catch(() => undefined);
-      if (!Array.isArray(raw) || ticketCount(raw, ticket) !== 0) return;
-      if (!options.signal?.aborted) await client.deleteRequestTag(ticket).catch(() => {
-        console.warn("qBittorrent request tag cleanup failed");
-      });
-    };
-    if (needsReconciliation) {
-      // Keep the reservation while the provider may still finish. Never
-      // resubmit the URL. Expire after 67 seconds of waits plus bounded
-      // queue reads so a failed provider cannot reserve space indefinitely.
-      const reconcile = async () => {
-        try {
-          const pause = options.pause ?? (async (ms: number) => {
-            const { setTimeout } = await import("node:timers/promises");
-            await setTimeout(ms, undefined, { signal: options.signal }).catch(error => {
-              if (!options.signal?.aborted) throw error;
-            });
-          });
-          for (const delay of [2000, 5000, 10000, 20000, 30000]) {
-            if (options.signal?.aborted) return;
-            await pause(delay);
-            if (options.signal?.aborted) return;
-            const queue = await client.getTorrents(Math.min(1200, config.requestTimeoutMs)).catch(() => []);
-            // Accounting is independent of the grab result. Even a
-            // conflicting ID can already count against this user's quota.
-            if (options.signal?.aborted) return;
-            const exact = !enabled && identify(queue);
-            if (charged(queue)) releaseStorage();
-            if (exact && await enableImport(exact)) await options.onLateConfirmation?.();
-            if (released && enabled) break;
-          }
-        } finally {
-          await cleanup();
-        }
-      };
-      if (options.deferCleanup) options.deferCleanup(reconcile);
-      else void reconcile().catch(() => console.warn("qBittorrent request reconciliation failed"));
-    } else {
-      await cleanup();
+		const cleanup = async () => {
+			releaseStorage();
+			// Once authorization begins the ticket itself is also a safety gate.
+			// Never strip it from an uncertain transfer as a housekeeping action.
+			if (!enabled || ambiguous || options.signal?.aborted) return;
+			const raw = await client.getTorrents(Math.min(1200, config.requestTimeoutMs)).catch(() => undefined);
+			if (!Array.isArray(raw) || ticketCount(raw, ticket) !== 0) return;
+			if (!options.signal?.aborted) await client.deleteRequestTag(ticket).catch(() => {
+				console.warn("qBittorrent request tag cleanup failed");
+			});
+		};
+		if (needsReconciliation) {
+			// Keep the reservation while the provider may still finish. Never
+			// resubmit the URL. Expire after 67 seconds of waits plus bounded
+			// queue reads so a failed provider cannot reserve space indefinitely.
+			const reconcile = async () => {
+				try {
+					const pause = options.pause ?? (async (ms: number) => {
+						const { setTimeout } = await import("node:timers/promises");
+						await setTimeout(ms, undefined, { signal: options.signal }).catch(error => {
+							if (!options.signal?.aborted) throw error;
+						});
+					});
+					for (const delay of [2000, 5000, 10000, 20000, 30000]) {
+						if (options.signal?.aborted) return;
+						await pause(delay);
+						if (options.signal?.aborted) return;
+						const queue = await client.getTorrents(Math.min(1200, config.requestTimeoutMs)).catch(() => []);
+						// Accounting is independent of the grab result. Even a
+						// conflicting ID can already count against this user's quota.
+						if (options.signal?.aborted) return;
+						const exact = !enabled && identify(queue);
+						if (charged(queue)) releaseStorage();
+						if (exact && await enableImport(exact)) await options.onLateConfirmation?.();
+						if (released && enabled) break;
+					}
+				} finally {
+					await cleanup();
+				}
+			};
+			if (options.deferCleanup) options.deferCleanup(reconcile);
+			else void reconcile().catch(() => console.warn("qBittorrent request reconciliation failed"));
+		} else {
+			await cleanup();
     }
   }
 
@@ -1218,116 +1218,116 @@ export async function migrateDirectDownloadCategories(
 /** Explicit operator recovery after a restart. The expected content ID must
  * come from the original provider, not the unverified queue entry. */
 export async function recoverPendingImport(
-  client: Pick<GrabClient, "getTorrents" | "addTags" | "removeTags"> & Partial<Pick<GrabClient, "deleteRequestTag" | "getDefaultSavePath">>,
-  expected: { hash: string; media: string; owner: string; coverage: string },
-  stateDir: string,
+	client: Pick<GrabClient, "getTorrents" | "addTags" | "removeTags"> & Partial<Pick<GrabClient, "deleteRequestTag" | "getDefaultSavePath">>,
+	expected: { hash: string; media: string; owner: string; coverage: string },
+	stateDir: string,
 ): Promise<void> {
-  const id = transferId(expected.hash);
-  const media = parseMediaDownloadTag(expected.media);
-  const refused = () => new Error("Cannot verify this pending import. No authorization granted.");
-  if (!id || !media || !MEDIA_TAG_PATTERN.test(expected.media) || (expected.owner !== "-" && !OWNER_TAG_PATTERN.test(expected.owner)) ||
-      (expected.coverage !== "-" && !COVERAGE_TAG_PATTERN.test(expected.coverage))) throw refused();
-  const raw = await client.getTorrents();
-  migrateLegacyImports(stateDir,raw,true);
-  const queue = queueEntries(raw);
-  const matches = queue.filter(t => [t.hash, t.infohash_v1, t.infohash_v2].some(h => transferId(h) === id));
-  const one = matches[0];
-  if (rawMatches(raw, [id]).length !== 1 || matches.length !== 1 || !one || aliasConflict(one, id) || !confirmedTransfer(one) ||
-      one.category !== directDownloadCategory(media.kind)) throw refused();
-  const base = client.getDefaultSavePath ? (await client.getDefaultSavePath()).trim() : DEFAULT_DOWNLOAD_ROOT;
-  if (!path.posix.isAbsolute(base) || base.split("/").includes("..")) throw refused();
-  const root = path.posix.join(base, directDownloadCategory(media.kind));
-  const location = verifiedLocation(one,root);
-  if (!location) throw refused();
-  try { checkLocation(stateDir,one,location,false); } catch { throw refused(); }
-  const hash = transferId(one.hash);
-  const tags = splitTags(one.tags);
-  const tickets = tags.filter(tag => tag.startsWith("churn-request-"));
-  if (!hash || rawMatches(raw, identities(one)).length !== 1 || tickets.length > 1 ||
-      (tickets.length && ticketCount(raw, tickets[0]!) !== 1)) throw refused();
-  const original = boundTicket(one);
-  if (original && (tickets.length ? tickets[0] !== original : ticketCount(raw, original))) throw refused();
-  const binding = original ?? tickets[0] ?? "churn-request-" + randomUUID();
-  const replacement = permission(one, binding);
-  const prior = tags.filter(t => t.startsWith(permissionPrefix));
-  // A crash between adding the expanded binding and removing the old
-  // one can leave exactly these two verified records for the same ticket.
-  const resumable = prior.length === 2 && prior.includes(replacement) && new Set(prior).size === 2 &&
-    prior.every(marker => [1, 2, 3].some(mask => marker === permission(one, binding, mask)));
-  const required = [DIRECT_DOWNLOAD_TAG, expected.media, ...tickets];
-  if (tags.includes(DIRECT_PENDING_TAG)) required.push(DIRECT_PENDING_TAG);
-  else if (!tickets.length && !resumable && !validImportPermission(one, false)) {
-    // Operator verified a legacy transfer omitted from the startup snapshot.
-    // Keep the original snapshot immutable. Never rebind an approved transfer.
-    if (prior.length || !validImportPermission(one) || approved(stateDir,one) ||
-        legacyOutstanding(stateDir,one) || !location.content ||
-        identities(one).some(id=>legacyGrants(stateDir).includes("granted:"+id))) throw refused();
-    required.push(DIRECT_IMPORT_TAG);
-  }
-  // Recovery may create a missing receipt, never authorize a move or
-  // overwrite an existing receipt, even if that receipt cannot be read.
-  for (const marker of new Set([...prior,replacement])) {
-    if (statEntry(receipt(stateDir,marker)) || statEntry(receipt(stateDir,marker)+".content")) throw refused();
-  }
-  if (tags.includes(commitTag) && !validImportPermission(one)) throw refused();
-  if (expected.owner !== "-") required.push(expected.owner);
-  if (expected.coverage !== "-") required.push(expected.coverage);
-  if (!matchesStaging(tags, required) || tags.includes(DIRECT_IMPORTED_TAG)) throw refused();
-  const pinned = new Map<string, string>();
-  const stable = (row: Torrent) => {
-    for (const field of ["hash", "infohash_v1", "infohash_v2"] as const) {
-      const observed = transferId(row[field]);
-      if (pinned.has(field) && pinned.get(field) !== observed) throw refused();
-      if (observed) pinned.set(field, observed);
-    }
-  };
-  stable(one);
-  const verify = async (staged: boolean, committed = false, rollback = false) => {
-    const snapshot = await client.getTorrents();
-    if (ticketCount(snapshot, binding) !== (staged ? tickets.length : 0)) throw refused();
-    const rows = queueEntries(snapshot).filter(t =>
-      [t.hash, t.infohash_v1, t.infohash_v2].some(h => transferId(h) === id || transferId(h) === hash));
-    const current = rows[0];
-    if (rows.length !== 1 || !current || aliasConflict(current, id) || rawMatches(snapshot, [...identities(one), ...identities(current)]).length !== 1 || transferId(current.hash) !== hash ||
-        ![current.hash, current.infohash_v1, current.infohash_v2].some(h => transferId(h) === id) ||
-        !confirmedTransfer(current) || current.category !== one.category) throw refused();
-    stable(current);
-    const updated = verifiedLocation(current, root);
-    if (!updated || (location.content && location.content !== updated.content)) throw refused();
-    location.content = updated.content;
-    const observed = splitTags(current.tags);
-    const wanted = staged ? required : required.filter(t => t !== DIRECT_PENDING_TAG && !tickets.includes(t));
-    if (observed.includes(commitTag) !== committed || (!rollback && !observed.includes(permission(current, binding))) || !matchesStaging(observed, wanted) || observed.includes(DIRECT_IMPORTED_TAG) || !validImportPermission(current, committed)) throw refused();
-  };
-  if (tags.includes(commitTag)) {
-    await client.removeTags([hash], [commitTag]);
-    await verify(true, false, true);
-  }
-  if (prior.length && !resumable && !validImportPermission(one, false)) throw refused();
-  if (resumable) {
-    await client.removeTags([hash], prior.filter(t => t !== replacement));
-    await verify(true);
-  } else if (!prior.includes(replacement)) {
-    // The commit marker remains absent throughout replacement.
-    await client.addTags([hash], [replacement]);
-    if (prior.length) await client.removeTags([hash], prior);
-    await verify(true);
-  }
-  try {
-    if (tags.includes(DIRECT_PENDING_TAG) || tickets.length) await client.removeTags([hash], [DIRECT_PENDING_TAG, ...tickets]);
-    await verify(false);
-    try {
-      await client.addTags([hash], [commitTag]);
-      await verify(false, true);
-      approve(stateDir, replacement, location,one);
-    } catch (error) {
-      if (!statEntry(receipt(stateDir,replacement))) await client.removeTags([hash], [commitTag]).catch(() => {});
-      throw error;
-    }
-    for (const ticket of tickets) {
-      await client.deleteRequestTag?.(ticket).catch(() => console.warn("Recovered request tag cleanup failed"));
-    }
-  } catch {
-    throw new Error("Import authorization may have changed. Check Downloads before retrying.");
-  }
+	const id = transferId(expected.hash);
+	const media = parseMediaDownloadTag(expected.media);
+	const refused = () => new Error("Cannot verify this pending import. No authorization granted.");
+	if (!id || !media || !MEDIA_TAG_PATTERN.test(expected.media) || (expected.owner !== "-" && !OWNER_TAG_PATTERN.test(expected.owner)) ||
+			(expected.coverage !== "-" && !COVERAGE_TAG_PATTERN.test(expected.coverage))) throw refused();
+	const raw = await client.getTorrents();
+	migrateLegacyImports(stateDir,raw,true);
+	const queue = queueEntries(raw);
+	const matches = queue.filter(t => [t.hash, t.infohash_v1, t.infohash_v2].some(h => transferId(h) === id));
+	const one = matches[0];
+	if (rawMatches(raw, [id]).length !== 1 || matches.length !== 1 || !one || aliasConflict(one, id) || !confirmedTransfer(one) ||
+			one.category !== directDownloadCategory(media.kind)) throw refused();
+	const base = client.getDefaultSavePath ? (await client.getDefaultSavePath()).trim() : DEFAULT_DOWNLOAD_ROOT;
+	if (!path.posix.isAbsolute(base) || base.split("/").includes("..")) throw refused();
+	const root = path.posix.join(base, directDownloadCategory(media.kind));
+	const location = verifiedLocation(one,root);
+	if (!location) throw refused();
+	try { checkLocation(stateDir,one,location,false); } catch { throw refused(); }
+	const hash = transferId(one.hash);
+	const tags = splitTags(one.tags);
+	const tickets = tags.filter(tag => tag.startsWith("churn-request-"));
+	if (!hash || rawMatches(raw, identities(one)).length !== 1 || tickets.length > 1 ||
+			(tickets.length && ticketCount(raw, tickets[0]!) !== 1)) throw refused();
+	const original = boundTicket(one);
+	if (original && (tickets.length ? tickets[0] !== original : ticketCount(raw, original))) throw refused();
+	const binding = original ?? tickets[0] ?? "churn-request-" + randomUUID();
+	const replacement = permission(one, binding);
+	const prior = tags.filter(t => t.startsWith(permissionPrefix));
+	// A crash between adding the expanded binding and removing the old
+	// one can leave exactly these two verified records for the same ticket.
+	const resumable = prior.length === 2 && prior.includes(replacement) && new Set(prior).size === 2 &&
+		prior.every(marker => [1, 2, 3].some(mask => marker === permission(one, binding, mask)));
+	const required = [DIRECT_DOWNLOAD_TAG, expected.media, ...tickets];
+	if (tags.includes(DIRECT_PENDING_TAG)) required.push(DIRECT_PENDING_TAG);
+	else if (!tickets.length && !resumable && !validImportPermission(one, false)) {
+		// Operator verified a legacy transfer omitted from the startup snapshot.
+		// Keep the original snapshot immutable. Never rebind an approved transfer.
+		if (prior.length || !validImportPermission(one) || approved(stateDir,one) ||
+				legacyOutstanding(stateDir,one) || !location.content ||
+				identities(one).some(id=>legacyGrants(stateDir).includes("granted:"+id))) throw refused();
+		required.push(DIRECT_IMPORT_TAG);
+	}
+	// Recovery may create a missing receipt, never authorize a move or
+	// overwrite an existing receipt, even if that receipt cannot be read.
+	for (const marker of new Set([...prior,replacement])) {
+		if (statEntry(receipt(stateDir,marker)) || statEntry(receipt(stateDir,marker)+".content")) throw refused();
+	}
+	if (tags.includes(commitTag) && !validImportPermission(one)) throw refused();
+	if (expected.owner !== "-") required.push(expected.owner);
+	if (expected.coverage !== "-") required.push(expected.coverage);
+	if (!matchesStaging(tags, required) || tags.includes(DIRECT_IMPORTED_TAG)) throw refused();
+	const pinned = new Map<string, string>();
+	const stable = (row: Torrent) => {
+		for (const field of ["hash", "infohash_v1", "infohash_v2"] as const) {
+			const observed = transferId(row[field]);
+			if (pinned.has(field) && pinned.get(field) !== observed) throw refused();
+			if (observed) pinned.set(field, observed);
+		}
+	};
+	stable(one);
+	const verify = async (staged: boolean, committed = false, rollback = false) => {
+		const snapshot = await client.getTorrents();
+		if (ticketCount(snapshot, binding) !== (staged ? tickets.length : 0)) throw refused();
+		const rows = queueEntries(snapshot).filter(t =>
+			[t.hash, t.infohash_v1, t.infohash_v2].some(h => transferId(h) === id || transferId(h) === hash));
+		const current = rows[0];
+		if (rows.length !== 1 || !current || aliasConflict(current, id) || rawMatches(snapshot, [...identities(one), ...identities(current)]).length !== 1 || transferId(current.hash) !== hash ||
+				![current.hash, current.infohash_v1, current.infohash_v2].some(h => transferId(h) === id) ||
+				!confirmedTransfer(current) || current.category !== one.category) throw refused();
+		stable(current);
+		const updated = verifiedLocation(current, root);
+		if (!updated || (location.content && location.content !== updated.content)) throw refused();
+		location.content = updated.content;
+		const observed = splitTags(current.tags);
+		const wanted = staged ? required : required.filter(t => t !== DIRECT_PENDING_TAG && !tickets.includes(t));
+		if (observed.includes(commitTag) !== committed || (!rollback && !observed.includes(permission(current, binding))) || !matchesStaging(observed, wanted) || observed.includes(DIRECT_IMPORTED_TAG) || !validImportPermission(current, committed)) throw refused();
+	};
+	if (tags.includes(commitTag)) {
+		await client.removeTags([hash], [commitTag]);
+		await verify(true, false, true);
+	}
+	if (prior.length && !resumable && !validImportPermission(one, false)) throw refused();
+	if (resumable) {
+		await client.removeTags([hash], prior.filter(t => t !== replacement));
+		await verify(true);
+	} else if (!prior.includes(replacement)) {
+		// The commit marker remains absent throughout replacement.
+		await client.addTags([hash], [replacement]);
+		if (prior.length) await client.removeTags([hash], prior);
+		await verify(true);
+	}
+	try {
+		if (tags.includes(DIRECT_PENDING_TAG) || tickets.length) await client.removeTags([hash], [DIRECT_PENDING_TAG, ...tickets]);
+		await verify(false);
+		try {
+			await client.addTags([hash], [commitTag]);
+			await verify(false, true);
+			approve(stateDir, replacement, location,one);
+		} catch (error) {
+			if (!statEntry(receipt(stateDir,replacement))) await client.removeTags([hash], [commitTag]).catch(() => {});
+			throw error;
+		}
+		for (const ticket of tickets) {
+			await client.deleteRequestTag?.(ticket).catch(() => console.warn("Recovered request tag cleanup failed"));
+		}
+	} catch {
+		throw new Error("Import authorization may have changed. Check Downloads before retrying.");
+	}
 }
