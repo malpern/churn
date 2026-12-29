@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, renameSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -149,7 +150,8 @@ it("renews the lifetime of a repeated selection without duplicating it", async (
 
 it("refuses ambiguous receipts in stored queues", async () => {
   const { restart, phone, inbox } = await fixture();
-  const requests = ["a", "b"].map(itemId => ({ id: "a".repeat(36), itemId, created: 0 }));
+  const id = randomUUID();
+  const requests = ["a", "b"].map(itemId => ({ id, itemId, created: 0 }));
   await restart(JSON.stringify([{ id: "p", device: "d", userId: "a", requests }]));
   expect((await inbox(phone)).statusCode).toBe(503);
 });
@@ -175,10 +177,30 @@ it("rejects duplicate phone and device identities on disk", async () => {
 it("leaves an oversized saved queue untouched", async () => {
   const { restart, phone, inbox, file } = await fixture();
   const requests = Array.from({length: 51}, (_, i) => ({
-    id: String(i).padStart(36, "0"), itemId: String(i), created: 0,
+    id: randomUUID(), itemId: String(i), created: 0,
   }));
   const invalid = JSON.stringify([{ id: "p", device: "d", userId: "a", requests }]);
   await restart(invalid);
   expect((await inbox(phone)).statusCode).toBe(503);
   expect(readFileSync(file, "utf8")).toBe(invalid);
+});
+
+it.each(["phone", "computer"])("rejects a revoked %s after initial authentication", async kind => {
+  const { app, phone, mac, inbox, send } = await fixture();
+  const target = (await inbox(phone)).json().phoneId;
+  const store = app.sessionStore;
+  const get = store.get.bind(store);
+  const revoked = (kind === "phone" ? phone : mac).authorization.slice(7);
+  store.get = value => {
+    const record = get(value);
+    if (value === revoked) store.destroy(value);
+    return record;
+  };
+  const response = kind === "phone" ? await inbox(phone) : await send(mac, target, ["m"]);
+  expect(response.statusCode).toBe(401);
+});
+
+it("rejects malformed UUIDs of the right length", async () => {
+  const { inbox, phone } = await fixture();
+  expect((await inbox(phone, ["x".repeat(36)])).statusCode).toBe(400);
 });

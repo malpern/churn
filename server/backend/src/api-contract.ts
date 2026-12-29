@@ -91,7 +91,7 @@ const routes: Record<string, Route> = {
     phoneId: Type.String(), itemIds: Type.Array(Type.String({ pattern: "^[a-zA-Z0-9_-]{1,128}$" }), { minItems: 1, maxItems: 50 }),
   }) },
   "POST /api/iphone-downloads/inbox": { id: "phoneMovieInbox", body: Type.Object({
-    received: Type.Array(Type.String({ minLength: 36, maxLength: 36 }), { maxItems: 50 }),
+    received: Type.Array(Type.String({ pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" }), { maxItems: 50 }),
   }), result: Type.Object({ phoneId: Type.String(), requests: Type.Array(Type.Object({ id: Type.String(), itemId: Type.String() })) }) },
   "GET /api/watch-later": { id: "listWatchLater", result: ref(models.WatchLaterResponse) },
   "PUT /api/watch-later/:kind/:id": { id: "saveForLater", result: ref(models.WatchLaterResponse), body: Type.Object({

@@ -11,7 +11,7 @@ function movieId(id: unknown): id is string {
 }
 
 function receipt(id: unknown): id is string {
-  return typeof id === "string" && id.length === 36;
+  return typeof id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id);
 }
 
 interface RequestEntry { id: string; itemId: string; created: number }
@@ -79,6 +79,10 @@ export function registerIPhoneDownloads(app: FastifyInstance, sessions: SessionS
 
   function check(auth: AuthContext, kind: "computer" | "phone") {
     if (!available) throw new ApiError(503, "unavailable", "The iPhone queue is unavailable");
+    const current = sessions.get(auth.sessionId);
+    if (!current || current.deviceId !== auth.deviceId || current.user.id !== auth.user.id) {
+      throw new ApiError(401, "unauthorized", "Sign in again");
+    }
     if (auth.kind !== "device" || auth.deviceKind !== kind) {
       throw new ApiError(403, "forbidden", "Use a paired " + kind);
     }
@@ -89,6 +93,7 @@ export function registerIPhoneDownloads(app: FastifyInstance, sessions: SessionS
     const auth = requireAuth(request);
     check(auth, "computer");
     await pending;
+    check(auth, "computer");
     return { phones: phones.filter(p => p.userId === auth.user.id && active(p)).map(p => ({
       id: p.id, name: sessions.getByDevice(p.device)?.deviceName || "iPhone",
     })) };
@@ -104,6 +109,7 @@ export function registerIPhoneDownloads(app: FastifyInstance, sessions: SessionS
       throw new ApiError(400, "invalid_items", "Choose up to 50 movies");
     }
     await edit(next => {
+      check(auth, "computer");
       const phone = next.find(p => p.id === body?.phoneId && p.userId === auth.user.id);
       if (!phone) throw new ApiError(404, "not_found", "Choose a signed-in iPhone");
       for (const itemId of ids) {
@@ -132,6 +138,7 @@ export function registerIPhoneDownloads(app: FastifyInstance, sessions: SessionS
       throw new ApiError(400, "invalid_receipt", "Expected request IDs");
     }
     return edit(next => {
+      check(auth, "phone");
       let phone = next.find(p => p.device === auth.deviceId && p.userId === auth.user.id);
       if (!phone) {
         phone = { id: randomUUID(), userId: auth.user.id, device: auth.deviceId, requests: [] };
