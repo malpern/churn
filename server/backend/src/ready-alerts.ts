@@ -54,6 +54,7 @@ interface State {
   pending: Record<string, Pending>;
   /** Title key, then device id: when that device was told, Unix ms. */
   told: Record<string, Record<string, number>>;
+  claims?: Record<string, Record<string,string>>;
 }
 
 export interface ReadyDevice {
@@ -92,6 +93,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
   const log = options.log ?? { info: () => {}, warn: () => {} };
   const file = path.join(options.stateDir, STORE_FILE);
   const pending = new Map<string, Pending>();
+  const claims = new Map<string,Map<string,string>>();
   const told = new Map<string, Map<string, number>>();
   let saved = "";
   let running: Promise<void> | undefined;
@@ -107,6 +109,8 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     }
     for (const [key, value] of Object.entries(state.told)) {
       if (isObject(value)) {
+        const ids = isObject(state.claims) && state.claims[key];
+        if (isObject(ids)) claims.set(key,new Map(Object.entries(ids).filter((e):e is [string,string]=>typeof e[1] === "string")));
         told.set(key, new Map(Object.entries(value).filter((entry): entry is [string, number] => typeof entry[1] === "number")));
       }
     }
@@ -119,6 +123,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
   function persist(): void {
     const state: State = {
       pending: Object.fromEntries(pending),
+      claims:Object.fromEntries([...claims].map(([key,ids])=>[key,Object.fromEntries(ids)])),
       told: Object.fromEntries([...told].map(([key, devices]) => [key, Object.fromEntries(devices)])),
     };
     const next = JSON.stringify(state);
@@ -137,11 +142,13 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
 
   function tell(key: string, deviceId: string): void {
     const devices = told.get(key) ?? new Map<string, number>();
+    claims.get(key)?.delete(deviceId);
     devices.set(deviceId, now());
     told.set(key, devices);
   }
 
   function untell(key: string, deviceId: string): void {
+    claims.get(key)?.delete(deviceId);
     told.get(key)?.delete(deviceId);
   }
 
@@ -168,6 +175,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       const again = known?.leftAt !== undefined && (told.get(key)?.size ?? 0) > 0;
       if (!known || again) {
         pending.set(key, { title: item.title, before: {}, readyAt: {} });
+        claims.delete(key);
         told.delete(key);
       } else {
         delete known.leftAt;
@@ -181,8 +189,8 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       if (title.leftAt !== undefined && at - title.leftAt > GIVE_UP_MS) pending.delete(key);
     }
     for (const [key, devices] of told) {
-      for (const [deviceId, time] of devices) if (at - time > REMEMBER_MS) devices.delete(deviceId);
-      if (devices.size === 0) told.delete(key);
+      for (const [deviceId, time] of devices) if (at - time > REMEMBER_MS) untell(key,deviceId);
+      if (devices.size === 0) { claims.delete(key); told.delete(key); }
     }
     return downloading;
   }
@@ -296,9 +304,18 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       return running;
     },
     /** Which of these arrivals this device should announce itself: those it hasn't been told about. */
-    claim(deviceId: string, keys: string[]): string[] {
-      const mine = keys.filter((key) => !told.get(key)?.has(deviceId));
-      for (const key of mine) tell(key, deviceId);
+    claim(deviceId: string, keys: string[], claimIds?:string[]): string[] {
+      const mine = keys.filter((key,index)=>{
+        const id=claimIds?.[index];
+        if (told.get(key)?.has(deviceId)) return !!id && claims.get(key)?.get(deviceId) === id;
+        tell(key,deviceId);
+        if (id) {
+          const devices=claims.get(key) ?? new Map<string,string>();
+          devices.set(deviceId,id);
+          claims.set(key,devices);
+        }
+        return true;
+      });
       persist();
       return mine;
     },

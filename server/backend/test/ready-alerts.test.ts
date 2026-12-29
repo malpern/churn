@@ -163,3 +163,16 @@ it.concurrent("forgets a dead token, tries again after a refusal, and never tell
   expect(requests.map((request) => request.token)).toEqual([token(0), token(0)]);
   expect(store.get("ada-phone")).toBeUndefined();
 });
+
+it.concurrent("replays a lost local claim only to its request on that device after restart",ctx=>{
+  const {alerts,build}=fixture(ctx);
+  const keys=["movie:329865"];
+  const ids=["f276f860-3e21-456c-a263-5436ab459327"];
+  expect(alerts.claim("ada-phone",keys,ids)).toEqual(keys);
+  const next=build();
+  expect(next.claim("ada-phone",keys,ids)).toEqual(keys);
+  expect(next.claim("ada-phone",keys,["f276f860-3e21-456c-a263-5436ab459328"])).toEqual([]);
+  expect(next.claim("ada-phone",keys)).toEqual([]);
+  expect(next.claim("ada-mac",keys)).toEqual(keys);
+  expect(next.claim("ada-mac",keys,ids)).toEqual([]);
+});
