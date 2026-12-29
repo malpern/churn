@@ -51,6 +51,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
       tags = (input.tags ?? []).join(",");
       if (mode === "unauthorized" || mode === "http") throw new UpstreamError("qbittorrent", mode, "Rejected");
       if (mode === "duplicate") throw new UpstreamError("qbittorrent", "http", "Rejected");
+      if (mode === "invalid") throw new UpstreamError("qbittorrent", "invalid_response", "Invalid response");
       if (mode === "failure") return { added: 0, pending: 0, failed: 1, torrentIds: [] };
       if (mode === "lost") throw new Error("connection lost");
       return { added: 1 - pending, pending, failed: 0, torrentIds: pending ? [] : [mode === "zero" ? "0".repeat(64) : "b".repeat(40)] };
@@ -201,8 +202,7 @@ it.each([[1, "meta", 2], [0, "meta", 2]] as const)("holds storage for %s/%s", as
 it("refuses conflicting IDs without double charging the user", async () => {
   const test = scenario(1, 0, "wrongID");
   await expect(test.run()).rejects.toMatchObject({code: "download_unconfirmed"});
-  await test.deferred[0]!();
-  expect(test.counts().polls).toBe(9);
+  expect(test.deferred).toHaveLength(0);
   expect(test.accounting).toEqual([42, -42]);
 });
 
@@ -244,4 +244,12 @@ it("releases the reservation before cleanup starts", async () => {
 
 it("ignores zero placeholder hashes when checking for a magnet", async () => {
   await expect(scenario(1, 0, "magnet:zeros").run()).resolves.toMatchObject({ alreadyDownloading: false });
+});
+
+it("does not confirm a malformed response even with a later tagged torrent", async () => {
+  const test = scenario(1, 0, "invalid");
+  await expect(test.run()).rejects.toMatchObject({code: "download_unconfirmed"});
+  expect(test.accounting).toEqual([42]);
+  await test.deferred[0]!();
+  expect(test.accounting).toEqual([42, -42]);
 });

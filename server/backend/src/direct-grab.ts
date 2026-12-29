@@ -351,6 +351,13 @@ export async function grabTorrentDirect(
     return splitTags(t.tags).includes(ownerTag) && typeof t.size === "number" &&
       Number.isFinite(t.size) && t.size > 0 && isActiveTorrent(t);
   };
+  const charged = (queue: unknown) => ticket && queueEntries(queue).some(t =>
+    splitTags(t.tags).includes(ticket) && confirmedTransfer(t) && accounted(t));
+  let released = false;
+  const releaseStorage = () => {
+    if (!released && options.quota && options.actor) options.quota.release(options.actor.id, bytes);
+    released = true;
+  };
   const bytes = release.size ?? 0;
   if (options.quota && options.actor) {
     await options.quota.reserve(options.actor, bytes);
@@ -376,6 +383,11 @@ export async function grabTorrentDirect(
     }).catch(error => {
       // A dropped response can still leave a live transfer. Verify by ticket.
       if (!ticket || error instanceof ApiError) throw error;
+      if (error instanceof UpstreamError && error.kind === "invalid_response") {
+        needsReconciliation = true;
+        throw new ApiError(502, "download_unconfirmed",
+          "Churn couldn’t confirm this download. Check Downloads before trying another copy.");
+      }
       if (error instanceof UpstreamError && (error.kind === "unauthorized" ||
           (error.kind === "http" && (error.status ?? 400) < 500 && error.status !== 408))) throw error;
       return undefined;
@@ -406,14 +418,15 @@ export async function grabTorrentDirect(
         } catch {
           continue;
         }
+        if (charged(queue)) releaseStorage();
         const exact = identify(queue);
         if (exact) {
-          needsReconciliation = !accounted(exact);
+          needsReconciliation = !released;
           found = true;
           break;
         }
       }
-      if (!found) needsReconciliation = true;
+      if (!found) needsReconciliation = !released;
       if (!found) throw new ApiError(502, "download_unconfirmed",
         "Churn couldn’t confirm this download. Check Downloads before trying another copy.");
     }
@@ -436,7 +449,7 @@ export async function grabTorrentDirect(
     throw directGrabError(error);
   } finally {
     const cleanup = async () => {
-      if (options.quota && options.actor) options.quota.release(options.actor.id, bytes);
+      releaseStorage();
       if (ticket) await client.deleteRequestTag(ticket).catch(() => {
         console.warn("qBittorrent request tag cleanup failed");
       });
@@ -453,9 +466,7 @@ export async function grabTorrentDirect(
             const queue = await client.getTorrents(Math.min(1200, config.requestTimeoutMs)).catch(() => []);
             // Accounting is independent of the grab result. Even a
             // conflicting ID can already count against this user's quota.
-            const charged = queueEntries(queue).find(t => splitTags(t.tags).includes(ticket) &&
-              confirmedTransfer(t) && accounted(t));
-            if (charged) break;
+            if (charged(queue)) break;
           }
         } finally {
           await cleanup();
