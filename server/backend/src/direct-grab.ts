@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync, renameSync, mkdirSync, writeFileSync } from "node:fs";
+import { lstatSync, readFileSync, linkSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 
@@ -385,11 +385,19 @@ function verifiedLocation(row:QbittorrentTorrent, root:string): Location | undef
   return {root:expected, content:path.posix.resolve(content)};
 }
 
-function approve(dir:string, marker:string, location:Location) {
-  const file = receipt(dir, marker);
+// Never replace a competing receipt. A late content pin is a separate,
+// equally immutable record bound to the original approval.
+function publish(file:string, location:Location) {
+  const staging = file + "." + randomUUID();
   mkdirSync(path.dirname(file), {recursive:true});
-  writeFileSync(file + ".tmp", JSON.stringify(location), {mode:0o600,flush:true});
-  renameSync(file + ".tmp",file);
+  try {
+    writeFileSync(staging,JSON.stringify(location),{flag:"wx",mode:0o600,flush:true});
+    linkSync(staging,file);
+  } finally { rmSync(staging,{force:true}); }
+}
+
+function approve(dir:string, marker:string, location:Location) {
+  publish(receipt(dir,marker),location);
 }
 
 export function approved(dir:string, row:QbittorrentTorrent, pin = false): boolean {
@@ -403,7 +411,14 @@ export function approved(dir:string, row:QbittorrentTorrent, pin = false): boole
     const saved = JSON.parse(readFileSync(receipt(dir,marker),"utf8")) as Location;
     const location = verifiedLocation(row, saved.root);
     if (!location || (saved.content && location.content !== saved.content)) return false;
-    if (pin && !saved.content && location.content) approve(dir,marker,location);
+    if (!saved.content) {
+      const file = receipt(dir,marker) + ".content";
+      if (lstatSync(file,{throwIfNoEntry:false})) {
+        const pinned = JSON.parse(readFileSync(file,"utf8")) as Location;
+        return !!pinned.content && pinned.root === saved.root && pinned.content === location.content;
+      }
+      if (pin && location.content) publish(file,location);
+    }
     return true;
   } catch { return false; }
 }
@@ -425,7 +440,7 @@ export function stillAuthorized(row: QbittorrentTorrent, queue: QbittorrentTorre
   if (matches.length !== 1 || !current || !isDirectDownloadTorrent(current) || !validImportPermission(current) ||
       importMetadata(row) !== importMetadata(current) || current.category !== row.category ||
       current.content_path !== row.content_path || current.save_path !== row.save_path ||
-      !confirmedTransfer(current) || current.progress !== 1 ||
+      !["uploading","stalledUP","pausedUP","stoppedUP","queuedUP","forcedUP"].includes(current.state ?? "") || current.progress !== 1 ||
       [row.infohash_v1, row.infohash_v2].map(transferId).some(id =>
         id && (!identities(current).includes(id) || aliasConflict(current, id))) ||
       rawMatches(queue, [...identities(row), ...identities(current)]).length !== 1) return false;
@@ -1058,7 +1073,7 @@ export async function recoverPendingImport(
   // Recovery may create a missing receipt, never authorize a move or
   // overwrite an existing receipt, even if that receipt cannot be read.
   for (const marker of new Set([...prior,replacement])) {
-    if (lstatSync(receipt(stateDir,marker),{throwIfNoEntry:false})) throw refused();
+    if (lstatSync(receipt(stateDir,marker),{throwIfNoEntry:false}) || lstatSync(receipt(stateDir,marker)+".content",{throwIfNoEntry:false})) throw refused();
   }
   if (tags.includes(commitTag) && !validImportPermission(one)) throw refused();
   if (expected.owner !== "-") required.push(expected.owner);
@@ -1112,7 +1127,7 @@ export async function recoverPendingImport(
       await verify(false, true);
       approve(stateDir, replacement, location);
     } catch (error) {
-      await client.removeTags([hash], [commitTag]).catch(() => {});
+      if (!lstatSync(receipt(stateDir,replacement),{throwIfNoEntry:false})) await client.removeTags([hash], [commitTag]).catch(() => {});
       throw error;
     }
     for (const ticket of tickets) {

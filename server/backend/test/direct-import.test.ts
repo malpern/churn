@@ -1089,3 +1089,48 @@ it.each(["history","library","missing"])("refuses unproven legacy retry: %s",asy
   await expect(createDirectImporter(settings,{deps:fake.deps,now:()=>5000}).authorizeRetry(HASH,"churn-series-3")).rejects.toThrow();
   expect(row.tags).toContain("churn-import-failed");
 });
+
+it.each(["checkingUP","moving","checkingResumeData","expanded"])("restarts preview on a changed transfer: %s",async mode => {
+  let previewed = false;
+  const fake = fakes({
+    fileNames:async () => previewed && mode === "expanded" ? ["Show.S01E02.1080p.mkv","next.mkv"] : ["Show.S01E02.1080p.mkv"],
+    preview:async () => {previewed = true; return [episodeItem];},
+    ...(mode === "expanded" ? {} : {queue:async () => [torrent({state:mode})]})
+  });
+  await importer(fake.deps,{t:0}).poll([torrent()]);
+  expect(fake.started).toHaveLength(0);
+  if (mode !== "expanded") expect(fake.calls).not.toContain("add aaaa churn-imported");
+});
+
+it("retires an unsent preparation if verifying the failure marker timed out",async () => {
+  const settings = config();
+  let t = 0, row = torrent(), lost = false;
+  const fake = fakes({
+    queue:async () => { if(lost) {lost = false; throw new Error("outage");} return [row]; },
+    removeTags:async (_,tags) => {row = {...row,tags:row.tags!.split(",").filter(t => !tags.includes(t)).join(",")};},
+    addTags:async (_,tags) => {
+      if(tags.includes("churn-imported")) throw new Error("not saved");
+      row = {...row,tags:row.tags+","+tags.join(",")};
+      lost = true;
+    }
+  });
+  const make = () => createDirectImporter(settings,{deps:fake.deps,now:()=>t,retryMs:1000});
+  for (;t<7000;t+=1000) await make().poll([row]);
+  expect(row.tags).toContain("churn-import-failed");
+  await make().authorizeRetry(HASH,"churn-series-3");
+  expect(row.tags).not.toContain("churn-import-failed");
+});
+
+it("does not let concurrent recovery overwrite the first verified path",async () => {
+  const settings = config();
+  const recover = (file:string) => {
+    let tags = ["churn-direct","churn-series-3","churn-request-shared","churn-unverified"];
+    return recoverPendingImport({
+      getTorrents:async () => [torrent({category:"churn-tv",content_path:"/data/churn-tv/"+file,tags:tags.join(",")})],
+      addTags:async (_,added) => {tags.push(...added);},
+      removeTags:async (_,removed) => {tags = tags.filter(t => !removed.includes(t));}
+    },{hash:HASH,media:"churn-series-3",owner:"-",coverage:"-"},settings.stateDir);
+  };
+  const results = await Promise.allSettled([recover("a.mkv"),recover("b.mkv")]);
+  expect(results.filter(r => r.status === "fulfilled")).toHaveLength(1);
+});

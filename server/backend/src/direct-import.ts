@@ -421,7 +421,12 @@ export function createDirectImporter(
         if (entry) {
           if (entry.acceptedUntil && now() < entry.acceptedUntil) continue;
           if (entry.target && entry.before) await retryStatus(hash, torrent);
-          else await untag(hash, torrent);
+          else if (splitTags(torrent.tags).includes(DIRECT_IMPORT_FAILED_TAG)) {
+            const rows = await deps.queue!();
+            const withoutFailure = rows.map(t => ({...t,tags:splitTags(t.tags).filter(tag => tag !== DIRECT_IMPORT_FAILED_TAG).join(",")}));
+            if (stillAuthorized(torrent,withoutFailure,false) && rows.some(t =>
+                compatible(torrent,t) && splitTags(t.tags).includes(DIRECT_IMPORT_FAILED_TAG))) rmSync(journal(torrent));
+          } else await untag(hash, torrent);
           continue;
         }
       } catch {
@@ -477,9 +482,10 @@ export function createDirectImporter(
     }
 
     let files: DirectImportFile[];
+    let allowed: Set<string>;
     try {
       const names = await selectedNames(hash);
-      const allowed = new Set(names.map(name => path.posix.join(save, name)));
+      allowed = new Set(names.map(name => path.posix.join(save, name)));
       const single = names.length === 1 && (names[0] === relative || !relative);
       const location = single ? path.posix.join(save, names[0]!) : folder;
       if (!names.length) {
@@ -581,7 +587,7 @@ export function createDirectImporter(
       const intent = readJournal(torrent);
       if (!intent || intent.dispatch !== preparation || intent.target) return false;
       persist(torrent,intent);
-      if (files.some(f => !selected.has(f.path))) {
+      if (selected.size !== allowed.size || [...allowed].some(file => !selected.has(file))) {
         await untag(hash,torrent);
         return false;
       }
