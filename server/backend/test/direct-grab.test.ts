@@ -185,7 +185,7 @@ describe("direct grab media tags", () => {
     expect(results.filter(r=>r.status==="fulfilled")).toHaveLength(1);
   });
 
-  it.each(["churn-movie-7,churn-imported",mediaOwnerTag("other")])("never binds a dispatched or foreign transfer %s",async tags=>{
+  it.each(["churn-movie-7,churn-imported",mediaOwnerTag("other"),mediaOwnerTag(actor.id)+",churn-movie-7,churn-imported"])("never binds a dispatched or foreign transfer %s",async tags=>{
     const {client}=download("churn-direct,churn-import,"+tags);
     await expect(grabTorrentDirect(config(),release,movie,{...timing,client,actor})).rejects.toThrow();
     expect(client.addTags).not.toHaveBeenCalled();

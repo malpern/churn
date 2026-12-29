@@ -1412,6 +1412,8 @@ it("protects a file arriving during first import",async()=>{
 		addTags:async(_,tags)=>{if(tags.includes(FAILED)) throw Error(); row=adding(row,tags);}});
 	for(const t of [0,500000]) await restart(cfg,fake,()=>t).poll([row]);
 	expect(fake.started).toHaveLength(0);
+	row=adding(row,[FAILED]);
+	await expect(restart(cfg,fake,()=>500001).authorizeRetry(HASH,SERIES)).rejects.toThrow();
 });
 
 it("defers when the pack baseline omits an episode",async () => {
@@ -1540,6 +1542,7 @@ it.each([SENT,FAILED])("preserves legacy completion when a marker disappears: %s
 	const fake=fakes(oneRow(()=>row,r=>row=r));
 	const poll=()=>restart(cfg,fake,()=>0).poll([row]);
 	await poll();
+	expect(finishedDirectDownloadMessage(withImportStatus([row],cfg.stateDir)[0]!,"Sonarr")).toContain("could not confirm");
 	row=torrent();
 	await poll();
 	expect(fake.started).toHaveLength(0);

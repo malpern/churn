@@ -91,24 +91,24 @@ export interface DirectImporterOptions {
 
 export interface DirectImporter {
   /** Start, follow and retry imports for the torrents qBittorrent lists now. */
-  snapshot?(all:Torrent[]):void;
-  poll(torrents: Torrent[]): Promise<void>;
+	snapshot?(all:Torrent[]):void;
+	poll(torrents: Torrent[]): Promise<void>;
 }
 
 function transferKey(row: Torrent): string {
-  const clean=(p?:string)=>p?.startsWith("/")&&!p.split("/").includes("..")?path.posix.resolve(p):p;
-  return createHash("sha256").update(JSON.stringify([
-    normalizeInfoHash(row.hash), normalizeInfoHash(row.infohash_v1), normalizeInfoHash(row.infohash_v2), row.category,clean(row.save_path),clean(row.content_path),importMetadata(row),
-  ])).digest("hex");
+	const clean=(p?:string)=>p?.startsWith("/")&&!p.split("/").includes("..")?path.posix.resolve(p):p;
+	return createHash("sha256").update(JSON.stringify([
+		normalizeInfoHash(row.hash), normalizeInfoHash(row.infohash_v1), normalizeInfoHash(row.infohash_v2), row.category,clean(row.save_path),clean(row.content_path),importMetadata(row),
+	])).digest("hex");
 }
 
 function compatible(original: Torrent, current: Torrent): boolean {
-  const sameBase = transferKey(original) === transferKey({...current,
-    infohash_v1:original.infohash_v1, infohash_v2:original.infohash_v2});
-  return sameBase && (["infohash_v1","infohash_v2"] as const).every(key => {
-    const id = normalizeInfoHash(original[key]);
-    return !id || /^0+$/.test(id) || id === normalizeInfoHash(current[key]);
-  }) && validImportPermission(current);
+	const sameBase = transferKey(original) === transferKey({...current,
+		infohash_v1:original.infohash_v1, infohash_v2:original.infohash_v2});
+	return sameBase && (["infohash_v1","infohash_v2"] as const).every(key => {
+		const id = normalizeInfoHash(original[key]);
+		return !id || /^0+$/.test(id) || id === normalizeInfoHash(current[key]);
+	}) && validImportPermission(current);
 }
 
 interface ImportState {
@@ -522,14 +522,14 @@ export function createDirectImporter(
         starts += 1;
       }
     }
-    // Work on the oldest first, after new imports. Persist before network I/O.
-    due.sort((a,b)=>(a.entry.reviewAt??0)-(b.entry.reviewAt??0));
-    for(const {row,entry} of due.slice(0,2)) {
-      const latest=readJournal(row);
-      if(!latest || latest.dispatch!==entry.dispatch || latest.completed || latest.command) continue;
-      const delay=Math.min(300000,(entry.delay??7500)*2);
-      persist(row,{...latest,delay,reviewAt:now()+delay});
-      await retryStatus(normalizeInfoHash(row.hash ?? row.infohash_v1),row);
+		// Work on the oldest first, after new imports. Persist before network I/O.
+		due.sort((a,b)=>(a.entry.reviewAt??0)-(b.entry.reviewAt??0));
+		for(const {row,entry} of due.slice(0,2)) {
+			const latest=readJournal(row);
+			if(!latest || latest.dispatch!==entry.dispatch || latest.completed || latest.command) continue;
+			const delay=Math.min(300000,(entry.delay??7500)*2);
+			persist(row,{...latest,delay,reviewAt:now()+delay});
+			await retryStatus(normalizeInfoHash(row.hash ?? row.infohash_v1),row);
     }
   }
 
@@ -737,6 +737,7 @@ export function createDirectImporter(
 			if(old && await formerFiles(old)) throw Error("prior target changed");
 			const current = await deps.fileIds(target);
 			if (current.size !== before.size || [...before.keys()].some(id => !current.has(id) || current.get(id) !== before.get(id))) {
+				state.selection=selectionKey(allowed,files);
 				await fail(hash,name,state,"target changed","stop");
 				return false;
 			}
@@ -761,20 +762,20 @@ export function createDirectImporter(
 			await fail(hash,name,state,"verification unavailable",true);
       return false;
     }
-    try {
-      command = await deps.start(service, files.map(file => ({...file,downloadId:hash})));
-    } catch (error) {
-      const rejected = error instanceof UpstreamError && (error.kind === "unauthorized" || (error.kind === "http" &&
-          [400, 401, 403, 404, 405, 413, 415, 422].includes(error.status ?? 0)));
-      if (!rejected) {
-        // A lost response can hide an accepted command. Keep the marker.
-        // Normal import history will trigger indexing if it succeeded.
-        await reconcileUncertain(hash, torrent);
-        return true;
-      }
-      await fail(hash, name, state, `${service} refused the import: ${errorMessage(error)}`,true);
-      return true;
-    }
+		try {
+			command = await deps.start(service, files.map(file => ({...file,downloadId:hash})));
+		} catch (error) {
+			const rejected = error instanceof UpstreamError && (error.kind === "unauthorized" || (error.kind === "http" &&
+					[400, 401, 403, 404, 405, 413, 415, 422].includes(error.status ?? 0)));
+			if (!rejected) {
+				// A lost response can hide an accepted command. Keep the marker.
+				// Normal import history will trigger indexing if it succeeded.
+				await reconcileUncertain(hash, torrent);
+				return true;
+			}
+			await fail(hash, name, state, `${service} refused the import: ${errorMessage(error)}`,true);
+			return true;
+		}
     if (typeof command.id !== "number") {
       const saved = readJournal(torrent);
       if (saved) persist(torrent,{...saved,acceptedUntil:now()+timeoutMs});
@@ -937,42 +938,42 @@ export function createDirectImporter(
     }
 
     const status = (command.status ?? "").toLowerCase();
-    if (["completed", "failed", "aborted", "cancelled", "orphaned"].includes(status)) {
-      const after = await deps.fileIds(running.target).catch(() => undefined);
-      if (!after) return reconcile();
-      // A failed command can still have copied some members of a pack.
-      if (!after.size || [...after.values(),...running.before.values()].some(id => id !== undefined && id <= 0) || after.size !== running.before.size || [...running.before].some(([id,old]) =>
-          !after.has(id) || after.get(id) !== old)) {
-        await reconcileUncertain(hash,running.original);
+		if (["completed", "failed", "aborted", "cancelled", "orphaned"].includes(status)) {
+			const after = await deps.fileIds(running.target).catch(() => undefined);
+			if (!after) return reconcile();
+			// A failed command can still have copied some members of a pack.
+			if (!after.size || [...after.values(),...running.before.values()].some(id => id !== undefined && id <= 0) || after.size !== running.before.size || [...running.before].some(([id,old]) =>
+					!after.has(id) || after.get(id) !== old)) {
+				await reconcileUncertain(hash,running.original);
         return;
       }
-      const saved = readJournal(running.original);
-      const members = command.body?.files;
-      const expected = new Set(saved?.sources?.map(([,source])=>source));
-      if (!Array.isArray(members) || !expected.size || members.length !== expected.size ||
-          new Set(members.map(file=>file.path)).size !== expected.size || command.id !== running.commandId || command.name?.toLowerCase() !== "manualimport" ||
-          !command.queued || !(Math.abs(Date.parse(command.queued)-running.startedAt) <= 60000) ||
-          members.some(file => {
-            if (typeof file.path !== "string" || typeof file.downloadId !== "string" ||
-                !aliases(running.original).includes(normalizeInfoHash(file.downloadId))) return true;
-            const source = digest(file.path);
-            const ids = saved?.sources?.filter(([,path])=>path === source).map(([id])=>id);
-            if (!ids?.length) return true;
-            if (running.service === "radarr") return file.movieId !== running.target.arrId || !ids.includes(file.movieId);
-            return file.seriesId !== running.target.arrId || !Array.isArray(file.episodeIds) ||
-              file.episodeIds.length !== ids.length || ids.some(id=>!file.episodeIds!.includes(id));
-          })) {
-        await reconcileUncertain(hash,running.original);
+			const saved = readJournal(running.original);
+			const members = command.body?.files;
+			const expected = new Set(saved?.sources?.map(([,source])=>source));
+			if (!Array.isArray(members) || !expected.size || members.length !== expected.size ||
+					new Set(members.map(file=>file.path)).size !== expected.size || command.id !== running.commandId || command.name?.toLowerCase() !== "manualimport" ||
+					!command.queued || !(Math.abs(Date.parse(command.queued)-running.startedAt) <= 60000) ||
+					members.some(file => {
+						if (typeof file.path !== "string" || typeof file.downloadId !== "string" ||
+								!aliases(running.original).includes(normalizeInfoHash(file.downloadId))) return true;
+						const source = digest(file.path);
+						const ids = saved?.sources?.filter(([,path])=>path === source).map(([id])=>id);
+						if (!ids?.length) return true;
+						if (running.service === "radarr") return file.movieId !== running.target.arrId || !ids.includes(file.movieId);
+						return file.seriesId !== running.target.arrId || !Array.isArray(file.episodeIds) ||
+							file.episodeIds.length !== ids.length || ids.some(id=>!file.episodeIds!.includes(id));
+					})) {
+				await reconcileUncertain(hash,running.original);
         return;
       }
-      const history = saved && await deps.history?.(running.service,
-        new Date(Math.floor(saved.recorded/1000)*1000).toISOString()).catch(() => undefined);
-      if (!saved || !history || conflicts(running.original,saved,history)) {
-        await reconcileUncertain(hash,running.original);
-        return;
-      }
-      keepEvidence(running.original,{...saved,definitive:true});
-      state.selection=saved.selection;
+			const history = saved && await deps.history?.(running.service,
+				new Date(Math.floor(saved.recorded/1000)*1000).toISOString()).catch(() => undefined);
+			if (!saved || !history || conflicts(running.original,saved,history)) {
+				await reconcileUncertain(hash,running.original);
+				return;
+			}
+			keepEvidence(running.original,{...saved,definitive:true});
+			state.selection=saved.selection;
       state.running = undefined;
       await fail(hash, name, state, status === "completed" ? running.service + " finished without importing it"
         : running.service + " import " + status + (command.message ? ": " + command.message : ""),true);
@@ -996,15 +997,15 @@ export function createDirectImporter(
   async function giveUp(hash: string, original: Torrent, name: string, reason: string): Promise<void> {
     log(`direct import: giving up on ${name}: ${reason}`);
     try {
-      if (!deps.queue || !stillAuthorized(original, await deps.queue(), false)) return;
-      if(!boundTicket(original) && retryState(original).attempts>=DIRECT_IMPORT_MAX_ATTEMPTS)
-        writeFileSync(failureReceipt(config.stateDir,original),"failed",{flush:true});
-      await deps.addTags(hash, [FAILED]);
-      const updated = await deps.queue();
-      if (queueEntries(updated).some(row => compatible(original,row) && tagged(row,FAILED))) {
-        const record = readJournal(original);
-        if (record && !record.target) rmSync(journal(original));
-      }
+			if (!deps.queue || !stillAuthorized(original, await deps.queue(), false)) return;
+			if(!boundTicket(original) && retryState(original).attempts>=DIRECT_IMPORT_MAX_ATTEMPTS)
+				writeFileSync(failureReceipt(config.stateDir,original),"failed",{flush:true});
+			await deps.addTags(hash, [FAILED]);
+			const updated = await deps.queue();
+			if (queueEntries(updated).some(row => compatible(original,row) && tagged(row,FAILED))) {
+				const record = readJournal(original);
+				if (record && !record.target) rmSync(journal(original));
+			}
     } catch {
       // Keep the state; the next poll tries to tag it again.
     }
@@ -1012,14 +1013,14 @@ export function createDirectImporter(
 
   async function untag(hash: string, original: Torrent): Promise<void> {
     try {
-      remember(original);
-      if (!deps.queue) return;
-      let rows = await deps.queue();
-      if (stillAuthorized(original, rows)) {
-        await deps.removeTags(hash, [SENT]);
-        rows = await deps.queue();
-      }
-      if (stillAuthorized(original, rows, false)) rmSync(journal(original), {force:true});
+			remember(original);
+			if (!deps.queue) return;
+			let rows = await deps.queue();
+			if (stillAuthorized(original, rows)) {
+				await deps.removeTags(hash, [SENT]);
+				rows = await deps.queue();
+			}
+			if (stillAuthorized(original, rows, false)) rmSync(journal(original), {force:true});
     } catch {
 			log("direct import: rollback pending until the transfer can be verified");
 		}
@@ -1099,12 +1100,8 @@ export function createDirectImporter(
 		};
 		const saved = readJournal(row);
 		if (!saved) {
-			// A definitive failure has no possible outstanding dispatch. Clear
-			// the budget only after verifying removal of the warning on this row.
-			if (!stillAuthorized(row,stripFailure(rows),!!sent)) throw refuse();
-			// Legacy failures and early path errors predate the retry counter.
-			// Require an explicit operator request and a verified idle queue.
-			if (!await idle(link.kind === "movie" ? "radarr" : "sonarr")) throw refuse();
+			const service=link.kind==="movie"?"radarr":"sonarr";
+			if(!stillAuthorized(row,stripFailure(rows),!!sent)||!await idle(service)) throw refuse();
 			let selection:string|undefined;
 			if (lost || sent || !existsSync(budget(row)) || retryState(row).selection || unresolved(row)) {
 				selection = await checkedSelection();
@@ -1112,7 +1109,7 @@ export function createDirectImporter(
 			const latest = await deps.queue();
 			if (!stillAuthorized(row,stripFailure(latest),!!sent) ||
 					!queueEntries(latest).some(t => compatible(row,t) && (lost ? !tagged(t,FAILED) : tagged(t,sent ? SENT : FAILED)))) throw refuse();
-			if (late && (!selection || !await idle(link.kind==="movie"?"radarr":"sonarr") ||
+			if (late && (!await idle(service) ||
 					!latest.some(t=>transferKey(t)===transferKey(row)))) throw refuse();
 			if (selection) {
 				recordLegacyRetry(config.stateDir,row,late);
@@ -1124,29 +1121,29 @@ export function createDirectImporter(
 			if (!selection) rmSync(budget(row),{force:true});
 			return;
     }
-    if (!stillAuthorized(row,stripFailure(rows))) throw refuse();
-    if (saved?.completed || saved?.command || !saved?.target || !saved.before?.length || !Number.isFinite(saved.recorded) ||
-        now() - saved.recorded < timeoutMs || (saved.acceptedUntil ?? 0) > now()) throw refuse();
-    const target = saved.target;
-    if (!saved.previewReplacement && media !== "churn-" + (target.service === "radarr" ? "movie" : "series") + "-" + target.arrId) throw refuse();
-    if (!saved.selection || saved.before.some(([,old])=>old !== null)) throw refuse();
-    if (!await idle(target.service)) throw refuse();
-    if (!await clearPrior(row,saved)) throw refuse();
-    const switched = target.arrId !== link.arrId || target.service !== (link.kind === "movie" ? "radarr" : "sonarr");
-    if (switched && target.service !== (link.kind === "movie" ? "radarr" : "sonarr")) throw refuse();
-    const selection = switched ? await checkedSelection() : saved.selection;
-    const latest = await deps.queue();
-    if (!stillAuthorized(row,stripFailure(latest)) ||
-        !queueEntries(latest).some(t => transferKey(t) === transferKey(row) && tagged(t,FAILED))) throw refuse();
-    await deps.removeTags(hash,[FAILED]);
-    if (!stillAuthorized(row,await deps.queue())) throw refuse();
-    keepEvidence(row,saved);
-    saveBudget({original:row,attempts:0,nextTryAt:0,selection});
-    // The dispatch journal remains authoritative until both tag removals
-    // are confirmed. Any interruption before unlink restores the warning.
-    await deps.removeTags(hash,[SENT]);
-    if (!stillAuthorized(row,await deps.queue(),false)) throw refuse();
-    rmSync(journal(row));
+		if (!stillAuthorized(row,stripFailure(rows))) throw refuse();
+		if (saved?.completed || saved?.command || !saved?.target || !saved.before?.length || !Number.isFinite(saved.recorded) ||
+				now() - saved.recorded < timeoutMs || (saved.acceptedUntil ?? 0) > now()) throw refuse();
+		const target = saved.target;
+		if (!saved.previewReplacement && media !== "churn-" + (target.service === "radarr" ? "movie" : "series") + "-" + target.arrId) throw refuse();
+		if (!saved.selection || saved.before.some(([,old])=>old !== null)) throw refuse();
+		if (!await idle(target.service)) throw refuse();
+		if (!await clearPrior(row,saved)) throw refuse();
+		const switched = target.arrId !== link.arrId || target.service !== (link.kind === "movie" ? "radarr" : "sonarr");
+		if (switched && target.service !== (link.kind === "movie" ? "radarr" : "sonarr")) throw refuse();
+		const selection = switched ? await checkedSelection() : saved.selection;
+		const latest = await deps.queue();
+		if (!stillAuthorized(row,stripFailure(latest)) ||
+				!queueEntries(latest).some(t => transferKey(t) === transferKey(row) && tagged(t,FAILED))) throw refuse();
+		await deps.removeTags(hash,[FAILED]);
+		if (!stillAuthorized(row,await deps.queue())) throw refuse();
+		keepEvidence(row,saved);
+		saveBudget({original:row,attempts:0,nextTryAt:0,selection});
+		// The dispatch journal remains authoritative until both tag removals
+		// are confirmed. Any interruption before unlink restores the warning.
+		await deps.removeTags(hash,[SENT]);
+		if (!stillAuthorized(row,await deps.queue(),false)) throw refuse();
+		rmSync(journal(row));
   }
 
   return { snapshot, poll:(rows:Torrent[])=>withGrants(()=>poll(rows)), authorizeRetry };

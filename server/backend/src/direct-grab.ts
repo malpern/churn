@@ -17,17 +17,17 @@ import { errorMessage } from "./upstream/states.js";
 // OS-backed lock is released on process death. The separate journal
 // survives that crash and determines what the next scanner may do.
 export function claim(dir:string,name="import-scan") {
-  mkdirSync(dir,{recursive:true});
-  const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
-  const db = new DatabaseSync(path.join(dir,name+".sqlite"));
-  try {
-    db.exec("BEGIN IMMEDIATE");
-    return db;
-  } catch (error) {
-    db.close();
-    if ((error as {errcode?:number}).errcode === 5) return;
-    throw error;
-  }
+	mkdirSync(dir,{recursive:true});
+	const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+	const db = new DatabaseSync(path.join(dir,name+".sqlite"));
+	try {
+		db.exec("BEGIN IMMEDIATE");
+		return db;
+	} catch (error) {
+		db.close();
+		if ((error as {errcode?:number}).errcode === 5) return;
+		throw error;
+	}
 }
 
 /** Applied to every download churn sends straight to qBittorrent. */
@@ -128,24 +128,24 @@ export interface GrabQuota {
 }
 
 type GrabClient = Pick<ReturnType<typeof createQbittorrentClient>,
-  "removeTags" | "deleteRequestTag" | "getDefaultSavePath" | "ensureCategory" | "getTorrents" | "addTorrent" | "addTags">;
+	"removeTags" | "deleteRequestTag" | "getDefaultSavePath" | "ensureCategory" | "getTorrents" | "addTorrent" | "addTags">;
 
 export function directGrabLifetime(app: import("fastify").FastifyInstance) {
-  const pending = new Set<Promise<void>>();
-  const shutdown = new AbortController();
-  app.addHook("onClose", async () => {
-    shutdown.abort();
-    await Promise.allSettled(pending);
-  });
-  return {
-    ...app.hasDecorator("grabClock") ? app.getDecorator<Pick<DirectGrabOptions,"pause"|"monotonic">>("grabClock") : {},
-    signal: shutdown.signal,
-    deferCleanup(work: () => Promise<void>) {
-      const task = work().catch(() => console.warn("qBittorrent request reconciliation failed"));
-      pending.add(task);
-      void task.finally(() => pending.delete(task));
-    },
-  };
+	const pending = new Set<Promise<void>>();
+	const shutdown = new AbortController();
+	app.addHook("onClose", async () => {
+		shutdown.abort();
+		await Promise.allSettled(pending);
+	});
+	return {
+		...app.hasDecorator("grabClock") ? app.getDecorator<Pick<DirectGrabOptions,"pause"|"monotonic">>("grabClock") : {},
+		signal: shutdown.signal,
+		deferCleanup(work: () => Promise<void>) {
+			const task = work().catch(() => console.warn("qBittorrent request reconciliation failed"));
+			pending.add(task);
+			void task.finally(() => pending.delete(task));
+		},
+	};
 }
 
 export interface DirectGrabOptions {
@@ -209,30 +209,33 @@ export function isDirectDownloadTorrent(torrent: Torrent): boolean {
 }
 
 /** Status line for a finished direct download that is not playable yet. */
+function uncertain(dir:string,r:Torrent){
+	return !boundTicket(r)&&legacyOutstanding(dir,r)&&!["retry-","recovered-"].some(p=>statEntry(receipt(dir,p+legacyKey(r))));
+}
 const receiptPresent = Symbol("verified transfer");
 export function withImportStatus(torrents: Torrent[], dir: string): Torrent[] {
-  const tickets = new Set<string>();
-  const counts = new Map<string,number>();
-  for (const row of torrents) {
-    if (!row) continue;
-    if (typeof row.tags === "string") for (const tag of splitTags(row.tags)) tickets.add(tag);
-    for (const id of new Set(identities(row))) counts.set(id,(counts.get(id) ?? 0)+1);
-  }
-  return withGrants(()=>queueEntries(torrents).map(row => {
-    const ticket = boundTicket(row);
-    if (!ticket && !hasImportMarker(row)) return row;
-    const ids = identities(row);
-    const verified = (!ticket || !tickets.has(ticket)) && ids.length > 0 && ids.every(id => counts.get(id) === 1) && approved(dir,row);
-    return {...row,[receiptPresent]:verified};
-  }));
+	const tickets = new Set<string>();
+	const counts = new Map<string,number>();
+	for (const row of torrents) {
+		if (!row) continue;
+		if (typeof row.tags === "string") for (const tag of splitTags(row.tags)) tickets.add(tag);
+		for (const id of new Set(identities(row))) counts.set(id,(counts.get(id) ?? 0)+1);
+	}
+	return withGrants(()=>queueEntries(torrents).map(row => {
+		const ticket = boundTicket(row);
+		if (!ticket && !hasImportMarker(row)) return row;
+		const ids = identities(row);
+		const verified = (!ticket || !tickets.has(ticket)) && ids.length > 0 && ids.every(id => counts.get(id) === 1) && approved(dir,row);
+		return {...row,[receiptPresent]:verified && uncertain(dir,row) ? "check" as const : verified};
+	}));
 }
 
 export function finishedDirectDownloadMessage(
-  torrent: Torrent & { [receiptPresent]?: boolean },
+  torrent: Torrent & { [receiptPresent]?: boolean|"check" },
   arrName: "Sonarr" | "Radarr",
 ): string {
   const tags = splitTags(torrent.tags);
-  if (tags.includes(DIRECT_IMPORT_FAILED_TAG) && tags.includes(DIRECT_IMPORTED_TAG)) {
+  if (torrent[receiptPresent]==="check" || tags.includes(DIRECT_IMPORT_FAILED_TAG) && tags.includes(DIRECT_IMPORTED_TAG)) {
     return "Download finished. Churn could not confirm the import. Check the library before trying again.";
   }
   if (tags.includes(DIRECT_IMPORT_FAILED_TAG)) {
@@ -698,24 +701,24 @@ export async function grabTorrentDirect(
   const mediaTag = mediaDownloadTag(target.kind, target.arrId);
   const ownerTag = options.actor ? mediaOwnerTag(options.actor.id) : undefined;
   const coversTag = coverageTag(target.coverage);
-  const validateExisting = async (torrent: Torrent, locked=false):Promise<Awaited<ReturnType<typeof grabTorrentDirect>>> => {
-    const refuse = () => new ApiError(409, "download_needs_attention",
-      "This copy is already in Downloads but needs attention. Check it before choosing another copy.");
-    const valid = (entry: Torrent, additions: string[]) => {
-      const persisted = splitTags(entry.tags);
-      const owners = persisted.filter(t => OWNER_TAG_PATTERN.test(t));
-      const expected = [DIRECT_DOWNLOAD_TAG, mediaTag, ...owners, ...(coversTag ? [coversTag] : [])];
-      return entry.category === category && transferId(entry.hash) && confirmedTransfer(entry) &&
-        owners.length <= 1 && (!ownerTag || owners.length === 1 || additions.includes(ownerTag)) &&
-        matchesStaging([...persisted, ...additions], expected.concat(additions.filter(t => OWNER_TAG_PATTERN.test(t)))) &&
-        (hasImportMarker(entry) ? validImportPermission(entry) : persisted.includes(DIRECT_IMPORTED_TAG));
+	const validateExisting = async (torrent: Torrent, locked=false):Promise<Awaited<ReturnType<typeof grabTorrentDirect>>> => {
+		const refuse = () => new ApiError(409, "download_needs_attention",
+			"This copy is already in Downloads but needs attention. Check it before choosing another copy.");
+		const valid = (entry: Torrent, additions: string[]) => {
+			const persisted = splitTags(entry.tags);
+			const owners = persisted.filter(t => OWNER_TAG_PATTERN.test(t));
+			const expected = [DIRECT_DOWNLOAD_TAG, mediaTag, ...owners, ...(coversTag ? [coversTag] : [])];
+			return entry.category === category && transferId(entry.hash) && confirmedTransfer(entry) &&
+				owners.length <= 1 && (!ownerTag || owners.length === 1 || additions.includes(ownerTag)) &&
+				matchesStaging([...persisted, ...additions], expected.concat(additions.filter(t => OWNER_TAG_PATTERN.test(t)))) &&
+				(hasImportMarker(entry) ? validImportPermission(entry) : persisted.includes(DIRECT_IMPORTED_TAG));
     };
 		const missing = /^magnet:/i.test(url) ? missingTags(torrent, mediaTag, ownerTag, coversTag) : [];
 		// A legacy import can be in flight even after its marker disappears.
 		// Never change a bound title's owner or coverage from a second grab.
 		if (missing.length && ((hasOwnerTag(torrent.tags) && (!ownerTag || !splitTags(torrent.tags).includes(ownerTag))) || parseMediaDownloadTag(torrent.tags) ||
 				splitTags(torrent.tags).some(t => t.startsWith(permissionPrefix) || t === DIRECT_IMPORTED_TAG))) throw refuse();
-		if (!hasImportMarker(torrent) || !approved(config.stateDir,torrent)) throw refuse();
+		if (!hasImportMarker(torrent) || !approved(config.stateDir,torrent) || uncertain(config.stateDir,torrent)) throw refuse();
 		if (!valid(torrent, missing)) throw refuse();
 		if (missing.length) {
 			const hash = transferId(torrent.hash)!;
@@ -944,18 +947,18 @@ export async function grabTorrentDirect(
       // upgraded or repackaged while the torrent keeps seeding.
       contentLayout: "Original",
       autoTMM: false,
-    }).catch(error => {
-      // A dropped response can still leave a live transfer. Verify by ticket.
-      if (error instanceof ApiError) throw error;
-      if (error instanceof UpstreamError && error.kind === "invalid_response") {
-        added = null;
-        needsReconciliation = true;
-        throw new ApiError(502, "download_unconfirmed",
-          "Churn couldn’t confirm this download. Check Downloads before trying another copy.");
-      }
-      if (error instanceof UpstreamError && (error.kind === "unauthorized" ||
-          (error.kind === "http" && (error.status ?? 400) < 500 && error.status !== 408))) throw error;
-      return undefined;
+		}).catch(error => {
+			// A dropped response can still leave a live transfer. Verify by ticket.
+			if (error instanceof ApiError) throw error;
+			if (error instanceof UpstreamError && error.kind === "invalid_response") {
+				added = null;
+				needsReconciliation = true;
+				throw new ApiError(502, "download_unconfirmed",
+					"Churn couldn’t confirm this download. Check Downloads before trying another copy.");
+			}
+			if (error instanceof UpstreamError && (error.kind === "unauthorized" ||
+					(error.kind === "http" && (error.status ?? 400) < 500 && error.status !== 408))) throw error;
+			return undefined;
     });
 		{
 			if (result && result.failed > 0 && !result.added && !result.pending) {
@@ -1116,43 +1119,43 @@ async function resolveDownloadPath(
 }
 
 function listingId(value?: string): string | undefined {
-  const normalized = normalizeInfoHash(value);
-  return transferId(normalized) ?? magnetTopic("urn:btih:" + normalized);
+	const normalized = normalizeInfoHash(value);
+	return transferId(normalized) ?? magnetTopic("urn:btih:" + normalized);
 }
 
 function magnetTopic(topic: string): string | undefined {
-  if (/^urn:btmh:1220[0-9a-f]{64}$/i.test(topic)) return transferId(topic.slice(-64));
-  if (!/^urn:btih:/i.test(topic)) return undefined;
-  const digest = topic.slice(9);
-  if (!/^[a-z2-7]{32}$/i.test(digest)) return digest.length === 40 ? transferId(digest) : undefined;
-  // A 32-character base32 BTIH represents exactly 20 bytes.
-  const bits = [...digest.toUpperCase()].map(c =>
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c).toString(2).padStart(5, "0")).join("");
-  return transferId(bits.match(/.{8}/g)?.map(byte => parseInt(byte, 2).toString(16).padStart(2, "0")).join(""));
+	if (/^urn:btmh:1220[0-9a-f]{64}$/i.test(topic)) return transferId(topic.slice(-64));
+	if (!/^urn:btih:/i.test(topic)) return undefined;
+	const digest = topic.slice(9);
+	if (!/^[a-z2-7]{32}$/i.test(digest)) return digest.length === 40 ? transferId(digest) : undefined;
+	// A 32-character base32 BTIH represents exactly 20 bytes.
+	const bits = [...digest.toUpperCase()].map(c =>
+		"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c).toString(2).padStart(5, "0")).join("");
+	return transferId(bits.match(/.{8}/g)?.map(byte => parseInt(byte, 2).toString(16).padStart(2, "0")).join(""));
 }
 
 async function findExistingTorrent(
   client: GrabClient,
   release: DirectReleaseSource,
   allowTitleMatch: boolean,
-  migrationDir?:string,
+	migrationDir?:string,
 ): Promise<Torrent | undefined> {
-  const source = directDownloadSource(release) ?? "";
-  const magnet = /^magnet:/i.test(source);
-  const advertised = listingId(release.infoHash);
-  const topics = magnet ? new URL(source).searchParams.getAll("xt") : [];
-  const hashes = topics.map(magnetTopic).filter((id): id is string => !!id);
-  if (!topics.length) {
-    const id = transferId(advertised);
-    if (id) hashes.push(id);
-  }
-  const conflict = () => new ApiError(409, "conflicting_transfer", "This copy has conflicting identifiers. Choose another copy.");
-  if (magnet && (!/^magnet:\?/i.test(source) || !topics.length || !hashes.length ||
-      topics.some(topic => !magnetTopic(topic)))) throw conflict();
-  const listing = transferId(advertised);
-  if (magnet && listing && hashes.some(id => id.length === listing.length && id !== listing)) throw conflict();
-  if (new Set(hashes).size !== new Set(hashes.map(id => id.length)).size) throw conflict();
-  let raw: unknown;
+	const source = directDownloadSource(release) ?? "";
+	const magnet = /^magnet:/i.test(source);
+	const advertised = listingId(release.infoHash);
+	const topics = magnet ? new URL(source).searchParams.getAll("xt") : [];
+	const hashes = topics.map(magnetTopic).filter((id): id is string => !!id);
+	if (!topics.length) {
+		const id = transferId(advertised);
+		if (id) hashes.push(id);
+	}
+	const conflict = () => new ApiError(409, "conflicting_transfer", "This copy has conflicting identifiers. Choose another copy.");
+	if (magnet && (!/^magnet:\?/i.test(source) || !topics.length || !hashes.length ||
+			topics.some(topic => !magnetTopic(topic)))) throw conflict();
+	const listing = transferId(advertised);
+	if (magnet && listing && hashes.some(id => id.length === listing.length && id !== listing)) throw conflict();
+	if (new Set(hashes).size !== new Set(hashes.map(id => id.length)).size) throw conflict();
+	let raw: unknown;
   try {
     raw = await client.getTorrents();
   } catch {
@@ -1164,27 +1167,27 @@ async function findExistingTorrent(
     migrateLegacyImports(migrationDir,raw,true);
   }
 
-  const torrents = queueEntries(raw);
-  const unique = (match?:Torrent) => {
-    const ticket = match && boundTicket(match);
-    if (ticket && ticketCount(raw,ticket)) throw conflict();
-    return match;
-  };
-  if (hashes.length) {
-    const matches = torrents.filter(t => {
-      const ids = [t.hash, t.infohash_v1, t.infohash_v2].map(transferId);
-      return hashes.some(hash => ids.includes(hash));
-    });
-    const supplied = listing ? [...hashes, listing] : hashes;
-    if (matches.length > 1 || rawMatches(raw, supplied).length !== matches.length) throw conflict();
-    const match = matches[0];
-    if (match && (rawMatches(raw, identities(match)).length !== 1 || aliasConflict(match, listing) ||
-        hashes.some(hash => aliasConflict(match, hash)))) throw conflict();
-    if (match && supplied.length > 1) {
-      const ids = [match.hash, match.infohash_v1, match.infohash_v2].map(transferId);
-      if (!supplied.every(hash => ids.includes(hash))) throw conflict();
-    }
-    return unique(match);
+	const torrents = queueEntries(raw);
+	const unique = (match?:Torrent) => {
+		const ticket = match && boundTicket(match);
+		if (ticket && ticketCount(raw,ticket)) throw conflict();
+		return match;
+	};
+	if (hashes.length) {
+		const matches = torrents.filter(t => {
+			const ids = [t.hash, t.infohash_v1, t.infohash_v2].map(transferId);
+			return hashes.some(hash => ids.includes(hash));
+		});
+		const supplied = listing ? [...hashes, listing] : hashes;
+		if (matches.length > 1 || rawMatches(raw, supplied).length !== matches.length) throw conflict();
+		const match = matches[0];
+		if (match && (rawMatches(raw, identities(match)).length !== 1 || aliasConflict(match, listing) ||
+				hashes.some(hash => aliasConflict(match, hash)))) throw conflict();
+		if (match && supplied.length > 1) {
+			const ids = [match.hash, match.infohash_v1, match.infohash_v2].map(transferId);
+			if (!supplied.every(hash => ids.includes(hash))) throw conflict();
+		}
+		return unique(match);
   }
   if (!allowTitleMatch || topics.length) return undefined;
   const wantedTitle = normalizeTitle(release.title);
