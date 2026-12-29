@@ -211,7 +211,7 @@ export function createDirectImporter(
   const retryMs = options.retryMs ?? DEFAULT_IMPORT_RETRY_MS;
   const timeoutMs = options.timeoutMs ?? DEFAULT_IMPORT_TIMEOUT_MS;
   const log = options.log ?? (() => undefined);
-  const states = new Map<string, ImportState>();
+
 
   // Only pre-dispatch or definitively failed attempts can be undone.
   // Persist the intent before changing the queue. No credentials or paths
@@ -234,6 +234,25 @@ export function createDirectImporter(
   // Changing a path, tag or optional alias must not hide an outstanding dispatch.
   const journal = (row: QbittorrentTorrent) => path.join(config.stateDir, "import-journal", digest(normalizeInfoHash(row.hash)));
   const metadata = (row:QbittorrentTorrent) => transferKey({...row,infohash_v1:undefined,infohash_v2:undefined});
+
+  // Rollback can clear the preparation journal. The retry budget for
+  // this exact request survives that transition and a process restart.
+  const budget = (row:QbittorrentTorrent) => path.join(config.stateDir,"import-retries",metadata(row));
+  function retryState(row:QbittorrentTorrent): ImportState {
+    const file = budget(row);
+    const saved = existsSync(file) ? JSON.parse(readFileSync(file,"utf8")) : {attempts:0,nextTryAt:0};
+    if (!Number.isSafeInteger(saved.attempts) || saved.attempts < 0 || !Number.isFinite(saved.nextTryAt)) {
+      throw new Error("invalid retry state");
+    }
+    return {original:row,attempts:saved.attempts,nextTryAt:saved.nextTryAt};
+  }
+
+  function saveBudget(state:ImportState) {
+    const file = budget(state.original);
+    mkdirSync(path.dirname(file),{recursive:true});
+    writeFileSync(file + ".tmp",JSON.stringify({attempts:state.attempts,nextTryAt:state.nextTryAt}),{mode:0o600,flush:true});
+    renameSync(file + ".tmp",file);
+  }
 
   function persist(row:QbittorrentTorrent, entry:Journal) {
     const file = journal(row);
@@ -258,7 +277,7 @@ export function createDirectImporter(
     if (!existsSync(journal(row))) return;
     const entry = JSON.parse(readFileSync(journal(row),"utf8")) as Journal;
     const ticket = boundTicket(row);
-    if (entry.metadata !== metadata(row) && ticket && entry.ticket && entry.ticket !== ticket &&
+    if (entry.metadata !== metadata(row) && ticket && entry.ticket !== ticket &&
         compatible({...row,infohash_v1:entry.infohash_v1,infohash_v2:entry.infohash_v2},row) &&
         deps.queue && stillAuthorized(row,await deps.queue(),false) && approved(config.stateDir,row,true)) {
       if (!entry.target) {
@@ -266,19 +285,28 @@ export function createDirectImporter(
         return;
       }
       const media = "churn-" + (entry.target.service === "radarr" ? "movie" : "series") + "-" + entry.target.arrId;
-      if (!splitTags(row.tags).includes(media)) throw new Error("transfer target changed");
+      const sameTarget = splitTags(row.tags).includes(media);
       if (entry.completed) {
-        const files = await deps.fileIds(entry.target);
+        const replacement = parseMediaDownloadTag(row.tags);
+        if (!replacement || (replacement.kind === "movie") !== (entry.target.service === "radarr")) {
+          throw new Error("invalid replacement");
+        }
+        const files = await deps.fileIds(entry.target).catch(error => {
+          if (!sameTarget && error instanceof UpstreamError && error.status === 404) return new Map<number,number>();
+          throw error;
+        });
         const wanted = entry.target.service === "radarr" ? [entry.target.arrId] : entry.target.episodeIds;
-        if (!wanted.length || wanted.some(id => !files.has(id))) throw new Error("missing target");
-        if (wanted.some(id => files.get(id) === undefined)) {
-          // A fresh verified request may restore deleted files. Never
-          // transfer the old completion receipt to that request.
+        if (!wanted.length || (sameTarget && wanted.some(id => !files.has(id)))) throw new Error("missing target");
+        const removed = wanted.every(id => files.get(id) === undefined);
+        if (!sameTarget && !removed) throw new Error("old target still present");
+        if (removed || wanted.some(id => files.get(id) === undefined)) {
+          // The next preview must independently identify the verified new
+          // target before it can send a command.
           if (!stillAuthorized(row,await deps.queue(),false)) throw new Error("transfer changed");
           rmSync(journal(row));
           return;
         }
-      }
+      } else if (!sameTarget) throw new Error("outstanding target changed");
       persist(row,{...entry,ticket,metadata:metadata(row)});
     }
     return readJournal(row);
@@ -312,38 +340,30 @@ export function createDirectImporter(
   }
 
   async function poll(torrents: QbittorrentTorrent[]): Promise<void> {
-    if (!states.size && !torrents.some(isImportedDirectDownload)) return;
+    if (!torrents.some(isImportedDirectDownload)) return;
     const guard = claim();
     if (!guard) return;
     try { await scan(torrents); } finally { guard.close(); }
   }
 
   async function scan(torrents: QbittorrentTorrent[]): Promise<void> {
-    const present = new Set<string>();
+
     let starts = 0;
     for (const torrent of torrents) {
       const hash = normalizeInfoHash(torrent.hash ?? torrent.infohash_v1);
       if (!hash || !isImportedDirectDownload(torrent)) {
         continue;
       }
-      present.add(hash);
+
       if (!approved(config.stateDir,torrent)) continue;
-      const previous = states.get(hash);
-      if (previous && !compatible(previous.original, torrent)) {
-        // The journal is authoritative even when the in-memory row is stale.
-        states.delete(hash);
-      } else if (previous) {
-        previous.original = torrent;
-        if (previous.running) previous.running.original = torrent;
-      }
-      const state = states.get(hash);
+      let state: ImportState;
       try {
+        state = retryState(torrent);
         const entry = await restoreJournal(torrent);
         if (entry && (entry.infohash_v1 !== torrent.infohash_v1 || entry.infohash_v2 !== torrent.infohash_v2)) {
           persist(torrent,entry);
         }
         if (entry?.completed) {
-          states.delete(hash);
           if (!splitTags(torrent.tags).includes(DIRECT_IMPORTED_TAG) && deps.queue &&
               stillAuthorized(torrent,await deps.queue(),false)) {
             await deps.addTags(hash,[DIRECT_IMPORTED_TAG]);
@@ -351,15 +371,13 @@ export function createDirectImporter(
           continue;
         }
         if (entry?.command && entry.target && entry.before) {
-          const tracking = state ?? {original:torrent,attempts:0,nextTryAt:0};
+          const tracking = state;
           tracking.running = {dispatch:entry.dispatch,original:torrent,service:entry.target.service,
             commandId:entry.command.id,startedAt:entry.command.startedAt,target:entry.target,
             before:new Map(entry.before.map(([id,old]) => [id,old ?? undefined]))};
-          states.set(hash,tracking);
           await follow(hash,torrent,tracking);
           continue;
         }
-        if (state?.running) states.delete(hash);
         if (entry) {
           if (entry.acceptedUntil && now() < entry.acceptedUntil) continue;
           if (entry.target && entry.before) await retryStatus(hash, torrent);
@@ -370,23 +388,19 @@ export function createDirectImporter(
         log("direct import: cannot verify the outstanding import for " + hash);
         continue;
       }
-      if (state && state.attempts >= DIRECT_IMPORT_MAX_ATTEMPTS) {
+      if (state.attempts >= DIRECT_IMPORT_MAX_ATTEMPTS) {
+        if (splitTags(torrent.tags).includes(DIRECT_IMPORT_FAILED_TAG)) continue;
         await giveUp(hash, state.original, torrent.name ?? hash, "retry limit reached");
         continue;
       }
       if (!awaitsDirectImport(torrent) || starts >= STARTS_PER_POLL) {
         continue;
       }
-      if (state && now() < state.nextTryAt) {
+      if (now() < state.nextTryAt) {
         continue;
       }
-      if (await start(hash, torrent, state ?? { original: torrent, attempts: 0, nextTryAt: 0 })) {
+      if (await start(hash, torrent, state)) {
         starts += 1;
-      }
-    }
-    for (const hash of states.keys()) {
-      if (!present.has(hash)) {
-        states.delete(hash);
       }
     }
   }
@@ -500,8 +514,7 @@ export function createDirectImporter(
         await reconcileUncertain(hash, torrent);
         return true;
       }
-      await untag(hash, torrent);
-      await fail(hash, name, state, `${service} refused the import: ${errorMessage(error)}`);
+      await fail(hash, name, state, `${service} refused the import: ${errorMessage(error)}`,true);
       return true;
     }
     if (typeof command.id !== "number") {
@@ -509,7 +522,6 @@ export function createDirectImporter(
       if (saved) persist(torrent,{...saved,acceptedUntil:now()+timeoutMs});
       // Accepted without an id to follow. The import history still triggers the
       // Jellyfin scan, so leave it tagged as imported.
-      states.delete(hash);
       log(`direct import: sent ${name} to ${service}`);
       return true;
     }
@@ -517,8 +529,6 @@ export function createDirectImporter(
     const record = readJournal(torrent);
     if (!record || record.dispatch !== dispatch) return true;
     persist(torrent,{...record,command:{id:command.id,startedAt}});
-    state.running = { dispatch, original: torrent, service, commandId: command.id, startedAt, target, before };
-    states.set(hash, state);
     log(`direct import: sent ${name} to ${service} (${files.length} file${files.length === 1 ? "" : "s"})`);
     return true;
   }
@@ -552,7 +562,6 @@ export function createDirectImporter(
     // Keep the pre-dispatch evidence, including its original timestamp.
     const record = readJournal(original);
     if (record?.command) persist(original,{...record,command:undefined});
-    states.delete(hash);
     await retryStatus(hash, original);
   }
 
@@ -593,6 +602,7 @@ export function createDirectImporter(
           if (!stillAuthorized(original,await deps.queue())) return;
         }
         persist(original,{...saved,command:undefined,completed:true});
+        rmSync(budget(original),{force:true});
         log(`direct import: ${original.name ?? hash} is in the library`);
         return;
       }
@@ -634,18 +644,18 @@ export function createDirectImporter(
         return;
       }
       state.running = undefined;
-      await untag(hash, running.original);
       await fail(hash, name, state, status === "completed" ? running.service + " finished without importing it"
-        : running.service + " import " + status + (command.message ? ": " + command.message : ""));
+        : running.service + " import " + status + (command.message ? ": " + command.message : ""),true);
       return;
     }
     await reconcile();
   }
 
-  async function fail(hash: string, name: string, state: ImportState, reason: string): Promise<void> {
+  async function fail(hash: string, name: string, state: ImportState, reason: string, rollback = false): Promise<void> {
     state.attempts += 1;
     state.nextTryAt = now() + retryMs;
-    states.set(hash, state);
+    saveBudget(state);
+    if (rollback) await untag(hash,state.original);
     if (state.attempts >= DIRECT_IMPORT_MAX_ATTEMPTS) {
       await giveUp(hash, state.original, name, reason);
       return;
@@ -662,7 +672,6 @@ export function createDirectImporter(
       if (updated.some(row => compatible(original,row) && splitTags(row.tags).includes(DIRECT_IMPORT_FAILED_TAG))) {
         const record = readJournal(original);
         if (record && !record.target) rmSync(journal(original));
-        states.delete(hash);
       }
     } catch {
       // Keep the state; the next poll tries to tag it again.
@@ -727,8 +736,8 @@ export function createDirectImporter(
     // are confirmed. Any interruption before unlink restores the warning.
     await deps.removeTags(hash,[DIRECT_IMPORTED_TAG]);
     if (!stillAuthorized(row,await deps.queue(),false)) throw refuse();
+    rmSync(budget(row),{force:true});
     rmSync(journal(row));
-    states.delete(hash);
   }
 
   return { poll, authorizeRetry };

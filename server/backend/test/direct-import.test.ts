@@ -1,6 +1,6 @@
 import { UpstreamError } from "../src/errors.js";
 import { importState } from "./import-state.js";
-import { recoverPendingImport } from "../src/direct-grab.js";
+import { recoverPendingImport, withImportStatus, finishedDirectDownloadMessage } from "../src/direct-grab.js";
 import { describe, expect, it } from "vitest";
 
 import type { AppConfig } from "../src/config.js";
@@ -445,6 +445,10 @@ it.each(["ok","rootless","twin","removed","lostRollback"])("checks direct design
     removeTags: async (id, removed) => client.removeTags([id], removed),
   });
   await createDirectImporter({...config(), stateDir}, { deps:fake.deps, now:() => 0 }).poll([row()]);
+  if (mode === "twin") {
+    const status = withImportStatus(await fake.deps.queue!(),stateDir);
+    expect(finishedDirectDownloadMessage(status[0]!,"Sonarr")).toContain("not verified");
+  }
   expect(fake.started).toHaveLength(["ok","rootless"].includes(mode) ? 1 : 0);
   expect(tags.includes("churn-imported")).toBe(["ok","rootless"].includes(mode));
 });
@@ -478,7 +482,8 @@ it.each(["preview", "command"])("retries safely after a queue outage at %s and r
       row = {...row, tags:row.tags!.split(",").filter(t => !tags.includes(t)).join(",")};
     }
   });
-  const make = () => createDirectImporter(settings,{deps:fake.deps,now:() => 0});
+  let clock = 0;
+  const make = () => createDirectImporter(settings,{deps:fake.deps,now:() => clock});
   const first = make();
   await first.poll([row]);
   if (mode === "command") {
@@ -492,6 +497,7 @@ it.each(["preview", "command"])("retries safely after a queue outage at %s and r
   await second.poll([row]);
   expect(row.tags).not.toContain("churn-imported");
   firstRun = false;
+  clock += 180000;
   await second.poll([row]);
   expect(fake.started).toHaveLength(mode === "command" ? 2 : 1);
 });
@@ -825,7 +831,7 @@ it("retires a failed preparation after three throwing marker writes",async () =>
   expect(fake.started).toHaveLength(0);
 });
 
-it.each(["tracked","history","replaced","prepared","deleted","unrelated"])("resumes a verified dispatch after restart: %s",async mode => {
+it.each(["tracked","history","replaced","prepared","deleted","unrelated","newId","legacyPrepared","legacyReplaced","legacyDeleted"])("resumes a verified dispatch after restart: %s",async mode => {
   const settings = config();
   let t = 1000, landed = false, sends = 0, queries = 0, outage = false;
   let tags:string[] = [];
@@ -836,16 +842,22 @@ it.each(["tracked","history","replaced","prepared","deleted","unrelated"])("resu
     removeTags:async (_:string[],removed:string[]) => {tags = tags.filter(t => !removed.includes(t));}
   };
   async function verify(ticket:string) {
-    tags = ["churn-direct","churn-series-3","churn-request-"+ticket,"churn-unverified"];
-    await recoverPendingImport(client,{hash:HASH,media:"churn-series-3",owner:"-",coverage:"-"},settings.stateDir);
+    if(mode.startsWith("legacy") && ticket === "first") {
+      tags = ["churn-direct","churn-series-3","churn-import"];
+      return;
+    }
+    const media = ticket === "second" && mode === "newId" ? "churn-series-9" : "churn-series-3";
+    tags = ["churn-direct",media,"churn-request-"+ticket,"churn-unverified"];
+    await recoverPendingImport(client,{hash:HASH,media,owner:"-",coverage:"-"},settings.stateDir);
   }
   await verify("first");
   const fake = fakes({
+    preview:async () => tags.includes("churn-series-9") ? [{...episodeItem,series:{id:9},episodes:[{id:18}]}] : [episodeItem],
     queue:async () => outage ? [] : [row()],
-    addTags:async (_,added) => {tags.push(...added); if(mode === "prepared" && t === 1000) outage = true;},
+    addTags:async (_,added) => {tags.push(...added); if(["prepared","legacyPrepared"].includes(mode) && t === 1000) outage = true;},
     removeTags:async (_,removed) => {tags = tags.filter(t => !removed.includes(t));},
-    start:async () => { sends++; if(mode === "history" || mode === "replaced") throw new Error("lost"); return {id:99}; },
-    fileIds:async () => new Map([[12,landed ? 77 : undefined]]),
+    start:async () => { sends++; if(mode === "history" || ["replaced","legacyReplaced"].includes(mode)) throw new Error("lost"); return {id:99}; },
+    fileIds:async target => target.arrId === 9 ? new Map([[18,undefined]]) : new Map([[12,landed ? 77 : undefined]]),
     command:async (_,id) => {queries++; return {id,status:landed ? "completed" : "queued"};},
     commands:async () => [],
     history:async () => landed ? [{seriesId:3,episodeId:12,eventType:"downloadFolderImported",downloadId:mode === "unrelated" ? "d".repeat(40) : HASH,date:new Date(t).toISOString()}] : []
@@ -854,17 +866,17 @@ it.each(["tracked","history","replaced","prepared","deleted","unrelated"])("resu
   const poll = () => make().poll([row()]);
   await poll();
   t += 1000;
-  if(mode === "replaced" || mode === "prepared") {
+  if(["replaced","legacyReplaced"].includes(mode) || ["prepared","legacyPrepared"].includes(mode)) {
     outage = false;
     await verify("second");
     await poll();
-    if(mode === "replaced") {
+    if(["replaced","legacyReplaced"].includes(mode)) {
       expect(sends).toBe(1);
       t += 7200000;
       await make().authorizeRetry(HASH,"churn-series-3");
     }
     await poll();
-    expect(sends).toBe(mode === "prepared" ? 1 : 2);
+    expect(sends).toBe(["prepared","legacyPrepared"].includes(mode) ? 1 : 2);
     return;
   }
   if(mode === "tracked") {
@@ -879,7 +891,7 @@ it.each(["tracked","history","replaced","prepared","deleted","unrelated"])("resu
     expect(sends).toBe(1);
     return;
   }
-  if (mode === "deleted") {
+  if (["newId","deleted","legacyDeleted"].includes(mode)) {
     landed = false;
     await verify("second");
     await poll();
@@ -902,4 +914,24 @@ it("rechecks selection after preview before dispatch",async () => {
   await importer(fake.deps,{t:100}).poll([torrent()]);
   expect(fake.started).toHaveLength(0);
   expect(fake.calls).toContain("remove aaaa churn-imported");
+});
+
+it("keeps the retry deadline and three-attempt limit across restarts",async () => {
+  const settings = config();
+  let row = torrent(), t = 1000;
+  const fake = fakes({
+    queue:async () => [row],
+    addTags:async (_,tags) => {row = {...row,tags:row.tags+","+tags.join(",")};},
+    removeTags:async (_,tags) => {row = {...row,tags:row.tags!.split(",").filter(tag => !tags.includes(tag)).join(",")};},
+    command:async () => ({id:77,status:"failed"})
+  });
+  const poll = () => createDirectImporter(settings,{deps:fake.deps,now:()=>t,retryMs:1000}).poll([row]);
+  for (let i=0;i<5;i++) {
+    await poll();
+    await poll();
+    await poll();
+    expect(fake.started.length).toBe(Math.min(3,i+1));
+    t += 1500;
+  }
+  expect(row.tags).toContain("churn-import-failed");
 });

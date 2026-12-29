@@ -191,11 +191,18 @@ export function isDirectDownloadTorrent(torrent: QbittorrentTorrent): boolean {
 /** Status line for a finished direct download that is not playable yet. */
 const receiptPresent = Symbol("verified transfer");
 export function withImportStatus(torrents: QbittorrentTorrent[], dir: string): QbittorrentTorrent[] {
+  const tickets = new Set<string>();
+  const counts = new Map<string,number>();
+  for (const row of torrents) {
+    if (!row) continue;
+    if (typeof row.tags === "string") for (const tag of splitTags(row.tags)) tickets.add(tag);
+    for (const id of new Set(identities(row))) counts.set(id,(counts.get(id) ?? 0)+1);
+  }
   return queueEntries(torrents).map(row => {
     const ticket = boundTicket(row);
     if (!ticket) return row;
-    const verified = approved(dir,row) && !ticketCount(torrents,ticket) &&
-      rawMatches(torrents,identities(row)).length === 1;
+    const ids = identities(row);
+    const verified = !tickets.has(ticket) && ids.length > 0 && ids.every(id => counts.get(id) === 1) && approved(dir,row);
     return {...row,[receiptPresent]:verified};
   });
 }
