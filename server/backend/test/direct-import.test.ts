@@ -880,7 +880,7 @@ it("retires a failed preparation after three throwing marker writes",async () =>
   expect(fake.started).toHaveLength(0);
 });
 
-it.each(["gone","legacyAlias","returning","latePin","restored","retryRegrab","aliasLate","pinnedAgain","aliasReconcile","sentAgain","partialTerminal","retrySwitch","forgotten","repairLost","runningSwitch","lostSwitch","lateDeselect","pendingExpansion","vanished","tracked","round","pack","joined","twice","outage","retarget","interrupted","exhaust","incomplete","expanded","mixed","moved","history","replaced","prepared","deleted","unrelated","badPath","newId","legacyPrepared","legacyReplaced","legacyDeleted"])("resumes a verified dispatch after restart: %s",async mode => {
+it.each(["ambiguousSent","gone","legacyAlias","returning","latePin","restored","retryRegrab","aliasLate","pinnedAgain","aliasReconcile","sentAgain","partialTerminal","retrySwitch","forgotten","repairLost","runningSwitch","lostSwitch","lateDeselect","pendingExpansion","vanished","tracked","round","pack","joined","twice","outage","retarget","interrupted","exhaust","incomplete","expanded","mixed","moved","history","replaced","prepared","deleted","unrelated","badPath","newId","legacyPrepared","legacyReplaced","legacyDeleted"])("resumes a verified dispatch after restart: %s",async mode => {
   const cfg = config();
   let t = mode === "round" ? 1500 : 1000, landed = false, sends = 0, queries = 0, outage = false;
   let tags:string[] = [];
@@ -903,9 +903,12 @@ it.each(["gone","legacyAlias","returning","latePin","restored","retryRegrab","al
     await recoverPendingImport(client,{hash:HASH,media,owner:"-",coverage:"-"},cfg.stateDir);
   }
   if (mode.endsWith("Alias") || mode==="aliasLate") migrateLegacyImports(cfg.stateDir,[torrent(),adding(torrent({hash:"e".repeat(64)}),[SENT])]);
-  if (mode==="sentAgain") migrateLegacyImports(cfg.stateDir,[torrent({tags:torrent().tags+",churn-imported"})]);
+  if (mode==="sentAgain" || mode==="ambiguousSent") {
+    if(mode==="sentAgain") migrateLegacyImports(cfg.stateDir,[]);
+    migrateLegacyImports(cfg.stateDir,[adding(torrent(),mode==="sentAgain"?[SENT]:[SENT,"churn-series-11"])]);
+  }
   if (mode==="restored") {
-    migrateLegacyImports(cfg.stateDir,[]);
+    migrateLegacyImports(cfg.stateDir,[torrent({hash:"c".repeat(40)})]);
     tags=["churn-direct",SERIES,"churn-import"];
     expect(approved(cfg.stateDir,row())).toBe(false);
     await recoverPendingImport(client,{hash:HASH,media:SERIES,owner:"-",coverage:"-"},cfg.stateDir);
@@ -978,7 +981,7 @@ it.each(["gone","legacyAlias","returning","latePin","restored","retryRegrab","al
     expect(sends).toBe(["prepared","legacyPrepared"].includes(mode) ? 1 : 2);
     return;
   }
-  if(mode==="sentAgain"){
+  if(mode==="sentAgain"||mode==="ambiguousSent"){
     expect(sends).toBe(0);
     await make().authorizeRetry(HASH,SERIES);
     await poll();
@@ -1481,6 +1484,7 @@ it("allows checked recovery of a pre-upgrade dispatch marker",async()=>{
 it("rejects a malformed migration snapshot without freezing empty grants",()=>{
   const cfg=config();
   expect(()=>migrateLegacyImports(cfg.stateDir,{} as never)).toThrow();
+  migrateLegacyImports(cfg.stateDir,[]);
   migrateLegacyImports(cfg.stateDir,[torrent(),{hash:"b".repeat(40),tags:"other"}]);
   expect(approved(cfg.stateDir,torrent())).toBe(true);
 });

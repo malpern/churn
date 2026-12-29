@@ -23,6 +23,8 @@ async function unconfirmed(test: ReturnType<typeof scenario>) {
   await expect(test.run()).rejects.toMatchObject({code: "download_unconfirmed"});
 }
 
+const magnet="magnet:?xt=urn:btih:";
+const hybrid="magnet:?xt=urn:btmh:1220";
 function scenario(confirmAt: number, pending = 1, mode = "normal") {
   const deferred: (() => Promise<void>)[] = [];
   const beforeDeletion: number[][] = [];
@@ -170,7 +172,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
     },
   };
   const run = () => grabTorrentDirect(config,
-    { size: 42, infoHash: mode === "lateAlias" ? "c".repeat(64) : mode === "magnet:badV2" ? "e".repeat(64) : mode === "magnet:mismatch" ? PRIMARY : mode === "badListing" ? "xyz" : mode === "zeroListing" ? "0".repeat(40) : mode === "magnet:zeros" ? undefined : mode === "lost" || mode === "swapped" || mode.startsWith("brief") ? undefined : mode.startsWith("magnet:") || ["incomplete", "different"].includes(mode) ? OTHER : PRIMARY, title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: mode === "provisional" || mode === "earlySize" ? "magnet:?xt=urn:btih:" + PRIMARY + "#title" : mode === "fragment" ? "magnet:?dn=Example#&xt=urn:btih:" + PRIMARY : mode === "magnet:zeros" ? "magnet:?xt=urn:btih:" + PRIMARY : mode === "ftp" ? "ftp://test.invalid/release" : mode.startsWith("invalidTopic:") ? "magnet:?xt=" + mode.slice(13) : mode.startsWith("magnet:conflict") ? "magnet:?xt=urn:btih:" + "a".repeat(40) + "&xt=urn:btih:" + PRIMARY : ["magnet:btmh", "magnet:badV1", "magnet:split", "magnet:split-reverse"].includes(mode) ? "magnet:?xt=urn:btmh:1220" + "a".repeat(64) : mode.startsWith("magnet:") ? "magnet:?xt=urn:btih:" + OTHER : "https://prowlarr.test/1/download?link=example" },
+    { size: 42, infoHash: mode === "lateAlias" ? "c".repeat(64) : mode === "magnet:badV2" ? "e".repeat(64) : mode === "magnet:mismatch" ? PRIMARY : mode === "badListing" ? "xyz" : mode === "zeroListing" ? "0".repeat(40) : mode === "magnet:zeros" ? undefined : mode === "lost" || mode === "swapped" || mode.startsWith("brief") ? undefined : mode.startsWith("magnet:") || ["incomplete", "different"].includes(mode) ? OTHER : PRIMARY, title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: mode === "provisional" || mode === "earlySize" ? magnet + PRIMARY + "#title" : mode === "fragment" ? "magnet:?dn=Example#&xt=urn:btih:" + PRIMARY : mode === "magnet:zeros" ? magnet + PRIMARY : mode === "ftp" ? "ftp://test.invalid/release" : mode.startsWith("invalidTopic:") ? "magnet:?xt=" + mode.slice(13) : mode.startsWith("magnet:conflict") ? magnet + "a".repeat(40) + "&xt=urn:btih:" + PRIMARY : ["magnet:btmh", "magnet:badV1", "magnet:split", "magnet:split-reverse"].includes(mode) ? hybrid + "a".repeat(64) : mode.startsWith("magnet:") ? magnet + OTHER : "https://prowlarr.test/1/download?link=example" },
     { kind: "series", arrId: 1, title: "South Park", coverage: { seasonNumbers: [28], episodeNumbers: [1] } },
     { client, signal: controller.signal, actor: { id: "sam", name: "Sam", isAdmin: false },
       quota: { reserve: async (_, n) => { accounting.push(n); }, release: (_, n) => { accounting.push(-n); } },
