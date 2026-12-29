@@ -293,7 +293,8 @@ function ticketCount(queue: unknown, ticket: string): number {
 function aliasConflict(row: QbittorrentTorrent, listing?: string): boolean {
   if (!listing) return false;
   const explicit = transferId(listing.length === 40 ? row.infohash_v1 : row.infohash_v2);
-  return !!explicit && explicit !== listing;
+  if (explicit) return explicit !== listing;
+  return listing.length === 40 && transferId(row.hash) === listing && !!transferId(row.infohash_v2);
 }
 
 function identities(row: QbittorrentTorrent): string[] {
@@ -434,9 +435,12 @@ export async function grabTorrentDirect(
         : typeof t?.hash === "string" && transferId(t.hash) === authorizedHash);
       for (const field of ["hash", "infohash_v1", "infohash_v2"]) {
         const seen = typeof raw?.[field] === "string" ? transferId(raw[field]) : undefined;
-        if (!seen) continue;
-        if (observedIDs.has(field) && observedIDs.get(field) !== seen) ambiguous = true;
-        observedIDs.set(field, seen);
+        if (raw && observedIDs.has(field) && observedIDs.get(field) !== seen) ambiguous = true;
+        if (seen) observedIDs.set(field, seen);
+      }
+      for (const id of supplied) {
+        const alias = observedIDs.get(id.length === 40 ? "infohash_v1" : "infohash_v2");
+        if (alias && alias !== id) ambiguous = true;
       }
       if (rawMatches(queue, [...known, ...observedIDs.values()]).length > 1) ambiguous = true;
       if (ambiguous) return undefined;

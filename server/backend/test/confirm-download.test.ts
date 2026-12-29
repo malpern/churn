@@ -53,6 +53,8 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
         const rows = ["a", "b"].map(c => ({hash: c.repeat(40), state: "downloading"}));
         return mode.endsWith("reverse") ? rows.reverse() : rows;
       }
+      if (mode === "magnet:truncated") return [{hash: "c".repeat(40), infohash_v2: "c".repeat(64), state: "downloading",
+        category: "churn-tv", tags: "churn-direct,churn-import,churn-series-1,churn-user-0123456789abcdef,churn-covers-s28-e1"}];
       if (mode === "magnet:noImport") return [{hash: "c".repeat(40), category: "churn-tv", state: "downloading", tags: "churn-direct,churn-series-1"}];
       if (mode === "magnet:badV1" || mode === "magnet:badV2") return [{hash: "c".repeat(40),
           infohash_v1: "d".repeat(40), infohash_v2: "a".repeat(64), category: "churn-tv", state: "downloading",
@@ -86,6 +88,8 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
         if ((mode === "meta" || (mode === "earlySize" && !tags.includes("churn-import"))) && polls === 1) return [{ ...entry, size: 0, state: "metaDL" }];
         if (mode === "lateTags" && polls === 1) return [{ ...entry, tags: "" }];
         if (mode === "badTwin" || (mode === "lateTwin" && polls === 2)) return [entry, {...entry, hash: "d".repeat(40), name: 2 as never}];
+        if (mode === "truncated") return [{...entry, infohash_v2:"b".repeat(64)}];
+        if (mode === "vanished" && polls === 1) return [{...entry, infohash_v1:"d".repeat(40), tags:tags.replace("churn-series-1","")}];
         if (mode === "lateAlias") return polls === 1 ? [entry, {...entry, tags: ""}] : [{...entry, infohash_v2:"c".repeat(64)}];
         if (mode === "swapped" && polls === 1) return [{...entry, hash: "d".repeat(40), state: 5 as never}];
         if (mode === "wrongID") return [{ ...entry, tags, hash: "d".repeat(40) }];
@@ -465,13 +469,13 @@ it.each(["existingExtra", "existingWrong", "ftp"])("blocks incompatible direct d
   expect(test.counts().adds).toBe(0);
 });
 
-it.each(["normal", "twin", "changed", "alias", "before", "during", "changedSecondary"])("rechecks recovery before enabling %s", async mode => {
+it.each(["normal", "twin", "changed", "alias", "before", "during", "changedSecondary", "onlyV2"])("rechecks recovery before enabling %s", async mode => {
   const hash = "a".repeat(40), provider = "b".repeat(64), media = "churn-series-7";
   let tags = ["churn-direct", "churn-unverified", media, "churn-request-1"];
   const client = {
     getTorrents: async () => {
       const adding = tags.includes("churn-import");
-      const one = {hash, infohash_v1: mode === "changedSecondary" && adding ? "f".repeat(40) : mode === "during" && !adding ? hash : "e".repeat(40), state: "downloading", category: "churn-tv", tags: tags.join(","),
+      const one = {hash, infohash_v1: mode === "onlyV2" ? undefined : mode === "changedSecondary" && adding ? "f".repeat(40) : mode === "during" && !adding ? hash : "e".repeat(40), state: "downloading", category: "churn-tv", tags: tags.join(","),
         infohash_v2: adding && mode === "changed" ? undefined : provider};
       if (mode === "alias") return [one, {...one, hash: "c".repeat(40), infohash_v2: undefined, tags: ""}];
       return adding && mode === "twin" ? [one, {...one, hash: "c".repeat(40), infohash_v2: undefined}] : [one];
@@ -482,7 +486,7 @@ it.each(["normal", "twin", "changed", "alias", "before", "during", "changedSecon
       tags = tags.filter(t => !values.includes(t));
     },
   };
-  const result = recoverPendingImport(client, {hash: ["before", "during"].includes(mode) ? hash : provider, owner: "-", media, coverage: "-"});
+  const result = recoverPendingImport(client, {hash: ["before", "during", "onlyV2"].includes(mode) ? hash : provider, owner: "-", media, coverage: "-"});
   if (mode === "normal") {
     await result;
     expect(tags).toEqual(["churn-direct", media, "churn-import"]);
@@ -563,7 +567,7 @@ it("accounts for newly known size on authorization readback and ignores display 
   expect(test.deferred).toHaveLength(0);
 });
 
-it.each(["magnet:badV1", "magnet:badV2", "magnet:split", "magnet:split-reverse"])("rejects an explicit conflicting alias for %s", async mode => {
+it.each(["magnet:truncated", "magnet:badV1", "magnet:badV2", "magnet:split", "magnet:split-reverse"])("rejects an explicit conflicting alias for %s", async mode => {
   await expect(scenario(1, 1, mode).run()).rejects.toMatchObject({code: "conflicting_transfer"});
 });
 it("keeps authorization staged when shutdown interrupts the verification read", async () => {
@@ -577,6 +581,13 @@ it("keeps authorization staged when shutdown interrupts the verification read", 
 it("remembers ambiguous handles before the advertised alias arrives", async () => {
   const test = scenario(1, 1, "lateAlias");
   await expect(test.run()).rejects.toMatchObject({code:"download_unconfirmed"});
+  await test.deferred[0]!();
+  expect(test.importable()).toBe(false);
+});
+
+it.each(["vanished", "truncated"])("requires consistent explicit v1 evidence for %s", async mode => {
+  const test = scenario(1, 1, mode);
+  await expect(test.run()).rejects.toMatchObject({code: "download_unconfirmed"});
   await test.deferred[0]!();
   expect(test.importable()).toBe(false);
 });
