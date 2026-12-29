@@ -1,8 +1,10 @@
+import { UpstreamError } from "../src/errors.js";
 import { expect, it } from "vitest";
 import type { AppConfig } from "../src/config.js";
 import { grabTorrentDirect } from "../src/direct-grab.js";
 
 function scenario(confirmAt: number, pending = 1, mode = "normal") {
+  const deferred: (() => Promise<void>)[] = [];
   let elapsed = 0;
   let polls = 0;
   let adds = 0;
@@ -22,6 +24,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
     addTorrent: async (input: { tags?: string[] }) => {
       adds++;
       tags = (input.tags ?? []).join(",");
+      if (mode === "unauthorized" || mode === "http") throw new UpstreamError("qbittorrent", mode, "Rejected");
       if (mode === "lost") throw new Error("connection lost");
       return { added: 1 - pending, pending, failed: 0, torrentIds: [] };
     },
@@ -30,14 +33,14 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
   const run = () => grabTorrentDirect(config,
     { infoHash: mode === "lost" ? undefined : "c".repeat(40), title: "South.Park.S28E01", downloadUrl: "https://prowlarr.test/1/download?link=example" },
     { kind: "series", arrId: 1, title: "South Park" },
-    { client, monotonic: () => elapsed, pause: async ms => { elapsed += mode === "slow" ? 7000 : ms; } });
-  return { run, removed, counts: () => ({ polls, adds }) };
+    { client, deferCleanup: work => { deferred.push(work); }, monotonic: () => elapsed, pause: async ms => { elapsed += mode === "slow" ? 7000 : ms; } });
+  return { run, removed, deferred, ticket: () => tags.split(",").find(t => t.startsWith("churn-request-")), counts: () => ({ polls, adds }) };
 }
 
 it.each([0, 1])("does not report a rejected remote link as grabbed (pending %i)", async pending => {
   const test = scenario(Infinity, pending);
   await expect(test.run()).rejects.toMatchObject({ code: "download_unconfirmed", statusCode: 502 });
-  expect(test.counts()).toEqual({ polls: 5, adds: 1 });
+  expect(test.counts()).toEqual({ polls: 8, adds: 1 });
 });
 
 it("waits for this exact request and never sends a second one", async () => {
@@ -53,7 +56,7 @@ it("handles simultaneous adds by exact hash without accepting an unrelated title
 it("allows a queue read to fail and removes only its own temporary tag", async () => {
   const test = scenario(2, 1, "transient");
   await expect(test.run()).resolves.toMatchObject({ alreadyDownloading: false });
-  expect(test.removed).toEqual([expect.stringMatching(/^churn-request-[0-9a-f-]{36}$/)]);
+  expect(test.removed).toEqual([test.ticket()]);
 });
 
 it.each(["error", "missingFiles"])("does not confirm a ticket in %s", async state => {
@@ -70,4 +73,26 @@ it("stops polling when the deadline passes during a wait", async () => {
   const test = scenario(2, 1, "slow");
   await expect(test.run()).rejects.toMatchObject({ code: "download_unconfirmed" });
   expect(test.counts()).toEqual({ polls: 1, adds: 1 });
+});
+
+it.each(["unauthorized", "http"])("preserves a definitive %s rejection", async mode => {
+  const test = scenario(Infinity, 1, mode);
+  await expect(test.run()).rejects.toMatchObject({ code: "qbittorrent_grab_failed" });
+  expect(test.deferred).toHaveLength(0);
+  expect(test.removed).toEqual([test.ticket()]);
+});
+
+it("covers the full confirmation window and cleans up a late transfer independently", async () => {
+  const slow = scenario(8);
+  const late = scenario(9);
+  await Promise.all([
+    expect(slow.run()).resolves.toMatchObject({ alreadyDownloading: false }),
+    expect(late.run()).rejects.toMatchObject({ code: "download_unconfirmed" }),
+  ]);
+  expect(slow.removed).toEqual([slow.ticket()]);
+  expect(late.removed).toEqual([]);
+  expect(late.ticket()).not.toBe(slow.ticket());
+  await late.deferred[0]!();
+  expect(late.counts().polls).toBe(9);
+  expect(late.removed).toEqual([late.ticket()]);
 });

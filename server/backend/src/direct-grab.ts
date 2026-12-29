@@ -116,6 +116,7 @@ type GrabClient = Pick<ReturnType<typeof createQbittorrentClient>,
 
 export interface DirectGrabOptions {
   client?: GrabClient;
+  deferCleanup?: (work: () => Promise<void>) => void;
   monotonic?: () => number;
   pause?: (ms: number) => Promise<void>;
   actor?: AuthUser;
@@ -297,6 +298,7 @@ export async function grabTorrentDirect(
   }
 
   const ticket = /^https?:/i.test(url) ? "churn-request-" + randomUUID() : undefined;
+  let unresolved = false;
   const bytes = release.size ?? 0;
   if (options.quota && options.actor) {
     await options.quota.reserve(options.actor, bytes);
@@ -328,7 +330,9 @@ export async function grabTorrentDirect(
       autoTMM: false,
     }).catch(error => {
       // A dropped response can still leave a live transfer. Verify by ticket.
-      if (!ticket) throw error;
+      if (!ticket || error instanceof ApiError) throw error;
+      if (error instanceof UpstreamError && (error.kind === "unauthorized" ||
+          (error.kind === "http" && (error.status ?? 400) < 500 && error.status !== 408))) throw error;
       return undefined;
     });
     if (ticket && !(result && result.added === 1 && !result.pending && !result.failed &&
@@ -338,7 +342,7 @@ export async function grabTorrentDirect(
       const deadline = now() + 6500;
       const hash = normalizeInfoHash(release.infoHash);
       let found = false;
-      for (const delay of [0, 250, 500, 1000, 2000]) {
+      for (const delay of [0, 250, 500, 1000, 1000, 1000, 1000, 1500]) {
         if (now() + delay >= deadline) break;
         if (delay) await pause(delay);
         let queue: QbittorrentTorrent[];
@@ -361,7 +365,8 @@ export async function grabTorrentDirect(
           return { title: release.title?.trim() || target.title, savePath, alreadyDownloading: true };
         }
       }
-      if (!found) throw new ApiError(502, "download_unconfirmed",
+      unresolved = !found;
+      if (unresolved) throw new ApiError(502, "download_unconfirmed",
         "Churn couldn’t confirm this download. Check Downloads before trying another copy.");
     }
   } catch (error) {
@@ -379,9 +384,29 @@ export async function grabTorrentDirect(
     }
     throw directGrabError(error);
   } finally {
-    if (ticket) await client.deleteRequestTag(ticket).catch(() => undefined);
-    if (options.quota && options.actor) {
-      options.quota.release(options.actor.id, bytes);
+    const cleanup = async () => {
+      if (ticket) await client.deleteRequestTag(ticket).catch(() => undefined);
+      if (options.quota && options.actor) options.quota.release(options.actor.id, bytes);
+    };
+    if (ticket && unresolved) {
+      // Keep the reservation while the provider may still finish. Never
+      // resubmit the URL. Only remove this request's tag, even on timeout.
+      const reconcile = async () => {
+        try {
+          const pause = options.pause ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
+          for (const delay of [2000, 5000, 10000, 20000, 30000]) {
+            await pause(delay);
+            const queue = await client.getTorrents(Math.min(1200, config.requestTimeoutMs)).catch(() => []);
+            if (queue.some(t => splitTags(t.tags).includes(ticket))) break;
+          }
+        } finally {
+          await cleanup();
+        }
+      };
+      if (options.deferCleanup) options.deferCleanup(reconcile);
+      else void reconcile();
+    } else {
+      await cleanup();
     }
   }
 
