@@ -66,8 +66,9 @@ export function registerIPhoneDownloads(app: FastifyInstance, sessions: SessionS
         try {
           await writeFile(tmp, JSON.stringify(next), { mode: 0o600, flag: "wx" });
           await rename(tmp, file);
-        } finally {
-          await rm(tmp, { force: true });
+        } catch (error) {
+          await rm(tmp, { force: true }).catch(() => undefined);
+          throw error;
         }
         phones = next;
       }
