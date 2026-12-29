@@ -269,6 +269,7 @@ const usableStates = new Set([
 ]);
 
 function transferId(value: string | undefined): string | undefined {
+  if (typeof value !== "string") return undefined;
   const id = normalizeInfoHash(value);
   return /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(id) && !/^0+$/.test(id) ? id : undefined;
 }
@@ -352,7 +353,7 @@ export function stillAuthorized(row: QbittorrentTorrent, queue: QbittorrentTorre
   if (!ticket || !Array.isArray(queue) || ticketCount(queue, ticket)) return false;
   const matches = queueEntries(queue).filter(t => transferId(t.hash) === transferId(row.hash));
   const current = matches[0];
-  if (matches.length !== 1 || !current || !validImportPermission(current) ||
+  if (matches.length !== 1 || !current || !isDirectDownloadTorrent(current) || !validImportPermission(current) ||
       !splitTags(current.tags).includes(splitTags(row.tags).find(t => t.startsWith(permissionPrefix))!) ||
       current.content_path !== row.content_path || current.save_path !== row.save_path ||
       !confirmedTransfer(current) || current.progress !== 1 ||
@@ -555,11 +556,13 @@ export async function grabTorrentDirect(
         if (left <= 0 || options.signal?.aborted) throw new Error("Confirmation deadline reached");
         return left;
       };
+      let latest = transfer;
       const verify = async (staged: boolean, committed = false) => {
         const current = identify(await client.getTorrents(budget()));
         if (!current || transferId(current.hash) !== hash) return false;
         if (accounted(current)) releaseStorage();
         if (clock() > end || options.signal?.aborted) return false;
+        latest = current;
         const observed = splitTags(current.tags);
         return (observed.includes(DIRECT_PENDING_TAG) || observed.includes(ticket)) === staged &&
           validImportPermission(current, committed);
@@ -578,10 +581,19 @@ export async function grabTorrentDirect(
       // The binding alone never authorizes import. Commit only after
       // checking the entire queue following removal of the staging tags.
       if (!tags.includes(commitTag)) {
+        // A hybrid can reveal a second algorithm while staging. Persist
+        // the stronger binding before enabling dispatch.
+        const full = permission(latest, ticket);
+        const previous = splitTags(latest.tags).filter(t => t.startsWith(permissionPrefix));
+        if (!previous.includes(full)) {
+          await client.addTags([hash], [full], budget());
+          await client.removeTags([hash], previous, budget());
+          if (!await verify(false) || !splitTags(latest.tags).includes(full)) return false;
+        }
         let committed = false;
         try {
           await client.addTags([hash], [commitTag], budget());
-          committed = await verify(false, true);
+          committed = await verify(false, true) && splitTags(latest.tags).includes(permission(latest, ticket));
           if (!committed) return false;
         } finally {
           if (!committed) await client.removeTags([hash], [commitTag], 500).catch(() => {});
@@ -945,9 +957,15 @@ export async function recoverPendingImport(
   const original = boundTicket(one);
   if (original && (tickets.length ? tickets[0] !== original : ticketCount(raw, original))) throw refused();
   const binding = original ?? tickets[0] ?? "churn-request-" + randomUUID();
+  const replacement = permission(one, binding);
+  const prior = tags.filter(t => t.startsWith(permissionPrefix));
+  // A crash between adding the expanded binding and removing the old
+  // one can leave exactly these two verified records for the same ticket.
+  const resumable = prior.length === 2 && prior.includes(replacement) && new Set(prior).size === 2 &&
+    prior.every(marker => [1, 2, 3].some(mask => marker === permission(one, binding, mask)));
   const required = [DIRECT_DOWNLOAD_TAG, expected.media, ...tickets];
   if (tags.includes(DIRECT_PENDING_TAG)) required.push(DIRECT_PENDING_TAG);
-  else if (!tickets.length && !validImportPermission(one, false)) throw refused();
+  else if (!tickets.length && !resumable && !validImportPermission(one, false)) throw refused();
   if (tags.includes(commitTag)) throw refused();
   if (expected.owner !== "-") required.push(expected.owner);
   if (expected.coverage !== "-") required.push(expected.coverage);
@@ -975,10 +993,11 @@ export async function recoverPendingImport(
     const wanted = staged ? required : required.filter(t => t !== DIRECT_PENDING_TAG && !tickets.includes(t));
     if (!observed.includes(permission(current, binding)) || !matchesStaging(observed, wanted) || (staged && observed.includes(DIRECT_IMPORTED_TAG)) || !validImportPermission(current, committed)) throw refused();
   };
-  const replacement = permission(one, binding);
-  const prior = tags.filter(t => t.startsWith(permissionPrefix));
-  if (prior.length && !validImportPermission(one, false)) throw refused();
-  if (!prior.includes(replacement)) {
+  if (prior.length && !resumable && !validImportPermission(one, false)) throw refused();
+  if (resumable) {
+    await client.removeTags([hash], prior.filter(t => t !== replacement));
+    await verify(true);
+  } else if (!prior.includes(replacement)) {
     // The commit marker remains absent throughout replacement.
     await client.addTags([hash], [replacement]);
     if (prior.length) await client.removeTags([hash], prior);

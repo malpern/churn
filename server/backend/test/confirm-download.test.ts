@@ -91,6 +91,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
         if ((mode === "meta" || (mode === "earlySize" && !tags.includes("churn-import"))) && polls === 1) return [{ ...entry, size: 0, state: "metaDL" }];
         if (mode === "lateTags" && polls === 1) return [{ ...entry, tags: "" }];
         if (mode === "badTwin" || (mode === "lateTwin" && polls === 2)) return [entry, {...entry, hash: "d".repeat(40), name: 2 as never}];
+        if (mode === "hybrid" && tags.includes("churn-import-v1-")) return [{...entry, infohash_v1:"b".repeat(40), infohash_v2:"d".repeat(64)}];
         if (mode === "commitTwin" && tags.includes("churn-verified-v1")) return [entry, {...entry, hash: "d".repeat(40), tags: ticket!}];
         if (mode === "secondHolder" && !tags.includes(ticket!)) return [entry, {...entry, hash: "d".repeat(40), tags: ticket!}];
         if (mode === "truncated") return [{...entry, infohash_v2:"b".repeat(64)}];
@@ -622,11 +623,22 @@ it("rebinds a recovered hybrid to both verified identities", async () => {
   let tags = sample.tags().split(",");
   const v1 = "b".repeat(40), v2 = "d".repeat(64);
   const row = () => ({tags: tags.join(","), hash:v1, infohash_v1:v1, infohash_v2:v2, state:"uploading", progress:1, category:"churn-tv"});
-  await recoverPendingImport({
+  let interrupted = false;
+  const recover = () => recoverPendingImport({
     getTorrents: async () => [row()],
     addTags: async (_, added) => { tags.push(...added); },
-    removeTags: async (_, removed) => { tags = tags.filter(t => !removed.includes(t)); },
+    removeTags: async (_, removed) => { if (!interrupted) { interrupted = true; throw new Error("restart"); } tags = tags.filter(t => !removed.includes(t)); },
   }, {hash:v2, media:"churn-series-1",owner:tags.find(t => t.startsWith("churn-user-"))!, coverage:"churn-covers-s28-e1"});
+  await expect(recover()).rejects.toThrow();
+  await recover();
   expect(awaitsDirectImport(row())).toBe(true);
   expect(awaitsDirectImport({...row(), infohash_v2:"e".repeat(64)})).toBe(false);
+});
+
+it("pins the second identity disclosed during staging", async () => {
+  const sample = scenario(1, 1, "hybrid");
+  await sample.run();
+  const row = {tags:sample.tags(),hash:"b".repeat(40),infohash_v1:"b".repeat(40),infohash_v2:"d".repeat(64),state:"uploading",progress:1,category:"churn-tv"};
+  expect(awaitsDirectImport(row)).toBe(true);
+  expect(awaitsDirectImport({...row, infohash_v2:"e".repeat(64)})).toBe(false);
 });

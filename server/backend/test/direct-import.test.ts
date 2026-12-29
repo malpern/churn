@@ -404,7 +404,7 @@ it("does not collapse a sibling with trailing filename space into a selected fil
   expect(fake.started).toEqual([[expect.objectContaining({ path: episodeItem.path })]]);
 });
 
-it.each([false, true])("checks for a second ticket holder at dispatch %s", async twin => {
+it.each(["ok","twin","removed"])("checks direct designation and ticket holders at dispatch %s", async mode => {
   const ticket = "churn-request-test";
   let tags = ["churn-direct", "churn-series-3", ticket, "churn-unverified"];
   const row = () => torrent({tags:tags.join(","), category:"churn-tv", state:"uploading"});
@@ -415,11 +415,11 @@ it.each([false, true])("checks for a second ticket holder at dispatch %s", async
   };
   await recoverPendingImport(client, {hash:HASH,media:"churn-series-3",owner:"-",coverage:"-"});
   const fake = fakes({
-    queue: async () => twin ? [row(), torrent({hash:"d".repeat(40), tags:ticket})] : [row()],
+    queue: async () => mode === "removed" ? [{...row(), tags:tags.slice(1).join(",")}] : mode === "twin" ? [row(), torrent({hash:"d".repeat(40), tags:ticket})] : [row()],
     addTags: async (id, added) => client.addTags([id], added),
     removeTags: async (id, removed) => client.removeTags([id], removed),
   });
   await createDirectImporter(config(), { deps:fake.deps, now:() => 0 }).poll([row()]);
-  expect(fake.started).toHaveLength(twin ? 0 : 1);
-  expect(tags.includes("churn-imported")).toBe(!twin);
+  expect(fake.started).toHaveLength(mode === "ok" ? 1 : 0);
+  expect(tags.includes("churn-imported")).toBe(mode === "ok");
 });
