@@ -13,6 +13,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
   let verifying = false;
   let adds = 0;
   let tags = "";
+  let ticket: string | undefined;
   const removed: string[] = [];
   const config = { requestTimeoutMs: 500, qbittorrent: { url: "http://test", apiKey: "fixture" } } as AppConfig;
   const client = {
@@ -20,7 +21,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
     ensureCategory: async () => {},
     removeTags: async (_hashes: string[], remove: string[]) => {
       expect(_hashes).toEqual(["b".repeat(40)]);
-      expect(remove).toEqual(["churn-unverified"]);
+      expect(remove).toEqual(["churn-unverified", ticket]);
       if (mode === "blocked" || (mode === "retryEnable" && polls <= 8)) throw new Error("cannot update tags");
       verifying = true;
       if (mode === "silent") return;
@@ -84,6 +85,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
     },
     addTorrent: async (input: { tags?: string[] }) => {
       adds++;
+      ticket = input.tags?.find(t => t.startsWith("churn-request-"));
       tags = (input.tags ?? []).filter(t => mode !== "lostMarker" || t !== "churn-unverified").join(",");
       if (mode === "unauthorized" || mode === "http") throw new UpstreamError("qbittorrent", mode, "Rejected");
       if (mode === "duplicate") throw new UpstreamError("qbittorrent", "http", "Rejected");
@@ -96,16 +98,17 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
       expect(ids).toEqual(["b".repeat(40)]);
       expect(values).toEqual(["churn-import"]);
       verifying = true;
+      if (mode === "markerDuringAdd") tags = tags.replace("churn-unverified", "");
       if (ids.includes("b".repeat(40))) tags += "," + values.join(",");
     },
   };
   const run = () => grabTorrentDirect(config,
-    { size: 42, infoHash: mode === "magnet:zeros" ? "0".repeat(40) : mode === "lost" || mode.startsWith("brief") ? undefined : mode.startsWith("magnet:") || ["incomplete", "different"].includes(mode) ? "c".repeat(40) : "b".repeat(40), title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: mode === "ftp" ? "ftp://test.invalid/release" : mode.startsWith("invalidTopic:") ? "magnet:?xt=" + mode.slice(13) : mode.startsWith("magnet:conflict") ? "magnet:?xt=urn:btih:" + "a".repeat(40) + "&xt=urn:btih:" + "b".repeat(40) : mode === "magnet:btmh" ? "magnet:?xt=urn:btmh:1220" + "a".repeat(64) : mode.startsWith("magnet:") ? "magnet:?xt=urn:btih:" + "c".repeat(40) : "https://prowlarr.test/1/download?link=example" },
+    { size: 42, infoHash: mode === "badListing" ? "xyz" : mode === "zeroListing" ? "0".repeat(40) : mode === "magnet:zeros" ? "0".repeat(40) : mode === "lost" || mode.startsWith("brief") ? undefined : mode.startsWith("magnet:") || ["incomplete", "different"].includes(mode) ? "c".repeat(40) : "b".repeat(40), title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: mode === "ftp" ? "ftp://test.invalid/release" : mode.startsWith("invalidTopic:") ? "magnet:?xt=" + mode.slice(13) : mode.startsWith("magnet:conflict") ? "magnet:?xt=urn:btih:" + "a".repeat(40) + "&xt=urn:btih:" + "b".repeat(40) : mode === "magnet:btmh" ? "magnet:?xt=urn:btmh:1220" + "a".repeat(64) : mode.startsWith("magnet:") ? "magnet:?xt=urn:btih:" + "c".repeat(40) : "https://prowlarr.test/1/download?link=example" },
     { kind: "series", arrId: 1, title: "South Park", coverage: { seasonNumbers: [28], episodeNumbers: [1] } },
     { client, actor: { id: "sam", name: "Sam", isAdmin: false },
       quota: { reserve: async (_, n) => { accounting.push(n); }, release: (_, n) => { accounting.push(-n); } },
       deferCleanup: work => { deferred.push(work); }, monotonic: () => elapsed, pause: async ms => { elapsed += mode === "slow" ? 7000 : ms; } });
-  return { run, importable: () => awaitsDirectImport({tags, progress: 1, state: "uploading"}), beforeDeletion, accounting, removed, deferred, ticket: () => tags.split(",").find(t => t.startsWith("churn-request-")), counts: () => ({ polls, adds }) };
+  return { run, importable: () => awaitsDirectImport({tags, progress: 1, state: "uploading"}), beforeDeletion, accounting, removed, deferred, ticket: () => ticket, counts: () => ({ polls, adds }) };
 }
 
 it.each([0, 1])("does not report a rejected remote link as grabbed (pending %i)", async pending => {
@@ -455,4 +458,11 @@ it.each(["normal", "twin", "changed"])("rechecks recovery before enabling %s", a
     await expect(result).rejects.toThrow();
     expect(tags).toContain("churn-unverified");
   }
+});
+
+it.each(["badListing", "zeroListing", "markerDuringAdd"])("fails closed for %s", async mode => {
+  const test = scenario(1, 1, mode);
+  await expect(test.run()).rejects.toBeDefined();
+  if (test.deferred.length) await test.deferred[0]!();
+  expect(test.importable()).toBe(false);
 });

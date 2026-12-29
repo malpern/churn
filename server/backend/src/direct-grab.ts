@@ -319,6 +319,10 @@ export async function grabTorrentDirect(
     );
   }
 
+  const advertised = transferId(release.infoHash);
+  if (/^https?:/i.test(url) && release.infoHash?.trim() && !advertised) {
+    throw new ApiError(409, "conflicting_transfer", "This copy has an invalid identifier. Choose another copy.");
+  }
   const client = options.client ?? createQbittorrentClient(config.qbittorrent, config.requestTimeoutMs);
   const category = directDownloadCategory(target.kind);
   const savePath = await resolveDownloadPath(client, category);
@@ -367,15 +371,16 @@ export async function grabTorrentDirect(
   let added: string | null | undefined;
   let ambiguous = false;
   let authorizedHash: string | undefined;
+  let transitionAttempted = false;
   const identify = (queue: unknown) => {
     if (ambiguous || added === null || !ticket) return undefined;
     const holders = ticketCount(queue, ticket);
     if (holders > 1) ambiguous = true;
-    if (holders !== 1) return undefined;
+    if (holders !== 1 && !transitionAttempted) return undefined;
     const entries = queueEntries(queue);
-    const advertised = transferId(release.infoHash);
     // The advertised hash is not proof a pending URL fetched that torrent.
-    const candidates = entries.filter(t => ticket && splitTags(t.tags).includes(ticket));
+    const candidates = entries.filter(t => holders ? splitTags(t.tags).includes(ticket) :
+      transitionAttempted && transferId(t.hash) === authorizedHash);
     if (candidates.length !== 1) return undefined;
     const exact = candidates[0]!;
     if (exact.category !== category) return undefined;
@@ -388,9 +393,9 @@ export async function grabTorrentDirect(
     }
     const staged = tags.includes(DIRECT_PENDING_TAG);
     if (staged && tags.includes(DIRECT_IMPORTED_TAG)) return undefined;
-    if (!staged && (hash !== authorizedHash ||
+    if (!staged && (!transitionAttempted || holders || hash !== authorizedHash ||
         (!tags.includes(DIRECT_IMPORT_TAG) && !tags.includes(DIRECT_IMPORTED_TAG)))) return undefined;
-    if (!matchesStaging(tags, staged ? requestTags : requestTags.filter(t => t !== DIRECT_PENDING_TAG))) return undefined;
+    if (!matchesStaging(tags, staged ? requestTags : requestTags.filter(t => t !== DIRECT_PENDING_TAG && t !== ticket))) return undefined;
     const ids = [exact.hash, exact.infohash_v1, exact.infohash_v2].map(transferId);
     if ((advertised && !ids.includes(advertised)) || (added && !ids.includes(added))) return undefined;
     return confirmedTransfer(exact) ? exact : undefined;
@@ -426,7 +431,10 @@ export async function grabTorrentDirect(
           await client.addTags([hash], [DIRECT_IMPORT_TAG], budget());
           if (!await verify(true)) return false;
         }
-        await client.removeTags([hash], [DIRECT_PENDING_TAG], budget());
+        if (!ticket) return false;
+        const timeLeft = budget();
+        transitionAttempted = true;
+        await client.removeTags([hash], [DIRECT_PENDING_TAG, ticket], timeLeft);
         if (!await verify(false)) return false;
       }
       enabled = true;
@@ -443,7 +451,7 @@ export async function grabTorrentDirect(
       !tags.includes(DIRECT_IMPORT_FAILED_TAG));
   };
   const charged = (queue: unknown) => ticket && queueEntries(queue).some(t =>
-    splitTags(t.tags).includes(ticket) && [t.hash, t.infohash_v1, t.infohash_v2].some(transferId) && accounted(t));
+    (splitTags(t.tags).includes(ticket) || (enabled && transferId(t.hash) === authorizedHash)) && [t.hash, t.infohash_v1, t.infohash_v2].some(transferId) && accounted(t));
   let released = false;
   const releaseStorage = () => {
     if (!released && options.quota && options.actor) options.quota.release(options.actor.id, bytes);
@@ -542,7 +550,9 @@ export async function grabTorrentDirect(
   } finally {
     const cleanup = async () => {
       releaseStorage();
-      if (ticket) await client.deleteRequestTag(ticket).catch(() => {
+      // Once authorization begins the ticket itself is also a safety gate.
+      // Never strip it from an uncertain transfer as a housekeeping action.
+      if (ticket && (!authorizedHash || enabled)) await client.deleteRequestTag(ticket).catch(() => {
         console.warn("qBittorrent request tag cleanup failed");
       });
     };

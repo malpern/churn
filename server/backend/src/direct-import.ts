@@ -116,7 +116,7 @@ export function awaitsDirectImport(torrent: QbittorrentTorrent): boolean {
     return false;
   }
   const tags = splitTags(torrent.tags);
-  return !tags.includes(DIRECT_PENDING_TAG) && !tags.includes(DIRECT_IMPORTED_TAG) && !tags.includes(DIRECT_IMPORT_FAILED_TAG);
+  return !tags.some(tag => tag.startsWith("churn-request-")) && !tags.includes(DIRECT_PENDING_TAG) && !tags.includes(DIRECT_IMPORTED_TAG) && !tags.includes(DIRECT_IMPORT_FAILED_TAG);
 }
 
 /**

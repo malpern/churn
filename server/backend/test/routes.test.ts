@@ -4068,7 +4068,7 @@ describe("create requests", () => {
             indexerId: 2,
             indexer: "YTS",
             protocol: "torrent",
-            infoHash: "dune-info-hash",
+            infoHash: "a".repeat(40),
             downloadUrl: "https://prowlarr.test/2/download?link=dune",
           },
         ]);
@@ -4461,7 +4461,7 @@ describe("disk shares", () => {
         indexerId: 2,
         indexer: "YTS",
         protocol: "torrent",
-        infoHash: "dune-big-hash",
+        infoHash: "b".repeat(40),
         downloadUrl: "https://prowlarr.test/2/download?link=big",
       },
       {
@@ -4473,7 +4473,7 @@ describe("disk shares", () => {
         indexerId: 2,
         indexer: "YTS",
         protocol: "torrent",
-        infoHash: "dune-small-hash",
+        infoHash: "a".repeat(40),
         downloadUrl: "https://prowlarr.test/2/download?link=small",
       },
     ];
@@ -4677,7 +4677,7 @@ describe("disk shares", () => {
             indexerId: 2,
             indexer: "YTS",
             protocol: "torrent",
-            infoHash: "dune-small-hash",
+            infoHash: "a".repeat(40),
             downloadUrl: "https://prowlarr.test/2/download?link=small",
           },
         ]);
@@ -6262,7 +6262,7 @@ describe("show releases", () => {
       indexerId: 1,
       indexer: "EZTV",
       protocol: "torrent",
-      infoHash: "single-hash",
+      infoHash: "a".repeat(40),
       publishDate: "2026-01-01T00:00:00Z",
       ageHours: 12,
       downloadUrl: "https://prowlarr.test/1/download?link=single",
@@ -6276,7 +6276,6 @@ describe("show releases", () => {
       indexerId: 2,
       indexer: "The Pirate Bay",
       protocol: "torrent",
-      infoHash: "pack-hash",
       publishDate: "2026-01-01T00:00:00Z",
       ageHours: 24,
       downloadUrl: "https://prowlarr.test/2/download?link=pack",
@@ -6411,7 +6410,7 @@ describe("show releases", () => {
             guid: "unsynced-guid",
             indexerId: 9,
             indexer: "Unsynced",
-            infoHash: "unsynced-hash",
+            infoHash: "b".repeat(40),
           },
         ]);
       }
@@ -6518,7 +6517,7 @@ describe("show releases", () => {
             ...prowlarrSeasonReleases[0],
             guid: "episode-two-guid",
             title: "Example.Show.S01E02.1080p",
-            infoHash: "episode-two-hash",
+            infoHash: "c".repeat(40),
             downloadUrl: "https://prowlarr.test/1/download?link=two",
           },
         ]);
