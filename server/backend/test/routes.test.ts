@@ -4024,7 +4024,7 @@ describe("create requests", () => {
         adds++;
         return new Response("Ok.");
       }
-      if (url.endsWith("/torrents/deleteTags")) {
+      if (url.endsWith("/torrents/removeTags") || url.endsWith("/torrents/deleteTags")) {
         return new Response("");
       }
       if (url.includes("/movie/lookup")) return jsonResponse([movieLookup]);
@@ -4475,7 +4475,7 @@ describe("disk shares", () => {
     ];
     let added: string | undefined;
     installFetch((url, init) => {
-      if (url.endsWith("/torrents/deleteTags")) return new Response("");
+      if (url.endsWith("/torrents/removeTags") || url.endsWith("/torrents/deleteTags")) return new Response("");
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
         return jsonResponse(added ? [{ hash: "a".repeat(40), tags: added, size: 1000, state: "downloading" }] : []);
       }
@@ -4639,7 +4639,7 @@ describe("disk shares", () => {
   it("records the grabber as owner of an unclaimed title", async () => {
     let added: string | undefined;
     installFetch((url, init) => {
-      if (url.endsWith("/torrents/deleteTags")) return new Response("");
+      if (url.endsWith("/torrents/removeTags") || url.endsWith("/torrents/deleteTags")) return new Response("");
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
         return jsonResponse(added ? [{ hash: "a".repeat(40), tags: added, size: 1000, state: "downloading" }] : []);
       }
@@ -6296,7 +6296,7 @@ describe("show releases", () => {
         if (url.endsWith("/torrents/add") && handled.ok) added = new URLSearchParams(String(init?.body)).get("tags") ?? undefined;
         return handled;
       }
-      if (url.endsWith("/torrents/deleteTags")) return new Response("");
+      if (url.endsWith("/torrents/removeTags") || url.endsWith("/torrents/deleteTags")) return new Response("");
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
         return jsonResponse(added ? [{ hash: "a".repeat(40), tags: added, size: 1000, state: "downloading" }] : []);
       }

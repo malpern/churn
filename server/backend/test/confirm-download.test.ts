@@ -1,4 +1,5 @@
 import { UpstreamError } from "../src/errors.js";
+import { awaitsDirectImport } from "../src/direct-import.js";
 import { expect, it } from "vitest";
 import type { AppConfig } from "../src/config.js";
 import { grabTorrentDirect } from "../src/direct-grab.js";
@@ -16,6 +17,10 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
   const client = {
     getDefaultSavePath: async () => "/data",
     ensureCategory: async () => {},
+    removeTags: async (_hashes: string[], remove: string[]) => {
+      if (mode === "blocked") throw new Error("cannot update tags");
+      tags = tags.split(",").filter(tag => !remove.includes(tag)).join(",");
+    },
     deleteRequestTag: async (tag: string) => { beforeDeletion.push([...accounting]); removed.push(tag); if (mode === "cleanup") throw new Error("cleanup"); },
     getTorrents: async () => {
       if (adds) polls++;
@@ -77,7 +82,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
     { client, actor: { id: "sam", name: "Sam", isAdmin: false },
       quota: { reserve: async (_, n) => { accounting.push(n); }, release: (_, n) => { accounting.push(-n); } },
       deferCleanup: work => { deferred.push(work); }, monotonic: () => elapsed, pause: async ms => { elapsed += mode === "slow" ? 7000 : ms; } });
-  return { run, beforeDeletion, accounting, removed, deferred, ticket: () => tags.split(",").find(t => t.startsWith("churn-request-")), counts: () => ({ polls, adds }) };
+  return { run, importable: () => awaitsDirectImport({tags, progress: 1, state: "uploading"}), beforeDeletion, accounting, removed, deferred, ticket: () => tags.split(",").find(t => t.startsWith("churn-request-")), counts: () => ({ polls, adds }) };
 }
 
 it.each([0, 1])("does not report a rejected remote link as grabbed (pending %i)", async pending => {
@@ -304,4 +309,24 @@ it("releases the reservation for an imported and completed download", async () =
   const test = scenario(1, 1, "complete");
   await expect(test.run()).resolves.toMatchObject({alreadyDownloading: false});
   expect(test.accounting).toEqual([42, -42]);
+});
+
+it("enables import only for the confirmed identity", async () => {
+  const wrong = scenario(1, 0, "wrongID");
+  await expect(wrong.run()).rejects.toMatchObject({code: "download_unconfirmed"});
+  expect(wrong.importable()).toBe(false);
+  const right = scenario(1);
+  await right.run();
+  expect(right.importable()).toBe(true);
+  const late = scenario(9);
+  await expect(late.run()).rejects.toMatchObject({code: "download_unconfirmed"});
+  expect(late.importable()).toBe(false);
+  await late.deferred[0]!();
+  expect(late.importable()).toBe(true);
+});
+
+it("does not report success if enabling import fails", async () => {
+  const test = scenario(1, 1, "blocked");
+  await expect(test.run()).rejects.toMatchObject({code: "download_unconfirmed"});
+  expect(test.importable()).toBe(false);
 });

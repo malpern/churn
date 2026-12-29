@@ -1,6 +1,7 @@
 import path from "node:path";
 import type { AppConfig } from "./config.js";
 import {
+  DIRECT_PENDING_TAG,
   DIRECT_IMPORTED_TAG,
   DIRECT_IMPORT_FAILED_TAG,
   DIRECT_IMPORT_TAG,
@@ -115,7 +116,7 @@ export function awaitsDirectImport(torrent: QbittorrentTorrent): boolean {
     return false;
   }
   const tags = splitTags(torrent.tags);
-  return !tags.includes(DIRECT_IMPORTED_TAG) && !tags.includes(DIRECT_IMPORT_FAILED_TAG);
+  return !tags.includes(DIRECT_PENDING_TAG) && !tags.includes(DIRECT_IMPORTED_TAG) && !tags.includes(DIRECT_IMPORT_FAILED_TAG);
 }
 
 /**

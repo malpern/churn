@@ -27,6 +27,7 @@ export const DIRECT_DOWNLOAD_TAG = "churn-direct";
  * - `churn-import-failed`: every attempt failed. Remove it in qBittorrent to
  *   try again.
  */
+export const DIRECT_PENDING_TAG = "churn-unverified";
 export const DIRECT_IMPORT_TAG = "churn-import";
 export const DIRECT_IMPORTED_TAG = "churn-imported";
 export const DIRECT_IMPORT_FAILED_TAG = "churn-import-failed";
@@ -113,7 +114,7 @@ export interface GrabQuota {
 }
 
 type GrabClient = Pick<ReturnType<typeof createQbittorrentClient>,
-  "deleteRequestTag" | "getDefaultSavePath" | "ensureCategory" | "getTorrents" | "addTorrent" | "addTags">;
+  "removeTags" | "deleteRequestTag" | "getDefaultSavePath" | "ensureCategory" | "getTorrents" | "addTorrent" | "addTags">;
 
 export interface DirectGrabOptions {
   client?: GrabClient;
@@ -316,7 +317,7 @@ export async function grabTorrentDirect(
     const persisted = splitTags(existing.tags);
     const markedForImport = persisted.includes(DIRECT_DOWNLOAD_TAG) &&
       (persisted.includes(DIRECT_IMPORT_TAG) || persisted.includes(DIRECT_IMPORTED_TAG)) &&
-      !persisted.includes(DIRECT_IMPORT_FAILED_TAG) && persisted.includes(mediaTag) &&
+      !persisted.includes(DIRECT_PENDING_TAG) && !persisted.includes(DIRECT_IMPORT_FAILED_TAG) && persisted.includes(mediaTag) &&
       (!ownerTag || hasOwnerTag(existing.tags)) && (!coversTag || persisted.includes(coversTag));
     if (/^https?:/i.test(url) ? !confirmedTransfer(existing) || !markedForImport
         : ["error", "missingfiles"].includes((existing.state ?? "").toLowerCase())) {
@@ -336,7 +337,7 @@ export async function grabTorrentDirect(
     DIRECT_DOWNLOAD_TAG, DIRECT_IMPORT_TAG, mediaTag,
     ...(ownerTag ? [ownerTag] : []),
     ...(coversTag ? [coversTag] : []),
-    ...(ticket ? [ticket] : []),
+    ...(ticket ? [ticket, DIRECT_PENDING_TAG] : []),
   ];
   let needsReconciliation = false;
   let added: string | null | undefined;
@@ -353,6 +354,20 @@ export async function grabTorrentDirect(
     if (tags.includes(DIRECT_IMPORT_FAILED_TAG) || !requestTags.every(tag =>
         tags.includes(tag) || (tag === DIRECT_IMPORT_TAG && tags.includes(DIRECT_IMPORTED_TAG)))) return undefined;
     return confirmedTransfer(exact) && (!added || matches(exact)) ? exact : undefined;
+  };
+  let enabled = false;
+  const enableImport = async (transfer: QbittorrentTorrent) => {
+    // Only remove the staging marker from the verified transfer. Deleting
+    // the correlation tag alone must never authorize a failed submission.
+    const hash = transferId(transfer.hash);
+    if (!hash) return false;
+    try {
+      await client.removeTags([hash], [DIRECT_PENDING_TAG]);
+      enabled = true;
+      return true;
+    } catch {
+      return false;
+    }
   };
   const accounted = (t: QbittorrentTorrent) => {
     if (!options.quota || !ownerTag || bytes <= 0) return true;
@@ -394,6 +409,7 @@ export async function grabTorrentDirect(
       // A dropped response can still leave a live transfer. Verify by ticket.
       if (!ticket || error instanceof ApiError) throw error;
       if (error instanceof UpstreamError && error.kind === "invalid_response") {
+        added = null;
         needsReconciliation = true;
         throw new ApiError(502, "download_unconfirmed",
           "Churn couldn’t confirm this download. Check Downloads before trying another copy.");
@@ -430,7 +446,7 @@ export async function grabTorrentDirect(
         }
         if (charged(queue)) releaseStorage();
         const exact = identify(queue);
-        if (exact) {
+        if (exact && await enableImport(exact)) {
           needsReconciliation = !released;
           found = true;
           break;
@@ -476,6 +492,8 @@ export async function grabTorrentDirect(
             const queue = await client.getTorrents(Math.min(1200, config.requestTimeoutMs)).catch(() => []);
             // Accounting is independent of the grab result. Even a
             // conflicting ID can already count against this user's quota.
+            const exact = !enabled && identify(queue);
+            if (exact && !await enableImport(exact)) continue;
             if (charged(queue)) break;
           }
         } finally {
