@@ -138,7 +138,7 @@ describe("direct grab media tags", () => {
   it.each([true, false])("does not invalidate permission by adding missing owner or coverage %s", async owner => {
     const test = download();
     const series = {kind:"series", arrId:3, title:"Show", seasonNumber:1, libraryPath:"/data/media/tv/Show"} as const;
-    await grabTorrentDirect(config(), release, series, {client:test.client});
+    await grabTorrentDirect(config(), release, series, {...timing, client:test.client});
     const target = owner ? series : {...series, coverage:{seasonNumbers:[1], episodeNumbers:[1]}};
     await expect(grabTorrentDirect(config(), release, target, {client:test.client, ...(owner ? {actor} : {})})).rejects.toMatchObject({code:"download_needs_attention"});
     expect(test.client.addTags).toHaveBeenCalledTimes(2);

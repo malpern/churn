@@ -1,3 +1,4 @@
+import { UpstreamError } from "../src/errors.js";
 import { importState } from "./import-state.js";
 import { recoverPendingImport } from "../src/direct-grab.js";
 import { describe, expect, it } from "vitest";
@@ -247,7 +248,7 @@ describe("createDirectImporter", () => {
   it("removes the imported tag when the arr refuses the import", async () => {
     const fake = fakes({
       start: async () => {
-        throw new Error("400 bad request");
+        throw new UpstreamError("sonarr","http","400 bad request",400);
       },
     });
     const run = importer(fake.deps, { t: 0 });
@@ -288,7 +289,7 @@ describe("createDirectImporter", () => {
     expect(log.at(-1)).toContain("finished without importing it");
   });
 
-  it("gives up on an import that never finishes", async () => {
+  it("does not resubmit a command that is still pending", async () => {
     const fake = fakes();
     const clock = { t: 0 };
     const log: string[] = [];
@@ -298,8 +299,8 @@ describe("createDirectImporter", () => {
     await run.poll([torrent()]);
     clock.t = 60_000;
     await run.poll([tagged]);
-    expect(fake.calls.at(-1)).toBe("remove aaaa churn-imported");
-    expect(log.at(-1)).toContain("did not finish in time");
+    expect(fake.calls.at(-1)).toBe("command 77");
+    expect(log.at(-1)).toContain("still pending");
   });
 
   it("ignores sibling downloads when previewing a single video", async () => {
@@ -502,4 +503,32 @@ it("never marks a replacement as failed on the last attempt", async () => {
   const run = createDirectImporter({...config(),stateDir:importState()}, {deps:fake.deps,now:()=>t,retryMs:1000});
   for (; t <= 2000; t += 1000) await run.poll([torrent()]);
   expect(fake.calls.some(call => call.includes("churn-import-failed"))).toBe(false);
+});
+
+it.each(["lost", "overlap", "alias"])("protects dispatch across %s", async mode => {
+  const settings = config();
+  let row = torrent({infohash_v2:"b".repeat(64)}), sends = 0, removed = 0, pause = true;
+  const fake = fakes({
+    queue: async () => {
+      if (pause && row.tags?.includes("churn-imported")) {
+        pause = false;
+        if (mode === "alias") return [];
+        if (mode === "overlap") await run.poll([row]);
+      }
+      return [row];
+    },
+    addTags: async (_, tags) => { row = {...row,tags:row.tags+","+tags.join(",")}; },
+    removeTags: async (_, tags) => {
+      removed++;
+      row = {...row,tags:row.tags!.split(",").filter(t => !tags.includes(t)).join(",")};
+    },
+    start:async () => { sends++; if (mode === "lost") throw new Error("response lost"); return {id:77}; }
+  });
+  const make = () => createDirectImporter(settings,{deps:fake.deps,now:()=>0});
+  const run = make();
+  await run.poll([row]);
+  if (mode === "alias") row = {...row,infohash_v2:"c".repeat(64)};
+  await make().poll([row]);
+  expect(removed).toBe(0);
+  expect(sends).toBe(mode === "alias" ? 0 : 1);
 });

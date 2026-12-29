@@ -1,3 +1,4 @@
+import { UpstreamError } from "./errors.js";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -94,7 +95,7 @@ function transferKey(row: QbittorrentTorrent): string {
   const tags = splitTags(row.tags).filter(t => t.startsWith("churn-") &&
     t !== DIRECT_IMPORTED_TAG && t !== DIRECT_IMPORT_FAILED_TAG).sort();
   return createHash("sha256").update(JSON.stringify([
-    normalizeInfoHash(row.hash), row.category, row.save_path, row.content_path, tags,
+    normalizeInfoHash(row.hash), normalizeInfoHash(row.infohash_v1), normalizeInfoHash(row.infohash_v2), row.category, row.save_path, row.content_path, tags,
   ])).digest("hex");
 }
 
@@ -209,7 +210,15 @@ export function createDirectImporter(
     writeFileSync(file, "", {mode:0o600});
   }
 
+  let polling = false;
   async function poll(torrents: QbittorrentTorrent[]): Promise<void> {
+    // Coalesce overlapping scan ticks. Never replay an old snapshot.
+    if (polling) return;
+    polling = true;
+    try { await scan(torrents); } finally { polling = false; }
+  }
+
+  async function scan(torrents: QbittorrentTorrent[]): Promise<void> {
     const present = new Set<string>();
     let starts = 0;
     for (const torrent of torrents) {
@@ -327,8 +336,21 @@ export function createDirectImporter(
         return false;
       }
       rmSync(pending(torrent));
+    } catch {
+      // The preparation journal is still present. Reconcile next poll.
+      return false;
+    }
+    try {
       command = await deps.start(service, files);
     } catch (error) {
+      if (!(error instanceof UpstreamError && error.kind === "http" &&
+          [400, 404, 405, 413, 415, 422].includes(error.status ?? 0))) {
+        // A lost response can hide an accepted command. Keep the marker.
+        // Normal import history will trigger indexing if it succeeded.
+        states.delete(hash);
+        log("direct import: unknown dispatch outcome, check import history before retrying " + name);
+        return false;
+      }
       await untag(hash, torrent);
       await fail(hash, name, state, `${service} refused the import: ${errorMessage(error)}`);
       return false;
@@ -383,9 +405,7 @@ export function createDirectImporter(
     } catch {
       // The arr may be restarting; its queue keeps the command.
       if (now() - running.startedAt >= timeoutMs) {
-        state.running = undefined;
-        await untag(hash, running.original);
-        await fail(hash, name, state, `${running.service} stopped answering about the import`);
+        log("direct import: waiting for command status for " + name);
       }
       return;
     }
@@ -417,9 +437,7 @@ export function createDirectImporter(
       return;
     }
     if (now() - running.startedAt >= timeoutMs) {
-      state.running = undefined;
-      await untag(hash, running.original);
-      await fail(hash, name, state, `${running.service} import did not finish in time`);
+      log("direct import: command still pending for " + name);
     }
   }
 
