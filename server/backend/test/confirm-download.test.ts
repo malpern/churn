@@ -54,13 +54,14 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
         if (mode.startsWith("active:")) return [{ ...entry, state: mode.slice(7) }];
         if (mode === "meta" && polls === 1) return [{ ...entry, size: 0, state: "metaDL" }];
         if (mode === "lateTags" && polls === 1) return [{ ...entry, tags: "" }];
+        if (mode === "badTwin") return [entry, {...entry, hash: "d".repeat(40), name: 2 as never}];
         if (mode === "wrongID") return [{ ...entry, tags, hash: "d".repeat(40) }];
         if (mode === "two" || mode === "reverse") {
           const rows = [entry, { ...entry, hash: "d".repeat(40) }];
           return mode === "two" ? rows : rows.reverse();
         }
         if (mode === "complete") return [{ ...entry, tags: tags + ",churn-imported", state: "uploading", progress: 1 }];
-        if (mode === "imported") return [{ ...entry, tags: tags.replace("churn-import", "churn-imported") }];
+        if (mode === "imported") return [{ ...entry, tags: tags + ",churn-imported" }];
         if (mode === "importFailed") return [{ ...entry, tags: tags + ",churn-import-failed" }];
         if (mode === "zeroQueue") return [{ ...entry, hash: "0".repeat(40) }];
         if (mode === "zero") return [{ ...entry, infohash_v2: "0".repeat(64) }];
@@ -92,7 +93,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
     },
   };
   const run = () => grabTorrentDirect(config,
-    { size: 42, infoHash: mode === "magnet:zeros" ? "0".repeat(40) : mode === "lost" ? undefined : "c".repeat(40), title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: mode.startsWith("magnet:conflict") ? "magnet:?xt=urn:btih:" + "a".repeat(40) + "&xt=urn:btih:" + "b".repeat(40) : mode === "magnet:btmh" ? "magnet:?xt=urn:btmh:1220" + "a".repeat(64) : mode.startsWith("magnet:") ? "magnet:?xt=urn:btih:" + "c".repeat(40) : "https://prowlarr.test/1/download?link=example" },
+    { size: 42, infoHash: mode === "magnet:zeros" ? "0".repeat(40) : mode === "lost" ? undefined : mode.startsWith("magnet:") || ["incomplete", "different"].includes(mode) ? "c".repeat(40) : "b".repeat(40), title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: mode.startsWith("magnet:conflict") ? "magnet:?xt=urn:btih:" + "a".repeat(40) + "&xt=urn:btih:" + "b".repeat(40) : mode === "magnet:btmh" ? "magnet:?xt=urn:btmh:1220" + "a".repeat(64) : mode.startsWith("magnet:") ? "magnet:?xt=urn:btih:" + "c".repeat(40) : "https://prowlarr.test/1/download?link=example" },
     { kind: "series", arrId: 1, title: "South Park", coverage: { seasonNumbers: [28], episodeNumbers: [1] } },
     { client, actor: { id: "sam", name: "Sam", isAdmin: false },
       quota: { reserve: async (_, n) => { accounting.push(n); }, release: (_, n) => { accounting.push(-n); } },
@@ -314,8 +315,8 @@ it("does not confirm an import failure", async () => {
   await expect(scenario(1, 1, "importFailed").run()).rejects.toMatchObject({code: "download_unconfirmed"});
 });
 
-it("recognizes the imported marker for an otherwise confirmed transfer", async () => {
-  await expect(scenario(1, 1, "imported").run()).resolves.toMatchObject({alreadyDownloading: false});
+it("rejects an imported marker while still staged", async () => {
+  await expect(scenario(1, 1, "imported").run()).rejects.toMatchObject({code: "download_unconfirmed"});
 });
 
 it.each(["two", "reverse"])("does not guess between tagged transfers in %s order", async mode => {
@@ -324,7 +325,7 @@ it.each(["two", "reverse"])("does not guess between tagged transfers in %s order
 
 it("releases the reservation for an imported and completed download", async () => {
   const test = scenario(1, 1, "complete");
-  await expect(test.run()).resolves.toMatchObject({alreadyDownloading: false});
+  await expect(test.run()).rejects.toMatchObject({code: "download_unconfirmed"});
   expect(test.accounting).toEqual([42, -42]);
 });
 
@@ -394,6 +395,12 @@ it("authorizes late metadata even after charging storage", async () => {
 });
 it("does not trust a successful response without the tag change", async () => {
   const test = scenario(1, 1, "silent");
+  await expect(test.run()).rejects.toMatchObject({code: "download_unconfirmed"});
+  expect(test.importable()).toBe(false);
+});
+
+it.each(["different", "badTwin"])("does not authorize ambiguous metadata %s", async mode => {
+  const test = scenario(1, 1, mode);
   await expect(test.run()).rejects.toMatchObject({code: "download_unconfirmed"});
   expect(test.importable()).toBe(false);
 });

@@ -4106,6 +4106,8 @@ describe("create requests", () => {
     expect(qbittorrentAdd?.get("savepath")).toBe("/data/churn-movies");
     expect(qbittorrentAdd?.get("category")).toBe("churn-movies");
     const addedTags = qbittorrentAdd?.get("tags")?.split(",") ?? [];
+    expect(observedTags).not.toContain("churn-request-");
+    expect(observedTags).toContain("churn-import");
     expect(addedTags.slice(0, 3)).toEqual(["churn-direct", "churn-unverified", "churn-movie-7"]);
     expect(addedTags[3]).toMatch(/^churn-user-[0-9a-f]{16}$/);
     expect(qbittorrentAdd?.get("contentLayout")).toBe("Original");
@@ -8004,7 +8006,7 @@ describe("playback", () => {
 
 function updateGrabTags(current: string, url: string, init?: RequestInit) {
   const body = new URLSearchParams(String(init?.body));
-  if (body.get("hashes") !== "a".repeat(40)) return current;
+  if (!url.endsWith("/deleteTags") && body.get("hashes") !== "a".repeat(40)) return current;
   const tags = new Set(current.split(","));
   for (const tag of (body.get("tags") ?? "").split(",")) {
     if (url.endsWith("/addTags")) tags.add(tag);

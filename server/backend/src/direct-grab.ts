@@ -263,6 +263,13 @@ function queueEntries(value: unknown): QbittorrentTorrent[] {
       field == null || typeof field === "string"));
 }
 
+// Count ticket holders before decoding any optional fields. A malformed
+// sibling must not make an ambiguous submission appear unique.
+function ticketCount(queue: unknown, ticket: string): number {
+  if (!Array.isArray(queue)) return 0;
+  return queue.filter(t => typeof t?.tags === "string" && splitTags(t.tags).includes(ticket)).length;
+}
+
 function matchesStaging(tags: string[], required: string[]): boolean {
   return required.every(tag => tags.includes(tag)) && tags.every(tag =>
     !tag.startsWith("churn-") || required.includes(tag) ||
@@ -354,10 +361,9 @@ export async function grabTorrentDirect(
   let added: string | null | undefined;
   let authorizedHash: string | undefined;
   const identify = (queue: unknown) => {
-    if (added === null) return undefined;
+    if (added === null || !ticket || ticketCount(queue, ticket) !== 1) return undefined;
     const entries = queueEntries(queue);
-    const matches = (t: QbittorrentTorrent) => added &&
-      [t.hash, t.infohash_v1, t.infohash_v2].some(value => transferId(value) === added);
+    const advertised = transferId(release.infoHash);
     // The advertised hash is not proof a pending URL fetched that torrent.
     const candidates = entries.filter(t => ticket && splitTags(t.tags).includes(ticket));
     if (candidates.length !== 1) return undefined;
@@ -366,10 +372,13 @@ export async function grabTorrentDirect(
     const hash = transferId(exact.hash);
     if (!hash || (authorizedHash && hash !== authorizedHash)) return undefined;
     const staged = tags.includes(DIRECT_PENDING_TAG);
+    if (staged && tags.includes(DIRECT_IMPORTED_TAG)) return undefined;
     if (!staged && (hash !== authorizedHash ||
         (!tags.includes(DIRECT_IMPORT_TAG) && !tags.includes(DIRECT_IMPORTED_TAG)))) return undefined;
     if (!matchesStaging(tags, staged ? requestTags : requestTags.filter(t => t !== DIRECT_PENDING_TAG))) return undefined;
-    return confirmedTransfer(exact) && (!added || matches(exact)) ? exact : undefined;
+    const ids = [exact.hash, exact.infohash_v1, exact.infohash_v2].map(transferId);
+    if ((advertised && !ids.includes(advertised)) || (added && !ids.includes(added))) return undefined;
+    return confirmedTransfer(exact) ? exact : undefined;
   };
   let enabled = false;
 
@@ -741,7 +750,8 @@ export async function recoverPendingImport(
   const refused = () => new Error("Cannot verify this pending import. No authorization granted.");
   if (!id || !media || !MEDIA_TAG_PATTERN.test(expected.media) || (expected.owner !== "-" && !OWNER_TAG_PATTERN.test(expected.owner)) ||
       (expected.coverage !== "-" && !COVERAGE_TAG_PATTERN.test(expected.coverage))) throw refused();
-  const queue = queueEntries(await client.getTorrents());
+  const raw = await client.getTorrents();
+  const queue = queueEntries(raw);
   const matches = queue.filter(t => [t.hash, t.infohash_v1, t.infohash_v2].some(h => transferId(h) === id));
   const one = matches[0];
   if (matches.length !== 1 || !one || !confirmedTransfer(one) ||
@@ -750,7 +760,7 @@ export async function recoverPendingImport(
   const tags = splitTags(one.tags);
   const tickets = tags.filter(tag => tag.startsWith("churn-request-"));
   if (!hash || tickets.length > 1 ||
-      (tickets.length && queue.filter(t => splitTags(t.tags).includes(tickets[0]!)).length !== 1)) throw refused();
+      (tickets.length && ticketCount(raw, tickets[0]!) !== 1)) throw refused();
   const required = [DIRECT_DOWNLOAD_TAG, DIRECT_PENDING_TAG, expected.media, ...tickets];
   if (expected.owner !== "-") required.push(expected.owner);
   if (expected.coverage !== "-") required.push(expected.coverage);
@@ -767,6 +777,10 @@ export async function recoverPendingImport(
     await client.addTags([hash], [DIRECT_IMPORT_TAG]);
     await verify(true);
   }
-  await client.removeTags([hash], [DIRECT_PENDING_TAG, ...tickets]);
-  await verify(false);
+  try {
+    await client.removeTags([hash], [DIRECT_PENDING_TAG, ...tickets]);
+    await verify(false);
+  } catch {
+    throw new Error("Import authorization may have changed. Check Downloads before retrying.");
+  }
 }
