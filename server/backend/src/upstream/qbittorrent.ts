@@ -100,7 +100,7 @@ export function normalizeInfoHash(value: string | undefined): string {
     .replace(/^urn:btih:/, "");
 }
 
-export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: number) {
+export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: number, send = fetchWithTimeout) {
   const authHeaders = (): Record<string, string> => {
     if (!config.apiKey) {
       throw new UpstreamError(
@@ -115,7 +115,7 @@ export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: nu
   return {
     async deleteRequestTag(tag: string): Promise<void> {
       if (!/^churn-request-[0-9a-f-]{36}$/.test(tag)) return;
-      const response = await fetchWithTimeout("qbittorrent", `${config.url}/api/v2/torrents/deleteTags`, {
+      const response = await send("qbittorrent", `${config.url}/api/v2/torrents/deleteTags`, {
         method: "POST",
         headers: { ...authHeaders(), "content-type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({ tags: tag }).toString(),

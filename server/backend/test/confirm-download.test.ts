@@ -21,10 +21,14 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
       if (mode.startsWith("magnet:")) return [{hash: "c".repeat(40), state: mode.slice(7)}];
       if (adds && mode === "latency") elapsed += 100;
       if (adds && mode === "transient" && !polls) { polls++; throw new Error("temporary"); }
-      if (adds && mode === "duplicate") return [{hash: "c".repeat(40), tags: "churn-series-1"}];
+      if (adds && mode === "duplicate") return [{hash: "c".repeat(40), state: "downloading", tags: "churn-series-1"}];
+      if (adds && mode === "race" && polls++ === 0) return [{hash: "c".repeat(40), state: "downloading"}];
       if (adds && ++polls >= confirmAt) {
         const state = ["error", "missingFiles"].includes(mode) ? mode : "downloading";
         const entry = { tags: pending ? tags : "", state, hash: "b".repeat(40), name: "Renamed by provider" };
+        if (mode === "noState") return [{ tags, hash: entry.hash }];
+        if (mode === "noHash") return [{ tags, state }];
+        if (mode === "badHash") return [{ tags, state, hash: "bad" }];
         if (mode === "mixed") return [null as never, entry];
         if (mode === "conflict") return [{ ...entry, state: "error" }, { hash: "c".repeat(40), state: "downloading" }];
         return [entry];
@@ -35,6 +39,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
       adds++;
       tags = (input.tags ?? []).join(",");
       if (mode === "unauthorized" || mode === "http") throw new UpstreamError("qbittorrent", mode, "Rejected");
+      if (mode === "duplicate") throw new UpstreamError("qbittorrent", "http", "Rejected");
       if (mode === "lost") throw new Error("connection lost");
       return { added: 1 - pending, pending, failed: 0, torrentIds: pending ? [] : ["b".repeat(40)] };
     },
@@ -148,4 +153,12 @@ it("ignores malformed unrelated records while confirming a tagged torrent", asyn
 
 it.each([0, 1])("never substitutes the advertised hash for a broken submission (pending %i)", async pending => {
   await expect(scenario(1, pending, "conflict").run()).rejects.toMatchObject({code: "download_unconfirmed"});
+});
+
+it.each(["noState", "noHash", "badHash"])("requires a healthy identified submission: %s", async mode => {
+  await expect(scenario(1, 1, mode).run()).rejects.toMatchObject({code: "download_unconfirmed"});
+});
+
+it("waits for the ticket despite a concurrent advertised hash", async () => {
+  await expect(scenario(1, 1, "race").run()).resolves.toMatchObject({alreadyDownloading: false});
 });

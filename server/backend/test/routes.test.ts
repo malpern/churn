@@ -4017,7 +4017,7 @@ describe("create requests", () => {
     let radarrUpdate: Record<string, unknown> | undefined;
     installFetch((url, init) => {
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
-        return jsonResponse(qbittorrentAdd ? [{hash: "a".repeat(40), tags: qbittorrentAdd.get("tags")}] : []);
+        return jsonResponse(qbittorrentAdd ? [{hash: "a".repeat(40), state: "downloading", tags: qbittorrentAdd.get("tags")}] : []);
       }
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
         qbittorrentAdd = new URLSearchParams(String(init?.body));

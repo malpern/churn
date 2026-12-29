@@ -238,6 +238,20 @@ export function parseCoverageTag(tags: string | undefined): DownloadCoverage | u
   return undefined;
 }
 
+const usableStates = new Set([
+  "uploading", "stalledUP", "pausedUP", "stoppedUP", "queuedUP", "checkingUP", "forcedUP",
+  "allocating", "downloading", "metaDL", "forcedMetaDL", "pausedDL", "stoppedDL", "queuedDL",
+  "stalledDL", "checkingDL", "forcedDL", "checkingResumeData", "moving",
+]);
+
+function confirmedTransfer(torrent: QbittorrentTorrent): boolean {
+  return usableStates.has(torrent.state ?? "") &&
+    [torrent.hash, torrent.infohash_v1, torrent.infohash_v2].some(value => {
+      const id = normalizeInfoHash(value);
+      return /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(id) && !/^0+$/.test(id);
+    });
+}
+
 function queueEntries(value: unknown): QbittorrentTorrent[] {
   if (!Array.isArray(value)) return [];
   return value.filter(t => t && typeof t === "object" &&
@@ -296,7 +310,7 @@ export async function grabTorrentDirect(
   const coversTag = coverageTag(target.coverage);
   const existing = await findExistingTorrent(client, release, false);
   if (existing) {
-    if (["error", "missingfiles"].includes((existing.state ?? "").toLowerCase())) {
+    if (/^https?:/i.test(url) ? !confirmedTransfer(existing) : ["error", "missingfiles"].includes((existing.state ?? "").toLowerCase())) {
       throw new ApiError(409, "download_needs_attention",
         "This copy is already in Downloads but needs attention. Check it before choosing another copy.");
     }
@@ -352,9 +366,7 @@ export async function grabTorrentDirect(
       const pause = options.pause ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
       const now = options.monotonic ?? (() => performance.now());
       const deadline = now() + 6500;
-      const hash = normalizeInfoHash(release.infoHash);
       let found = false;
-      let sawSubmission = false;
       for (const delay of [0, 250, 500, 1000, 1000, 1000, 1000, 1500]) {
         const budget = Math.floor(deadline - now());
         if (budget <= 0) break;
@@ -371,21 +383,13 @@ export async function grabTorrentDirect(
         const entries = queueEntries(queue);
         const matches = (t: QbittorrentTorrent, id: string) =>
           [t.hash, t.infohash_v1, t.infohash_v2].some(value => normalizeInfoHash(value) === id);
-        const healthy = (t: QbittorrentTorrent) => !["error", "missingfiles"].includes((t.state ?? "").toLowerCase());
+        // Only a definitive rejection may fall back to an existing hash.
+        // A pending URL can resolve to a different transfer entirely.
         const submitted = entries.find(t => splitTags(t.tags).includes(ticket));
-        if (submitted) sawSubmission = true;
-        if (added || sawSubmission) {
-          const exact = submitted ?? (added && entries.find(t => matches(t, added)));
-          if (exact && healthy(exact) && (!added || matches(exact, added))) {
-            found = true;
-            break;
-          }
-          continue;
-        }
-        const duplicate = hash && entries.find(t => healthy(t) && matches(t, hash));
-        if (duplicate) {
-          await tagExistingTorrent(client, duplicate, missingTags(duplicate, mediaTag, ownerTag, coversTag));
-          return { title: release.title?.trim() || target.title, savePath, alreadyDownloading: true };
+        const exact = submitted ?? (added && entries.find(t => matches(t, added)));
+        if (exact && confirmedTransfer(exact) && (!added || matches(exact, added))) {
+          found = true;
+          break;
         }
       }
       unresolved = !found;
@@ -397,7 +401,7 @@ export async function grabTorrentDirect(
     // qBittorrent reports a duplicate add as a failure. Re-check after the
     // failed add so a double click still behaves like the first click.
     const current = await findExistingTorrent(client, release, !ticket);
-    if (current && !["error", "missingfiles"].includes((current.state ?? "").toLowerCase())) {
+    if (current && (ticket ? confirmedTransfer(current) : !["error", "missingfiles"].includes((current.state ?? "").toLowerCase()))) {
       await tagExistingTorrent(client, current, missingTags(current, mediaTag, ownerTag, coversTag));
       return {
         title: release.title?.trim() || target.title,
