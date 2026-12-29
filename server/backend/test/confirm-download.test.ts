@@ -3,6 +3,7 @@ import type { AppConfig } from "../src/config.js";
 import { grabTorrentDirect } from "../src/direct-grab.js";
 
 function scenario(confirmAt: number, pending = 1, mode = "normal") {
+  let elapsed = 0;
   let polls = 0;
   let adds = 0;
   let tags = "";
@@ -21,14 +22,15 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
     addTorrent: async (input: { tags?: string[] }) => {
       adds++;
       tags = (input.tags ?? []).join(",");
+      if (mode === "lost") throw new Error("connection lost");
       return { added: 1 - pending, pending, failed: 0, torrentIds: [] };
     },
     addTags: async () => {},
   };
   const run = () => grabTorrentDirect(config,
-    { infoHash: "c".repeat(40), title: "South.Park.S28E01", downloadUrl: "https://prowlarr.test/1/download?link=example" },
+    { infoHash: mode === "lost" ? undefined : "c".repeat(40), title: "South.Park.S28E01", downloadUrl: "https://prowlarr.test/1/download?link=example" },
     { kind: "series", arrId: 1, title: "South Park" },
-    { client, pause: async () => {} });
+    { client, monotonic: () => elapsed, pause: async ms => { elapsed += mode === "slow" ? 7000 : ms; } });
   return { run, removed, counts: () => ({ polls, adds }) };
 }
 
@@ -56,4 +58,16 @@ it("allows a queue read to fail and removes only its own temporary tag", async (
 
 it.each(["error", "missingFiles"])("does not confirm a ticket in %s", async state => {
   await expect(scenario(1, 1, state).run()).rejects.toMatchObject({code: "download_unconfirmed"});
+});
+
+it("confirms a lost add response by ticket without a hash", async () => {
+  const test = scenario(2, 1, "lost");
+  await expect(test.run()).resolves.toMatchObject({ alreadyDownloading: false });
+  expect(test.counts()).toEqual({ polls: 2, adds: 1 });
+});
+
+it("stops polling when the deadline passes during a wait", async () => {
+  const test = scenario(2, 1, "slow");
+  await expect(test.run()).rejects.toMatchObject({ code: "download_unconfirmed" });
+  expect(test.counts()).toEqual({ polls: 1, adds: 1 });
 });

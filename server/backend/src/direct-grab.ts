@@ -116,6 +116,7 @@ type GrabClient = Pick<ReturnType<typeof createQbittorrentClient>,
 
 export interface DirectGrabOptions {
   client?: GrabClient;
+  monotonic?: () => number;
   pause?: (ms: number) => Promise<void>;
   actor?: AuthUser;
   quota?: GrabQuota;
@@ -325,19 +326,24 @@ export async function grabTorrentDirect(
       // upgraded or repackaged while the torrent keeps seeding.
       contentLayout: "Original",
       autoTMM: false,
+    }).catch(error => {
+      // A dropped response can still leave a live transfer. Verify by ticket.
+      if (!ticket) throw error;
+      return undefined;
     });
-    if (ticket && !(result.added === 1 && !result.pending && !result.failed &&
+    if (ticket && !(result && result.added === 1 && !result.pending && !result.failed &&
         result.torrentIds.some(id => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(id)))) {
       const pause = options.pause ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
-      const deadline = performance.now() + 6500;
+      const now = options.monotonic ?? (() => performance.now());
+      const deadline = now() + 6500;
       const hash = normalizeInfoHash(release.infoHash);
       let found = false;
       for (const delay of [0, 250, 500, 1000, 2000]) {
-        if (performance.now() + delay >= deadline) break;
+        if (now() + delay >= deadline) break;
         if (delay) await pause(delay);
         let queue: QbittorrentTorrent[];
         try {
-          const left = Math.floor(deadline - performance.now());
+          const left = Math.floor(deadline - now());
           if (left <= 0) break;
           queue = await client.getTorrents(Math.min(left, 1200, config.requestTimeoutMs));
         } catch {
