@@ -275,7 +275,14 @@ export function createDirectImporter(
   // outstanding evidence, never a fresh dispatch. Only an unsent preparation
   // may be discarded. A timeout still needs the operator's history check.
   async function restoreJournal(row: QbittorrentTorrent): Promise<Journal | undefined> {
-    if (!existsSync(journal(row))) return;
+    if (!existsSync(journal(row))) {
+      if (!existsSync(repair(row))) return;
+      // Re-evaluate the prior target on every attempt, including a new
+      // request after a failed preview. No dispatch has happened yet.
+      const prior = JSON.parse(readFileSync(repair(row),"utf8")) as Journal;
+      if (!prior.completed || !prior.target) throw new Error("invalid repair record");
+      renameSync(repair(row),journal(row));
+    }
     const entry = JSON.parse(readFileSync(journal(row),"utf8")) as Journal;
     const ticket = boundTicket(row);
     if (entry.metadata !== metadata(row) && ticket && entry.ticket !== ticket &&
@@ -487,7 +494,11 @@ export function createDirectImporter(
         target.episodeIds = target.episodeIds.filter(id => selected.has(id));
         before = new Map([...before].filter(([id]) => selected.has(id)));
       }
-      if (!deps.queue || !stillAuthorized(torrent, await deps.queue(), false)) return false;
+      if (!deps.queue) return false;
+      const verified = await deps.queue();
+      if (!stillAuthorized(torrent,verified,false)) return false;
+      torrent = {...verified.find(t => normalizeInfoHash(t.hash) === hash)!};
+      state.original = torrent;
       if (!approved(config.stateDir,torrent,true)) return false;
       // Tag first: if churn stops between sending the import and tagging it,
       // the next start must not send the same import again.
@@ -509,17 +520,22 @@ export function createDirectImporter(
         }
         return false;
       }
+      torrent = {...rows.find(t => normalizeInfoHash(t.hash) === hash)!};
+      state.original = torrent;
+      remember(torrent);
       if (files.some(f => !selected.has(f.path))) {
         await untag(hash,torrent);
         return false;
       }
       if (existsSync(repair(torrent))) {
         const current = await deps.fileIds(target);
+        const finalRows = await deps.queue();
         if ([...before.keys()].some(id => !current.has(id) || current.get(id) !== undefined) ||
-            !stillAuthorized(torrent,await deps.queue())) {
+            !stillAuthorized(torrent,finalRows)) {
           await untag(hash,torrent);
           return false;
         }
+        torrent = {...finalRows.find(t => normalizeInfoHash(t.hash) === hash)!};
       }
       dispatch = remember(torrent, target, before, files);
     } catch {
@@ -751,11 +767,22 @@ export function createDirectImporter(
     if (!saved) {
       // A definitive failure has no possible outstanding dispatch. Clear
       // the budget only after verifying removal of the warning on this row.
-      if (retryState(row).attempts < DIRECT_IMPORT_MAX_ATTEMPTS ||
-          !stillAuthorized(row,withoutFailure(rows),false)) throw refuse();
+      if (!stillAuthorized(row,withoutFailure(rows),false)) throw refuse();
+      const root = row.save_path, content = row.content_path;
+      if (!root || !content || !path.posix.isAbsolute(root) || path.posix.resolve(root) === "/" ||
+          !path.posix.isAbsolute(content) || content.split("/").includes("..") ||
+          (content !== root && !content.startsWith(path.posix.resolve(root)+"/"))) throw refuse();
+      // Legacy failures and early path errors predate the retry counter.
+      // Require an explicit operator request and a verified idle queue.
+      const commands = await deps.commands(link.kind === "movie" ? "radarr" : "sonarr");
+      if (!Array.isArray(commands) || commands.some(c => !c.name || (c.name.toLowerCase().includes("manualimport") &&
+          !["completed","failed","aborted","cancelled"].includes(c.status?.toLowerCase() ?? "")))) throw refuse();
+      const latest = await deps.queue();
+      if (!stillAuthorized(row,withoutFailure(latest),false) ||
+          !latest.some(t => compatible(row,t) && splitTags(t.tags).includes(DIRECT_IMPORT_FAILED_TAG))) throw refuse();
       await deps.removeTags(hash,[DIRECT_IMPORT_FAILED_TAG]);
       if (!stillAuthorized(row,await deps.queue(),false) || existsSync(journal(row))) throw refuse();
-      rmSync(budget(row));
+      rmSync(budget(row),{force:true});
       return;
     }
     if (!stillAuthorized(row,withoutFailure(rows))) throw refuse();
