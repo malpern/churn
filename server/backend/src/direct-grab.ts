@@ -410,10 +410,16 @@ export async function grabTorrentDirect(
   let added: string | null | undefined;
   let ambiguous = false;
   const observedIDs = new Map<string, string>();
+  const supplied = [...topics, advertised].filter((id): id is string => !!id);
   let authorizedHash: string | undefined;
   let transitionAttempted = false;
   const identify = (queue: unknown) => {
     if (ambiguous || added === null) return undefined;
+    const known = added ? [...supplied, added] : supplied;
+    if (rawMatches(queue, known).length > 1) {
+      ambiguous = true;
+      return undefined;
+    }
     const holders = ticketCount(queue, ticket);
     if (holders > 1) {
       ambiguous = true;
@@ -432,7 +438,7 @@ export async function grabTorrentDirect(
         if (observedIDs.has(field) && observedIDs.get(field) !== seen) ambiguous = true;
         observedIDs.set(field, seen);
       }
-      if (rawMatches(queue, [...observedIDs.values()]).length > 1) ambiguous = true;
+      if (rawMatches(queue, [...known, ...observedIDs.values()]).length > 1) ambiguous = true;
       if (ambiguous) return undefined;
     }
     const entries = queueEntries(queue);
@@ -768,7 +774,8 @@ async function findExistingTorrent(
       const ids = [t.hash, t.infohash_v1, t.infohash_v2].map(transferId);
       return hashes.some(hash => ids.includes(hash));
     });
-    if (matches.length > 1 || rawMatches(raw, hashes).length !== matches.length) throw conflict();
+    const supplied = listing ? [...hashes, listing] : hashes;
+    if (matches.length > 1 || rawMatches(raw, supplied).length !== matches.length) throw conflict();
     const match = matches[0];
     if (match && (rawMatches(raw, identities(match)).length !== 1 || aliasConflict(match, listing) ||
         hashes.some(hash => aliasConflict(match, hash)))) throw conflict();
@@ -859,6 +866,15 @@ export async function recoverPendingImport(
   if (expected.owner !== "-") required.push(expected.owner);
   if (expected.coverage !== "-") required.push(expected.coverage);
   if (!matchesStaging(tags, required) || tags.includes(DIRECT_IMPORTED_TAG)) throw refused();
+  const pinned = new Map<string, string>();
+  const stable = (row: QbittorrentTorrent) => {
+    for (const field of ["hash", "infohash_v1", "infohash_v2"] as const) {
+      const observed = transferId(row[field]);
+      if (pinned.has(field) && pinned.get(field) !== observed) throw refused();
+      if (observed) pinned.set(field, observed);
+    }
+  };
+  stable(one);
   const verify = async (staged: boolean) => {
     const snapshot = await client.getTorrents();
     if (tickets.length && ticketCount(snapshot, tickets[0]!) !== (staged ? 1 : 0)) throw refused();
@@ -868,6 +884,7 @@ export async function recoverPendingImport(
     if (rows.length !== 1 || !current || aliasConflict(current, id) || rawMatches(snapshot, [...identities(one), ...identities(current)]).length !== 1 || transferId(current.hash) !== hash ||
         ![current.hash, current.infohash_v1, current.infohash_v2].some(h => transferId(h) === id) ||
         !confirmedTransfer(current) || current.category !== one.category) throw refused();
+    stable(current);
     const observed = splitTags(current.tags);
     const wanted = staged ? required : required.filter(t => t !== DIRECT_PENDING_TAG && !tickets.includes(t));
     if (!matchesStaging(observed, wanted) || (staged && observed.includes(DIRECT_IMPORTED_TAG)) || !observed.includes(DIRECT_IMPORT_TAG)) throw refused();

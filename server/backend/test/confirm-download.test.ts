@@ -57,6 +57,12 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
       if (mode === "magnet:badV1" || mode === "magnet:badV2") return [{hash: "c".repeat(40),
           infohash_v1: "d".repeat(40), infohash_v2: "a".repeat(64), category: "churn-tv", state: "downloading",
           tags: "churn-direct,churn-import,churn-series-1,churn-user-0123456789abcdef,churn-covers-s28-e1"}];
+      if (mode.startsWith("magnet:split")) {
+        const rows = [{hash: "d".repeat(40), infohash_v2: "a".repeat(64), category: "churn-tv", state: "downloading",
+          tags: "churn-direct,churn-import,churn-series-1,churn-user-0123456789abcdef,churn-covers-s28-e1"},
+          {hash: "c".repeat(40), state: "downloading"}];
+        return mode.endsWith("reverse") ? rows.reverse() : rows;
+      }
       if (mode === "magnet:btmh") return [{hash: "d".repeat(40), infohash_v2: "a".repeat(64), category: "churn-tv", state: "downloading", tags: "churn-direct,churn-import,churn-series-1,churn-user-0123456789abcdef,churn-covers-s28-e1"}];
       if (!adds && mode === "magnet:zeros") return [{hash: "d".repeat(40), infohash_v1: "0".repeat(40), state: "missingFiles"}];
       if (mode === "magnet:pending") return [{hash: "c".repeat(40), state: "downloading", tags: "churn-direct,churn-import,churn-unverified"}];
@@ -124,7 +130,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
     },
   };
   const run = () => grabTorrentDirect(config,
-    { size: 42, infoHash: mode === "lateAlias" ? "c".repeat(64) : mode === "magnet:badV2" ? "e".repeat(64) : mode === "magnet:mismatch" ? "b".repeat(40) : mode === "badListing" ? "xyz" : mode === "zeroListing" ? "0".repeat(40) : mode === "magnet:zeros" ? undefined : mode === "lost" || mode === "swapped" || mode.startsWith("brief") ? undefined : mode.startsWith("magnet:") || ["incomplete", "different"].includes(mode) ? "c".repeat(40) : "b".repeat(40), title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: mode === "earlySize" ? "magnet:?xt=urn:btih:" + "b".repeat(40) + "#title" : mode === "fragment" ? "magnet:?dn=Example#&xt=urn:btih:" + "b".repeat(40) : mode === "magnet:zeros" ? "magnet:?xt=urn:btih:" + "b".repeat(40) : mode === "ftp" ? "ftp://test.invalid/release" : mode.startsWith("invalidTopic:") ? "magnet:?xt=" + mode.slice(13) : mode.startsWith("magnet:conflict") ? "magnet:?xt=urn:btih:" + "a".repeat(40) + "&xt=urn:btih:" + "b".repeat(40) : ["magnet:btmh", "magnet:badV1"].includes(mode) ? "magnet:?xt=urn:btmh:1220" + "a".repeat(64) : mode.startsWith("magnet:") ? "magnet:?xt=urn:btih:" + "c".repeat(40) : "https://prowlarr.test/1/download?link=example" },
+    { size: 42, infoHash: mode === "lateAlias" ? "c".repeat(64) : mode === "magnet:badV2" ? "e".repeat(64) : mode === "magnet:mismatch" ? "b".repeat(40) : mode === "badListing" ? "xyz" : mode === "zeroListing" ? "0".repeat(40) : mode === "magnet:zeros" ? undefined : mode === "lost" || mode === "swapped" || mode.startsWith("brief") ? undefined : mode.startsWith("magnet:") || ["incomplete", "different"].includes(mode) ? "c".repeat(40) : "b".repeat(40), title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: mode === "earlySize" ? "magnet:?xt=urn:btih:" + "b".repeat(40) + "#title" : mode === "fragment" ? "magnet:?dn=Example#&xt=urn:btih:" + "b".repeat(40) : mode === "magnet:zeros" ? "magnet:?xt=urn:btih:" + "b".repeat(40) : mode === "ftp" ? "ftp://test.invalid/release" : mode.startsWith("invalidTopic:") ? "magnet:?xt=" + mode.slice(13) : mode.startsWith("magnet:conflict") ? "magnet:?xt=urn:btih:" + "a".repeat(40) + "&xt=urn:btih:" + "b".repeat(40) : ["magnet:btmh", "magnet:badV1", "magnet:split", "magnet:split-reverse"].includes(mode) ? "magnet:?xt=urn:btmh:1220" + "a".repeat(64) : mode.startsWith("magnet:") ? "magnet:?xt=urn:btih:" + "c".repeat(40) : "https://prowlarr.test/1/download?link=example" },
     { kind: "series", arrId: 1, title: "South Park", coverage: { seasonNumbers: [28], episodeNumbers: [1] } },
     { client, signal: controller.signal, actor: { id: "sam", name: "Sam", isAdmin: false },
       quota: { reserve: async (_, n) => { accounting.push(n); }, release: (_, n) => { accounting.push(-n); } },
@@ -459,13 +465,13 @@ it.each(["existingExtra", "existingWrong", "ftp"])("blocks incompatible direct d
   expect(test.counts().adds).toBe(0);
 });
 
-it.each(["normal", "twin", "changed", "alias", "before", "during"])("rechecks recovery before enabling %s", async mode => {
+it.each(["normal", "twin", "changed", "alias", "before", "during", "changedSecondary"])("rechecks recovery before enabling %s", async mode => {
   const hash = "a".repeat(40), provider = "b".repeat(64), media = "churn-series-7";
   let tags = ["churn-direct", "churn-unverified", media, "churn-request-1"];
   const client = {
     getTorrents: async () => {
       const adding = tags.includes("churn-import");
-      const one = {hash, infohash_v1: mode === "during" && !adding ? hash : "e".repeat(40), state: "downloading", category: "churn-tv", tags: tags.join(","),
+      const one = {hash, infohash_v1: mode === "changedSecondary" && adding ? "f".repeat(40) : mode === "during" && !adding ? hash : "e".repeat(40), state: "downloading", category: "churn-tv", tags: tags.join(","),
         infohash_v2: adding && mode === "changed" ? undefined : provider};
       if (mode === "alias") return [one, {...one, hash: "c".repeat(40), infohash_v2: undefined, tags: ""}];
       return adding && mode === "twin" ? [one, {...one, hash: "c".repeat(40), infohash_v2: undefined}] : [one];
@@ -557,7 +563,7 @@ it("accounts for newly known size on authorization readback and ignores display 
   expect(test.deferred).toHaveLength(0);
 });
 
-it.each(["magnet:badV1", "magnet:badV2"])("rejects an explicit conflicting alias for %s", async mode => {
+it.each(["magnet:badV1", "magnet:badV2", "magnet:split", "magnet:split-reverse"])("rejects an explicit conflicting alias for %s", async mode => {
   await expect(scenario(1, 1, mode).run()).rejects.toMatchObject({code: "conflicting_transfer"});
 });
 it("keeps authorization staged when shutdown interrupts the verification read", async () => {
