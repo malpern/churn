@@ -25,6 +25,7 @@ function fixture({ onTestFinished }: { onTestFinished: (cleanup: () => void) => 
   const requests: ApnsRequest[] = [];
   const answers: (ApnsResult | Promise<ApnsResult>)[] = [];
   const state = {
+    onLibrary: undefined as undefined | (() => Promise<void>),
     now: START,
     downloads: [] as Partial<ActivityItem>[],
     activityOk: true,
@@ -52,6 +53,7 @@ function fixture({ onTestFinished }: { onTestFinished: (cleanup: () => void) => 
       items: state.downloads,
     }) as unknown as ActivityResponse,
     library: async ({ userId }) => {
+      if (state.onLibrary) await state.onLibrary();
       const items = state.libraries[userId]!;
       if (items === "down") throw new Error("down");
       return items;
@@ -238,4 +240,27 @@ it.concurrent("retries the same claim after a pending push fails",async ctx=>{
   } finally { complete({status:503}); await checking; }
   expect(claim()).toEqual(["movie:329865"]);
   expect(claim()).toEqual(["movie:329865"]);
+});
+
+for (const change of ["logout","person","session","registration"]) it.concurrent("checks the recipient after a suspended read: "+change,async ctx=>{
+  const {state,store,alerts,pass,requests}=fixture(ctx);
+  state.signedIn=state.signedIn.slice(0,1);
+  state.downloads=[movie];
+  await pass(MINUTE);
+  state.downloads=[];
+  state.libraries.ada=[inLibrary("Movie",329865,new Date(state.now).toISOString())];
+  await pass(SECOND);
+  state.now+=MINUTE;
+  let resume!:()=>void, reached!:()=>void;
+  const started=new Promise<void>(r=>{reached=r});
+  state.onLibrary=()=>new Promise<void>(r=>{resume=r;reached()});
+  const checking=alerts.check();
+  await started;
+  if(change==="logout") state.signedIn=[];
+  if(change==="person") state.signedIn[0]!.userId="ben";
+  if(change==="session") state.signedIn[0]!.accessToken="new";
+  if(change==="registration") store.remove("ada-phone");
+  resume();
+  await checking;
+  expect(requests).toHaveLength(0);
 });

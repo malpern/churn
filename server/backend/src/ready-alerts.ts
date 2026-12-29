@@ -169,7 +169,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     return store.list().flatMap((record) => {
       const device = devices.get(record.deviceId);
       return record.ready && device && (device.deviceKind === "phone" || device.deviceKind === "computer")
-        ? [{ record, device }]
+        ? [{ record:{...record}, device:{...device} }]
         : [];
     });
   }
@@ -298,6 +298,12 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         if (before !== null && (library.get(key) ?? "") <= before) return;
         const readyAt = title.readyAt[device.userId] ??= at;
         if (at - readyAt < CLAIM_MS || told.get(key)?.has(record.deviceId)) return;
+        // The library read can outlive the session or the push registration.
+        const current = audience().find(entry=>entry.device.deviceId === device.deviceId);
+        if (!current || current.device.userId !== device.userId || current.device.deviceKind !== device.deviceKind ||
+            current.device.accessToken !== device.accessToken || current.record.token !== record.token ||
+            current.record.environment !== record.environment || current.record.bundleId !== record.bundleId ||
+            current.record.registeredAt !== record.registeredAt) return;
         await send(key, title.title, record);
       }));
     }
