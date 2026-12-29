@@ -1,3 +1,4 @@
+import path from "node:path";
 import type { AppConfig } from "./config.js";
 import {
   DIRECT_IMPORTED_TAG,
@@ -11,6 +12,7 @@ import {
   createQbittorrentClient,
   normalizeInfoHash,
   type QbittorrentTorrent,
+  type QbittorrentTorrentFile,
 } from "./upstream/qbittorrent.js";
 import {
   createArrClient,
@@ -57,6 +59,7 @@ export interface DirectImportTarget {
 export type DirectImportFileIds = Map<number, number | undefined>;
 
 export interface DirectImporterDeps {
+  fileNames(hash: string): Promise<string[]>;
   preview(
     service: ArrServiceId,
     input: { folder: string; seriesId?: number; movieId?: number },
@@ -127,7 +130,7 @@ export function importableFiles(
 ): DirectImportFile[] {
   const files: DirectImportFile[] = [];
   for (const item of items) {
-    const filePath = item.path?.trim();
+    const filePath = item.path;
     if (!filePath || (item.rejections ?? []).some((r) => /\bsample\b/i.test(r.reason ?? ""))) {
       continue;
     }
@@ -220,9 +223,17 @@ export function createDirectImporter(
   ): Promise<boolean> {
     const name = torrent.name?.trim() || hash;
     const link = parseMediaDownloadTag(torrent.tags);
-    const folder = torrent.content_path?.trim();
+    const folder = torrent.content_path;
     if (!link || !folder) {
       await giveUp(hash, name, "it has no media link or content path");
+      return false;
+    }
+    const save = torrent.save_path;
+    const relative = save ? path.posix.relative(save, folder) : undefined;
+    if (!save || !path.posix.isAbsolute(save) || !path.posix.isAbsolute(folder) ||
+        folder.split("/").includes("..") || save.split("/").includes("..") ||
+        path.posix.resolve(save) === "/" || relative === undefined || relative === ".." || relative.startsWith("../")) {
+      await giveUp(hash, name, "content path is not a distinct download inside the save folder");
       return false;
     }
     const service: ArrServiceId = link.kind === "movie" ? "radarr" : "sonarr";
@@ -232,7 +243,17 @@ export function createDirectImporter(
 
     let files: DirectImportFile[];
     try {
-      const items = await previewFor(service, folder, link.kind, link.arrId);
+      const names = (await deps.fileNames(hash)).filter(name => name && !path.posix.isAbsolute(name)
+        && !name.split("/").some(part => !part || part === "." || part === ".."));
+      const allowed = new Set(names.map(name => path.posix.join(save, name)));
+      const single = names.length === 1 && (names[0] === relative || !relative);
+      const location = single ? path.posix.join(save, names[0]!) : folder;
+      if (!names.length) {
+        await fail(hash, name, state, "no distinct completed download members yet");
+        return false;
+      }
+      const items = (await previewFor(service, location, single))
+        .filter(item => item.path && allowed.has(item.path));
       files = importableFiles(items, link.kind, link.arrId);
       if (files.length === 0) {
         const reasons = items
@@ -285,27 +306,29 @@ export function createDirectImporter(
     return true;
   }
 
-  /**
-   * Preview for the grabbed title. The arr reads the title's library folder
-   * for that, and answers with an error while the folder does not exist yet,
-   * as for a show's first download. It is then asked without the title: it
-   * matches the files by name, and importableFiles keeps only files it
-   * matched to this title.
-   */
-  async function previewFor(
-    service: ArrServiceId,
-    folder: string,
-    kind: "movie" | "series",
-    arrId: number,
-  ): Promise<ServarrManualImportItem[]> {
-    try {
-      return await deps.preview(
-        service,
-        kind === "movie" ? { folder, movieId: arrId } : { folder, seriesId: arrId },
-      );
-    } catch {
-      return deps.preview(service, { folder });
+  // A series/movie ID can make the arr inspect the existing library instead
+  // of the download. Match the title locally, after restricting the paths.
+  async function previewFor(service: ArrServiceId, folder: string, single: boolean): Promise<ServarrManualImportItem[]> {
+    const root = path.posix.normalize(folder);
+    if (!path.posix.isAbsolute(root) || root === "/") return [];
+    const selected = (item: ServarrManualImportItem) => {
+      const file = item.path;
+      if (!file || !path.posix.isAbsolute(file) || file.split("/").includes("..")) return false;
+      const relative = path.posix.relative(root, file);
+      return relative !== ".." && !relative.startsWith("../");
+    };
+    // A single-file torrent can have its filename as content_path. Some
+    // versions accept only a directory. Never submit its siblings.
+    if (single) {
+      const exact = (item: ServarrManualImportItem) => selected(item) && path.posix.normalize(item.path!) === root;
+      const direct = await deps.preview(service, { folder: root }).catch(() => []);
+      if (direct.some(exact)) return direct.filter(exact);
+      const parent = path.posix.dirname(root);
+      if (parent === "/") return [];
+      return (await deps.preview(service, { folder: parent }))
+        .filter(exact);
     }
+    return (await deps.preview(service, { folder: root })).filter(selected);
   }
 
   async function follow(hash: string, torrent: QbittorrentTorrent, state: ImportState): Promise<void> {
@@ -392,11 +415,17 @@ export function createDirectImporter(
   return { poll };
 }
 
+export function completedNames(files: QbittorrentTorrentFile[]): string[] {
+  return files.filter(file => typeof file.priority === "number" && file.priority > 0 && file.progress === 1)
+    .map(file => file.name ?? "");
+}
+
 function defaultDeps(config: AppConfig): DirectImporterDeps {
   const arr = (service: ArrServiceId) =>
     createArrClient(service, config.services[service], Math.max(config.requestTimeoutMs, 10_000));
   const qbittorrent = () => createQbittorrentClient(config.qbittorrent, config.requestTimeoutMs);
   return {
+    fileNames: async hash => completedNames(await qbittorrent().getTorrentFiles(hash)),
     preview: (service, input) => arr(service).previewManualImport(input),
     start: async (service, files) =>
       (await arr(service).runCommand({

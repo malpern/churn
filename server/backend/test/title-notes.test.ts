@@ -101,7 +101,7 @@ class FakeWorld {
 async function start(world: FakeWorld, options: { dir?: string; off?: boolean; monthlyLimitCents?: number } = {}) {
   vi.stubGlobal("fetch", vi.fn((input: string | URL | Request, init?: RequestInit) => world.fetch(input, init)));
   const serverDir = options.dir ?? mkdtempSync(path.join(tmpdir(), "churn-notes-"));
-  if (!options.dir) onTestFinished(() => rmSync(serverDir, { recursive: true, force: true }));
+  if (!options.dir) onTestFinished(() => rmSync(serverDir, { recursive: true, force: true, maxRetries: 4 }));
   const stateDir = path.join(serverDir, "state");
   const store = createConnectionStore({ stateDir });
   await store.connectClaude("claude-secret-key", "Ada");
