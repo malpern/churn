@@ -60,7 +60,7 @@ function fakes(overrides: Partial<DirectImporterDeps> = {}) {
   let fileId: number | undefined;
   let status = "queued";
   const deps: DirectImporterDeps = {
-    history:async () => [{downloadId:HASH,seriesId:3,episodeId:12,eventType:"downloadFolderImported",date:new Date(0).toISOString()}],
+    history:async () => [],
     fileNames: async () => ["Show.S01E02.1080p.mkv"],
     preview: async (service, input) => {
       calls.push(`preview ${service} ${input.folder} ${input.seriesId ?? input.movieId}`);
@@ -342,7 +342,7 @@ describe("createDirectImporter", () => {
       }),
     ]);
     expect(fake.calls).toEqual(["preview radarr undefined", "add aaaa churn-imported", "start radarr"]);
-    expect(fake.started[0]).toEqual([{ path: "/data/churn-movies/Dune/Dune.mkv", movieId: 7 }]);
+    expect(fake.started[0]).toEqual([{ path: "/data/churn-movies/Dune/Dune.mkv", movieId: 7, downloadId:HASH }]);
   });
 });
 
@@ -557,6 +557,8 @@ it("stops querying a missing command and flags the uncertain outcome", async () 
 it.each([false,true])("checks file IDs after a lost dispatch response, imported %s", async landed => {
   let reads = 0;
   const fake = fakes({
+    history:async () => [{downloadId:HASH,seriesId:3,episodeId:12,eventType:"downloadFolderImported",date:new Date(0).toISOString()}],
+
     start:async () => { throw new Error("lost response"); },
     fileIds:async () => new Map([[12, ++reads > 1 && landed ? 123 : undefined]])
   });
@@ -606,6 +608,8 @@ it.each(["rollback","late","beforeSend"])("resumes import journal after restart 
   const settings = config();
   let row = torrent({infohash_v1:HASH}), writes = 0, landed = false, interrupted = false;
   const fake = fakes({
+    history:async () => [{downloadId:HASH,seriesId:3,episodeId:12,eventType:"downloadFolderImported",date:new Date(0).toISOString()}],
+
     queue:async () => {
       if (!interrupted && mode === "rollback" && row.tags?.includes("churn-imported")) {
         interrupted = true;
@@ -648,7 +652,9 @@ it("limits lost dispatch attempts to two per scan", async () => {
 });
 
 it("allows a command without an ID time to land before warning", async () => {
-  const fake = fakes({start:async () => ({})});
+  const fake = fakes({
+    history:async () => [{downloadId:HASH,seriesId:3,episodeId:12,eventType:"downloadFolderImported",date:new Date(0).toISOString()}],
+start:async () => ({})});
   const clock = {t:0}, run = importer(fake.deps,clock);
   await run.poll([torrent()]);
   const marked = torrent({tags:"churn-direct,churn-import,churn-series-3,churn-imported"});
@@ -716,4 +722,43 @@ it("does not recover a moved torrent using its own path as authority",async () =
     removeTags:async (_, values) => {tags = tags.filter(t => !values.includes(t));}
   },{hash:HASH,media:"churn-series-3",owner:"-",coverage:"-"},importState())).rejects.toThrow();
   expect(tags).toContain("churn-unverified");
+});
+
+it.each(["id","path","movie","other"])("checks evidence from the original dispatch after timeout: %s", async mode => {
+  const movie = mode === "movie";
+  const clock = {t:Date.parse("2026-12-28T23:30:00Z")};
+  const date = new Date(clock.t + 5000).toISOString();
+  const row = movie ? torrent({tags:"churn-direct,churn-import,churn-movie-7",content_path:"/data/churn-movies/Dune",save_path:"/data/churn-movies"}) : torrent();
+  let landed = false;
+  const fake = fakes({
+    ...(movie ? {fileNames:async () => ["Dune/Dune.mkv"], preview:async () => [{path:"/data/churn-movies/Dune/Dune.mkv",movie:{id:7}}]} : {}),
+    command:async () => {throw new Error("gone");},
+    fileIds:async () => new Map([[movie ? 7 : 12,landed ? 65 : undefined]]),
+    history:async () => [{date,eventType:"downloadFolderImported",...(movie ? {movieId:7} : {episodeId:12,seriesId:3}),
+      downloadId:mode === "id" ? fake.started[0]?.[0]?.downloadId : undefined,
+      data:{droppedPath:mode === "id" || mode === "other" ? "/other.mkv" : fake.started[0]?.[0]?.path}}]
+  });
+  const run = importer(fake.deps,clock);
+  await run.poll([row]);
+  landed = true;
+  clock.t += 61000;
+  await run.poll([{...row,tags:row.tags+",churn-imported"}]);
+  expect(fake.calls.includes("add aaaa churn-import-failed")).toBe(mode === "other");
+  expect(fake.started[0]?.[0]?.downloadId).toBe(HASH);
+});
+
+it.each(["churn-note","churn-user-other"])("protects outstanding dispatches through restart with %s",async tag => {
+  const settings = config();
+  let row = torrent(), sends = 0;
+  const fake = fakes({
+    queue:async () => [row],
+    addTags:async (_, tags) => { row = {...row,tags:row.tags+","+tags.join(",")}; },
+    start:async () => { sends++; throw new Error("lost"); }
+  });
+  const run = () => createDirectImporter(settings,{deps:fake.deps}).poll([row]);
+  await run();
+  row = torrent({tags:torrent().tags+","+tag});
+  await run();
+  expect(sends).toBe(1);
+  if (tag === "churn-note") expect(row.tags).toContain("churn-import-failed");
 });

@@ -368,6 +368,7 @@ function verifiedLocation(row:QbittorrentTorrent, root:string): Location | undef
   if (!content) return {root:expected};
   if (typeof content !== "string" || !path.posix.isAbsolute(content) || content.split("/").includes("..") ||
       (path.posix.resolve(content) !== expected && !path.posix.resolve(content).startsWith(expected + "/"))) return;
+  if (row.state === "metaDL" || row.state === "forcedMetaDL") return {root:expected};
   return {root:expected, content:path.posix.resolve(content)};
 }
 
@@ -380,18 +381,27 @@ function approve(dir:string, marker:string, location:Location) {
 
 export function approved(dir:string, row:QbittorrentTorrent, pin = false): boolean {
   const marker = splitTags(row.tags).find(tag => tag.startsWith(permissionPrefix));
-  if (!marker) return validImportPermission(row);
+  if (!validImportPermission(row)) return false;
+  if (!marker) return true;
+  const tags = splitTags(row.tags);
+  if (!isDirectDownloadTorrent(row) || tags.includes(DIRECT_PENDING_TAG) ||
+      tags.some(tag => tag.startsWith("churn-request-"))) return false;
   try {
     const saved = JSON.parse(readFileSync(receipt(dir,marker),"utf8")) as Location;
     const location = verifiedLocation(row, saved.root);
     if (!location || (saved.content && location.content !== saved.content)) return false;
     if (pin && !saved.content && location.content) approve(dir,marker,location);
-    return validImportPermission(row);
+    return true;
   } catch { return false; }
 }
 
 // The original scan may be filtered, or the preview may have taken
 // several seconds. Compare legacy and versioned transfers alike.
+export function importMetadata(entry: QbittorrentTorrent): string {
+  return splitTags(entry.tags).filter(t => /^churn-(movie|series|user|covers)-/.test(t) ||
+    t.startsWith(permissionPrefix) || [DIRECT_DOWNLOAD_TAG, DIRECT_IMPORT_TAG, commitTag].includes(t)).sort().join(",");
+}
+
 export function stillAuthorized(row: QbittorrentTorrent, queue: QbittorrentTorrent[], marked = true): boolean {
   const ticket = boundTicket(row);
   if (!Array.isArray(queue) || (ticket && ticketCount(queue, ticket))) return false;
@@ -399,10 +409,8 @@ export function stillAuthorized(row: QbittorrentTorrent, queue: QbittorrentTorre
   if (!hash) return false;
   const matches = queueEntries(queue).filter(t => transferId(t.hash) === hash);
   const current = matches[0];
-  const metadata = (entry: QbittorrentTorrent) => splitTags(entry.tags)
-    .filter(t => t.startsWith("churn-") && t !== DIRECT_IMPORTED_TAG && t !== DIRECT_IMPORT_FAILED_TAG).sort().join(",");
   if (matches.length !== 1 || !current || !isDirectDownloadTorrent(current) || !validImportPermission(current) ||
-      metadata(row) !== metadata(current) || current.category !== row.category ||
+      importMetadata(row) !== importMetadata(current) || current.category !== row.category ||
       current.content_path !== row.content_path || current.save_path !== row.save_path ||
       !confirmedTransfer(current) || current.progress !== 1 ||
       [row.infohash_v1, row.infohash_v2].map(transferId).some(id =>

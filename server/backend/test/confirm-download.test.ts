@@ -5,7 +5,7 @@ import { UpstreamError } from "../src/errors.js";
 import { awaitsDirectImport } from "../src/direct-import.js";
 import { expect, it } from "vitest";
 import type { AppConfig } from "../src/config.js";
-import { grabTorrentDirect, recoverPendingImport } from "../src/direct-grab.js";
+import { approved, grabTorrentDirect, recoverPendingImport } from "../src/direct-grab.js";
 
 function scenario(confirmAt: number, pending = 1, mode = "normal") {
   const deferred: (() => Promise<void>)[] = [];
@@ -85,6 +85,9 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
       if (adds && polls >= confirmAt) {
         const state = ["error", "missingFiles"].includes(mode) ? mode : "downloading";
         const entry = { category: mode === "wrongCategory" || (mode === "changedCategory" && tags.includes("churn-import")) ? "sonarr" : "churn-tv", size: 42, tags: mode === "untagged" ? "" : tags, state, hash: "b".repeat(40), name: "Renamed by provider" };
+        if (mode === "provisional") return [polls === 1 && !tags.includes("churn-import")
+          ? {...entry, state:"metaDL", size:0, content_path:"/data/churn-tv/Temporary"}
+          : {...entry, content_path:"/data/churn-tv/Show.mkv"}];
         if (mode === "delayMedia" && polls <= 9) return [{ ...entry, tags: tags.replace("churn-series-1", "") }];
         if (mode === "extra") return [{ ...entry, tags: tags + ",churn-series-2" }];
         if (mode.startsWith("omit:")) return [{ ...entry, tags: tags.split(",").filter(t => !t.startsWith(mode.slice(5))).join(",") }];
@@ -142,7 +145,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
     },
   };
   const run = () => grabTorrentDirect(config,
-    { size: 42, infoHash: mode === "lateAlias" ? "c".repeat(64) : mode === "magnet:badV2" ? "e".repeat(64) : mode === "magnet:mismatch" ? "b".repeat(40) : mode === "badListing" ? "xyz" : mode === "zeroListing" ? "0".repeat(40) : mode === "magnet:zeros" ? undefined : mode === "lost" || mode === "swapped" || mode.startsWith("brief") ? undefined : mode.startsWith("magnet:") || ["incomplete", "different"].includes(mode) ? "c".repeat(40) : "b".repeat(40), title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: mode === "earlySize" ? "magnet:?xt=urn:btih:" + "b".repeat(40) + "#title" : mode === "fragment" ? "magnet:?dn=Example#&xt=urn:btih:" + "b".repeat(40) : mode === "magnet:zeros" ? "magnet:?xt=urn:btih:" + "b".repeat(40) : mode === "ftp" ? "ftp://test.invalid/release" : mode.startsWith("invalidTopic:") ? "magnet:?xt=" + mode.slice(13) : mode.startsWith("magnet:conflict") ? "magnet:?xt=urn:btih:" + "a".repeat(40) + "&xt=urn:btih:" + "b".repeat(40) : ["magnet:btmh", "magnet:badV1", "magnet:split", "magnet:split-reverse"].includes(mode) ? "magnet:?xt=urn:btmh:1220" + "a".repeat(64) : mode.startsWith("magnet:") ? "magnet:?xt=urn:btih:" + "c".repeat(40) : "https://prowlarr.test/1/download?link=example" },
+    { size: 42, infoHash: mode === "lateAlias" ? "c".repeat(64) : mode === "magnet:badV2" ? "e".repeat(64) : mode === "magnet:mismatch" ? "b".repeat(40) : mode === "badListing" ? "xyz" : mode === "zeroListing" ? "0".repeat(40) : mode === "magnet:zeros" ? undefined : mode === "lost" || mode === "swapped" || mode.startsWith("brief") ? undefined : mode.startsWith("magnet:") || ["incomplete", "different"].includes(mode) ? "c".repeat(40) : "b".repeat(40), title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: mode === "provisional" || mode === "earlySize" ? "magnet:?xt=urn:btih:" + "b".repeat(40) + "#title" : mode === "fragment" ? "magnet:?dn=Example#&xt=urn:btih:" + "b".repeat(40) : mode === "magnet:zeros" ? "magnet:?xt=urn:btih:" + "b".repeat(40) : mode === "ftp" ? "ftp://test.invalid/release" : mode.startsWith("invalidTopic:") ? "magnet:?xt=" + mode.slice(13) : mode.startsWith("magnet:conflict") ? "magnet:?xt=urn:btih:" + "a".repeat(40) + "&xt=urn:btih:" + "b".repeat(40) : ["magnet:btmh", "magnet:badV1", "magnet:split", "magnet:split-reverse"].includes(mode) ? "magnet:?xt=urn:btmh:1220" + "a".repeat(64) : mode.startsWith("magnet:") ? "magnet:?xt=urn:btih:" + "c".repeat(40) : "https://prowlarr.test/1/download?link=example" },
     { kind: "series", arrId: 1, title: "South Park", coverage: { seasonNumbers: [28], episodeNumbers: [1] } },
     { client, signal: controller.signal, actor: { id: "sam", name: "Sam", isAdmin: false },
       quota: { reserve: async (_, n) => { accounting.push(n); }, release: (_, n) => { accounting.push(-n); } },
@@ -687,4 +690,18 @@ it("refuses a moved torrent before the first import scan", async () => {
   await sample.run();
   const moved = {hash:"b".repeat(40),state:"uploading",category:"churn-tv",progress:1,tags:sample.tags(),save_path:"/elsewhere",content_path:"/elsewhere/test.mkv"};
   expect(finishedDirectDownloadMessage(withImportStatus([moved],sample.stateDir)[0]!, "Sonarr")).toContain("not verified");
+});
+
+it("does not pin a provisional magnet filename", async () => {
+  const sample = scenario(1,1,"provisional");
+  await sample.run();
+  expect(sample.importable()).toBe(true);
+});
+
+it("does not let an invalid intermediate row pin the receipt", async () => {
+  const sample = scenario(1);
+  await sample.run();
+  const row = {hash:"b".repeat(40),state:"uploading",category:"churn-tv",progress:1,tags:sample.tags(),content_path:"/data/churn-tv/show.mkv"};
+  expect(approved(sample.stateDir,{...row,tags:row.tags+",churn-series-4",content_path:"/data/churn-tv/other.mkv"},true)).toBe(false);
+  expect(approved(sample.stateDir,row,true)).toBe(true);
 });

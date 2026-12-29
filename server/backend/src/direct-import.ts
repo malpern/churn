@@ -8,7 +8,7 @@ import {
   DIRECT_IMPORTED_TAG,
   DIRECT_IMPORT_FAILED_TAG,
   hasImportMarker,
-  validImportPermission, stillAuthorized, approved,
+  validImportPermission, stillAuthorized, approved, importMetadata,
   isDirectDownloadTorrent,
   parseMediaDownloadTag,
 } from "./direct-grab.js";
@@ -41,6 +41,7 @@ const STARTS_PER_POLL = 2;
 
 /** One file of a `ManualImport` command. */
 export interface DirectImportFile {
+  downloadId?: string;
   path: string;
   seriesId?: number;
   episodeIds?: number[];
@@ -94,8 +95,7 @@ export interface DirectImporter {
 }
 
 function transferKey(row: QbittorrentTorrent): string {
-  const tags = splitTags(row.tags).filter(t => t.startsWith("churn-") &&
-    t !== DIRECT_IMPORTED_TAG && t !== DIRECT_IMPORT_FAILED_TAG).sort();
+  const tags = importMetadata(row);
   return createHash("sha256").update(JSON.stringify([
     normalizeInfoHash(row.hash), normalizeInfoHash(row.infohash_v1), normalizeInfoHash(row.infohash_v2), row.category, row.save_path, row.content_path, tags,
   ])).digest("hex");
@@ -215,30 +215,39 @@ export function createDirectImporter(
   // Persist the intent before changing the queue. No credentials or paths
   // from the download are stored in the journal.
   interface Journal {
+    metadata: string;
     infohash_v1?: string;
     infohash_v2?: string;
     recorded:number;
     acceptedUntil?: number;
     target?: DirectImportTarget;
     before?: [number,number|null][];
+    sources?: [number,string][];
   }
-  const journal = (row: QbittorrentTorrent) => path.join(config.stateDir, "import-journal",
-    transferKey({...row,infohash_v1:undefined,infohash_v2:undefined}));
+  const digest = (value:string) => createHash("sha256").update(value).digest("hex");
+  // Changing a path, tag or optional alias must not hide an outstanding dispatch.
+  const journal = (row: QbittorrentTorrent) => path.join(config.stateDir, "import-journal", digest(normalizeInfoHash(row.hash)));
+  const metadata = (row:QbittorrentTorrent) => transferKey({...row,infohash_v1:undefined,infohash_v2:undefined});
 
-  function remember(row: QbittorrentTorrent, target?:DirectImportTarget, before?:DirectImportFileIds, acceptedUntil?:number, recorded = now()) {
+  function persist(row:QbittorrentTorrent, entry:Journal) {
     const file = journal(row);
     mkdirSync(path.dirname(file), {recursive:true});
-    const entry:Journal = {recorded,acceptedUntil, infohash_v1:row.infohash_v1,infohash_v2:row.infohash_v2,
-      target,before:before ? [...before].map(([id, old]) => [id, old ?? null]) : undefined};
-    writeFileSync(file + ".tmp", JSON.stringify(entry), {mode:0o600,flush:true});
+    writeFileSync(file + ".tmp", JSON.stringify({...entry,infohash_v1:row.infohash_v1,infohash_v2:row.infohash_v2}), {mode:0o600,flush:true});
     renameSync(file + ".tmp",file);
+  }
+
+  function remember(row: QbittorrentTorrent, target?:DirectImportTarget, before?:DirectImportFileIds, files?:DirectImportFile[]) {
+    const sources = files?.flatMap(f => (f.episodeIds ?? (f.movieId ? [f.movieId] : [])).map(id =>
+      [id,digest(f.path)] as [number,string]));
+    persist(row,{metadata:metadata(row),recorded:now(),target,sources,
+      before:before ? [...before].map(([id, old]) => [id, old ?? null]) : undefined});
   }
 
   function readJournal(row: QbittorrentTorrent): Journal | undefined {
     const file = journal(row);
     if (!existsSync(file)) return;
     const entry = JSON.parse(readFileSync(file,"utf8")) as Journal;
-    if (!compatible({...row, infohash_v1:entry.infohash_v1, infohash_v2:entry.infohash_v2}, row)) {
+    if (entry.metadata !== metadata(row) || !compatible({...row, infohash_v1:entry.infohash_v1, infohash_v2:entry.infohash_v2}, row)) {
       throw new Error("transfer identity changed");
     }
     return entry;
@@ -261,11 +270,11 @@ export function createDirectImporter(
         continue;
       }
       present.add(hash);
-      if (!approved(config.stateDir,torrent,true)) continue;
+      if (!approved(config.stateDir,torrent)) continue;
       const previous = states.get(hash);
       if (previous && !compatible(previous.original, torrent)) {
         if (previous.running) {
-          await reconcileUncertain(hash, previous.original, previous.running.target, previous.running.before);
+          await reconcileUncertain(hash, previous.original);
         }
         states.delete(hash);
       } else if (previous) {
@@ -276,7 +285,7 @@ export function createDirectImporter(
       try {
         const entry = readJournal(torrent);
         if (entry && (entry.infohash_v1 !== torrent.infohash_v1 || entry.infohash_v2 !== torrent.infohash_v2)) {
-          remember(torrent,entry.target,entry.before ? new Map(entry.before.map(([id,f]) => [id, f ?? undefined])) : undefined,entry.acceptedUntil,entry.recorded);
+          persist(torrent,entry);
         }
         if (state?.running) {
           await follow(hash, torrent, state);
@@ -376,6 +385,7 @@ export function createDirectImporter(
     try {
       before = await deps.fileIds(target);
       if (!deps.queue || !stillAuthorized(torrent, await deps.queue(), false)) return false;
+      if (!approved(config.stateDir,torrent,true)) return false;
       // Tag first: if churn stops between sending the import and tagging it,
       // the next start must not send the same import again.
       remember(torrent);
@@ -395,20 +405,20 @@ export function createDirectImporter(
         }
         return false;
       }
-      remember(torrent, target, before);
+      remember(torrent, target, before, files);
     } catch {
       // The preparation journal is still present. Reconcile next poll.
       return false;
     }
     try {
-      command = await deps.start(service, files);
+      command = await deps.start(service, files.map(file => ({...file,downloadId:hash})));
     } catch (error) {
       const rejected = error instanceof UpstreamError && (error.kind === "unauthorized" || (error.kind === "http" &&
           [400, 401, 403, 404, 405, 413, 415, 422].includes(error.status ?? 0)));
       if (!rejected) {
         // A lost response can hide an accepted command. Keep the marker.
         // Normal import history will trigger indexing if it succeeded.
-        await reconcileUncertain(hash, torrent, target, before);
+        await reconcileUncertain(hash, torrent);
         return true;
       }
       await untag(hash, torrent);
@@ -416,7 +426,8 @@ export function createDirectImporter(
       return true;
     }
     if (typeof command.id !== "number") {
-      remember(torrent,target,before,now()+timeoutMs);
+      const saved = readJournal(torrent);
+      if (saved) persist(torrent,{...saved,acceptedUntil:now()+timeoutMs});
       // Accepted without an id to follow. The import history still triggers the
       // Jellyfin scan, so leave it tagged as imported.
       states.delete(hash);
@@ -454,9 +465,8 @@ export function createDirectImporter(
     return (await deps.preview(service, { folder: root })).filter(selected);
   }
 
-  async function reconcileUncertain(hash: string, original: QbittorrentTorrent,
-      target: DirectImportTarget, before: DirectImportFileIds): Promise<void> {
-    remember(original, target, before);
+  async function reconcileUncertain(hash: string, original: QbittorrentTorrent): Promise<void> {
+    // Keep the pre-dispatch evidence, including its original timestamp.
     states.delete(hash);
     await retryStatus(hash, original);
   }
@@ -464,9 +474,8 @@ export function createDirectImporter(
   async function retryStatus(hash: string, original: QbittorrentTorrent) {
     const file = journal(original);
     try {
-      const saved = JSON.parse(readFileSync(file,"utf8")) as {
-        recorded:number; target:DirectImportTarget; before:[number,number|null][];
-      };
+      const saved = readJournal(original);
+      if (!saved?.before || !saved.target) return;
       const before: DirectImportFileIds = new Map(saved.before.map(([id, old]) => [id, old ?? undefined]));
       const after = await deps.fileIds(saved.target).catch(() => undefined);
       if (!deps.queue) return;
@@ -485,7 +494,10 @@ export function createDirectImporter(
       const history = after && importLanded(before, after) && deps.history
         ? await deps.history(target.service,new Date(saved.recorded).toISOString()).catch(() => []) : [];
       const landed = history.filter(h => h.eventType === "downloadFolderImported" &&
-        Date.parse(h.date ?? "") >= saved.recorded && ids.includes(normalizeInfoHash(h.downloadId)));
+        Date.parse(h.date ?? "") >= saved.recorded && (h.downloadId
+          ? ids.includes(normalizeInfoHash(h.downloadId))
+          : typeof h.data?.droppedPath === "string" && saved.sources?.some(([id,source]) =>
+              id === (target.service === "radarr" ? h.movieId : h.episodeId) && source === digest(h.data!.droppedPath!))));
       const matches = target.service === "radarr" ? landed.some(h => h.movieId === target.arrId) :
         target.episodeIds.length > 0 && target.episodeIds.every(id => landed.some(h =>
           h.seriesId === target.arrId && h.episodeId === id));
@@ -516,7 +528,7 @@ export function createDirectImporter(
     const name = torrent.name?.trim() || hash;
     const reconcile = async () => {
       if (now() - running.startedAt < timeoutMs) return;
-      await reconcileUncertain(hash, running.original, running.target, running.before);
+      await reconcileUncertain(hash, running.original);
     };
     let command: ServarrCommand;
     try {
