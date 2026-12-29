@@ -574,3 +574,29 @@ it("bounds rejected import marker writes", async () => {
   expect(tags.slice(0,4)).toEqual(["churn-imported","churn-imported","churn-imported","churn-import-failed"]);
   expect(fake.started).toHaveLength(0);
 });
+
+it("continues following a hybrid when an additional identity appears",async () => {
+  const fake = fakes();
+  const run = importer(fake.deps,{t:0});
+  await run.poll([torrent({infohash_v1:HASH})]);
+  fake.finish(undefined,"failed");
+  await run.poll([torrent({infohash_v1:HASH,infohash_v2:"e".repeat(64),tags:"churn-direct,churn-import,churn-series-3,churn-imported"})]);
+  expect(fake.calls).toContain("command 77");
+  expect(fake.calls.at(-1)).toBe("remove aaaa churn-imported");
+});
+
+it("retries an uncertain status write across restart without a second dispatch", async () => {
+  const settings = config();
+  let row = torrent(), sends = 0, outage = false;
+  const fake = fakes({
+    queue:async () => outage ? [] : [row],
+    addTags:async (_, tags) => { row = {...row,tags:row.tags+","+tags.join(",")}; },
+    start:async () => { sends++; outage = true; throw new Error("response lost"); }
+  });
+  const make = () => createDirectImporter(settings,{deps:fake.deps,now:()=>0});
+  await make().poll([row]);
+  outage = false;
+  await make().poll([row]);
+  expect(row.tags).toContain("churn-import-failed");
+  expect(sends).toBe(1);
+});

@@ -195,7 +195,7 @@ export function isDirectDownloadTorrent(torrent: QbittorrentTorrent): boolean {
 /** Status line for a finished direct download that is not playable yet. */
 const receiptPresent = Symbol("verified transfer");
 export function withImportStatus(torrents: QbittorrentTorrent[], dir: string): QbittorrentTorrent[] {
-  return torrents.map(row => boundTicket(row) ? {...row, [receiptPresent]: approved(dir, row)} : row);
+  return queueEntries(torrents).map(row => boundTicket(row) ? {...row, [receiptPresent]: approved(dir, row)} : row);
 }
 
 export function finishedDirectDownloadMessage(

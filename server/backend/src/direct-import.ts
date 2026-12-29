@@ -1,6 +1,6 @@
 import { UpstreamError } from "./errors.js";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { AppConfig } from "./config.js";
 import {
@@ -97,6 +97,15 @@ function transferKey(row: QbittorrentTorrent): string {
   return createHash("sha256").update(JSON.stringify([
     normalizeInfoHash(row.hash), normalizeInfoHash(row.infohash_v1), normalizeInfoHash(row.infohash_v2), row.category, row.save_path, row.content_path, tags,
   ])).digest("hex");
+}
+
+function compatible(original: QbittorrentTorrent, current: QbittorrentTorrent): boolean {
+  const sameBase = transferKey(original) === transferKey({...current,
+    infohash_v1:original.infohash_v1, infohash_v2:original.infohash_v2});
+  return sameBase && (["infohash_v1","infohash_v2"] as const).every(key => {
+    const id = normalizeInfoHash(original[key]);
+    return !id || /^0+$/.test(id) || id === normalizeInfoHash(current[key]);
+  }) && validImportPermission(current);
 }
 
 interface ImportState {
@@ -204,6 +213,7 @@ export function createDirectImporter(
   // Persist the intent before changing the queue. No credentials or paths
   // from the download are stored in the journal.
   const pending = (row: QbittorrentTorrent) => path.join(config.stateDir, "import-rollback", transferKey(row));
+  const uncertain = (row: QbittorrentTorrent) => path.join(config.stateDir, "import-uncertain", transferKey(row));
   function remember(row: QbittorrentTorrent) {
     const file = pending(row);
     mkdirSync(path.dirname(file), {recursive:true});
@@ -227,11 +237,24 @@ export function createDirectImporter(
         continue;
       }
       present.add(hash);
+      const previous = states.get(hash);
+      if (previous && !compatible(previous.original, torrent)) {
+        if (previous.running) {
+          await reconcileUncertain(hash, previous.original, previous.running.target, previous.running.before);
+        }
+        states.delete(hash);
+      } else if (previous) {
+        previous.original = torrent;
+        if (previous.running) previous.running.original = torrent;
+      }
+      if (existsSync(uncertain(torrent))) {
+        await retryStatus(hash, torrent);
+        continue;
+      }
       if (existsSync(pending(torrent))) {
         await untag(hash, torrent);
         continue;
       }
-      if (states.has(hash) && transferKey(states.get(hash)!.original) !== transferKey(torrent)) states.delete(hash);
       const state = states.get(hash);
       if (state && state.attempts >= DIRECT_IMPORT_MAX_ATTEMPTS) {
         await giveUp(hash, state.original, torrent.name ?? hash, "retry limit reached");
@@ -400,15 +423,37 @@ export function createDirectImporter(
 
   async function reconcileUncertain(hash: string, original: QbittorrentTorrent,
       target: DirectImportTarget, before: DirectImportFileIds): Promise<void> {
+    const file = uncertain(original);
+    mkdirSync(path.dirname(file), {recursive:true});
+    writeFileSync(file + ".tmp", JSON.stringify({target, before:[...before]}), {mode:0o600});
+    renameSync(file + ".tmp", file);
     states.delete(hash);
-    const after = await deps.fileIds(target).catch(() => undefined);
-    if (after && importLanded(before, after)) return;
-    log("direct import: status uncertain, check import history for " + (original.name ?? hash));
+    await retryStatus(hash, original);
+  }
+
+  async function retryStatus(hash: string, original: QbittorrentTorrent) {
+    const file = uncertain(original);
     try {
-      if (deps.queue && stillAuthorized(original, await deps.queue())) {
-        await deps.addTags(hash, [DIRECT_IMPORT_FAILED_TAG]);
+      const saved = JSON.parse(readFileSync(file,"utf8")) as {
+        target:DirectImportTarget; before:[number,number|null][];
+      };
+      const before: DirectImportFileIds = new Map(saved.before.map(([id, old]) => [id, old ?? undefined]));
+      const after = await deps.fileIds(saved.target).catch(() => undefined);
+      if (after && importLanded(before, after)) {
+        rmSync(file);
+        return;
       }
-    } catch { log("direct import: could not mark the unresolved command for " + hash); }
+      if (!deps.queue) return;
+      const marked = (rows:QbittorrentTorrent[]) => rows.some(t =>
+        transferKey(original) === transferKey(t) && splitTags(t.tags).includes(DIRECT_IMPORT_FAILED_TAG));
+      let rows = await deps.queue();
+      if (!marked(rows) && stillAuthorized(original, rows)) {
+        log("direct import: status uncertain, check import history for " + (original.name ?? hash));
+        await deps.addTags(hash, [DIRECT_IMPORT_FAILED_TAG]);
+        rows = await deps.queue();
+      }
+      if (marked(rows)) rmSync(file);
+    } catch { log("direct import: status reconciliation pending for " + hash); }
   }
 
   async function follow(hash: string, torrent: QbittorrentTorrent, state: ImportState): Promise<void> {
