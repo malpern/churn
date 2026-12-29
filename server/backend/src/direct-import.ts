@@ -67,6 +67,7 @@ export type DirectImportFileIds = Map<number, number | undefined>;
 export interface DirectImporterDeps {
   history?(service:ArrServiceId, since:string):Promise<ServarrHistoryRecord[]>;
   commands?(service:ArrServiceId):Promise<ServarrCommand[]>;
+  root?():Promise<string>;
   queue?(): Promise<Torrent[]>;
   fileNames(hash: string): Promise<string[]>;
   preview(
@@ -1043,7 +1044,7 @@ export function createDirectImporter(
 
 		const sent = row && tagged(row,SENT) &&
 			!boundTicket(row) && legacyOutstanding(config.stateDir,row) && !existsSync(journal(row));
-		const late = row && !approved(config.stateDir,row) && canRecoverLegacy(config.stateDir,row) &&
+		const late = row && !approved(config.stateDir,row) && canRecoverLegacy(config.stateDir,row,await deps.root?.()) &&
 			!existsSync(journal(row)) && !existsSync(repair(row)) && !existsSync(checked(row)) && !existsSync(budget(row));
 		const lost=row && !boundTicket(row) && !tagged(row,SENT) && !tagged(row,FAILED) &&
 			!existsSync(journal(row)) && !approved(config.stateDir,row) && approved(config.stateDir,row,false,true);
@@ -1162,6 +1163,7 @@ function defaultDeps(config: AppConfig): DirectImporterDeps {
   return {
     commands: service => arr(service).getCommands(),
     history: (service,since) => arr(service).getImportsSince(since),
+    root:()=>qbittorrent().getDefaultSavePath(),
     queue: () => qbittorrent().getTorrents(),
     fileNames: async hash => completedNames(await qbittorrent().getTorrentFiles(hash)),
     preview: (service, input) => arr(service).previewManualImport(input),

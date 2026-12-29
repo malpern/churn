@@ -177,6 +177,16 @@ describe("direct grab media tags", () => {
     expect(test.client.addTorrent.mock.calls[0]![0].category).toBe("churn-tv");
   });
 
+	it("forgets a rejected binding",async()=>{
+		const {client}=download("churn-direct,churn-import"),cfg=config();
+		const grab=(arrId:number)=>grabTorrentDirect(cfg,release,{...movie,arrId},{...timing,client});
+		client.addTags.mockRejectedValueOnce(Error());
+		await expect(grab(8)).rejects.toThrow();
+		await grab(7);
+		const row=(await client.getTorrents())[0]!;
+		expect(approved(cfg.stateDir,{...row,tags:row.tags.replace("movie-7","movie-8")})).toBe(false);
+	});
+
 	it("binds one legacy owner under concurrent grabs",async()=>{
 		const {client}=download("churn-direct,churn-import"), cfg=config();
 		const results=await Promise.allSettled([7,8].map(arrId=>

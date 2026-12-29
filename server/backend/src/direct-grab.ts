@@ -536,7 +536,7 @@ function recovery(dir:string,row:Torrent,pin:boolean) {
 	const id=transferId(row.hash), v2=transferId(row.infohash_v2);
 	if(!id || !media || row.category!==directDownloadCategory(media.kind)) return false;
 	if(aliasConflict(row,id) && (transferId(row.infohash_v1) || !v2?.startsWith(id))) return false;
-	const location=verifiedLocation(row,path.posix.join(DEFAULT_DOWNLOAD_ROOT,row.category));
+	const location=verifiedLocation(row,row.save_path??"");
 	if(!location?.content) return false;
 	checkLocation(dir,row,location,pin);
 	for(const field of ["infohash_v1","infohash_v2"] as const) {
@@ -547,7 +547,8 @@ function recovery(dir:string,row:Torrent,pin:boolean) {
 	}
 	return true;
 }
-export function canRecoverLegacy(dir:string,row:Torrent) {
+export function canRecoverLegacy(dir:string,row:Torrent,root=DEFAULT_DOWNLOAD_ROOT) {
+	if(!verifiedLocation(row,path.posix.join(root,row.category??""))) return false;
 	const grants=legacyGrants(dir);
 	return !boundTicket(row) && legacyOutstanding(dir,row) &&
 		!identities(row).some(id=>grants.has("granted:"+id)) && recovery(dir,row,false);
@@ -587,7 +588,7 @@ export function approved(dir:string, row:Torrent, pin = false, operator=false): 
 				const file = receipt(dir,"backfill-"+key);
 				if (!statEntry(file)) return false;
 				const [source] = JSON.parse(readFileSync(file,"utf8"));
-				return grants.has(source);
+				return grants.has(source) && readFileSync(receipt(dir,source),"utf8")===JSON.stringify([key]);
 			};
 			if (granted(legacyKey(row))) return true;
 			const recovered=receipt(dir,"recovered-"+legacyKey(row));
@@ -726,9 +727,10 @@ export async function grabTorrentDirect(
 		// Never change a bound title's owner or coverage from a second grab.
 		if (missing.length && ((hasOwnerTag(torrent.tags) && (!ownerTag || !splitTags(torrent.tags).includes(ownerTag))) || parseMediaDownloadTag(torrent.tags) ||
 				splitTags(torrent.tags).some(t => t.startsWith(permissionPrefix) || t === DIRECT_IMPORTED_TAG))) throw refuse();
-		if (!hasImportMarker(torrent) || !approved(config.stateDir,torrent) || uncertain(config.stateDir,torrent)) throw refuse();
+		const known=approved(config.stateDir,torrent);
+		if (!hasImportMarker(torrent) || (!known && missing.length) || uncertain(config.stateDir,torrent)) throw refuse();
 		if (!valid(torrent, missing)) throw refuse();
-		if (missing.length) {
+		if (!known || missing.length) {
 			const hash = transferId(torrent.hash)!;
 			if (!locked) {
 				const guard=claim(config.stateDir,"bind-"+hash);
@@ -739,19 +741,22 @@ export async function grabTorrentDirect(
 					return await validateExisting(fresh,true);
 				} finally { guard.close(); }
 			}
-			// Bind the transition before writing tags so a restart between
-			// the write and its read-back does not orphan the legacy transfer.
-			const expected = {...torrent,tags:[...splitTags(torrent.tags),...missing].join(",")};
-			const transition = receipt(config.stateDir,"backfill-"+legacyKey(expected));
-			if (!statEntry(transition)) {
-				const grants = legacyGrants(config.stateDir);
-				const key = legacyKey(torrent);
-				publish(transition,[grants.has(key) ? key : legacyKey({...torrent,content_path:undefined})]);
-			}
-			await client.addTags([hash], missing).catch(() => { throw refuse(); });
-			const updated = await findExistingTorrent(client, release, false);
-			if (!updated || transferId(updated.hash) !== hash || !approved(config.stateDir,updated) || !valid(updated, []) ||
-					!missing.every(t => splitTags(updated.tags).includes(t))) throw refuse();
+			const dir=config.stateDir,grants=legacyGrants(dir);
+			const bare=legacyKey({...torrent,content_path:undefined});
+			const intent=(key:string)=>receipt(dir,"backfill-"+key);
+			let key=legacyKey({...torrent,tags:[...splitTags(torrent.tags),...missing].join(",")});
+			if(!known&&!statEntry(intent(key))) key=bare;
+			const pending=intent(key);
+			if(!known&&!statEntry(pending)) throw refuse();
+			const source=known?(grants.has(legacyKey(torrent))?legacyKey(torrent):bare):JSON.parse(readFileSync(pending,"utf8"))[0];
+			const binding=receipt(dir,source);
+			if(!grants.has(source)||statEntry(binding)) throw refuse();
+			if(!statEntry(pending)) publish(pending,[source]);
+			if(known) await client.addTags([hash],missing).catch(()=>{});
+			const updated=await findExistingTorrent(client,release,false);
+			if(!updated||!valid(updated,[])||![legacyKey(updated),legacyKey({...updated,content_path:undefined})].includes(key)) throw refuse();
+			publish(binding,[key]);
+			if(!approved(dir,updated)) throw refuse();
 		}
 		return { title:release.title?.trim() || target.title,savePath,alreadyDownloading:true,
 			otherOwner:!!ownerTag && splitTags(torrent.tags).some(t=>OWNER_TAG_PATTERN.test(t)&&t!==ownerTag) };
