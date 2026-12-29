@@ -32,6 +32,7 @@ function config(): AppConfig {
 function torrent(overrides: Partial<QbittorrentTorrent> = {}): QbittorrentTorrent {
   return {
     hash: HASH,
+    state: "uploading",
     name: "Show.S01E02.1080p",
     progress: 1,
     save_path: "/data/churn-tv",
@@ -96,14 +97,19 @@ function fakes(overrides: Partial<DirectImporterDeps> = {}) {
 function importer(deps: DirectImporterDeps, clock: { t: number }, log: string[] = []) {
   let queue: QbittorrentTorrent[] = [];
   const run = createDirectImporter(config(), {
-    deps: {queue:async () => queue, ...deps},
+    deps: {queue:async () => queue, ...deps,
+      addTags: async (hash, tags) => {
+        await deps.addTags(hash, tags);
+        for (const row of queue) if (row.hash === hash) row.tags += "," + tags.join(",");
+      },
+    },
     now: () => clock.t,
     retryMs: 1_000,
     timeoutMs: 60_000,
     log: (message) => log.push(message),
   });
   return {poll: async (rows: QbittorrentTorrent[]) => {
-    queue = rows.map(r => ({...r,tags:r.tags+",churn-imported"}));
+    queue = rows.map(r => ({...r}));
     await run.poll(rows);
   }};
 }
@@ -440,4 +446,14 @@ it("refuses a legacy row replaced during preview by a staged transfer", async ()
   const fake = fakes({queue:async () => [torrent({tags:"churn-direct,churn-unverified,churn-series-3,churn-imported"})]});
   await importer(fake.deps, {t:0}).poll([torrent()]);
   expect(fake.started).toHaveLength(0);
+});
+
+it.each(["missingFiles", "error", "replaced"])("never changes a replacement or unhealthy transfer %s", async mode => {
+  const fake = fakes({queue:async () => [torrent({
+    state:mode === "replaced" ? "uploading" : mode,
+    tags:"churn-direct,churn-import,churn-imported," + (mode === "replaced" ? "churn-movie-7" : "churn-series-3")
+  })]});
+  await importer(fake.deps, {t:0}).poll([torrent()]);
+  expect(fake.started).toHaveLength(0);
+  expect(fake.calls.some(call => /^(add|remove) /.test(call))).toBe(false);
 });

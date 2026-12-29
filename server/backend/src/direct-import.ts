@@ -92,6 +92,7 @@ interface ImportState {
   attempts: number;
   nextTryAt: number;
   running?: {
+    original: QbittorrentTorrent;
     service: ArrServiceId;
     commandId: number;
     startedAt: number;
@@ -280,6 +281,7 @@ export function createDirectImporter(
     let before: DirectImportFileIds;
     try {
       before = await deps.fileIds(target);
+      if (!deps.queue || !stillAuthorized(torrent, await deps.queue(), false)) return false;
       // Tag first: if churn stops between sending the import and tagging it,
       // the next start must not send the same import again.
       await deps.addTags(hash, [DIRECT_IMPORTED_TAG]);
@@ -291,12 +293,11 @@ export function createDirectImporter(
     let command: ServarrCommand;
     try {
       if (!deps.queue || !stillAuthorized(torrent, await deps.queue())) {
-        await untag(hash);
         return false;
       }
       command = await deps.start(service, files);
     } catch (error) {
-      await untag(hash);
+      await untag(hash, torrent);
       await fail(hash, name, state, `${service} refused the import: ${errorMessage(error)}`);
       return false;
     }
@@ -307,7 +308,7 @@ export function createDirectImporter(
       log(`direct import: sent ${name} to ${service}`);
       return true;
     }
-    state.running = { service, commandId: command.id, startedAt: now(), target, before };
+    state.running = { original: torrent, service, commandId: command.id, startedAt: now(), target, before };
     states.set(hash, state);
     log(`direct import: sent ${name} to ${service} (${files.length} file${files.length === 1 ? "" : "s"})`);
     return true;
@@ -351,7 +352,7 @@ export function createDirectImporter(
       // The arr may be restarting; its queue keeps the command.
       if (now() - running.startedAt >= timeoutMs) {
         state.running = undefined;
-        await untag(hash);
+        await untag(hash, running.original);
         await fail(hash, name, state, `${running.service} stopped answering about the import`);
       }
       return;
@@ -371,13 +372,13 @@ export function createDirectImporter(
         log(`direct import: ${name} is in the library`);
         return;
       }
-      await untag(hash);
+      await untag(hash, running.original);
       await fail(hash, name, state, `${running.service} finished without importing it`);
       return;
     }
     if (["failed", "aborted", "cancelled", "orphaned"].includes(status)) {
       state.running = undefined;
-      await untag(hash);
+      await untag(hash, running.original);
       await fail(hash, name, state, `${running.service} import ${status}${
         command.message ? `: ${command.message}` : ""
       }`);
@@ -385,7 +386,7 @@ export function createDirectImporter(
     }
     if (now() - running.startedAt >= timeoutMs) {
       state.running = undefined;
-      await untag(hash);
+      await untag(hash, running.original);
       await fail(hash, name, state, `${running.service} import did not finish in time`);
     }
   }
@@ -411,8 +412,9 @@ export function createDirectImporter(
     }
   }
 
-  async function untag(hash: string): Promise<void> {
+  async function untag(hash: string, original: QbittorrentTorrent): Promise<void> {
     try {
+      if (!deps.queue || !stillAuthorized(original, await deps.queue())) return;
       await deps.removeTags(hash, [DIRECT_IMPORTED_TAG]);
     } catch {
       // Without the tag removed the retry waits for a restart; nothing breaks.

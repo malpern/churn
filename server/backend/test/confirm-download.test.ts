@@ -624,12 +624,13 @@ it("rebinds a recovered hybrid to both verified identities", async () => {
   let tags = sample.tags().split(",");
   const v1 = "b".repeat(40), v2 = "d".repeat(64);
   const row = () => ({tags: tags.join(","), hash:v1, infohash_v1:v1, infohash_v2:v2, state:"uploading", progress:1, category:"churn-tv"});
+  const stateDir = importState();
   let interrupted = false;
   const recover = () => recoverPendingImport({
     getTorrents: async () => [row()],
     addTags: async (_, added) => { tags.push(...added); },
     removeTags: async (_, removed) => { if (!interrupted) { interrupted = true; throw new Error("restart"); } tags = tags.filter(t => !removed.includes(t)); },
-  }, {hash:v2, media:"churn-series-1",owner:tags.find(t => t.startsWith("churn-user-"))!, coverage:"churn-covers-s28-e1"}, importState());
+  }, {hash:v2, media:"churn-series-1",owner:tags.find(t => t.startsWith("churn-user-"))!, coverage:"churn-covers-s28-e1"}, stateDir);
   await expect(recover()).rejects.toThrow();
   await recover();
   expect(awaitsDirectImport(row())).toBe(true);
@@ -642,4 +643,21 @@ it("pins the second identity disclosed during staging", async () => {
   const row = {tags:sample.tags(),hash:"b".repeat(40),infohash_v1:"b".repeat(40),infohash_v2:"d".repeat(64),state:"uploading",progress:1,category:"churn-tv"};
   expect(awaitsDirectImport(row)).toBe(true);
   expect(awaitsDirectImport({...row, infohash_v2:"e".repeat(64)})).toBe(false);
+});
+
+it("preserves the original secondary identity through rollback", async () => {
+  const sample = scenario(1);
+  await sample.run();
+  let tags = sample.tags().split(",");
+  let rolledBack = false;
+  const v1 = "b".repeat(40);
+  const row = () => ({tags: tags.join(","), hash:v1, infohash_v1:v1,
+    infohash_v2: (rolledBack ? "e" : "d").repeat(64),
+    state:"uploading", progress:1, category:"churn-tv"});
+  await expect(recoverPendingImport({
+    getTorrents: async () => [row()],
+    addTags: async (_, added) => { tags.push(...added); },
+    removeTags: async (_, removed) => { rolledBack = true; tags = tags.filter(t => !removed.includes(t)); },
+  }, {hash:v1, media:"churn-series-1",owner:tags.find(t => t.startsWith("churn-user-"))!, coverage:"churn-covers-s28-e1"}, importState())).rejects.toThrow();
+  expect(tags).not.toContain("churn-verified-v1");
 });
