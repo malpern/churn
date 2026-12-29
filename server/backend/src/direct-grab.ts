@@ -348,7 +348,7 @@ export async function grabTorrentDirect(
     // The advertised hash is not proof a pending URL fetched that torrent.
     const exact = entries.find(t => {
       const tags = splitTags(t.tags);
-      return requestTags.every(tag => tags.includes(tag));
+      return !tags.includes(DIRECT_IMPORT_FAILED_TAG) && requestTags.every(tag => tags.includes(tag));
     });
     return exact && confirmedTransfer(exact) && (!added || matches(exact)) ? exact : undefined;
   };
@@ -561,13 +561,6 @@ async function findExistingTorrent(
   release: DirectReleaseSource,
   allowTitleMatch: boolean,
 ): Promise<QbittorrentTorrent | undefined> {
-  let torrents: QbittorrentTorrent[];
-  try {
-    torrents = queueEntries(await client.getTorrents());
-  } catch {
-    return undefined;
-  }
-
   const source = directDownloadSource(release) ?? "";
   const magnet = /^magnet:\?/i.test(source);
   const advertised = normalizeInfoHash(release.infoHash);
@@ -577,9 +570,27 @@ async function findExistingTorrent(
     const id = transferId(advertised);
     if (id) hashes.push(id);
   }
+  const conflict = () => new ApiError(409, "conflicting_transfer", "This copy has conflicting identifiers. Choose another copy.");
+  if (new Set(hashes).size !== new Set(hashes.map(id => id.length)).size) throw conflict();
+  let torrents: QbittorrentTorrent[];
+  try {
+    torrents = queueEntries(await client.getTorrents());
+  } catch {
+    return undefined;
+  }
+
   if (hashes.length) {
-    return torrents.find(t => [t.hash, t.infohash_v1, t.infohash_v2]
-      .some(value => hashes.includes(normalizeInfoHash(value))));
+    const matches = torrents.filter(t => {
+      const ids = [t.hash, t.infohash_v1, t.infohash_v2].map(transferId);
+      return hashes.some(hash => ids.includes(hash));
+    });
+    if (matches.length > 1) throw conflict();
+    const match = matches[0];
+    if (match && hashes.length > 1) {
+      const ids = [match.hash, match.infohash_v1, match.infohash_v2].map(transferId);
+      if (!hashes.every(hash => ids.includes(hash))) throw conflict();
+    }
+    return match;
   }
   if (!allowTitleMatch || topics.length) return undefined;
   const wantedTitle = normalizeTitle(release.title);
