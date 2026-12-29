@@ -54,7 +54,7 @@ interface State {
   pending: Record<string, Pending>;
   /** Title key, then device id: when that device was told, Unix ms. */
   told: Record<string, Record<string, number>>;
-  claims?: Record<string, Record<string,string>>;
+  decisions?: Record<string,number>;
 }
 
 export interface ReadyDevice {
@@ -93,7 +93,14 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
   const log = options.log ?? { info: () => {}, warn: () => {} };
   const file = path.join(options.stateDir, STORE_FILE);
   const pending = new Map<string, Pending>();
-  const claims = new Map<string,Map<string,string>>();
+  // A positive timestamp is a grant, a negative one is a refusal. These
+  // outlive the current download so replay cannot claim a later arrival.
+  const decisions = new Map<string,number>();
+  const trim = () => {
+    const cutoff=now()-REMEMBER_MS;
+    for (const [key,time] of decisions) if (Math.abs(time)<cutoff) decisions.delete(key);
+    while (decisions.size>10000) decisions.delete(decisions.keys().next().value!);
+  };
   const told = new Map<string, Map<string, number>>();
   let saved = "";
   let running: Promise<void> | undefined;
@@ -107,10 +114,12 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         pending.set(key, value as unknown as Pending);
       }
     }
+    if (isObject(state.decisions)) {
+      for (const [key,time] of Object.entries(state.decisions)) if (typeof time==="number") decisions.set(key,time);
+      trim();
+    }
     for (const [key, value] of Object.entries(state.told)) {
       if (isObject(value)) {
-        const ids = isObject(state.claims) && state.claims[key];
-        if (isObject(ids)) claims.set(key,new Map(Object.entries(ids).filter((e):e is [string,string]=>typeof e[1] === "string")));
         told.set(key, new Map(Object.entries(value).filter((entry): entry is [string, number] => typeof entry[1] === "number")));
       }
     }
@@ -123,7 +132,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
   function persist(): void {
     const state: State = {
       pending: Object.fromEntries(pending),
-      claims:Object.fromEntries([...claims].map(([key,ids])=>[key,Object.fromEntries(ids)])),
+      decisions:Object.fromEntries(decisions),
       told: Object.fromEntries([...told].map(([key, devices]) => [key, Object.fromEntries(devices)])),
     };
     const next = JSON.stringify(state);
@@ -142,13 +151,11 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
 
   function tell(key: string, deviceId: string): void {
     const devices = told.get(key) ?? new Map<string, number>();
-    claims.get(key)?.delete(deviceId);
     devices.set(deviceId, now());
     told.set(key, devices);
   }
 
   function untell(key: string, deviceId: string): void {
-    claims.get(key)?.delete(deviceId);
     told.get(key)?.delete(deviceId);
   }
 
@@ -175,7 +182,6 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       const again = known?.leftAt !== undefined && (told.get(key)?.size ?? 0) > 0;
       if (!known || again) {
         pending.set(key, { title: item.title, before: {}, readyAt: {} });
-        claims.delete(key);
         told.delete(key);
       } else {
         delete known.leftAt;
@@ -190,7 +196,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     }
     for (const [key, devices] of told) {
       for (const [deviceId, time] of devices) if (at - time > REMEMBER_MS) untell(key,deviceId);
-      if (devices.size === 0) { claims.delete(key); told.delete(key); }
+      if (!devices.size) told.delete(key);
     }
     return downloading;
   }
@@ -305,17 +311,18 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     },
     /** Which of these arrivals this device should announce itself: those it hasn't been told about. */
     claim(deviceId: string, keys: string[], claimIds?:string[]): string[] {
+      const at=Math.max(1,now());
       const mine = keys.filter((key,index)=>{
-        const id=claimIds?.[index];
-        if (told.get(key)?.has(deviceId)) return !!id && claims.get(key)?.get(deviceId) === id;
-        tell(key,deviceId);
-        if (id) {
-          const devices=claims.get(key) ?? new Map<string,string>();
-          devices.set(deviceId,id);
-          claims.set(key,devices);
-        }
-        return true;
+        const id=claimIds?.[index]?.toLowerCase();
+        const token=JSON.stringify([deviceId,key,id]);
+        const prior=id ? decisions.get(token) : undefined;
+        if (prior !== undefined && Math.abs(prior)>=at-REMEMBER_MS) return prior>0;
+        const grant=!told.get(key)?.has(deviceId);
+        if (grant) tell(key,deviceId);
+        if (id) decisions.set(token,grant ? at : -at);
+        return grant;
       });
+      trim();
       persist();
       return [...new Set(mine)];
     },

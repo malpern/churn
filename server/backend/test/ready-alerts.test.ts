@@ -176,3 +176,16 @@ it.concurrent("replays a lost local claim only to its request on that device aft
   expect(next.claim("ada-mac",keys)).toEqual(keys);
   expect(next.claim("ada-mac",keys,ids)).toEqual([]);
 });
+
+it.concurrent("a replay cannot consume the next download of the same title",async ctx=>{
+  const {alerts,build,state,pass}=fixture(ctx);
+  const keys=["movie:329865"];
+  const ids=["f276f860-3e21-456c-a263-5436ab459327"];
+  expect(alerts.claim("ada-phone",keys,ids)).toEqual(keys);
+  expect(alerts.claim("ada-phone",keys,ids.map(id=>id.toUpperCase()))).toEqual(keys);
+  state.downloads=[movie];
+  await pass(MINUTE);
+  const next=build();
+  expect(next.claim("ada-phone",keys,ids)).toEqual(keys);
+  expect(next.claim("ada-phone",keys,["f276f860-3e21-456c-a263-5436ab459328"])).toEqual(keys);
+});
