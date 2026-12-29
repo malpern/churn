@@ -273,7 +273,7 @@ export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: nu
     },
 
     /** Add tags to existing torrents without changing their download state. */
-    async addTags(hashes: string[], tags: string[]): Promise<void> {
+    async addTags(hashes: string[], tags: string[], timeout = timeoutMs): Promise<void> {
       const normalizedHashes = hashes
         .map(normalizeInfoHash)
         .filter((hash) => hash !== "");
@@ -296,7 +296,7 @@ export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: nu
           },
           body: body.toString(),
         },
-        timeoutMs,
+        timeout,
       );
       if (!response.ok) {
         throw await upstreamResponseError("qbittorrent", response);

@@ -263,6 +263,12 @@ function queueEntries(value: unknown): QbittorrentTorrent[] {
       field == null || typeof field === "string"));
 }
 
+function matchesStaging(tags: string[], required: string[]): boolean {
+  return required.every(tag => tags.includes(tag)) && tags.every(tag =>
+    !tag.startsWith("churn-") || required.includes(tag) ||
+    tag === DIRECT_IMPORT_TAG || tag === DIRECT_IMPORTED_TAG);
+}
+
 function splitTags(tags: string | undefined): string[] {
   return (tags ?? "")
     .split(",")
@@ -339,10 +345,10 @@ export async function grabTorrentDirect(
 
   const ticket = /^https?:/i.test(url) ? "churn-request-" + randomUUID() : undefined;
   const requestTags = [
-    DIRECT_DOWNLOAD_TAG, DIRECT_IMPORT_TAG, mediaTag,
+    DIRECT_DOWNLOAD_TAG, ticket ? DIRECT_PENDING_TAG : DIRECT_IMPORT_TAG, mediaTag,
     ...(ownerTag ? [ownerTag] : []),
     ...(coversTag ? [coversTag] : []),
-    ...(ticket ? [ticket, DIRECT_PENDING_TAG] : []),
+    ...(ticket ? [ticket] : []),
   ];
   let needsReconciliation = false;
   let added: string | null | undefined;
@@ -356,21 +362,28 @@ export async function grabTorrentDirect(
     if (candidates.length !== 1) return undefined;
     const exact = candidates[0]!;
     const tags = splitTags(exact.tags);
-    if (tags.includes(DIRECT_IMPORT_FAILED_TAG) || !requestTags.every(tag =>
-        tags.includes(tag) || (tag === DIRECT_IMPORT_TAG && tags.includes(DIRECT_IMPORTED_TAG)))) return undefined;
+    if (!matchesStaging(tags, requestTags)) return undefined;
     return confirmedTransfer(exact) && (!added || matches(exact)) ? exact : undefined;
   };
   let enabled = false;
-  let authorizationPending = false;
+
   const enableImport = async (transfer: QbittorrentTorrent, timeout = 1200) => {
-    authorizationPending = true;
+
     // Only remove the staging marker from the verified transfer. Deleting
     // the correlation tag alone must never authorize a failed submission.
     const hash = transferId(transfer.hash);
     if (!hash || timeout <= 0) return false;
     try {
-      await client.removeTags([hash], [DIRECT_PENDING_TAG], Math.min(timeout, 1200, config.requestTimeoutMs));
-      authorizationPending = false;
+      const clock = options.monotonic ?? (() => performance.now());
+      const end = clock() + Math.min(timeout, 1200, config.requestTimeoutMs);
+      const tags = splitTags(transfer.tags);
+      if (!tags.includes(DIRECT_IMPORT_TAG) && !tags.includes(DIRECT_IMPORTED_TAG)) {
+        await client.addTags([hash], [DIRECT_IMPORT_TAG], Math.min(timeout, 1200, config.requestTimeoutMs));
+      }
+      const remaining = Math.floor(end - clock());
+      if (remaining <= 0) return false;
+      await client.removeTags([hash], [DIRECT_PENDING_TAG], remaining);
+
       enabled = true;
       return true;
     } catch {
@@ -460,7 +473,7 @@ export async function grabTorrentDirect(
           break;
         }
       }
-      if (!found) needsReconciliation = !released || authorizationPending;
+      if (!found) needsReconciliation = true;
       if (!found) throw new ApiError(502, "download_unconfirmed",
         "Churn couldn’t confirm this download. Check Downloads before trying another copy.");
     }
@@ -503,7 +516,7 @@ export async function grabTorrentDirect(
             const exact = !enabled && identify(queue);
             if (exact && !await enableImport(exact)) continue;
             if (charged(queue)) releaseStorage();
-            if (released && !authorizationPending) break;
+            if (released && enabled) break;
           }
         } finally {
           await cleanup();
@@ -700,7 +713,7 @@ export async function migrateDirectDownloadCategories(
 /** Explicit operator recovery after a restart. The expected content ID must
  * come from the original provider, not the unverified queue entry. */
 export async function recoverPendingImport(
-  client: Pick<GrabClient, "getTorrents" | "removeTags">,
+  client: Pick<GrabClient, "getTorrents" | "addTags" | "removeTags">,
   expected: { hash: string; media: string; owner: string; coverage: string },
 ): Promise<void> {
   const id = transferId(expected.hash);
@@ -718,9 +731,9 @@ export async function recoverPendingImport(
   const tickets = tags.filter(tag => tag.startsWith("churn-request-"));
   if (!hash || tickets.length > 1 ||
       (tickets.length && queue.filter(t => splitTags(t.tags).includes(tickets[0]!)).length !== 1)) throw refused();
-  const required = [DIRECT_DOWNLOAD_TAG, DIRECT_PENDING_TAG, DIRECT_IMPORT_TAG, expected.media, expected.owner];
+  const required = [DIRECT_DOWNLOAD_TAG, DIRECT_PENDING_TAG, expected.media, expected.owner, ...tickets];
   if (expected.coverage !== "-") required.push(expected.coverage);
-  if (!required.every(tag => tags.includes(tag)) ||
-      tags.some(tag => tag.startsWith("churn-") && !required.includes(tag) && !tickets.includes(tag))) throw refused();
+  if (!matchesStaging(tags, required) || tags.includes(DIRECT_IMPORTED_TAG)) throw refused();
+  if (!tags.includes(DIRECT_IMPORT_TAG)) await client.addTags([hash], [DIRECT_IMPORT_TAG]);
   await client.removeTags([hash], [DIRECT_PENDING_TAG, ...tickets]);
 }

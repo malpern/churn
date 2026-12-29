@@ -18,6 +18,9 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
     getDefaultSavePath: async () => "/data",
     ensureCategory: async () => {},
     removeTags: async (_hashes: string[], remove: string[]) => {
+      expect(_hashes).toEqual(["b".repeat(40)]);
+      expect(remove).toEqual(["churn-unverified"]);
+      if (!_hashes.includes("b".repeat(40))) return;
       if (mode === "blocked" || (mode === "retryEnable" && polls <= 8)) throw new Error("cannot update tags");
       tags = tags.split(",").filter(tag => !remove.includes(tag)).join(",");
     },
@@ -41,6 +44,8 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
       if (adds && polls >= confirmAt) {
         const state = ["error", "missingFiles"].includes(mode) ? mode : "downloading";
         const entry = { size: 42, tags: mode === "untagged" ? "" : tags, state, hash: "b".repeat(40), name: "Renamed by provider" };
+        if (mode === "delayMedia" && polls <= 9) return [{ ...entry, tags: tags.replace("churn-series-1", "") }];
+        if (mode === "extra") return [{ ...entry, tags: tags + ",churn-series-2" }];
         if (mode.startsWith("omit:")) return [{ ...entry, tags: tags.split(",").filter(t => !t.startsWith(mode.slice(5))).join(",") }];
         if (mode.startsWith("active:")) return [{ ...entry, state: mode.slice(7) }];
         if (mode === "meta" && polls === 1) return [{ ...entry, size: 0, state: "metaDL" }];
@@ -67,7 +72,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
     },
     addTorrent: async (input: { tags?: string[] }) => {
       adds++;
-      tags = (input.tags ?? []).join(",");
+      tags = (input.tags ?? []).filter(t => mode !== "lostMarker" || t !== "churn-unverified").join(",");
       if (mode === "unauthorized" || mode === "http") throw new UpstreamError("qbittorrent", mode, "Rejected");
       if (mode === "duplicate") throw new UpstreamError("qbittorrent", "http", "Rejected");
       if (mode === "invalid") throw new UpstreamError("qbittorrent", "invalid_response", "Invalid response");
@@ -75,7 +80,11 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
       if (mode === "lost") throw new Error("connection lost");
       return { added: 1 - pending, pending, failed: 0, torrentIds: pending ? [] : [mode === "zero" ? "0".repeat(64) : "b".repeat(40)] };
     },
-    addTags: async () => {},
+    addTags: async (ids: string[], values: string[]) => {
+      expect(ids).toEqual(["b".repeat(40)]);
+      expect(values).toEqual(["churn-import"]);
+      if (ids.includes("b".repeat(40))) tags += "," + values.join(",");
+    },
   };
   const run = () => grabTorrentDirect(config,
     { size: 42, infoHash: mode === "magnet:zeros" ? "0".repeat(40) : mode === "lost" ? undefined : "c".repeat(40), title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: mode.startsWith("magnet:conflict") ? "magnet:?xt=urn:btih:" + "a".repeat(40) + "&xt=urn:btih:" + "b".repeat(40) : mode === "magnet:btmh" ? "magnet:?xt=urn:btmh:1220" + "a".repeat(64) : mode.startsWith("magnet:") ? "magnet:?xt=urn:btih:" + "c".repeat(40) : "https://prowlarr.test/1/download?link=example" },
@@ -112,7 +121,8 @@ it.each(["error", "missingFiles"])("does not confirm a ticket in %s", async stat
   const test = scenario(1, 1, state);
   await expect(test.run()).rejects.toMatchObject({code: "download_unconfirmed"});
   expect(test.accounting).toEqual([42, -42]);
-  expect(test.deferred).toHaveLength(0);
+  await test.deferred[0]!();
+  expect(test.importable()).toBe(false);
 });
 
 it("confirms a lost add response by ticket without a hash", async () => {
@@ -224,7 +234,8 @@ it.each([[1, "meta", 2], [0, "meta", 2]] as const)("holds storage for %s/%s", as
 it("refuses conflicting IDs without double charging the user", async () => {
   const test = scenario(1, 0, "wrongID");
   await expect(test.run()).rejects.toMatchObject({code: "download_unconfirmed"});
-  expect(test.deferred).toHaveLength(0);
+  await test.deferred[0]!();
+  expect(test.importable()).toBe(false);
   expect(test.accounting).toEqual([42, -42]);
 });
 
@@ -250,7 +261,7 @@ it.each(["forcedDL", "stalledDL", "queuedDL"])("avoids double charging %s", asyn
   expect(test.deferred).toHaveLength(0);
 });
 
-it.each(["churn-user-", "churn-import", "churn-series-", "churn-covers-"])("requires %s even with the ticket", async tag => {
+it.each(["churn-user-", "churn-unverified", "churn-series-", "churn-covers-"])("requires %s even with the ticket", async tag => {
   await expect(scenario(1, 1, "omit:" + tag).run()).rejects.toMatchObject({ code: "download_unconfirmed" });
 });
 
@@ -351,6 +362,7 @@ it("revalidates a staged transfer after restart and refuses a conflicting provid
   const client = {
     getTorrents: async () => [{ hash, category: "churn-tv", state: "downloading",
       tags: ["churn-direct", "churn-import", "churn-unverified", media, owner].join(",") }],
+    addTags: async () => {},
     removeTags: async (ids: string[], tags: string[]) => { removed.push([...ids, ...tags]); },
   };
   const expected = { hash, media, owner, coverage: "-" };
@@ -358,4 +370,20 @@ it("revalidates a staged transfer after restart and refuses a conflicting provid
   expect(removed).toEqual([]);
   await recoverPendingImport(client, expected);
   expect(removed).toEqual([[hash, "churn-unverified"]]);
+});
+
+it("cannot import a staged URL when its pending marker is dropped", async () => {
+  const test = scenario(1, 1, "lostMarker");
+  await expect(test.run()).rejects.toMatchObject({code: "download_unconfirmed"});
+  expect(test.importable()).toBe(false);
+});
+it("refuses ambiguous ticketed metadata", async () => {
+  await expect(scenario(1, 1, "extra").run()).rejects.toMatchObject({code: "download_unconfirmed"});
+});
+it("authorizes late metadata even after charging storage", async () => {
+  const test = scenario(1, 1, "delayMedia");
+  await expect(test.run()).rejects.toMatchObject({code: "download_unconfirmed"});
+  expect(test.accounting).toEqual([42, -42]);
+  await test.deferred[0]!();
+  expect(test.importable()).toBe(true);
 });

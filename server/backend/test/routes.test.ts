@@ -4024,7 +4024,7 @@ describe("create requests", () => {
         adds++;
         return new Response("Ok.");
       }
-      if (url.endsWith("/torrents/removeTags") || url.endsWith("/torrents/deleteTags")) {
+      if (url.endsWith("/torrents/addTags") || url.endsWith("/torrents/removeTags") || url.endsWith("/torrents/deleteTags")) {
         return new Response("");
       }
       if (url.includes("/movie/lookup")) return jsonResponse([movieLookup]);
@@ -4104,7 +4104,7 @@ describe("create requests", () => {
     expect(qbittorrentAdd?.get("savepath")).toBe("/data/churn-movies");
     expect(qbittorrentAdd?.get("category")).toBe("churn-movies");
     const addedTags = qbittorrentAdd?.get("tags")?.split(",") ?? [];
-    expect(addedTags.slice(0, 3)).toEqual(["churn-direct", "churn-import", "churn-movie-7"]);
+    expect(addedTags.slice(0, 3)).toEqual(["churn-direct", "churn-unverified", "churn-movie-7"]);
     expect(addedTags[3]).toMatch(/^churn-user-[0-9a-f]{16}$/);
     expect(qbittorrentAdd?.get("contentLayout")).toBe("Original");
     expect(radarrReleaseSearches).toHaveLength(0);
@@ -4475,7 +4475,7 @@ describe("disk shares", () => {
     ];
     let added: string | undefined;
     installFetch((url, init) => {
-      if (url.endsWith("/torrents/removeTags") || url.endsWith("/torrents/deleteTags")) return new Response("");
+      if (url.endsWith("/torrents/addTags") || url.endsWith("/torrents/removeTags") || url.endsWith("/torrents/deleteTags")) return new Response("");
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
         return jsonResponse(added ? [{ hash: "a".repeat(40), tags: added, size: 1000, state: "downloading" }] : []);
       }
@@ -4608,7 +4608,7 @@ describe("disk shares", () => {
     expect(allowed.statusCode).toBe(200);
     expect(adds).toHaveLength(1);
     const tags = adds[0]?.get("tags")?.split(",") ?? [];
-    expect(tags.slice(0, 3)).toEqual(["churn-direct", "churn-import", "churn-movie-7"]);
+    expect(tags.slice(0, 3)).toEqual(["churn-direct", "churn-unverified", "churn-movie-7"]);
     expect(tags[3]).toBe(mediaOwnerTag("user-alex"));
     await app.close();
   });
@@ -4639,7 +4639,7 @@ describe("disk shares", () => {
   it("records the grabber as owner of an unclaimed title", async () => {
     let added: string | undefined;
     installFetch((url, init) => {
-      if (url.endsWith("/torrents/removeTags") || url.endsWith("/torrents/deleteTags")) return new Response("");
+      if (url.endsWith("/torrents/addTags") || url.endsWith("/torrents/removeTags") || url.endsWith("/torrents/deleteTags")) return new Response("");
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
         return jsonResponse(added ? [{ hash: "a".repeat(40), tags: added, size: 1000, state: "downloading" }] : []);
       }
@@ -6296,7 +6296,7 @@ describe("show releases", () => {
         if (url.endsWith("/torrents/add") && handled.ok) added = new URLSearchParams(String(init?.body)).get("tags") ?? undefined;
         return handled;
       }
-      if (url.endsWith("/torrents/removeTags") || url.endsWith("/torrents/deleteTags")) return new Response("");
+      if (url.endsWith("/torrents/addTags") || url.endsWith("/torrents/removeTags") || url.endsWith("/torrents/deleteTags")) return new Response("");
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
         return jsonResponse(added ? [{ hash: "a".repeat(40), tags: added, size: 1000, state: "downloading" }] : []);
       }
@@ -6451,7 +6451,7 @@ describe("show releases", () => {
     expect(addBody?.get("savepath")).toBe("/data/churn-tv");
     expect(addBody?.get("category")).toBe("churn-tv");
     const addedTags = addBody?.get("tags")?.split(",") ?? [];
-    expect(addedTags.slice(0, 3)).toEqual(["churn-direct", "churn-import", "churn-series-42"]);
+    expect(addedTags.slice(0, 3)).toEqual(["churn-direct", "churn-unverified", "churn-series-42"]);
     expect(addedTags[3]).toMatch(/^churn-user-[0-9a-f]{16}$/);
     expect(addBody?.get("contentLayout")).toBe("Original");
     await app.close();
