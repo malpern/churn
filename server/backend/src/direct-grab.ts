@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import { lstatSync, readFileSync, linkSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
@@ -11,6 +12,22 @@ import {
   type QbittorrentTorrent as Torrent,
 } from "./upstream/qbittorrent.js";
 import { errorMessage } from "./upstream/states.js";
+
+// OS-backed lock is released on process death. The separate journal
+// survives that crash and determines what the next scanner may do.
+export function claim(dir:string,name="import-scan") {
+  mkdirSync(dir,{recursive:true});
+  const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+  const db = new DatabaseSync(path.join(dir,name+".sqlite"));
+  try {
+    db.exec("BEGIN IMMEDIATE");
+    return db;
+  } catch (error) {
+    db.close();
+    if ((error as {errcode?:number}).errcode === 5) return;
+    throw error;
+  }
+}
 
 /** Applied to every download churn sends straight to qBittorrent. */
 export const DIRECT_DOWNLOAD_TAG = "churn-direct";
@@ -656,7 +673,7 @@ export async function grabTorrentDirect(
   const mediaTag = mediaDownloadTag(target.kind, target.arrId);
   const ownerTag = options.actor ? mediaOwnerTag(options.actor.id) : undefined;
   const coversTag = coverageTag(target.coverage);
-  const validateExisting = async (torrent: Torrent) => {
+  const validateExisting = async (torrent: Torrent, locked=false):Promise<Awaited<ReturnType<typeof grabTorrentDirect>>> => {
     const refuse = () => new ApiError(409, "download_needs_attention",
       "This copy is already in Downloads but needs attention. Check it before choosing another copy.");
     const valid = (entry: Torrent, additions: string[]) => {
@@ -677,6 +694,15 @@ export async function grabTorrentDirect(
     if (!valid(torrent, missing)) throw refuse();
     if (missing.length) {
       const hash = transferId(torrent.hash)!;
+      if (!locked) {
+        const guard=claim(config.stateDir,"bind-"+hash);
+        if (!guard) throw refuse();
+        try {
+          const fresh=await findExistingTorrent(client,release,false,config.stateDir);
+          if (!fresh || transferId(fresh.hash)!==hash) throw refuse();
+          return await validateExisting(fresh,true);
+        } finally { guard.close(); }
+      }
       // Bind the transition before writing tags so a restart between
       // the write and its read-back does not orphan the legacy transfer.
       const expected = {...torrent,tags:[...splitTags(torrent.tags),...missing].join(",")};

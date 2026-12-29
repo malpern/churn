@@ -6468,7 +6468,7 @@ describe("show releases", () => {
       return undefined;
     });
 
-    const config = makeConfig();
+    const config = {...makeConfig(), stateDir: importState()};
     config.qbittorrent.apiKey = "qbt-test-key";
     const app = await buildAuthedServer(config);
     const list = await waitForCachedReleases(

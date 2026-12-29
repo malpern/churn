@@ -1,5 +1,4 @@
 import { UpstreamError } from "./errors.js";
-import { createRequire } from "node:module";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -8,7 +7,7 @@ import {
   DIRECT_PENDING_TAG as PENDING,
   DIRECT_IMPORTED_TAG as SENT,
   DIRECT_IMPORT_FAILED_TAG as FAILED,
-  hasImportMarker,
+  claim, hasImportMarker,
   canRecoverLegacy, failureReceipt, queueEntries, legacyOutstanding, recordLegacyRetry, migrateLegacyImports, validImportPermission, stillAuthorized, approved, importMetadata, boundTicket,
   isDirectDownloadTorrent,
   parseMediaDownloadTag,
@@ -421,25 +420,9 @@ export function createDirectImporter(
   }
 
   // One scanner or operator at a time per state directory. SQLite's
-  // OS-backed lock is released on process death. The separate journal
-  // survives that crash and determines what the next scanner may do.
-  function claim() {
-    mkdirSync(config.stateDir,{recursive:true});
-    const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
-    const db = new DatabaseSync(path.join(config.stateDir,"import-scan.sqlite"));
-    try {
-      db.exec("BEGIN IMMEDIATE");
-      return db;
-    } catch (error) {
-      db.close();
-      if ((error as {errcode?:number}).errcode === 5) return;
-      throw error;
-    }
-  }
-
   const snapshot=(all:Torrent[])=>migrateLegacyImports(config.stateDir,all,true);
   async function poll(torrents:Torrent[]) {
-    const guard=claim();
+    const guard=claim(config.stateDir);
     if(!guard) return;
     try {
       const dir=config.stateDir;
@@ -738,14 +721,12 @@ export function createDirectImporter(
           return false;
         }
       }
-      if (state.selection || existsSync(repair(torrent))) {
-        if(old && await formerFiles(old)) throw Error("prior target changed");
-        const current = await deps.fileIds(target);
-        if ([...before.keys()].some(id => !current.has(id) || current.get(id) !== before.get(id))) {
-          await untag(hash,torrent);
-          await giveUp(hash,torrent,name,"target changed");
-          return false;
-        }
+      if(old && await formerFiles(old)) throw Error("prior target changed");
+      const current = await deps.fileIds(target);
+      if (current.size !== before.size || [...before.keys()].some(id => !current.has(id) || current.get(id) !== before.get(id))) {
+        await untag(hash,torrent);
+        await giveUp(hash,torrent,name,"target changed");
+        return false;
       }
       const latest = new Set((await selectedNames(hash)).map(name => path.posix.join(save,name)));
       if (latest.size !== allowed.size || [...allowed].some(file => !latest.has(file))) {
@@ -1037,7 +1018,7 @@ export function createDirectImporter(
   // Operator only, while the regular scanner is stopped. Require a fresh
   // independent history check and no live manual import before retrying.
   async function authorizeRetry(hash:string, media:string) {
-    const guard = claim();
+    const guard = claim(config.stateDir);
     if (!guard) throw new Error("Scanner busy. No retry authorized.");
     try { await checkRetry(hash,media); } finally { guard.close(); }
   }
