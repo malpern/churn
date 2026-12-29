@@ -4074,7 +4074,7 @@ describe("create requests", () => {
       throw new Error(`unexpected URL ${url}`);
     });
 
-    const config = makeConfig();
+    const config = {...makeConfig(), stateDir: importState()};
     config.qbittorrent.apiKey = "qbt-test-key";
     const app = await buildAuthedServer(config);
     await app.inject({
@@ -4517,7 +4517,7 @@ describe("disk shares", () => {
       throw new Error(`unexpected URL ${url}`);
     });
 
-    const config = makeConfig();
+    const config = {...makeConfig(), stateDir: importState()};
     config.qbittorrent.apiKey = "qbt-test-key";
     mkdirSync(config.stateDir, { recursive: true });
     writeFileSync(
@@ -4672,7 +4672,7 @@ describe("disk shares", () => {
       throw new Error(`unexpected URL ${url}`);
     });
 
-    const config = makeConfig();
+    const config = {...makeConfig(), stateDir: importState()};
     config.qbittorrent.apiKey = "qbt-test-key";
     const app = await buildServer(config);
     const { admin, person } = await startSessions(app, "Alex", "user-alex");
@@ -6426,7 +6426,7 @@ describe("show releases", () => {
       return undefined;
     });
 
-    const config = makeConfig();
+    const config = {...makeConfig(), stateDir: importState()};
     config.qbittorrent.apiKey = "qbt-test-key";
     const app = await buildAuthedServer(config);
     const list = await waitForCachedReleases(
@@ -8000,6 +8000,7 @@ function updateGrabTags(current: string, url: string, init?: RequestInit) {
   return [...tags].join(",");
 }
 
+import { importState } from "./import-state.js";
 function simulatedQueue() {
   let added = "";
   return {

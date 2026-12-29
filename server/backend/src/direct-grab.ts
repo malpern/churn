@@ -438,10 +438,12 @@ function legacyKey(row:QbittorrentTorrent) {
 export function migrateLegacyImports(dir:string, rows:QbittorrentTorrent[]) {
   const file = legacyFile(dir);
   if (lstatSync(file,{throwIfNoEntry:false})) {
-    const prior=legacyGrants(dir);
+
     for(const row of queueEntries(rows)) {
       if(boundTicket(row) || !isDirectDownloadTorrent(row) ||
-        !splitTags(row.tags).some(t=>t===DIRECT_IMPORTED_TAG||t===DIRECT_IMPORT_FAILED_TAG) || (approved(dir,row) && !identities(row).some(id=>prior.includes("uncertain:"+id)))) continue;
+        !splitTags(row.tags).some(t=>t===DIRECT_IMPORTED_TAG||t===DIRECT_IMPORT_FAILED_TAG)) continue;
+      const digest=createHash("sha256").update(transferId(row.hash) ?? "").digest("hex");
+      if(lstatSync(path.join(dir,"import-journal",digest),{throwIfNoEntry:false})) continue;
       for(const id of identities(row)) {
         const name=receipt(dir,"prior-"+id);
         if(!lstatSync(name,{throwIfNoEntry:false})) publish(name,[id]);

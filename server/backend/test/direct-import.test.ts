@@ -893,7 +893,7 @@ it("retires a failed preparation after three throwing marker writes",async () =>
   expect(fake.started).toHaveLength(0);
 });
 
-it.each(["aliasAfter","ambiguousSent","gone","legacyAlias","returning","latePin","restored","retryRegrab","aliasLate","pinnedAgain","aliasReconcile","sentAgain","partialTerminal","retrySwitch","forgotten","repairLost","runningSwitch","lostSwitch","lateDeselect","pendingExpansion","vanished","tracked","round","pack","joined","twice","outage","retarget","interrupted","exhaust","incomplete","expanded","mixed","moved","history","replaced","prepared","deleted","unrelated","badPath","newId","legacyPrepared","legacyReplaced","legacyDeleted"])("resumes a verified dispatch after restart: %s",async mode => {
+it.each(["lateSent","aliasAfter","ambiguousSent","gone","legacyAlias","returning","latePin","restored","retryRegrab","aliasLate","pinnedAgain","aliasReconcile","sentAgain","partialTerminal","retrySwitch","forgotten","repairLost","runningSwitch","lostSwitch","lateDeselect","pendingExpansion","vanished","tracked","round","pack","joined","twice","outage","retarget","interrupted","exhaust","incomplete","expanded","mixed","moved","history","replaced","prepared","deleted","unrelated","badPath","newId","legacyPrepared","legacyReplaced","legacyDeleted"])("resumes a verified dispatch after restart: %s",async mode => {
   const cfg = config();
   let t = mode === "round" ? 1500 : 1000, landed = false, sends = 0, queries = 0, outage = false;
   let tags:string[] = [];
@@ -914,6 +914,10 @@ it.each(["aliasAfter","ambiguousSent","gone","legacyAlias","returning","latePin"
     const media = (ticket === "second" && ["gone","returning","newId","runningSwitch","lostSwitch","retrySwitch"].includes(mode) || ticket === "third" && ["retarget","interrupted"].includes(mode)) ? OTHER : SERIES;
     tags = [DIRECT,media,"churn-request-"+ticket,PENDING];
     await recoverPendingImport(client,{hash:HASH,media,owner:"-",coverage:"-"},cfg.stateDir);
+  }
+  if(mode==="lateSent"){
+    migrateLegacyImports(cfg.stateDir,[torrent()]);
+    migrateLegacyImports(cfg.stateDir,[adding(torrent(),[SENT])]);
   }
   if(mode==="aliasAfter"){
     const prior=adding(torrent({hash:V2}),[SENT]);
@@ -999,7 +1003,7 @@ it.each(["aliasAfter","ambiguousSent","gone","legacyAlias","returning","latePin"
     expect(sends).toBe(["prepared","legacyPrepared"].includes(mode) ? 1 : 2);
     return;
   }
-  if(["sentAgain","ambiguousSent","aliasAfter"].includes(mode)){
+  if(["sentAgain","ambiguousSent","aliasAfter","lateSent"].includes(mode)){
     expect(sends).toBe(0);
     await make().authorizeRetry(HASH,SERIES);
     await poll();
@@ -1244,13 +1248,14 @@ it("rechecks selection after preview before dispatch",async () => {
   expect(fake.calls).toContain("remove aaaa churn-imported");
 });
 
-it.each([0,1,2,3])("limits retries after restart %s",async changed => {
+it.each([0,1,2,3,4])("limits retries after restart %s",async changed => {
   const cfg = config();
   let row = torrent(), t = 1000;
   const fake = fakes({
     ...oneRow(()=>row,r=>row=r),
     command:async () => ({id:77,name:"ManualImport",body:{files:[{path:episodeItem.path!,downloadId:HASH,seriesId:3,episodeIds:[12]}]},queued:new Date(t).toISOString(),status:"failed"})
   });
+  if(changed===4) fake.deps.fileIds=async()=>new Map([[12,55]]);
   if(changed===1 || changed===2) fake.deps.fileNames=async()=>{
     if(!row.tags!.includes(SENT)) return [VIDEO];
     if(changed===2) throw Error();
@@ -1264,7 +1269,7 @@ it.each([0,1,2,3])("limits retries after restart %s",async changed => {
     if(changed===3) {
       fake.finish(19);
       expect(fake.started.length).toBe(1);
-    } else expect(fake.started.length).toBe(changed?0:Math.min(3,i+1));
+    } else expect(fake.started.length).toBe(changed && changed!==4?0:Math.min(3,i+1));
     t += 1500;
   }
   expect(row.tags).toContain(FAILED);
@@ -1523,10 +1528,10 @@ it.each([{},torrent({hash:undefined}),torrent({tags:undefined})])("waits for com
   migrateLegacyImports(cfg.stateDir,[torrent()]);
   expect(approved(cfg.stateDir,torrent())).toBe(true);
   const fake=fakes();
-  const rows=[torrent(),{hash:42} as never];
+  const rows=[null as never,{hash:42} as never,torrent(),null as never];
   await createDirectImporter(cfg,{deps:{...fake.deps,queue:async()=>rows,
-    addTags:async(_,tags)=>{rows[0]!.tags+=","+tags.join(",");},
-    removeTags:async(_,tags)=>{rows[0]!.tags=rows[0]!.tags!.split(",").filter(t=>!tags.includes(t)).join(",");}
+    addTags:async(_,tags)=>{rows[2]!.tags+=","+tags.join(",");},
+    removeTags:async(_,tags)=>{rows[2]!.tags=rows[2]!.tags!.split(",").filter(t=>!tags.includes(t)).join(",");}
   }}).poll(rows);
   expect(fake.started).toHaveLength(1);
 });

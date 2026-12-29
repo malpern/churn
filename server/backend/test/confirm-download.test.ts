@@ -18,9 +18,11 @@ const DOWNLOADING = "downloading";
 const episodeTags = "churn-direct,churn-import,churn-series-1,churn-user-0123456789abcdef,churn-covers-s28-e1";
 async function confirmed(test: ReturnType<typeof scenario>) {
   await expect(test.run()).resolves.toMatchObject({alreadyDownloading:false});
+  return test;
 }
 async function unconfirmed(test: ReturnType<typeof scenario>,code="download_unconfirmed") {
   await expect(test.run()).rejects.toMatchObject({code});
+  return test;
 }
 
 const magnet="magnet:?xt=urn:btih:";
@@ -187,8 +189,7 @@ it.each([0, 1])("does not report a rejected remote link as grabbed (pending %i)"
 });
 
 it("waits for this exact request and never sends a second one", async () => {
-  const test = scenario(3);
-  await confirmed(test);
+  const test = await confirmed(scenario(3));
   expect(test.counts()).toEqual({ polls: 4, adds: 1 });
 });
 
@@ -197,28 +198,24 @@ it("does not turn rejection into success when a concurrent hash appears", async 
 });
 
 it("allows a queue read to fail and removes only its own temporary tag", async () => {
-  const test = scenario(2, 1, "transient");
-  await confirmed(test);
+  const test = await confirmed(scenario(2, 1, "transient"));
   expect(test.removed).toEqual([test.ticket()]);
 });
 
 it.each(["error", "missingFiles"])("does not confirm a ticket in %s", async state => {
-  const test = scenario(1, 1, state);
-  await unconfirmed(test);
+  const test = await unconfirmed(scenario(1, 1, state));
   expect(test.accounting).toEqual([42, -42]);
   await test.deferred[0]!();
   expect(test.importable()).toBe(false);
 });
 
 it("confirms a lost add response by ticket without a hash", async () => {
-  const test = scenario(2, 1, "lost");
-  await confirmed(test);
+  const test = await confirmed(scenario(2, 1, "lost"));
   expect(test.counts()).toEqual({ polls: 3, adds: 1 });
 });
 
 it("stops polling when the deadline passes during a wait", async () => {
-  const test = scenario(2, 1, "slow");
-  await unconfirmed(test);
+  const test = await unconfirmed(scenario(2, 1, "slow"));
   expect(test.counts()).toEqual({ polls: 1, adds: 1 });
 });
 
@@ -251,8 +248,7 @@ it.each(["error", "missingFiles"])("checks even a structured success in %s", asy
 });
 
 it("releases a timed out reservation without deleting its unresolved ticket", async () => {
-  const test = scenario(Infinity, 1, "cleanup");
-  await unconfirmed(test);
+  const test = await unconfirmed(scenario(Infinity, 1, "cleanup"));
   expect(test.accounting).toEqual([42]);
   await test.deferred[0]!();
   expect(test.accounting).toEqual([42, -42]);
@@ -270,8 +266,7 @@ it.each(["error", "missingFiles"])("refuses an existing %s magnet without resubm
 });
 
 it("survives malformed queue data while reconciling a late add", async () => {
-  const test = scenario(Infinity, 1, "malformed");
-  await unconfirmed(test);
+  const test = await unconfirmed(scenario(Infinity, 1, "malformed"));
   await expect(test.deferred[0]!()).resolves.toBeUndefined();
   expect(test.removed).toEqual([]);
   expect(test.accounting).toEqual([42, -42]);
@@ -285,13 +280,12 @@ it.each([0, 1])("never substitutes the advertised hash for a broken submission (
   await unconfirmed(scenario(1, pending, "conflict"));
 });
 
-it.each(["noState", "noHash", "badHash"])("requires a healthy identified submission: %s", async mode => {
+it.each(["importFailed","lateImported","imported","two","reverse","zeroQueue","noState", "noHash", "badHash"])("requires a healthy identified submission: %s", async mode => {
   await unconfirmed(scenario(1, 1, mode));
 });
 
 it("waits for the ticket despite a concurrent advertised hash", async () => {
-  const test = scenario(1, 1, "race");
-  await confirmed(test);
+  const test = await confirmed(scenario(1, 1, "race"));
   expect(test.counts().polls).toBe(3);
 });
 
@@ -300,16 +294,14 @@ it("does not match an unrelated torrent through a zero v2 placeholder", async ()
 });
 
 it("retains quota until a late ticket has an identity, owner and size", async () => {
-  const test = scenario(9, 1, "placeholder");
-  await unconfirmed(test);
+  const test = await unconfirmed(scenario(9, 1, "placeholder"));
   await test.deferred[0]!();
   expect(test.counts().polls).toBe(11);
   expect(test.accounting).toEqual([42, -42]);
 });
 
 it.each([[1, "meta", 3], [0, "meta", 3]] as const)("holds storage for %s/%s", async (pending, mode, polls) => {
-  const test = scenario(1, pending, mode);
-  await confirmed(test);
+  const test = await confirmed(scenario(1, pending, mode));
   expect(test.accounting).toEqual([42]);
   await test.deferred[0]!();
   expect(test.counts().polls).toBe(polls);
@@ -317,16 +309,14 @@ it.each([[1, "meta", 3], [0, "meta", 3]] as const)("holds storage for %s/%s", as
 });
 
 it("refuses conflicting IDs without double charging the user", async () => {
-  const test = scenario(1, 0, "wrongID");
-  await unconfirmed(test);
+  const test = await unconfirmed(scenario(1, 0, "wrongID"));
   await test.deferred[0]!();
   expect(test.importable()).toBe(false);
   expect(test.accounting).toEqual([42, -42]);
 });
 
 it("waits for the persistent ownership and import tags even on structured success", async () => {
-  const test = scenario(1, 0, "lateTags");
-  await confirmed(test);
+  const test = await confirmed(scenario(1, 0, "lateTags"));
   expect(test.counts().polls).toBe(3);
   await unconfirmed(scenario(1, 0, "untagged"));
 });
@@ -340,8 +330,7 @@ it("releases a definitive structured rejection immediately", async () => {
 });
 
 it.each(["forcedDL", "stalledDL", "queuedDL"])("avoids double charging %s", async state => {
-  const test = scenario(1, 1, "active:" + state);
-  await confirmed(test);
+  const test = await confirmed(scenario(1, 1, "active:" + state));
   expect(test.accounting).toEqual([42, -42]);
   expect(test.deferred).toHaveLength(0);
 });
@@ -350,9 +339,6 @@ it.each(["churn-user-", PENDING, "churn-series-", "churn-covers-"])("requires %s
   await unconfirmed(scenario(1, 1, "omit:" + tag));
 });
 
-it("rejects a tagged placeholder without a usable queue hash", async () => {
-  await unconfirmed(scenario(1, 1, "zeroQueue"));
-});
 
 it("releases the reservation before cleanup starts", async () => {
   const test = scenario(1);
@@ -365,8 +351,7 @@ it("ignores zero placeholder hashes when checking for a magnet", async () => {
 });
 
 it("does not confirm a malformed response even with a later tagged torrent", async () => {
-  const test = scenario(1, 0, "invalid");
-  await unconfirmed(test);
+  const test = await unconfirmed(scenario(1, 0, "invalid"));
   expect(test.accounting).toEqual([42]);
   await test.deferred[0]!();
   expect(test.accounting).toEqual([42, -42]);
@@ -378,34 +363,18 @@ it("refuses to report a retry as successful when import tags never arrived", asy
   expect(test.counts().adds).toBe(0);
 });
 
-it("rejects an unconfirmed v1 listing even with the v2 topic", async () => {
-  const test = scenario(1, 1, "magnet:btmh");
-  await unconfirmed(test,"conflicting_transfer");
-  expect(test.counts().adds).toBe(0);
-});
 
-it.each(["magnet:conflict", "magnet:conflict-reverse"])("rejects conflicting topics %s", async mode => {
+it.each(["magnet:btmh","fragment","magnet:conflict", "magnet:conflict-reverse"])("rejects conflicting topics %s", async mode => {
   const test = scenario(1, 1, mode);
   await unconfirmed(test,"conflicting_transfer");
   expect(test.counts().adds).toBe(0);
 });
 
-it("does not confirm an import failure", async () => {
-  await unconfirmed(scenario(1, 1, "importFailed"));
-});
 
-it("rejects an imported marker while still staged", async () => {
-  await unconfirmed(scenario(1, 1, "lateImported"));
-  await unconfirmed(scenario(1, 1, "imported"));
-});
 
-it.each(["two", "reverse"])("does not guess between tagged transfers in %s order", async mode => {
-  await unconfirmed(scenario(1, 1, mode));
-});
 
 it("releases the reservation for an imported and completed download", async () => {
-  const test = scenario(1, 1, "complete");
-  await unconfirmed(test);
+  const test = await unconfirmed(scenario(1, 1, "complete"));
   expect(test.accounting).toEqual([42, -42]);
 });
 
@@ -428,14 +397,12 @@ it("enables import only for the confirmed identity", async () => {
 });
 
 it("does not report success if enabling import fails", async () => {
-  const test = scenario(1, 1, "blocked");
-  await unconfirmed(test);
+  const test = await unconfirmed(scenario(1, 1, "blocked"));
   expect(test.importable()).toBe(false);
 });
 
 it("resumes import authorization independently of the released quota", async () => {
-  const test = scenario(1, 1, "retryEnable");
-  await unconfirmed(test);
+  const test = await unconfirmed(scenario(1, 1, "retryEnable"));
   expect(test.accounting).toEqual([42, -42]);
   await test.deferred[0]!();
   expect(test.importable()).toBe(true);
@@ -464,35 +431,26 @@ it("revalidates a staged transfer after restart and refuses a conflicting provid
 });
 
 it("cannot import a staged URL when its pending marker is dropped", async () => {
-  const test = scenario(1, 1, "lostMarker");
-  await unconfirmed(test);
+  const test = await unconfirmed(scenario(1, 1, "lostMarker"));
   expect(test.importable()).toBe(false);
 });
 it("refuses ambiguous ticketed metadata", async () => {
   await unconfirmed(scenario(1, 1, "extra"));
 });
 it("authorizes late metadata even after charging storage", async () => {
-  const test = scenario(1, 1, "delayMedia");
-  await unconfirmed(test);
+  const test = await unconfirmed(scenario(1, 1, "delayMedia"));
   expect(test.accounting).toEqual([42, -42]);
   await test.deferred[0]!();
   expect(test.importable()).toBe(true);
 });
-it("does not trust a successful response without the tag change", async () => {
-  const test = scenario(1, 1, "silent");
-  await unconfirmed(test);
+
+it.each(["silent","changedMedia","different", "badTwin"])("does not authorize ambiguous metadata %s", async mode => {
+  const test = await unconfirmed(scenario(1, 1, mode));
   expect(test.importable()).toBe(false);
 });
 
-it.each(["different", "badTwin"])("does not authorize ambiguous metadata %s", async mode => {
-  const test = scenario(1, 1, mode);
-  await unconfirmed(test);
-  expect(test.importable()).toBe(false);
-});
-
-it.each(["brief", "briefReverse", "wrongCategory", "changedCategory"])("quarantines %s through reconciliation", async mode => {
-  const test = scenario(1, 1, mode);
-  await unconfirmed(test);
+it.each(["multiple","mixedResult","magnet:pendingNew","lateAlias","vanished","truncated","brief", "briefReverse", "wrongCategory", "changedCategory"])("quarantines %s through reconciliation", async mode => {
+  const test = await unconfirmed(scenario(1, 1, mode));
   await test.deferred[0]!();
   expect(test.importable()).toBe(false);
 });
@@ -544,8 +502,7 @@ it.each(["badListing", "zeroListing", "markerDuringAdd"])("fails closed for %s",
 });
 
 it.each(["unsafe", "lateTwin"])("preserves the last import safeguard for %s", async mode => {
-  const test = scenario(1, 1, mode);
-  await unconfirmed(test);
+  const test = await unconfirmed(scenario(1, 1, mode));
   await test.deferred[0]!();
   expect(test.removed).toEqual([]);
   expect(test.importable()).toBe(false);
@@ -582,22 +539,11 @@ it.each(["magnet:mismatch", "magnet:noImport", "magnet:unknown"])("blocks %s bef
   expect(test.counts().adds).toBe(0);
 });
 
-it.each(["multiple", "mixedResult", "magnet:pendingNew"])("requires a single verified result for %s", async mode => {
-  const test = scenario(1, 1, mode);
-  await unconfirmed(test);
-  await test.deferred[0]!();
-  expect(test.importable()).toBe(false);
-});
 
 it("does not remove a hidden rejected transfer's last import safeguard", async () => {
   const test = scenario(Infinity, 1, "invisible");
   await unconfirmed(test,"qbittorrent_grab_failed");
   expect(test.importable()).toBe(false);
-});
-it("does not treat an exact topic in a fragment as an identity", async () => {
-  const test = scenario(1, 1, "fragment");
-  await unconfirmed(test,"conflicting_transfer");
-  expect(test.counts().adds).toBe(0);
 });
 
 it("accounts for newly known size on authorization readback and ignores display fragments", async () => {
@@ -611,32 +557,14 @@ it.each(["magnet:truncated", "magnet:badV1", "magnet:badV2", "magnet:split", "ma
   await unconfirmed(scenario(1, 1, mode),"conflicting_transfer");
 });
 it("keeps authorization staged when shutdown interrupts the verification read", async () => {
-  const test = scenario(9, 1, "shutdown");
-  await unconfirmed(test);
+  const test = await unconfirmed(scenario(9, 1, "shutdown"));
   await test.deferred[0]!();
   expect(test.importable()).toBe(false);
   expect(test.accounting).toEqual([42, -42]);
 });
 
-it("remembers ambiguous handles before the advertised alias arrives", async () => {
-  const test = scenario(1, 1, "lateAlias");
-  await unconfirmed(test);
-  await test.deferred[0]!();
-  expect(test.importable()).toBe(false);
-});
 
-it.each(["vanished", "truncated"])("requires consistent explicit v1 evidence for %s", async mode => {
-  const test = scenario(1, 1, mode);
-  await unconfirmed(test);
-  await test.deferred[0]!();
-  expect(test.importable()).toBe(false);
-});
 
-it("keeps changed metadata out of the importer even after both guards are removed", async () => {
-  const test = scenario(1, 1, "changedMedia");
-  await unconfirmed(test);
-  expect(test.importable()).toBe(false);
-});
 it.each(["partialPending", "partialTicket"])("finishes a partial transition %s", async mode => {
   const test = scenario(1, 1, mode);
   await test.run();
@@ -644,29 +572,33 @@ it.each(["partialPending", "partialTicket"])("finishes a partial transition %s",
 });
 
 it.each(["secondHolder","commitTwin"])("does not grant import when a second holder appears during %s", async mode => {
-  const sample = scenario(1, 1, mode);
-  await unconfirmed(sample);
+  const sample = await unconfirmed(scenario(1, 1, mode));
   for (const work of sample.deferred) await work();
   expect(sample.importable()).toBe(false);
 });
 
-it("rebinds a recovered hybrid to both verified identities", async () => {
-  const sample = scenario(1, 1, "blocked");
-  await unconfirmed(sample);
-  let tags = sample.tags().split(",");
-  const v1 = PRIMARY, v2 = "d".repeat(64);
-  const row = () => ({tags: tags.join(","), hash:v1, save_path:SAVE_PATH, infohash_v1:v1, infohash_v2:v2, state:"uploading", progress:1, category:CATEGORY});
-  const stateDir = importState();
-  let interrupted = false;
+it.each([true,false])("pins the original hybrid identity through recovery (restart %s)", async restart => {
+  const sample = restart ? await unconfirmed(scenario(1,1,"blocked")) : await confirmed(scenario(1));
+  let tags = sample.tags().split(","), removedOnce = false;
+  const v2 = "d".repeat(64), other = "e".repeat(64);
+  const row = () => ({tags:tags.join(","),hash:PRIMARY,save_path:SAVE_PATH,infohash_v1:PRIMARY,
+    infohash_v2:removedOnce&&!restart?other:v2,state:"uploading",progress:1,category:CATEGORY});
+  const dir = importState();
   const recover = () => recoverPendingImport({
     getTorrents: async () => [row()],
     addTags: async (_, added) => { tags.push(...added); },
-    removeTags: async (_, removed) => { if (!interrupted) { interrupted = true; throw new Error("restart"); } tags = tags.filter(t => !removed.includes(t)); },
-  }, {hash:v2, media:SERIES,owner:tags.find(t => t.startsWith("churn-user-"))!, coverage:"churn-covers-s28-e1"}, stateDir);
+    removeTags: async (_, removed) => {
+      const first = !removedOnce;
+      removedOnce = true;
+      if(first && restart) throw Error("restart");
+      tags = tags.filter(t => !removed.includes(t));
+    }
+  }, {hash:restart?v2:PRIMARY,media:SERIES,owner:tags.find(t=>t.startsWith("churn-user-"))!,coverage:"churn-covers-s28-e1"}, dir);
   await expect(recover()).rejects.toThrow();
+  if(!restart) return expect(tags).not.toContain(VERIFIED);
   await recover();
   expect(awaitsDirectImport(row())).toBe(true);
-  expect(awaitsDirectImport({...row(), infohash_v2:"e".repeat(64)})).toBe(false);
+  expect(awaitsDirectImport({...row(),infohash_v2:other})).toBe(false);
 });
 
 it.each(["hybrid","hybridRetry"])("pins the second identity disclosed during staging: %s", async mode => {
@@ -675,23 +607,6 @@ it.each(["hybrid","hybridRetry"])("pins the second identity disclosed during sta
   const row = {tags:sample.tags(),hash:PRIMARY,infohash_v1:PRIMARY,infohash_v2:"d".repeat(64),state:"uploading",progress:1,category:CATEGORY};
   expect(awaitsDirectImport(row)).toBe(true);
   expect(awaitsDirectImport({...row, infohash_v2:"e".repeat(64)})).toBe(false);
-});
-
-it("preserves the original secondary identity through rollback", async () => {
-  const sample = scenario(1);
-  await sample.run();
-  let tags = sample.tags().split(",");
-  let rolledBack = false;
-  const v1 = PRIMARY;
-  const row = () => ({tags: tags.join(","), hash:v1, save_path:SAVE_PATH, infohash_v1:v1,
-    infohash_v2: (rolledBack ? "e" : "d").repeat(64),
-    state:"uploading", progress:1, category:CATEGORY});
-  await expect(recoverPendingImport({
-    getTorrents: async () => [row()],
-    addTags: async (_, added) => { tags.push(...added); },
-    removeTags: async (_, removed) => { rolledBack = true; tags = tags.filter(t => !removed.includes(t)); },
-  }, {hash:v1, media:SERIES,owner:tags.find(t => t.startsWith("churn-user-"))!, coverage:"churn-covers-s28-e1"}, importState())).rejects.toThrow();
-  expect(tags).not.toContain(VERIFIED);
 });
 
 it.each([PENDING,VERIFIED])("rejects an imported marker appearing during recovery at %s", async when => {
@@ -705,17 +620,11 @@ it.each([PENDING,VERIFIED])("rejects an imported marker appearing during recover
 });
 
 it("reports missing durable approval after a restart", async () => {
-  const sample = scenario(1);
-  await sample.run();
+  const sample = await confirmed(scenario(1));
   const row = {hash:PRIMARY,state:"uploading",category:CATEGORY,progress:1,tags:sample.tags()};
   expect(finishedDirectDownloadMessage(withImportStatus([row],sample.stateDir)[0]!, "Sonarr")).toContain("importing");
   expect(finishedDirectDownloadMessage(withImportStatus([row],importState())[0]!, "Sonarr")).toContain("not verified");
-});
-
-it("refuses a moved torrent before the first import scan", async () => {
-  const sample = scenario(1);
-  await sample.run();
-  const moved = {hash:PRIMARY,state:"uploading",category:CATEGORY,progress:1,tags:sample.tags(),save_path:"/elsewhere",content_path:"/elsewhere/test.mkv"};
+  const moved = {...row,save_path:"/elsewhere",content_path:"/elsewhere/test.mkv"};
   expect(finishedDirectDownloadMessage(withImportStatus([moved],sample.stateDir)[0]!, "Sonarr")).toContain("not verified");
 });
 

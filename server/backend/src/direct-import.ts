@@ -230,6 +230,7 @@ export function createDirectImporter(
     recorded:number;
     acceptedUntil?: number;
     target?: DirectImportTarget;
+    definitive?:boolean;
     before?: [number,number|null][];
     sources?: [number,string][];
   }
@@ -277,6 +278,10 @@ export function createDirectImporter(
       JSON.stringify([file.path,file.movieId,[...(file.episodeIds ?? [])].sort()])).sort()]));
   }
   const checked = (row:QbittorrentTorrent) => path.join(records,"checked-"+recordId(row));
+  const findRow=(rows:QbittorrentTorrent[],hash:string)=>queueEntries(rows).find(t=>normalizeInfoHash(t.hash)===hash);
+  const stripFailure=(rows:QbittorrentTorrent[])=>rows.map(t=>typeof t?.tags==="string"
+    ? {...t,tags:splitTags(t.tags).filter(tag=>tag!==DIRECT_IMPORT_FAILED_TAG).join(",")} : t);
+
   function evidence(row:QbittorrentTorrent):Journal[] {
     const file=checked(row)+".prior";
     return existsSync(file) ? JSON.parse(readFileSync(file,"utf8")) : [];
@@ -471,7 +476,7 @@ export function createDirectImporter(
               entry.target.service !== (media.kind === "movie" ? "radarr" : "sonarr")) continue;
           if (splitTags(torrent.tags).includes(DIRECT_IMPORT_FAILED_TAG) && deps.queue) {
             const rows = await deps.queue();
-            const stripped = rows.map(t=>({...t,tags:splitTags(t.tags).filter(tag=>tag!==DIRECT_IMPORT_FAILED_TAG).join(",")}));
+            const stripped = stripFailure(rows);
             if (stillAuthorized(torrent,stripped) || stillAuthorized(torrent,stripped,false)) {
               await deps.removeTags(hash,[DIRECT_IMPORT_FAILED_TAG]);
             }
@@ -496,8 +501,8 @@ export function createDirectImporter(
           if (entry.target && entry.before) await retryStatus(hash, torrent);
           else if (splitTags(torrent.tags).includes(DIRECT_IMPORT_FAILED_TAG)) {
             const rows = await deps.queue!();
-            const withoutFailure = rows.map(t => ({...t,tags:splitTags(t.tags).filter(tag => tag !== DIRECT_IMPORT_FAILED_TAG).join(",")}));
-            if (stillAuthorized(torrent,withoutFailure,false) && rows.some(t =>
+            const withoutFailure = stripFailure(rows);
+            if (stillAuthorized(torrent,withoutFailure,false) && queueEntries(rows).some(t =>
                 compatible(torrent,t) && splitTags(t.tags).includes(DIRECT_IMPORT_FAILED_TAG))) rmSync(journal(torrent));
           } else await untag(hash, torrent);
           continue;
@@ -542,7 +547,7 @@ export function createDirectImporter(
     if (conflicts(row,saved,history)) return false;
     const files = await deps.fileIds(saved.target);
     return files.size === saved.before.length && saved.before.every(([id,old]) =>
-      old === null && files.has(id) && files.get(id) === undefined);
+      (old === null || saved.definitive) && files.has(id) && files.get(id) === (old ?? undefined));
   }
   async function clearHistory(row:QbittorrentTorrent,{service,arrId,episodeIds}:DirectImportTarget,allowed:Set<string>) {
         const prior=evidence(row);
@@ -654,14 +659,16 @@ export function createDirectImporter(
         before = new Map([...before].filter(([id]) => selected.has(id)));
       }
       if (state.selection && (state.selection !== selectionKey(allowed,files) ||
-          [...before.values()].some(id => id !== undefined))) {
+          ([...before.values()].some(id => id !== undefined) && !evidence(torrent).some(e=>
+            e.definitive && e.selection===state.selection && e.before?.length===before.size &&
+            e.before.every(([id,v])=>before.has(id)&&before.get(id)===(v??undefined)))))) {
         await giveUp(hash,torrent,name,"authorized selection changed");
         return false;
       }
       if (!deps.queue) return false;
       const verified = await deps.queue();
       if (!stillAuthorized(torrent,verified,false)) return false;
-      const verifiedRow = {...verified.find(t => normalizeInfoHash(t.hash) === hash)!};
+      const verifiedRow = {...findRow(verified,hash)!};
       // An alias first seen during preview may resolve to another
       // outstanding dispatch. Never overwrite it with a new preparation.
       if (retryState(verifiedRow).selection !== state.selection || existsSync(journal(verifiedRow)) || repair(verifiedRow) !== repair(torrent)) return false;
@@ -689,7 +696,7 @@ export function createDirectImporter(
         }
         return false;
       }
-      torrent = {...rows.find(t => normalizeInfoHash(t.hash) === hash)!};
+      torrent = {...findRow(rows,hash)!};
       state.original = torrent;
       const intent = readJournal(torrent);
       if (!intent || intent.dispatch !== preparation || intent.target) return false;
@@ -716,7 +723,7 @@ export function createDirectImporter(
       if (state.selection || existsSync(repair(torrent))) {
         if(old && await formerFiles(old)) throw Error("prior target changed");
         const current = await deps.fileIds(target);
-        if ([...before.keys()].some(id => !current.has(id) || current.get(id) !== undefined)) {
+        if ([...before.keys()].some(id => !current.has(id) || current.get(id) !== before.get(id))) {
           await untag(hash,torrent);
           await giveUp(hash,torrent,name,"target changed");
           return false;
@@ -729,7 +736,7 @@ export function createDirectImporter(
       }
       const final = await deps.queue();
       if (!stillAuthorized(torrent,final)) return false;
-      const last = final.find(t=>normalizeInfoHash(t?.hash) === hash)!;
+      const last = findRow(final,hash)!;
       if (state.selection && aliases(last).some(id=>!aliases(torrent).includes(id))) {
         await untag(hash,last);
         return false;
@@ -812,10 +819,10 @@ export function createDirectImporter(
       const before: DirectImportFileIds = new Map(saved.before.map(([id, old]) => [id, old ?? undefined]));
       const after = await deps.fileIds(saved.target).catch(() => undefined);
       if (!deps.queue) return;
-      const marked = (rows:QbittorrentTorrent[]) => rows.some(t =>
+      const marked = (rows:QbittorrentTorrent[]) => queueEntries(rows).some(t =>
         compatible(original,t) && splitTags(t.tags).includes(DIRECT_IMPORT_FAILED_TAG));
       let rows = await deps.queue();
-      const stripped = () => rows.map(t => ({...t,tags:splitTags(t.tags).filter(tag => tag !== DIRECT_IMPORT_FAILED_TAG).join(",")}));
+      const stripped = () => stripFailure(rows);
       if (stillAuthorized(original, stripped(), false)) {
         // Dispatch was journalled. Restore its protective marker first.
         await deps.addTags(hash,[DIRECT_IMPORTED_TAG]);
@@ -858,7 +865,7 @@ export function createDirectImporter(
         }
         rows = await deps.queue();
         if (!stillAuthorized(original,rows)) return;
-        const final=rows.find(r=>normalizeInfoHash(r?.hash)===hash)!;
+        const final=findRow(rows,hash)!;
         if (!approved(config.stateDir,final,true) || readJournal(final)?.dispatch!==saved.dispatch) return;
         persist(final,{...saved,target:completedTarget,command:undefined,completed:true});
         rmSync(repair(original),{force:true});
@@ -939,7 +946,7 @@ export function createDirectImporter(
         await reconcileUncertain(hash,running.original);
         return;
       }
-      keepEvidence(running.original,saved);
+      keepEvidence(running.original,{...saved,definitive:true});
       state.selection=saved.selection;
       state.running = undefined;
       await fail(hash, name, state, status === "completed" ? running.service + " finished without importing it"
@@ -967,7 +974,7 @@ export function createDirectImporter(
       if (!deps.queue || !stillAuthorized(original, await deps.queue(), false)) return;
       await deps.addTags(hash, [DIRECT_IMPORT_FAILED_TAG]);
       const updated = await deps.queue();
-      if (updated.some(row => compatible(original,row) && splitTags(row.tags).includes(DIRECT_IMPORT_FAILED_TAG))) {
+      if (queueEntries(updated).some(row => compatible(original,row) && splitTags(row.tags).includes(DIRECT_IMPORT_FAILED_TAG))) {
         const record = readJournal(original);
         if (record && !record.target) rmSync(journal(original));
       }
@@ -1003,10 +1010,8 @@ export function createDirectImporter(
     const refuse = () => new Error("Import outcome is not clear. No retry authorized.");
     if (!deps.queue || !deps.history || !deps.commands || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(hash)) throw refuse();
     const rows = await deps.queue();
-    const row = rows.find(t => normalizeInfoHash(t.hash) === hash);
-    const withoutFailure = (items:QbittorrentTorrent[]) => items.map(t => ({
-      ...t, tags:splitTags(t.tags).filter(tag => tag !== DIRECT_IMPORT_FAILED_TAG).join(",")
-    }));
+    const row = findRow(rows,hash);
+
     const sent = row && splitTags(row.tags).includes(DIRECT_IMPORTED_TAG) &&
       migratedSent(config.stateDir,row) && !existsSync(journal(row));
     if (!row || (!sent && !splitTags(row.tags).includes(DIRECT_IMPORT_FAILED_TAG)) ||
@@ -1021,11 +1026,11 @@ export function createDirectImporter(
       if (prior.completed && old && (prior.previewReplacement || prior.ticket !== boundTicket(row)) &&
           old.arrId !== link.arrId && old.service === (link.kind === "movie" ? "radarr" : "sonarr")) {
         if (!compatible({...row,infohash_v1:prior.infohash_v1,infohash_v2:prior.infohash_v2},row) ||
-            !stillAuthorized(row,withoutFailure(rows),false)) throw refuse();
+            !stillAuthorized(row,stripFailure(rows),false)) throw refuse();
         if(await formerFiles(old)) throw refuse();
         const latest = await deps.queue();
-        if (!stillAuthorized(row,withoutFailure(latest),false) ||
-            !latest.some(t => transferKey(t) === transferKey(row) && splitTags(t.tags).includes(DIRECT_IMPORT_FAILED_TAG))) throw refuse();
+        if (!stillAuthorized(row,stripFailure(latest),false) ||
+            !queueEntries(latest).some(t => transferKey(t) === transferKey(row) && splitTags(t.tags).includes(DIRECT_IMPORT_FAILED_TAG))) throw refuse();
         await deps.removeTags(hash,[DIRECT_IMPORT_FAILED_TAG]);
         if (!stillAuthorized(row,await deps.queue(),false)) throw refuse();
         return;
@@ -1059,7 +1064,7 @@ export function createDirectImporter(
     if (!saved) {
       // A definitive failure has no possible outstanding dispatch. Clear
       // the budget only after verifying removal of the warning on this row.
-      if (!stillAuthorized(row,withoutFailure(rows),!!sent)) throw refuse();
+      if (!stillAuthorized(row,stripFailure(rows),!!sent)) throw refuse();
       // Legacy failures and early path errors predate the retry counter.
       // Require an explicit operator request and a verified idle queue.
       if (!await idle(link.kind === "movie" ? "radarr" : "sonarr")) throw refuse();
@@ -1068,8 +1073,8 @@ export function createDirectImporter(
         selection = await checkedSelection();
       }
       const latest = await deps.queue();
-      if (!stillAuthorized(row,withoutFailure(latest),!!sent) ||
-          !latest.some(t => compatible(row,t) && splitTags(t.tags).includes(sent ? DIRECT_IMPORTED_TAG : DIRECT_IMPORT_FAILED_TAG))) throw refuse();
+      if (!stillAuthorized(row,stripFailure(latest),!!sent) ||
+          !queueEntries(latest).some(t => compatible(row,t) && splitTags(t.tags).includes(sent ? DIRECT_IMPORTED_TAG : DIRECT_IMPORT_FAILED_TAG))) throw refuse();
       if (selection) saveBudget({original:row,selection,attempts:0,nextTryAt:0});
       if (selection) recordLegacyRetry(config.stateDir,row);
       await deps.removeTags(hash,sent ? [DIRECT_IMPORT_FAILED_TAG,DIRECT_IMPORTED_TAG] : [DIRECT_IMPORT_FAILED_TAG]);
@@ -1077,7 +1082,7 @@ export function createDirectImporter(
       if (!selection) rmSync(budget(row),{force:true});
       return;
     }
-    if (!stillAuthorized(row,withoutFailure(rows))) throw refuse();
+    if (!stillAuthorized(row,stripFailure(rows))) throw refuse();
     if (saved?.completed || saved?.command || !saved?.target || !saved.before?.length || !Number.isFinite(saved.recorded) ||
         now() - saved.recorded < timeoutMs || (saved.acceptedUntil ?? 0) > now()) throw refuse();
     const target = saved.target;
@@ -1089,8 +1094,8 @@ export function createDirectImporter(
     if (switched && target.service !== (link.kind === "movie" ? "radarr" : "sonarr")) throw refuse();
     const selection = switched ? await checkedSelection() : saved.selection;
     const latest = await deps.queue();
-    if (!stillAuthorized(row,withoutFailure(latest)) ||
-        !latest.some(t => transferKey(t) === transferKey(row) && splitTags(t.tags).includes(DIRECT_IMPORT_FAILED_TAG))) throw refuse();
+    if (!stillAuthorized(row,stripFailure(latest)) ||
+        !queueEntries(latest).some(t => transferKey(t) === transferKey(row) && splitTags(t.tags).includes(DIRECT_IMPORT_FAILED_TAG))) throw refuse();
     await deps.removeTags(hash,[DIRECT_IMPORT_FAILED_TAG]);
     if (!stillAuthorized(row,await deps.queue())) throw refuse();
     keepEvidence(row,saved);
