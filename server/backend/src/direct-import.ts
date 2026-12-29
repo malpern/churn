@@ -281,6 +281,12 @@ export function createDirectImporter(
     const file=checked(row)+".prior";
     return existsSync(file) ? JSON.parse(readFileSync(file,"utf8")) : [];
   }
+  function keepEvidence(row:QbittorrentTorrent,saved:Journal) {
+    const file=checked(row)+".prior";
+    const prior=evidence(row).filter(old=>old.dispatch!==saved.dispatch);
+    writeFileSync(file+".tmp",JSON.stringify([...prior,saved]),{mode:0o600,flush:true});
+    renameSync(file+".tmp",file);
+  }
   function retryState(row:QbittorrentTorrent): ImportState {
     const file = budget(row);
     const saved = existsSync(file) ? JSON.parse(readFileSync(file,"utf8")) : {attempts:0,nextTryAt:0};
@@ -933,6 +939,8 @@ export function createDirectImporter(
         await reconcileUncertain(hash,running.original);
         return;
       }
+      keepEvidence(running.original,saved);
+      state.selection=saved.selection;
       state.running = undefined;
       await fail(hash, name, state, status === "completed" ? running.service + " finished without importing it"
         : running.service + " import " + status + (command.message ? ": " + command.message : ""),true);
@@ -1085,10 +1093,7 @@ export function createDirectImporter(
         !latest.some(t => transferKey(t) === transferKey(row) && splitTags(t.tags).includes(DIRECT_IMPORT_FAILED_TAG))) throw refuse();
     await deps.removeTags(hash,[DIRECT_IMPORT_FAILED_TAG]);
     if (!stillAuthorized(row,await deps.queue())) throw refuse();
-    const file=checked(row)+".prior";
-    const prior=evidence(row).filter(old=>old.dispatch!==saved.dispatch);
-    writeFileSync(file+".tmp",JSON.stringify([...prior,saved]),{mode:0o600,flush:true});
-    renameSync(file+".tmp",file);
+    keepEvidence(row,saved);
     saveBudget({original:row,attempts:0,nextTryAt:0,selection});
     // The dispatch journal remains authoritative until both tag removals
     // are confirmed. Any interruption before unlink restores the warning.
