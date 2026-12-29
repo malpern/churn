@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createRequire } from "node:module";
 import { lstatSync, readFileSync, linkSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
@@ -217,13 +218,13 @@ export function withImportStatus(torrents: Torrent[], dir: string): Torrent[] {
     if (typeof row.tags === "string") for (const tag of splitTags(row.tags)) tickets.add(tag);
     for (const id of new Set(identities(row))) counts.set(id,(counts.get(id) ?? 0)+1);
   }
-  return queueEntries(torrents).map(row => {
+  return withGrants(()=>queueEntries(torrents).map(row => {
     const ticket = boundTicket(row);
     if (!ticket && !hasImportMarker(row)) return row;
     const ids = identities(row);
     const verified = (!ticket || !tickets.has(ticket)) && ids.length > 0 && ids.every(id => counts.get(id) === 1) && approved(dir,row);
     return {...row,[receiptPresent]:verified};
-  });
+  }));
 }
 
 export function finishedDirectDownloadMessage(
@@ -450,7 +451,31 @@ function approve(dir:string, marker:string, location:Location,row:Torrent) {
 // Snapshot pre-upgrade imports once, before the first new grab or scan.
 // Subsequent changes to authority tags or location cannot create a legacy grant.
 const legacyFile = (dir:string) => path.join(dir,"verified-imports","legacy-v1.json");
-const legacyGrants = (dir:string):string[] => JSON.parse(readFileSync(legacyFile(dir),"utf8"));
+function readGrants(dir:string) {
+	const data=JSON.parse(readFileSync(legacyFile(dir),"utf8"));
+	if(!Array.isArray(data)) throw Error("Invalid legacy snapshot");
+	const keys=new Set<string>();
+	const aliases=new Map<string,string>();
+	for(const key of data){
+		if(typeof key!=="string") throw Error("Invalid grant");
+		keys.add(key);
+		if(key.startsWith("infohash_")){
+			const prefix=key.slice(0,key.lastIndexOf(":")+1);
+			if(aliases.has(prefix)&&aliases.get(prefix)!==key) throw Error("Conflicting alias");
+			aliases.set(prefix,key);
+		}
+	}
+	return {keys,aliases};
+}
+const snapshots=new AsyncLocalStorage<Map<string,ReturnType<typeof readGrants>>>();
+export function withGrants<T>(run:()=>T){return snapshots.run(new Map(),run);}
+const legacyGrants=(dir:string)=>grantIndex(dir).keys;
+function grantIndex(dir:string){
+	const index=snapshots.getStore();
+	const value=index?.get(dir)??readGrants(dir);
+	index?.set(dir,value);
+	return value;
+}
 function legacyKey(row:Torrent) {
 	const location=verifiedLocation(row,row.save_path ?? "");
 	return createHash("sha256").update(JSON.stringify([transferId(row.hash),LEGACY_DIRECT_CATEGORIES[row.category ?? ""] ?? row.category,
@@ -494,7 +519,7 @@ export function migrateLegacyImports(dir:string,rows:Torrent[],initialOnly=false
 
 export function legacyOutstanding(dir:string,row:Torrent,all=false) {
 	const grants = legacyGrants(dir);
-	return identities(row)[all?"every":"some"](id=>grants.includes("uncertain:"+id)||!!statEntry(receipt(dir,"prior-"+id)));
+	return identities(row)[all?"every":"some"](id=>grants.has("uncertain:"+id)||!!statEntry(receipt(dir,"prior-"+id)));
 }
 
 function recovery(dir:string,row:Torrent,pin:boolean) {
@@ -516,7 +541,7 @@ function recovery(dir:string,row:Torrent,pin:boolean) {
 export function canRecoverLegacy(dir:string,row:Torrent) {
 	const grants=legacyGrants(dir);
 	return !boundTicket(row) && legacyOutstanding(dir,row) &&
-		!identities(row).some(id=>grants.includes("granted:"+id)) && recovery(dir,row,false);
+		!identities(row).some(id=>grants.has("granted:"+id)) && recovery(dir,row,false);
 }
 export function recordLegacyRetry(dir:string,row:Torrent,late=false) {
 	if(late) {
@@ -534,25 +559,24 @@ export function approved(dir:string, row:Torrent, pin = false, operator=false): 
 	if (!validImportPermission(row)) return false;
 	if (!marker) {
 		try {
-			const grants = legacyGrants(dir);
-			if (!Array.isArray(grants)) return false;
+			const {keys:grants,aliases}=grantIndex(dir);
 			for (const field of ["infohash_v1","infohash_v2"] as const) {
 				const prefix=field+":"+transferId(row.hash)+":";
-				if (grants.some(key=>key.startsWith(prefix) && key!==prefix+transferId(row[field]))) return false;
+				if (aliases.has(prefix) && aliases.get(prefix)!==prefix+transferId(row[field])) return false;
 			}
 			const granted = (key:string) => {
-				const sent = grants.includes("sent:"+key);
-				if (sent || grants.includes("failed:"+key)) {
+				const sent = grants.has("sent:"+key);
+				if (sent || grants.has("failed:"+key)) {
 					if (operator || splitTags(row.tags).includes(sent ? DIRECT_IMPORTED_TAG : DIRECT_IMPORT_FAILED_TAG)) return true;
 					const allowed = receipt(dir,"retry-"+legacyKey(row));
 					return statEntry(allowed) !== undefined &&
 						JSON.parse(readFileSync(allowed,"utf8"))[0] === legacyKey(row);
 				}
-				if (grants.includes(key)) return true;
+				if (grants.has(key)) return true;
 				const file = receipt(dir,"backfill-"+key);
 				if (!statEntry(file)) return false;
 				const [source] = JSON.parse(readFileSync(file,"utf8"));
-				return grants.includes(source);
+				return grants.has(source);
 			};
 			if (granted(legacyKey(row))) return true;
 			const recovered=receipt(dir,"recovered-"+legacyKey(row));
@@ -711,7 +735,7 @@ export async function grabTorrentDirect(
 			if (!statEntry(transition)) {
 				const grants = legacyGrants(config.stateDir);
 				const key = legacyKey(torrent);
-				publish(transition,[grants.includes(key) ? key : legacyKey({...torrent,content_path:undefined})]);
+				publish(transition,[grants.has(key) ? key : legacyKey({...torrent,content_path:undefined})]);
 			}
 			await client.addTags([hash], missing).catch(() => { throw refuse(); });
 			const updated = await findExistingTorrent(client, release, false);
@@ -1261,7 +1285,7 @@ export async function recoverPendingImport(
 		// Keep the original snapshot immutable. Never rebind an approved transfer.
 		if (prior.length || !validImportPermission(one) || approved(stateDir,one) ||
 				legacyOutstanding(stateDir,one) || !location.content ||
-				identities(one).some(id=>legacyGrants(stateDir).includes("granted:"+id))) throw refused();
+				identities(one).some(id=>legacyGrants(stateDir).has("granted:"+id))) throw refused();
 		required.push(DIRECT_IMPORT_TAG);
 	}
 	// Recovery may create a missing receipt, never authorize a move or

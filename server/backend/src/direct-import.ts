@@ -7,7 +7,7 @@ import {
   DIRECT_PENDING_TAG as PENDING,
   DIRECT_IMPORTED_TAG as SENT,
   DIRECT_IMPORT_FAILED_TAG as FAILED,
-  claim, hasImportMarker,
+  withGrants, claim, hasImportMarker,
   canRecoverLegacy, failureReceipt, queueEntries, legacyOutstanding, recordLegacyRetry, migrateLegacyImports, validImportPermission, stillAuthorized, approved, importMetadata, boundTicket,
   isDirectDownloadTorrent,
   parseMediaDownloadTag,
@@ -875,29 +875,27 @@ export function createDirectImporter(
 					await deps.removeTags(hash,[FAILED]);
 					if (!stillAuthorized(original,await snapshot())) return;
 				}
-				let completedTarget = target;
+				let completedTarget = target, remaining=false;
 				if (existsSync(repair(original))) {
 					const prior = readRecord(repair(original));
 					if (!prior.completed || !prior.target) throw new Error("invalid repair record");
 					if (target.service === "sonarr" && prior.target.service === target.service && prior.target.arrId === target.arrId) {
 						completedTarget = {...target,episodeIds:[...new Set([...prior.target.episodeIds,...target.episodeIds])]};
 						const combined = await deps.fileIds(completedTarget);
-						if (completedTarget.episodeIds.some(id => combined.get(id) === undefined)) {
-							if (stillAuthorized(original,await snapshot())) await deps.addTags(hash,[FAILED]);
-							return;
-						}
+						if(completedTarget.episodeIds.some(id=>!combined.has(id)) || target.episodeIds.some(id=>combined.get(id)===undefined)) return;
+						remaining=completedTarget.episodeIds.some(id=>combined.get(id)===undefined);
 					}
 				}
 				rows = await snapshot();
 				if (!stillAuthorized(original,rows)) return;
 				const final=findRow(rows,hash)!;
 				if (!approved(config.stateDir,final,true) || readJournal(final)?.dispatch!==saved.dispatch) return;
-				persist(final,{...saved,target:completedTarget,command:undefined,completed:true});
+				persist(final,{...saved,target:completedTarget,command:undefined,completed:true,previewReplacement:remaining||saved.previewReplacement});
 				rmSync(repair(original),{force:true});
 				rmSync(checked(original)+".prior",{force:true});
 				rmSync(checked(original),{force:true});
 				rmSync(budget(original),{force:true});
-				log(`direct import: ${original.name ?? hash} is in the library`);
+				if(!remaining) log(`direct import: ${original.name ?? hash} is in the library`);
 				return;
 			}
 			if (!marked(rows) && stillAuthorized(original, rows)) {
@@ -1151,7 +1149,7 @@ export function createDirectImporter(
     rmSync(journal(row));
   }
 
-  return { snapshot, poll, authorizeRetry };
+  return { snapshot, poll:(rows:Torrent[])=>withGrants(()=>poll(rows)), authorizeRetry };
 }
 
 export function completedNames(files: QbittorrentTorrentFile[]): string[] {

@@ -1,6 +1,7 @@
+import {unlinkSync} from "node:fs";
 import { UpstreamError } from "../src/errors.js";
 import { importState } from "./import-state.js";
-import { approved, legacyOutstanding, migrateLegacyImports, recoverPendingImport, withImportStatus, finishedDirectDownloadMessage } from "../src/direct-grab.js";
+import { withGrants, approved, legacyOutstanding, migrateLegacyImports, recoverPendingImport, withImportStatus, finishedDirectDownloadMessage } from "../src/direct-grab.js";
 import { describe, expect, it } from "vitest";
 
 import type { AppConfig } from "../src/config.js";
@@ -924,11 +925,11 @@ it("retires a failed preparation after three throwing marker writes",async () =>
 	expect(fake.started).toHaveLength(0);
 });
 
-it.each(["aliasUncertain","commandRepair","lateSent","aliasAfter","ambiguousSent","gone","legacyAlias","returning","latePin","restored","retryRegrab","aliasLate","pinnedAgain","aliasReconcile","sentAgain","partialTerminal","retrySwitch","forgotten","repairLost","runningSwitch","lostSwitch","lateDeselect","pendingExpansion","vanished","tracked","round","pack","joined","twice","outage","retarget","interrupted","exhaust","incomplete","expanded","mixed","moved","history","replaced","prepared","deleted","unrelated","badPath","newId","legacyPrepared","legacyReplaced","legacyDeleted"])("resumes a verified dispatch after restart: %s",async mode => {
+it.each(["aliasUncertain","during","commandRepair","lateSent","aliasAfter","ambiguousSent","gone","legacyAlias","returning","latePin","restored","retryRegrab","aliasLate","pinnedAgain","aliasReconcile","sentAgain","partialTerminal","retrySwitch","forgotten","repairLost","runningSwitch","lostSwitch","lateDeselect","pendingExpansion","vanished","tracked","round","pack","joined","twice","outage","retarget","interrupted","exhaust","incomplete","expanded","mixed","moved","history","replaced","prepared","deleted","unrelated","badPath","newId","legacyPrepared","legacyReplaced","legacyDeleted"])("resumes a verified dispatch after restart: %s",async mode => {
 	const cfg = config();
 	let t = mode === "round" ? 1500 : 1000, landed = false, sends = 0, queries = 0, outage = false;
 	let tags:string[] = [];
-	const pack = ["commandRepair","partialTerminal","repairLost","lateDeselect","pack","joined","twice","outage","retarget","interrupted","exhaust","incomplete","expanded","mixed","pendingExpansion"].includes(mode);
+	const pack = ["during","commandRepair","partialTerminal","repairLost","lateDeselect","pack","joined","twice","outage","retarget","interrupted","exhaust","incomplete","expanded","mixed","pendingExpansion"].includes(mode);
 	let missing = 0, moved = false;
 	const payloads:DirectImportFile[][] = [];
 	const alternateEpisode = async () => [{...episodeItem,path:FIRST,series:{id:9},episodes:[{id:18}]}];
@@ -1248,6 +1249,12 @@ it.each(["aliasUncertain","commandRepair","lateSent","aliasAfter","ambiguousSent
 			await verify("third");
 			await poll();
 		}
+		if(mode==="during"){
+			missing=12;
+			for(let i=0;i<4;i++) { t+=300000; await poll(); }
+			expect(payloads[2]?.flatMap(f=>f.episodeIds)).toEqual([12]);
+			return;
+		}
 		if(mode === "twice") {
 			missing = 0;
 			await poll();
@@ -1563,6 +1570,17 @@ it.each(["snapshot","late","v2",SENT,FAILED,"sentMeta","failedMeta"])("checked l
 	await make().poll([row]);
 	await make().poll([row]);
 	expect(fake.started).toHaveLength(1);
+});
+
+it("reads one grant snapshot",()=>{
+	const d=importState(),r=torrent();
+	migrateLegacyImports(d,[r]);
+	withGrants(()=>{
+		expect(approved(d,r)).toBe(true);
+		unlinkSync(d+"/verified-imports/legacy-v1.json");
+		for(let i=0;i<500;i++) expect(approved(d,r)).toBe(true);
+	});
+	expect(approved(d,r)).toBe(false);
 });
 
 it("skips old terminal rows without queue reads",async()=>{
