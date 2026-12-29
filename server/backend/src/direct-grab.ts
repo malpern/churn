@@ -490,7 +490,10 @@ function legacyKey(row:Torrent) {
 		location?.root ?? row.save_path, location ? location.content : row.content_path,importMetadata(row)])).digest("hex");
 }
 export const failureReceipt=(dir:string,row:Torrent)=>receipt(dir,"failed-"+legacyKey(row));
-export function migrateLegacyImports(dir:string,rows:Torrent[],initialOnly=false) {
+export async function snapshot(dir:string,rows:Torrent[],root?:()=>Promise<string>){
+	if(!statEntry(legacyFile(dir))) migrateLegacyImports(dir,rows,true,queueEntries(rows).some(isDirectDownloadTorrent)?await root?.():undefined);
+}
+export function migrateLegacyImports(dir:string,rows:Torrent[],initialOnly=false,root=DEFAULT_DOWNLOAD_ROOT) {
 	const file = legacyFile(dir);
 	if (statEntry(file)) {
 		if(initialOnly) return;
@@ -515,7 +518,8 @@ export function migrateLegacyImports(dir:string,rows:Torrent[],initialOnly=false
 		const tags = splitTags(row.tags);
 		const prefix = tags.includes(DIRECT_IMPORTED_TAG) ? "sent:" : tags.includes(DIRECT_IMPORT_FAILED_TAG) ? "failed:" : "";
 		const pending=prefix ? identities(row).map(id=>"uncertain:"+id) : [];
-		if(!transferId(row.hash)||typeof row.category!=="string"||!verifiedLocation(row,row.save_path??"")||
+		const cat=LEGACY_DIRECT_CATEGORIES[row.category??""]??row.category;
+		if(!transferId(row.hash)||!(cat===DIRECT_MOVIE_CATEGORY||cat===DIRECT_TV_CATEGORY)||!verifiedLocation(row,path.posix.join(root,cat))||
 			boundTicket(row) || !validImportPermission(row) || identities(row).some(id=>counts.get(id)!==1) ||
 			 tags.some(t=>t===DIRECT_PENDING_TAG || t.startsWith("churn-request-"))) return pending;
 		const known = (["infohash_v1","infohash_v2"] as const).flatMap(field=>
@@ -1178,7 +1182,7 @@ async function findExistingTorrent(
   }
   if (migrationDir) {
     if (!Array.isArray(raw)) throw new ApiError(503,"queue_unavailable","Cannot verify Downloads right now.");
-    migrateLegacyImports(migrationDir,raw,true);
+    await snapshot(migrationDir,raw,client.getDefaultSavePath);
   }
 
 	const torrents = queueEntries(raw);
@@ -1269,7 +1273,7 @@ export async function recoverPendingImport(
 	if (!id || !media || !MEDIA_TAG_PATTERN.test(expected.media) || (expected.owner !== "-" && !OWNER_TAG_PATTERN.test(expected.owner)) ||
 			(expected.coverage !== "-" && !COVERAGE_TAG_PATTERN.test(expected.coverage))) throw refused();
 	const raw = await client.getTorrents();
-	migrateLegacyImports(stateDir,raw,true);
+	await snapshot(stateDir,raw,client.getDefaultSavePath);
 	const queue = queueEntries(raw);
 	const matches = queue.filter(t => [t.hash, t.infohash_v1, t.infohash_v2].some(h => transferId(h) === id));
 	const one = matches[0];

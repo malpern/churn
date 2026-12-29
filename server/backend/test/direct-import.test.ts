@@ -21,6 +21,7 @@ const HASH = "a".repeat(40);
 const FAILED = "churn-import-failed";
 const SENT = "churn-imported";
 const SERIES = "churn-series-3";
+const selection=()=>({hash:HASH,media:SERIES,owner:"-",coverage:"-"});
 const IMPORTED = "downloadFolderImported";
 const firstImport = async () => [{downloadId:HASH,seriesId:3,episodeId:12,eventType:IMPORTED,date:new Date(0).toISOString()}];
 
@@ -470,7 +471,7 @@ it.each(["ok","rootless","twin","removed","lostRollback"])("checks direct design
 		addTags: async (_: string[], added: string[]) => { tags.push(...added); },
 		removeTags: async (_: string[], removed: string[]) => { if (mode === "lostRollback" && removed.includes(VERIFIED)) throw new Error("lost rollback"); tags = tags.filter(t => !removed.includes(t)); },
 	};
-	const recover = recoverPending(client, {hash:HASH,media:SERIES,owner:"-",coverage:"-"}, stateDir);
+	const recover = recoverPending(client, selection(), stateDir);
 	if (mode === "lostRollback") await expect(recover).rejects.toThrow();
 	else await recover;
 	const fake = fakes({
@@ -586,7 +587,7 @@ it("flags missing commands", async () => {
 	const fake = fakes({command:async () => { queries++; throw new Error("gone"); }});
 	const clock = {t:0}, run = importer(fake.deps,clock);
 	await run.poll([torrent()]);
-	const marked = torrent({tags:"churn-direct,churn-import,churn-series-3,churn-imported"});
+	const marked = adding(torrent(),[SENT]);
 	clock.t = 61000;
 	await run.poll([marked]);
 	await run.poll([marked]);
@@ -730,7 +731,7 @@ it("waits for commands without IDs", async () => {
 start:async () => ({})});
 	const clock = {t:0}, run = importer(fake.deps,clock);
 	await run.poll([torrent()]);
-	const marked = torrent({tags:"churn-direct,churn-import,churn-series-3,churn-imported"});
+	const marked = adding(torrent(),[SENT]);
 	clock.t = 5000;
 	await run.poll([marked]);
 	fake.finish(40);
@@ -824,7 +825,7 @@ it("rejects self-authorized moves",async () => {
 		getTorrents:async () => [torrent({save_path:"/moved",content_path:"/moved/video.mkv",category:TV,tags:tags.join(",")})],
 		addTags:async (_, values) => {tags.push(...values);},
 		removeTags:async (_, values) => {tags = tags.filter(t => !values.includes(t));}
-	},{hash:HASH,media:SERIES,owner:"-",coverage:"-"},importState())).rejects.toThrow();
+	},selection(),importState())).rejects.toThrow();
 	expect(tags).toContain(PENDING);
 });
 
@@ -907,19 +908,25 @@ it.each(["marker","partial","failed","concurrent","retry"])("protects dispatch a
 	expect(sends).toBe(1);
 });
 
-it("limits failed preparations",async () => {
+it.each([0,1,2])("limits failed preparations %i",async changed => {
+	let verify=0;
 	let row = torrent(), t = 0, reads = 0, attempts = 0;
 	const cfg = config();
 	const fake = fakes({
-		queue:async () => {reads++; return [row];},
+		...oneRow(()=>row,r=>row=r),
+		queue:async () => {
+			reads++;
+			if(verify&&!--verify){ return [{...row,state:"checkingUP"}]; }
+			return [row];
+		},
 		addTags:async (_, tags) => {
-			if(tags.includes(SENT)) {attempts++; throw new Error("not written");}
+			if(tags.includes(SENT)) {attempts++; if(!changed) throw Error();verify=changed;}
 			row = adding(row,tags);
 		}
 	});
 	const make = () => restart(cfg,fake,()=>t,1000);
 	const run = make();
-	for (;t<6000;t+=1000) await run.poll([row]);
+	for (;t<12000;t+=1000) await run.poll([row]);
 	expect(row.tags).toContain(FAILED);
 	expect(attempts).toBe(3);
 	const before = reads;
@@ -970,7 +977,7 @@ it.each(["aliasUncertain","during","commandRepair","lateSent","aliasAfter","ambi
 		migrate(cfg.stateDir,[]);
 		tags=[DIRECT,SERIES,"churn-import"];
 		expect(approved(cfg.stateDir,row())).toBe(false);
-		await recoverPending(client,{hash:HASH,media:SERIES,owner:"-",coverage:"-"},cfg.stateDir);
+		await recoverPending(client,selection(),cfg.stateDir);
 		expect(approved(cfg.stateDir,row())).toBe(true);
 		return;
 	}
@@ -983,7 +990,7 @@ it.each(["aliasUncertain","during","commandRepair","lateSent","aliasAfter","ambi
 	await verify("first");
 	if (mode === "moved") {
 		moved = true;
-		await expect(recoverPending(client,{hash:HASH,media:SERIES,owner:"-",coverage:"-"},cfg.stateDir)).rejects.toThrow();
+		await expect(recoverPending(client,selection(),cfg.stateDir)).rejects.toThrow();
 		return;
 	}
 	const fake = fakes({
@@ -1019,7 +1026,7 @@ it.each(["aliasUncertain","during","commandRepair","lateSent","aliasAfter","ambi
 	if(mode==="pinnedAgain"){
 		tags=[DIRECT,"churn-request-second",PENDING,SERIES];
 		const magnet={...client,getTorrents:async()=>[{...row(),state:"metaDL",content_path:"/data/churn-tv/temporary"}]};
-		await recoverPending(magnet,{hash:HASH,media:SERIES,owner:"-",coverage:"-"},cfg.stateDir);
+		await recoverPending(magnet,selection(),cfg.stateDir);
 		expect(approved(cfg.stateDir,row(),true)).toBe(true);
 		moved=true;
 		expect(approved(cfg.stateDir,row(),true)).toBe(false);
@@ -1102,7 +1109,7 @@ it.each(["aliasUncertain","during","commandRepair","lateSent","aliasAfter","ambi
 	if (mode === "forgotten") {
 		tags=[PENDING,DIRECT,SERIES];
 		moved=true;
-		await expect(recoverPending(client,{hash:HASH,media:SERIES,owner:"-",coverage:"-"},cfg.stateDir)).rejects.toThrow();
+		await expect(recoverPending(client,selection(),cfg.stateDir)).rejects.toThrow();
 		return;
 	}
 	if (mode === "runningSwitch" || mode === "lostSwitch") {
@@ -1480,7 +1487,7 @@ it("pins the first verified path",async () => {
 			getTorrents:async () => [torrent({category:TV,content_path:"/data/churn-tv/"+file,tags:tags.join(",")})],
 			addTags:async (_,added) => {tags.push(...added);},
 			removeTags:async (_,removed) => {tags = tags.filter(t => !removed.includes(t));}
-		},{hash:HASH,media:SERIES,owner:"-",coverage:"-"},cfg.stateDir);
+		},selection(),cfg.stateDir);
 	};
 	const results = await Promise.allSettled([recover("a.mkv"),recover("b.mkv")]);
 	expect(results.filter(r => r.status === "fulfilled")).toHaveLength(1);
@@ -1653,4 +1660,9 @@ it.each(["save_path","content_path","category"])("isolates invalid %s",field=>{
 	migrate(dir,[bad,torrent({hash:undefined}),torrent()]);
 	expect(approved(dir,bad)).toBe(false);
 	expect(approved(dir,torrent())).toBe(true);
+});
+it("rejects grants inside the library",()=>{
+	const d=importState(),r=torrent({save_path:"/library",content_path:"/library/"+VIDEO});
+	migrate(d,[r]);
+	expect(approved(d,r)).toBe(false);
 });

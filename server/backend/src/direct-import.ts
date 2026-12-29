@@ -8,7 +8,7 @@ import {
 	DIRECT_IMPORTED_TAG as SENT,
 	DIRECT_IMPORT_FAILED_TAG as FAILED,
 	withGrants, claim, hasImportMarker,
-	canRecoverLegacy, failureReceipt, queueEntries, legacyOutstanding, recordLegacyRetry, migrateLegacyImports, validImportPermission, stillAuthorized, approved, importMetadata, boundTicket,
+	canRecoverLegacy, failureReceipt, queueEntries, legacyOutstanding, recordLegacyRetry, snapshot, migrateLegacyImports, validImportPermission, stillAuthorized, approved, importMetadata, boundTicket,
   isDirectDownloadTorrent,
   parseMediaDownloadTag,
 } from "./direct-grab.js";
@@ -428,7 +428,7 @@ export function createDirectImporter(
 		if(!guard) { if(!inspect) throw Error("Scanner busy"); return; }
 		try {
 			const dir=config.stateDir;
-			migrateLegacyImports(dir,all,true);
+			await snapshot(dir,all,deps.root);
 			// The original list may predate rollback of another scanner's marker.
 			const rows=queueEntries(all);
 			if(deps.queue && rows.some(r=>!boundTicket(r) && (tagged(r,SENT)||tagged(r,FAILED)&&!existsSync(failureReceipt(dir,r))) &&
@@ -705,10 +705,8 @@ export function createDirectImporter(
 			const selected = new Set((await selectedNames(hash)).map(name => path.posix.join(save,name)));
 			const rows = await deps.queue();
 			if (!stillAuthorized(torrent, rows)) {
-				if (stillAuthorized(torrent, rows, false)) {
-					rmSync(journal(torrent));
-					await fail(hash, name, state, "the downloader did not save the import marker");
-				}
+				if(stillAuthorized(torrent,rows,false)) rmSync(journal(torrent));
+				await fail(hash,name,state,"cannot verify import marker");
 				return false;
 			}
 			torrent = {...findRow(rows,hash)!};
@@ -749,7 +747,10 @@ export function createDirectImporter(
 				return false;
 			}
 			const final = await deps.queue();
-			if (!stillAuthorized(torrent,final)) return false;
+			if (!stillAuthorized(torrent,final)) {
+				await fail(hash,name,state,"authorization changed");
+				return false;
+			}
 			const last = findRow(final,hash)!;
 			if (state.selection && aliases(last).some(id=>!aliases(torrent).includes(id))) {
 				await untag(hash,last);
