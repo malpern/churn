@@ -171,3 +171,14 @@ it("rejects duplicate phone and device identities on disk", async () => {
     expect((await inbox(phone)).statusCode).toBe(503);
   }
 });
+
+it("leaves an oversized saved queue untouched", async () => {
+  const { restart, phone, inbox, file } = await fixture();
+  const requests = Array.from({length: 51}, (_, i) => ({
+    id: String(i).padStart(36, "0"), itemId: String(i), created: 0,
+  }));
+  const invalid = JSON.stringify([{ id: "p", device: "d", userId: "a", requests }]);
+  await restart(invalid);
+  expect((await inbox(phone)).statusCode).toBe(503);
+  expect(readFileSync(file, "utf8")).toBe(invalid);
+});

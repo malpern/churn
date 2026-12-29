@@ -32,7 +32,7 @@ export function registerIPhoneDownloads(app: FastifyInstance, sessions: SessionS
   try {
     const data = JSON.parse(readFileSync(file, "utf8"));
     if (!Array.isArray(data) || !data.every(p => typeof p?.id === "string" &&
-      typeof p.device === "string" && typeof p.userId === "string" && Array.isArray(p.requests) &&
+      typeof p.device === "string" && typeof p.userId === "string" && Array.isArray(p.requests) && p.requests.length <= 50 &&
       p.requests.every((r: RequestEntry) => receipt(r?.id) && movieId(r.itemId)
         && Number.isFinite(r.created))
       && new Set(p.requests.map((r: RequestEntry) => r.id)).size === p.requests.length

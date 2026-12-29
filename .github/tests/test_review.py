@@ -41,11 +41,12 @@ class Verification(unittest.TestCase):
             fake = ("import subprocess, time\n"
                     f"failures = {failures}\n"
                     "def fetch(*a, **kw):\n"
+                    "    assert a == (['gh','api','--paginate','--slurp','repos/malpern/churn/issues/3/comments?per_page=100'],) and kw == {'timeout':30}\n"
                     "    global failures\n"
                     "    if failures:\n"
                     "        failures -= 1\n"
                     "        raise subprocess.TimeoutExpired('gh', 30)\n"
-                    f"    return {json.dumps([comments])!r}\n"
+                    f"    return {json.dumps([[], comments])!r}\n"
                     "subprocess.check_output = fetch\n"
                     "time.sleep = lambda seconds: None\n")
             result = subprocess.run([sys.executable, "-I", "-c", fake + step], cwd=tmp, capture_output=True,
@@ -59,6 +60,12 @@ class Verification(unittest.TestCase):
         self.verify([BODY], failures=1)
         self.verify([BODY], missing=True)
         self.verify([BODY], failures=100, expected="No independent review arrived.")
+
+    def test_older_head_cannot_cancel_current_review(self):
+        workflow = (Path(__file__).parents[1] / "workflows/ai-review.yml").read_text()
+        group = next(line for line in workflow.splitlines() if line.startswith("  group:"))
+        self.assertIn("${{ github.event.pull_request.head.sha }}", group)
+        self.assertIn("${{ github.event.pull_request.number }}", group)
 
     def test_retargeting_requests_another_review(self):
         workflow = (Path(__file__).parents[1] / "workflows/ai-review.yml").read_text()
