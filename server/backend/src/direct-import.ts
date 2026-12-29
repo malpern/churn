@@ -58,6 +58,7 @@ export interface DirectImportTarget {
 export type DirectImportFileIds = Map<number, number | undefined>;
 
 export interface DirectImporterDeps {
+  fileNames(hash: string): Promise<string[]>;
   preview(
     service: ArrServiceId,
     input: { folder: string; seriesId?: number; movieId?: number },
@@ -228,8 +229,9 @@ export function createDirectImporter(
     }
     const save = torrent.save_path?.trim();
     const relative = save ? path.posix.relative(save, folder) : undefined;
-    if (folder.split("/").includes("..") || (save && (!path.posix.isAbsolute(save) ||
-        !relative || relative === ".." || relative.startsWith("../")))) {
+    if (!save || !path.posix.isAbsolute(save) || !path.posix.isAbsolute(folder) ||
+        folder.split("/").includes("..") || save.split("/").includes("..") ||
+        !relative || relative === ".." || relative.startsWith("../")) {
       await giveUp(hash, name, "content path is not a distinct download inside the save folder");
       return false;
     }
@@ -240,7 +242,9 @@ export function createDirectImporter(
 
     let files: DirectImportFile[];
     try {
-      const items = await previewFor(service, folder);
+      const names = await deps.fileNames(hash);
+      const single = names.length === 1 && names[0] === relative;
+      const items = await previewFor(service, folder, single);
       files = importableFiles(items, link.kind, link.arrId);
       if (files.length === 0) {
         const reasons = items
@@ -295,7 +299,7 @@ export function createDirectImporter(
 
   // A series/movie ID can make the arr inspect the existing library instead
   // of the download. Match the title locally, after restricting the paths.
-  async function previewFor(service: ArrServiceId, folder: string): Promise<ServarrManualImportItem[]> {
+  async function previewFor(service: ArrServiceId, folder: string, single: boolean): Promise<ServarrManualImportItem[]> {
     const root = path.posix.normalize(folder);
     if (!path.posix.isAbsolute(root) || root === "/") return [];
     const selected = (item: ServarrManualImportItem) => {
@@ -306,7 +310,7 @@ export function createDirectImporter(
     };
     // A single-file torrent can have its filename as content_path. Some
     // versions accept only a directory. Never submit its siblings.
-    if (/\.(mkv|mp4|m4v|avi|ts|mov|webm)$/i.test(root)) {
+    if (single) {
       return (await deps.preview(service, { folder: path.posix.dirname(root) }))
         .filter(item => selected(item) && path.posix.normalize(item.path!.trim()) === root);
     }
@@ -402,6 +406,7 @@ function defaultDeps(config: AppConfig): DirectImporterDeps {
     createArrClient(service, config.services[service], Math.max(config.requestTimeoutMs, 10_000));
   const qbittorrent = () => createQbittorrentClient(config.qbittorrent, config.requestTimeoutMs);
   return {
+    fileNames: async hash => (await qbittorrent().getTorrentFiles(hash)).map(file => file.name ?? ""),
     preview: (service, input) => arr(service).previewManualImport(input),
     start: async (service, files) =>
       (await arr(service).runCommand({

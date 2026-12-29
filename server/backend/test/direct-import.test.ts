@@ -31,6 +31,7 @@ function torrent(overrides: Partial<QbittorrentTorrent> = {}): QbittorrentTorren
     hash: HASH,
     name: "Show.S01E02.1080p",
     progress: 1,
+    save_path: "/data/churn-tv",
     content_path: "/data/churn-tv/Show.S01E02.1080p.mkv",
     tags: "churn-direct,churn-import,churn-series-3",
     ...overrides,
@@ -54,6 +55,7 @@ function fakes(overrides: Partial<DirectImporterDeps> = {}) {
   let fileId: number | undefined;
   let status = "queued";
   const deps: DirectImporterDeps = {
+    fileNames: async () => ["Show.S01E02.1080p.mkv"],
     preview: async (service, input) => {
       calls.push(`preview ${service} ${input.folder} ${input.seriesId ?? input.movieId}`);
       return [episodeItem];
@@ -312,6 +314,7 @@ describe("createDirectImporter", () => {
     const run = importer(fake.deps, { t: 0 });
     await run.poll([
       torrent({
+        save_path: "/data/churn-movies",
         content_path: "/data/churn-movies/Dune",
         tags: "churn-direct,churn-import,churn-movie-7",
       }),
@@ -349,3 +352,17 @@ it.each(["/data/churn-tv", "/data/churn-tv/child/..", "/data/elsewhere/Show"])(
     expect(fake.calls.some(call => call.startsWith("preview"))).toBe(false);
   },
 );
+
+it.each([undefined, "", "   ", "relative"])("refuses an unusable save path %s", async save_path => {
+  const fake = fakes();
+  await importer(fake.deps, { t: 0 }).poll([torrent({ save_path })]);
+  expect(fake.started).toEqual([]);
+});
+
+it("allows a pack directory named like a video", async () => {
+  const folder = "/data/churn-tv/Pack.mkv";
+  const fake = fakes({ preview: async (_, input) => input.folder === folder ?
+    [{...episodeItem, path: folder + "/ep.mkv"}] : [] });
+  await importer(fake.deps, { t: 0 }).poll([torrent({ content_path: folder })]);
+  expect(fake.started).toHaveLength(1);
+});
