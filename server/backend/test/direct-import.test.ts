@@ -74,7 +74,7 @@ function fakes(overrides: Partial<DirectImporterDeps> = {}) {
   let fileId: number | undefined;
   let status = "queued";
   const deps: DirectImporterDeps = {
-    history:async () => [],
+    history:async () => fileId && started.length ? firstImport() : [],
     commands:async () => [],
     fileNames: async () => ["Show.S01E02.1080p.mkv"],
     preview: async (service, input) => {
@@ -201,8 +201,7 @@ describe("importLanded", () => {
 
 describe("createDirectImporter", () => {
   it("tags, imports by copy and follows the import into the library", async () => {
-    const fake = fakes({history:async () => [{downloadId:fake.started[0]?.[0]?.downloadId,seriesId:3,episodeId:12,
-      eventType:"downloadFolderImported",date:new Date(500).toISOString()}]});
+    const fake = fakes();
     const clock = { t: 0 };
     const log: string[] = [];
     const run = importer(fake.deps, clock, log);
@@ -295,16 +294,13 @@ describe("createDirectImporter", () => {
   });
 
   it("does not trust a completed import that left the old file in place", async () => {
-    const fake = fakes();
-    let fileId = 400;
-    fake.deps.fileIds = async (target) => new Map((target.service === "radarr" ? [target.arrId] : target.episodeIds).map((id) => [id, fileId]));
+    const fake = fakes({history:async()=>[],fileIds:async()=>new Map([[12,400]])});
     const log: string[] = [];
     const run = importer(fake.deps, { t: 0 }, log);
     const tagged = torrent({ tags: "churn-direct,churn-import,churn-imported,churn-series-3" });
 
     await run.poll([torrent()]);
     fake.finish(400);
-    fileId = 400;
     await run.poll([tagged]);
     expect(fake.calls.at(-1)).toBe("remove aaaa churn-imported");
     expect(log.at(-1)).toContain("finished without importing it");
@@ -723,7 +719,7 @@ it.each(["lateAlias","lateFile","lateSelection","lateCommand","lateHistory","saf
   time += 3 * 3600000;
   if (mode === "changed") fake.finish(17);
   const restarted = make();
-  if (["lateAlias","lateFile","lateSelection","lateCommand","lateHistory","safe","otherEpisode","newPreview","newFile"].includes(mode)) {
+  if (!["history","active","changed"].includes(mode)) {
     await restarted.authorizeRetry(HASH, SERIES);
     expect(row.tags).not.toContain(SENT);
     if(mode.startsWith("late")){
@@ -893,13 +889,14 @@ it("retires a failed preparation after three throwing marker writes",async () =>
   expect(fake.started).toHaveLength(0);
 });
 
-it.each(["lateSent","aliasAfter","ambiguousSent","gone","legacyAlias","returning","latePin","restored","retryRegrab","aliasLate","pinnedAgain","aliasReconcile","sentAgain","partialTerminal","retrySwitch","forgotten","repairLost","runningSwitch","lostSwitch","lateDeselect","pendingExpansion","vanished","tracked","round","pack","joined","twice","outage","retarget","interrupted","exhaust","incomplete","expanded","mixed","moved","history","replaced","prepared","deleted","unrelated","badPath","newId","legacyPrepared","legacyReplaced","legacyDeleted"])("resumes a verified dispatch after restart: %s",async mode => {
+it.each(["aliasUncertain","commandRepair","lateSent","aliasAfter","ambiguousSent","gone","legacyAlias","returning","latePin","restored","retryRegrab","aliasLate","pinnedAgain","aliasReconcile","sentAgain","partialTerminal","retrySwitch","forgotten","repairLost","runningSwitch","lostSwitch","lateDeselect","pendingExpansion","vanished","tracked","round","pack","joined","twice","outage","retarget","interrupted","exhaust","incomplete","expanded","mixed","moved","history","replaced","prepared","deleted","unrelated","badPath","newId","legacyPrepared","legacyReplaced","legacyDeleted"])("resumes a verified dispatch after restart: %s",async mode => {
   const cfg = config();
   let t = mode === "round" ? 1500 : 1000, landed = false, sends = 0, queries = 0, outage = false;
   let tags:string[] = [];
-  const pack = ["partialTerminal","repairLost","lateDeselect","pack","joined","twice","outage","retarget","interrupted","exhaust","incomplete","expanded","mixed","pendingExpansion"].includes(mode);
+  const pack = ["commandRepair","partialTerminal","repairLost","lateDeselect","pack","joined","twice","outage","retarget","interrupted","exhaust","incomplete","expanded","mixed","pendingExpansion"].includes(mode);
   let missing = 0, moved = false;
   const payloads:DirectImportFile[][] = [];
+  const alternateEpisode = async () => [{...episodeItem,path:FIRST,series:{id:9},episodes:[{id:18}]}];
   const row = () => torrent({...(mode==="tracked"&&t>1000?{save_path:"/data/churn-tv/"}:{}),...(moved ? {content_path:"/data/churn-tv/Other.mkv"} : {}),...(pack ? {content_path:"/data/churn-tv/Pack"} : {}),category:TV,tags:tags.join(",")});
   const client = {
     getTorrents:async () => [row()],
@@ -957,7 +954,7 @@ it.each(["lateSent","aliasAfter","ambiguousSent","gone","legacyAlias","returning
     queue:async () => outage && mode !== "outage" && mode !== "retarget" ? [] : [row()],
     addTags:async (_,added) => {tags.push(...added); if(["prepared","legacyPrepared"].includes(mode) && t === 1000) outage = true;},
     removeTags:async (_,removed) => {tags = tags.filter(t => !removed.includes(t));},
-    start:async (_,files) => { payloads.push(files); sends++; if((["retryRegrab","retrySwitch"].includes(mode) && sends === 1) || (mode === "repairLost" && sends === 2) || mode === "lostSwitch" || mode === "history" || ["replaced","legacyReplaced"].includes(mode)) throw new Error("lost"); return {id:99}; },
+    start:async (_,files) => { payloads.push(files); sends++; if((["retryRegrab","retrySwitch"].includes(mode) && sends === 1) || (mode === "repairLost" && sends === 2) || mode === "lostSwitch" || mode === "aliasUncertain" || mode === "history" || ["replaced","legacyReplaced"].includes(mode)) throw new Error("lost"); return {id:99}; },
     fileIds:async target => pack ? new Map(target.episodeIds.map(id=>[id,landed && id !== missing && !(mode === "mixed" && id === 13) && id !== 14 ? id+50 : undefined])) : target.arrId === 9 ? new Map([[18,undefined]]) : new Map([[12,landed ? 77 : undefined]]),
     command:async (_,id) => {queries++; return {id,status:landed ? "completed" : "queued"};},
     commands:async () => [],
@@ -1023,21 +1020,20 @@ it.each(["lateSent","aliasAfter","ambiguousSent","gone","legacyAlias","returning
     expect(sends).toBe(1);
     return;
   }
-  if(mode==="aliasReconcile"){
+  if(mode==="aliasReconcile" || mode==="aliasUncertain"){
     tags.push(FAILED);
-    landed=true;
-    let disclose=false; fake.deps.queue=async()=>[disclose ? {...row(),infohash_v1:HASH,infohash_v2:V2} : row()];
+    landed=mode==="aliasReconcile"; if(!landed) t += 7200000;
+    let disclose=!landed; fake.deps.queue=async()=>[disclose ? {...row(),infohash_v1:HASH,infohash_v2:V2} : row()];
     const history=fake.deps.history!;
     fake.deps.history=async(service,since)=>{
       disclose=true;
       return history(service,since);
     };
     await poll();
-    expect(tags).not.toContain(FAILED);
-    const alias=V2;
-    const changed=()=>({...row(),hash:alias});
+    if(landed) expect(tags).not.toContain(FAILED);
+    const changed=()=>({...row(),hash:V2});
     tags=[DIRECT,SERIES,PENDING];
-    await recoverPendingImport({...client,getTorrents:async()=>[changed()]},{hash:alias,media:SERIES,owner:"-",coverage:"-"},cfg.stateDir);
+    await recoverPendingImport({...client,getTorrents:async()=>[changed()]},{hash:V2,media:SERIES,owner:"-",coverage:"-"},cfg.stateDir);
     fake.deps.queue=async()=>[changed()];
     await make().poll([changed()]);
     expect(sends).toBe(1);
@@ -1132,13 +1128,24 @@ it.each(["lateSent","aliasAfter","ambiguousSent","gone","legacyAlias","returning
     missing = mode === "mixed" ? 12 : 13;
     outage = mode === "outage" || mode === "retarget";
     await verify("second");
+    if(mode==="commandRepair"){
+      fake.deps.history=async()=>[];
+      fake.deps.command=async()=>({id:99,name:"ManualImport",status:"failed",queued:new Date(t).toISOString(),body:{files:payloads.at(-1)!}});
+      for(let i=0;i<3;i++) { t+=200000; await poll(); await poll(); }
+      expect(tags).toContain(FAILED);
+      await make().authorizeRetry(HASH,SERIES);
+      await poll();
+      expect(sends).toBe(5);
+      expect(payloads.at(-1)?.flatMap(f=>f.episodeIds)).toEqual([13]);
+      return;
+    }
     if(mode==="interrupted"){
       fake.deps.queue=async()=>tags.includes(SENT)?[]:[row()];
       await poll();
       expect(tags).toContain(SENT);
       fake.deps.queue=async()=>[row()];
       await verify("third");
-      fake.deps.preview=async()=>[{...episodeItem,path:FIRST,series:{id:9},episodes:[{id:18}]}];
+      fake.deps.preview=alternateEpisode;
       await poll();
       expect(sends).toBe(1);
       expect(tags).toContain(FAILED);
@@ -1182,7 +1189,7 @@ it.each(["lateSent","aliasAfter","ambiguousSent","gone","legacyAlias","returning
       await verify("third");
       let firstRead = true;
       fake.deps.queue = async () => { if(firstRead) { firstRead = false; return []; } return [row()]; };
-      fake.deps.preview = async () => [{...episodeItem,path:FIRST,series:{id:9},episodes:[{id:18}]}];
+      fake.deps.preview = alternateEpisode;
       fake.deps.fileIds = async target => target.arrId === 9 ? new Map([[18,undefined]]) : new Map([[12,62],[13,undefined]]);
       await poll();
       await poll();
@@ -1433,6 +1440,10 @@ it("does not let concurrent recovery overwrite the first verified path",async ()
   };
   const results = await Promise.allSettled([recover("a.mkv"),recover("b.mkv")]);
   expect(results.filter(r => r.status === "fulfilled")).toHaveLength(1);
+  const row=adding(torrent(),[SENT]);
+  migrateLegacyImports(cfg.stateDir,[row]);
+  await expect(restart(cfg,fakes({queue:async()=>[row]}),()=>0).authorizeRetry(HASH,SERIES)).rejects.toThrow();
+  expect(approved(cfg.stateDir,row)).toBe(false);
 });
 
 it("refuses legacy tags added to a staged transfer", async () => {
@@ -1487,16 +1498,16 @@ it("keeps a migrated tv grant after category repair",()=>{
   expect(approved(cfg.stateDir,torrent({category:TV}))).toBe(true);
 });
 
-it.each([true,false])("checked legacy recovery (late %s)",async late=>{
+it.each(["snapshot","late",SENT,FAILED])("checked legacy recovery %s",async late=>{
   const cfg=config();
-  if(late) migrateLegacyImports(cfg.stateDir,[torrent()]);
-  let row=torrent({tags:torrent().tags+",churn-imported"});
-  const fake=fakes({...oneRow(()=>row,r=>row=r)
-  });
+  if(late!=="snapshot") migrateLegacyImports(cfg.stateDir,late==="late"?[torrent()]:[]);
+  let row:QbittorrentTorrent=adding(torrent(),[late===FAILED?FAILED:SENT]);
+  const fake=fakes(oneRow(()=>row,r=>row=r));
   const make=()=>restart(cfg,fake,()=>0);
   await make().poll([row]);
   expect(fake.started).toHaveLength(0);
   await make().authorizeRetry(HASH,SERIES);
+  row={...row,infohash_v1:HASH,infohash_v2:V2};
   await make().poll([row]);
   expect(fake.started).toHaveLength(1);
 });

@@ -7,6 +7,8 @@ import { expect, it } from "vitest";
 import type { AppConfig } from "../src/config.js";
 import { approved, grabTorrentDirect, recoverPendingImport } from "../src/direct-grab.js";
 
+const alternate = "d".repeat(40);
+const hybridId = "a".repeat(64);
 const PENDING = "churn-unverified";
 const PRIMARY = "b".repeat(40);
 const OTHER = "c".repeat(40);
@@ -27,6 +29,7 @@ async function unconfirmed(test: ReturnType<typeof scenario>,code="download_unco
 
 const magnet="magnet:?xt=urn:btih:";
 const hybrid="magnet:?xt=urn:btmh:1220";
+const attempt = (mode:string) => scenario(1,1,mode);
 function scenario(confirmAt: number, pending = 1, mode = "normal") {
   const deferred: (() => Promise<void>)[] = [];
   const beforeDeletion: number[][] = [];
@@ -47,6 +50,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
     hash:c.repeat(40),category:CATEGORY,save_path:SAVE_PATH,state:DOWNLOADING,
     tags:episodeTags
   })));
+  const existing = {hash:OTHER, state:DOWNLOADING, category:CATEGORY, tags:episodeTags};
   const client = {
     getDefaultSavePath: async () => "/data",
     ensureCategory: async () => {},
@@ -72,8 +76,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
       verifying = false;
       if (mode === "malformed" && polls >= 8) return {} as never;
       if (mode.startsWith("malformedMatch")) {
-        const one = {hash: PRIMARY, state: DOWNLOADING, category: CATEGORY,
-          tags: episodeTags};
+        const one = {...existing,hash:PRIMARY};
         const rows = [one, {...one, name: 42 as never}];
         return mode.endsWith("reverse") ? rows.reverse() : rows;
       }
@@ -90,16 +93,14 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
         category: CATEGORY, tags: episodeTags}];
       if (mode === "magnet:noImport") return [{hash: OTHER, category: CATEGORY, state: DOWNLOADING, tags: "churn-direct,churn-series-1"}];
       if (mode === "magnet:badV1" || mode === "magnet:badV2") return [{hash: OTHER,
-          infohash_v1: "d".repeat(40), infohash_v2: "a".repeat(64), category: CATEGORY, state: DOWNLOADING,
-          tags: episodeTags}];
+          infohash_v1: alternate, infohash_v2: hybridId, category: CATEGORY, state: DOWNLOADING, tags: episodeTags}];
       if (mode.startsWith("magnet:split")) {
-        const rows = [{hash: "d".repeat(40), infohash_v2: "a".repeat(64), category: CATEGORY, state: DOWNLOADING,
-          tags: episodeTags},
+        const rows = [{...existing,hash:alternate,infohash_v2:hybridId},
           {hash: OTHER, state: DOWNLOADING}];
         return mode.endsWith("reverse") ? rows.reverse() : rows;
       }
-      if (mode === "magnet:btmh") return [{hash: "d".repeat(40), infohash_v2: "a".repeat(64), category: CATEGORY, state: DOWNLOADING, tags: episodeTags}];
-      if (!adds && mode === "magnet:zeros") return [{hash: "d".repeat(40), infohash_v1: "0".repeat(40), state: "missingFiles"}];
+      if (mode === "magnet:btmh") return [{...existing,hash:alternate,infohash_v2:hybridId}];
+      if (!adds && mode === "magnet:zeros") return [{hash: alternate, infohash_v1: "0".repeat(40), state: "missingFiles"}];
       if (mode === "magnet:pending") return [{hash: OTHER, state: DOWNLOADING, tags: "churn-direct,churn-import,churn-unverified"}];
       if (mode === "magnet:pendingNew") return [];
       if (mode === "magnet:zeros" && adds) return [{hash: PRIMARY, category: CATEGORY, size: 42, state: DOWNLOADING, tags}];
@@ -123,17 +124,17 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
         if (mode.startsWith("active:")) return [{ ...entry, state: mode.slice(7) }];
         if ((mode === "meta" || (mode === "earlySize" && !tags.includes("churn-import"))) && polls === 1) return [{ ...entry, size: 0, state: "metaDL" }];
         if (mode === "lateTags" && polls === 1) return [{ ...entry, tags: "" }];
-        if (mode === "badTwin" || (mode === "lateTwin" && polls === 2)) return [entry, {...entry, hash: "d".repeat(40), name: 2 as never}];
+        if (mode === "badTwin" || (mode === "lateTwin" && polls === 2)) return [entry, {...entry, hash: alternate, name: 2 as never}];
         if (mode.startsWith("hybrid") && tags.includes("churn-import-v1-")) return [{...entry, infohash_v1:PRIMARY, infohash_v2:"d".repeat(64)}];
-        if (mode === "commitTwin" && tags.includes(VERIFIED)) return [entry, {...entry, hash: "d".repeat(40), tags: ticket!}];
-        if (mode === "secondHolder" && !tags.includes(ticket!)) return [entry, {...entry, hash: "d".repeat(40), tags: ticket!}];
+        if (mode === "commitTwin" && tags.includes(VERIFIED)) return [entry, {...entry, hash: alternate, tags: ticket!}];
+        if (mode === "secondHolder" && !tags.includes(ticket!)) return [entry, {...entry, hash: alternate, tags: ticket!}];
         if (mode === "truncated") return [{...entry, infohash_v2:"b".repeat(64)}];
-        if (mode === "vanished" && polls === 1) return [{...entry, infohash_v1:"d".repeat(40), tags:tags.replace(SERIES,"")}];
+        if (mode === "vanished" && polls === 1) return [{...entry, infohash_v1:alternate, tags:tags.replace(SERIES,"")}];
         if (mode === "lateAlias") return polls === 1 ? [entry, {...entry, tags: ""}] : [{...entry, infohash_v2:"c".repeat(64)}];
-        if (mode === "swapped" && polls === 1) return [{...entry, hash: "d".repeat(40), state: 5 as never}];
-        if (mode === "wrongID") return [{ ...entry, tags, hash: "d".repeat(40) }];
+        if (mode === "swapped" && polls === 1) return [{...entry, hash: alternate, state: 5 as never}];
+        if (mode === "wrongID") return [{ ...entry, tags, hash: alternate }];
         if (mode === "two" || mode === "reverse" || (polls === 1 && mode.startsWith("brief"))) {
-          const rows = [entry, { ...entry, hash: "d".repeat(40) }];
+          const rows = [entry, { ...entry, hash: alternate }];
           return mode === "two" || mode === "brief" ? rows : rows.reverse();
         }
         if (mode === "complete") return [{ ...entry, tags: tags + ",churn-imported", state: "uploading", progress: 1 }];
@@ -174,12 +175,16 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
     },
   };
   const run = () => grabTorrentDirect(config,
-    { size: 42, infoHash: mode === "lateAlias" ? "c".repeat(64) : mode === "magnet:badV2" ? "e".repeat(64) : mode === "magnet:mismatch" ? PRIMARY : mode === "badListing" ? "xyz" : mode === "zeroListing" ? "0".repeat(40) : mode === "magnet:zeros" ? undefined : mode === "lost" || mode === "swapped" || mode.startsWith("brief") ? undefined : mode.startsWith("magnet:") || ["incomplete", "different"].includes(mode) ? OTHER : PRIMARY, title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: mode === "provisional" || mode === "earlySize" ? magnet + PRIMARY + "#title" : mode === "fragment" ? "magnet:?dn=Example#&xt=urn:btih:" + PRIMARY : mode === "magnet:zeros" ? magnet + PRIMARY : mode === "ftp" ? "ftp://test.invalid/release" : mode.startsWith("invalidTopic:") ? "magnet:?xt=" + mode.slice(13) : mode.startsWith("magnet:conflict") ? magnet + "a".repeat(40) + "&xt=urn:btih:" + PRIMARY : ["magnet:btmh", "magnet:badV1", "magnet:split", "magnet:split-reverse"].includes(mode) ? hybrid + "a".repeat(64) : mode.startsWith("magnet:") ? magnet + OTHER : "https://prowlarr.test/1/download?link=example" },
+    { size: 42, infoHash: mode === "lateAlias" ? "c".repeat(64) : mode === "magnet:badV2" ? "e".repeat(64) : mode === "magnet:mismatch" ? PRIMARY : mode === "badListing" ? "xyz" : mode === "zeroListing" ? "0".repeat(40) : mode === "magnet:zeros" ? undefined : mode === "lost" || mode === "swapped" || mode.startsWith("brief") ? undefined : mode.startsWith("magnet:") || ["incomplete", "different"].includes(mode) ? OTHER : PRIMARY, title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: mode === "provisional" || mode === "earlySize" ? magnet + PRIMARY + "#title" : mode === "fragment" ? "magnet:?dn=Example#&xt=urn:btih:" + PRIMARY : mode === "magnet:zeros" ? magnet + PRIMARY : mode === "ftp" ? "ftp://test.invalid/release" : mode.startsWith("invalidTopic:") ? "magnet:?xt=" + mode.slice(13) : mode.startsWith("magnet:conflict") ? magnet + "a".repeat(40) + "&xt=urn:btih:" + PRIMARY : ["magnet:btmh", "magnet:badV1", "magnet:split", "magnet:split-reverse"].includes(mode) ? hybrid + hybridId : mode.startsWith("magnet:") ? magnet + OTHER : "https://prowlarr.test/1/download?link=example" },
     { kind: "series", arrId: 1, title: "South Park", coverage: { seasonNumbers: [28], episodeNumbers: [1] } },
     { client, signal: controller.signal, actor: { id: "sam", name: "Sam", isAdmin: false },
       quota: { reserve: async (_, n) => { accounting.push(n); }, release: (_, n) => { accounting.push(-n); } },
       deferCleanup: work => { deferred.push(work); }, monotonic: () => elapsed, pause: async ms => { elapsed += mode === "slow" ? 7000 : ms; } });
-  return { stateDir:config.stateDir, run, mutations, tags: () => tags, importable: () => awaitsDirectImport({tags, hash:PRIMARY, category:CATEGORY, progress: 1, state: "uploading"}), beforeDeletion, accounting, removed, deferred, ticket: () => ticket, counts: () => ({ polls, adds }) };
+  const released = () => expect(accounting).toEqual([42,-42]);
+  const quarantined = () => expect(importable()).toBe(false);
+  const settle = () => deferred[0]!();
+  const importable = () => awaitsDirectImport({tags,hash:PRIMARY,category:CATEGORY,progress:1,state:"uploading"});
+  return { stateDir:config.stateDir, run, released, quarantined, settle, mutations, tags: () => tags, importable, beforeDeletion, accounting, removed, deferred, ticket: () => ticket, counts: () => ({ polls, adds }) };
 }
 
 it.each([0, 1])("does not report a rejected remote link as grabbed (pending %i)", async pending => {
@@ -194,7 +199,7 @@ it("waits for this exact request and never sends a second one", async () => {
 });
 
 it("does not turn rejection into success when a concurrent hash appears", async () => {
-  await unconfirmed(scenario(1, 1, "duplicate"),"qbittorrent_grab_failed");
+  await unconfirmed(attempt("duplicate"),"qbittorrent_grab_failed");
 });
 
 it("allows a queue read to fail and removes only its own temporary tag", async () => {
@@ -203,10 +208,10 @@ it("allows a queue read to fail and removes only its own temporary tag", async (
 });
 
 it.each(["error", "missingFiles"])("does not confirm a ticket in %s", async state => {
-  const test = await unconfirmed(scenario(1, 1, state));
-  expect(test.accounting).toEqual([42, -42]);
-  await test.deferred[0]!();
-  expect(test.importable()).toBe(false);
+  const test = await unconfirmed(attempt(state));
+  test.released();
+  await test.settle();
+  test.quarantined();
 });
 
 it("confirms a lost add response by ticket without a hash", async () => {
@@ -237,8 +242,8 @@ it("covers the full confirmation window and cleans up a late transfer independen
   expect(late.removed).toEqual([]);
   expect(late.ticket()).not.toBe(slow.ticket());
   expect(late.accounting).toEqual([42]);
-  await late.deferred[0]!();
-  expect(late.accounting).toEqual([42, -42]);
+  await late.settle();
+  late.released();
   expect(late.counts().polls).toBe(10);
   expect(late.removed).toEqual([late.ticket()]);
 });
@@ -250,8 +255,8 @@ it.each(["error", "missingFiles"])("checks even a structured success in %s", asy
 it.each(["cleanup","malformed","invalid"])("settles %s reservations once",async mode=>{
   const test = await unconfirmed(mode==="invalid"?scenario(1,0,mode):scenario(Infinity,1,mode));
   expect(test.accounting).toEqual([42]);
-  await expect(test.deferred[0]!()).resolves.toBeUndefined();
-  expect(test.accounting).toEqual([42,-42]);
+  await expect(test.settle()).resolves.toBeUndefined();
+  test.released();
   if(mode!=="invalid") expect(test.removed).toEqual([]);
 });
 
@@ -260,7 +265,7 @@ it("leaves time for a final queue read when reads take 100 ms", async () => {
 });
 
 it("ignores malformed unrelated records while confirming a tagged torrent", async () => {
-  await confirmed(scenario(1, 1, "mixed"));
+  await confirmed(attempt("mixed"));
 });
 
 it.each([0, 1])("never substitutes the advertised hash for a broken submission (pending %i)", async pending => {
@@ -268,11 +273,11 @@ it.each([0, 1])("never substitutes the advertised hash for a broken submission (
 });
 
 it.each(["importFailed","lateImported","imported","two","reverse","zeroQueue","noState", "noHash", "badHash"])("requires a healthy identified submission: %s", async mode => {
-  await unconfirmed(scenario(1, 1, mode));
+  await unconfirmed(attempt(mode));
 });
 
 it("waits for the ticket despite a concurrent advertised hash", async () => {
-  const test = await confirmed(scenario(1, 1, "race"));
+  const test = await confirmed(attempt("race"));
   expect(test.counts().polls).toBe(3);
 });
 
@@ -282,24 +287,24 @@ it("does not match an unrelated torrent through a zero v2 placeholder", async ()
 
 it("retains quota until a late ticket has an identity, owner and size", async () => {
   const test = await unconfirmed(scenario(9, 1, "placeholder"));
-  await test.deferred[0]!();
+  await test.settle();
   expect(test.counts().polls).toBe(11);
-  expect(test.accounting).toEqual([42, -42]);
+  test.released();
 });
 
 it.each([[1, "meta", 3], [0, "meta", 3]] as const)("holds storage for %s/%s", async (pending, mode, polls) => {
   const test = await confirmed(scenario(1, pending, mode));
   expect(test.accounting).toEqual([42]);
-  await test.deferred[0]!();
+  await test.settle();
   expect(test.counts().polls).toBe(polls);
-  expect(test.accounting).toEqual([42, -42]);
+  test.released();
 });
 
 it("refuses conflicting IDs without double charging the user", async () => {
   const test = await unconfirmed(scenario(1, 0, "wrongID"));
-  await test.deferred[0]!();
-  expect(test.importable()).toBe(false);
-  expect(test.accounting).toEqual([42, -42]);
+  await test.settle();
+  test.quarantined();
+  test.released();
 });
 
 it("waits for the persistent ownership and import tags even on structured success", async () => {
@@ -313,17 +318,17 @@ it("releases a definitive structured rejection immediately", async () => {
   await unconfirmed(test,"qbittorrent_grab_failed");
   expect(test.counts().polls).toBe(0); // Never strip a failed request ticket.
   expect(test.deferred).toHaveLength(0);
-  expect(test.accounting).toEqual([42, -42]);
+  test.released();
 });
 
 it.each(["earlySize","forcedDL", "stalledDL", "queuedDL"])("avoids double charging %s", async state => {
-  const test = await confirmed(scenario(1,1,state==="earlySize"?state:"active:"+state));
-  expect(test.accounting).toEqual([42, -42]);
+  const test = await confirmed(attempt(state==="earlySize"?state:"active:"+state));
+  test.released();
   expect(test.deferred).toHaveLength(0);
 });
 
 it.each(["churn-user-", PENDING, "churn-series-", "churn-covers-"])("requires %s even with the ticket", async tag => {
-  await unconfirmed(scenario(1, 1, "omit:" + tag));
+  await unconfirmed(attempt("omit:" + tag));
 });
 
 it("releases the reservation before cleanup starts", async () => {
@@ -342,27 +347,27 @@ it.each(["magnet:error","magnet:missingFiles","incomplete","magnet:noImport","ma
 });
 
 it.each(["magnet:mismatch","magnet:btmh","fragment","magnet:conflict", "magnet:conflict-reverse"])("rejects conflicting topics %s", async mode => {
-  const test = scenario(1, 1, mode);
+  const test = attempt(mode);
   await unconfirmed(test,"conflicting_transfer");
   expect(test.counts().adds).toBe(0);
 });
 
 it("releases the reservation for an imported and completed download", async () => {
-  const test = await unconfirmed(scenario(1, 1, "complete"));
-  expect(test.accounting).toEqual([42, -42]);
+  const test = await unconfirmed(attempt("complete"));
+  test.released();
 });
 
 it("enables import only for the confirmed identity", async () => {
   const wrong = scenario(1, 0, "wrongID");
   await unconfirmed(wrong);
-  expect(wrong.importable()).toBe(false);
+  wrong.quarantined();
   const right = scenario(1);
   await right.run();
   expect(right.importable()).toBe(true);
   const late = scenario(9);
   await unconfirmed(late);
-  expect(late.importable()).toBe(false);
-  await late.deferred[0]!();
+  late.quarantined();
+  await late.settle();
   for (const sample of [right, late]) {
     expect(sample.mutations).toEqual([[PRIMARY, expect.stringMatching(/^churn-import-v1-/)], [PRIMARY, PENDING, sample.ticket()], [PRIMARY, VERIFIED]]);
   }
@@ -371,16 +376,16 @@ it("enables import only for the confirmed identity", async () => {
 });
 
 it("does not report success if enabling import fails", async () => {
-  const test = await unconfirmed(scenario(1, 1, "blocked"));
-  expect(test.importable()).toBe(false);
+  const test = await unconfirmed(attempt("blocked"));
+  test.quarantined();
 });
 
 it("resumes import authorization independently of the released quota", async () => {
-  const test = await unconfirmed(scenario(1, 1, "retryEnable"));
-  expect(test.accounting).toEqual([42, -42]);
-  await test.deferred[0]!();
+  const test = await unconfirmed(attempt("retryEnable"));
+  test.released();
+  await test.settle();
   expect(test.importable()).toBe(true);
-  expect(test.accounting).toEqual([42, -42]);
+  test.released();
 });
 
 it("does not use a magnet to bypass a pending import", async () => {
@@ -405,38 +410,38 @@ it("revalidates a staged transfer after restart and refuses a conflicting provid
 });
 
 it("cannot import a staged URL when its pending marker is dropped", async () => {
-  const test = await unconfirmed(scenario(1, 1, "lostMarker"));
-  expect(test.importable()).toBe(false);
+  const test = await unconfirmed(attempt("lostMarker"));
+  test.quarantined();
 });
 it("refuses ambiguous ticketed metadata", async () => {
-  await unconfirmed(scenario(1, 1, "extra"));
+  await unconfirmed(attempt("extra"));
 });
 it("authorizes late metadata even after charging storage", async () => {
-  const test = await unconfirmed(scenario(1, 1, "delayMedia"));
-  expect(test.accounting).toEqual([42, -42]);
-  await test.deferred[0]!();
+  const test = await unconfirmed(attempt("delayMedia"));
+  test.released();
+  await test.settle();
   expect(test.importable()).toBe(true);
 });
 
 it.each(["silent","changedMedia","different", "badTwin"])("does not authorize ambiguous metadata %s", async mode => {
-  const test = await unconfirmed(scenario(1, 1, mode));
-  expect(test.importable()).toBe(false);
+  const test = await unconfirmed(attempt(mode));
+  test.quarantined();
 });
 
 it.each(["multiple","mixedResult","magnet:pendingNew","lateAlias","vanished","truncated","brief", "briefReverse", "wrongCategory", "changedCategory"])("quarantines %s through reconciliation", async mode => {
-  const test = await unconfirmed(scenario(1, 1, mode));
-  await test.deferred[0]!();
-  expect(test.importable()).toBe(false);
+  const test = await unconfirmed(attempt(mode));
+  await test.settle();
+  test.quarantined();
 });
 it.each(["urn:btih:abc", "urn:btih:" + "0".repeat(40), "urn:btmh:1220abc", "unsupported",
   "urn:btih:" + "a".repeat(40) + "&xt=urn:btmh:invalid"])("rejects invalid topics %s", async topic => {
-  const test = scenario(1, 1, "invalidTopic:" + topic);
+  const test = attempt("invalidTopic:" + topic);
   await unconfirmed(test,"conflicting_transfer");
   expect(test.counts().adds).toBe(0);
 });
 
 it.each(["existingExtra", "existingWrong", "ftp"])("blocks incompatible direct downloads %s", async mode => {
-  const test = scenario(1, 1, mode);
+  const test = attempt(mode);
   await expect(test.run()).rejects.toMatchObject({statusCode: 409});
   expect(test.counts().adds).toBe(0);
 });
@@ -469,17 +474,17 @@ it.each(["normal", "twin", "changed", "alias", "before", "during", "changedSecon
 });
 
 it.each(["badListing", "zeroListing", "markerDuringAdd"])("fails closed for %s", async mode => {
-  const test = scenario(1, 1, mode);
+  const test = attempt(mode);
   await expect(test.run()).rejects.toBeDefined();
-  if (test.deferred.length) await test.deferred[0]!();
-  expect(test.importable()).toBe(false);
+  if (test.deferred.length) await test.settle();
+  test.quarantined();
 });
 
 it.each(["unsafe", "lateTwin"])("preserves the last import safeguard for %s", async mode => {
-  const test = await unconfirmed(scenario(1, 1, mode));
-  await test.deferred[0]!();
+  const test = await unconfirmed(attempt(mode));
+  await test.settle();
   expect(test.removed).toEqual([]);
-  expect(test.importable()).toBe(false);
+  test.quarantined();
 });
 
 it("cancels pending verification and drains work when the server closes", async () => {
@@ -501,42 +506,42 @@ it("cancels pending verification and drains work when the server closes", async 
 });
 
 it.each(["unsafeReject", "swapped", "malformedMatch", "malformedMatch-reverse"])("never accepts a contradictory identity %s", async mode => {
-  const test = scenario(1, 1, mode);
+  const test = attempt(mode);
   await expect(test.run()).rejects.toBeDefined();
-  if (test.deferred.length) await test.deferred[0]!();
-  expect(test.importable()).toBe(false);
+  if (test.deferred.length) await test.settle();
+  test.quarantined();
 });
 
 it("does not remove a hidden rejected transfer's last import safeguard", async () => {
   const test = scenario(Infinity, 1, "invisible");
   await unconfirmed(test,"qbittorrent_grab_failed");
-  expect(test.importable()).toBe(false);
+  test.quarantined();
 });
 
 it.each(["magnet:truncated", "magnet:badV1", "magnet:badV2", "magnet:split", "magnet:split-reverse"])("rejects an explicit conflicting alias for %s", async mode => {
-  await unconfirmed(scenario(1, 1, mode),"conflicting_transfer");
+  await unconfirmed(attempt(mode),"conflicting_transfer");
 });
 it("keeps authorization staged when shutdown interrupts the verification read", async () => {
   const test = await unconfirmed(scenario(9, 1, "shutdown"));
-  await test.deferred[0]!();
-  expect(test.importable()).toBe(false);
-  expect(test.accounting).toEqual([42, -42]);
+  await test.settle();
+  test.quarantined();
+  test.released();
 });
 
 it.each(["partialPending", "partialTicket"])("finishes a partial transition %s", async mode => {
-  const test = scenario(1, 1, mode);
+  const test = attempt(mode);
   await test.run();
   expect(test.importable()).toBe(true);
 });
 
 it.each(["secondHolder","commitTwin"])("does not grant import when a second holder appears during %s", async mode => {
-  const sample = await unconfirmed(scenario(1, 1, mode));
+  const sample = await unconfirmed(attempt(mode));
   for (const work of sample.deferred) await work();
-  expect(sample.importable()).toBe(false);
+  sample.quarantined();
 });
 
 it.each([true,false])("pins the original hybrid identity through recovery (restart %s)", async restart => {
-  const sample = restart ? await unconfirmed(scenario(1,1,"blocked")) : await confirmed(scenario(1));
+  const sample = restart ? await unconfirmed(attempt("blocked")) : await confirmed(scenario(1));
   let tags = sample.tags().split(","), removedOnce = false;
   const v2 = "d".repeat(64), other = "e".repeat(64);
   const row = () => ({tags:tags.join(","),hash:PRIMARY,save_path:SAVE_PATH,infohash_v1:PRIMARY,
@@ -560,7 +565,7 @@ it.each([true,false])("pins the original hybrid identity through recovery (resta
 });
 
 it.each(["hybrid","hybridRetry"])("pins the second identity disclosed during staging: %s", async mode => {
-  const sample = scenario(1, 1, mode);
+  const sample = attempt(mode);
   await sample.run();
   const row = {tags:sample.tags(),hash:PRIMARY,infohash_v1:PRIMARY,infohash_v2:"d".repeat(64),state:"uploading",progress:1,category:CATEGORY};
   expect(awaitsDirectImport(row)).toBe(true);
@@ -587,7 +592,7 @@ it("reports missing durable approval after a restart", async () => {
 });
 
 it("does not pin a provisional magnet filename", async () => {
-  const sample = scenario(1,1,"provisional");
+  const sample = attempt("provisional");
   await sample.run();
   expect(sample.importable()).toBe(true);
 });

@@ -4674,7 +4674,14 @@ describe("disk shares", () => {
 
     const config = {...makeConfig(), stateDir: importState()};
     config.qbittorrent.apiKey = "qbt-test-key";
-    const app = await buildServer(config);
+    let clock=0;
+    const app=await buildServer(config,{beforeRoutes(server) {
+      server.decorate("grabClock", {
+        monotonic:()=>clock,
+        pause:async (ms:number)=>{ clock+=ms; if(ms>=2000) hidden=false; }
+      });
+    }});
+    onTestFinished(()=>app.close());
     const { admin, person } = await startSessions(app, "Alex", "user-alex");
 
     const list = await waitForCachedReleasesAs(
@@ -4700,12 +4707,9 @@ describe("disk shares", () => {
       payload: { releaseId: release.id },
     });
     expect(grabbed.statusCode).toBe(late ? 502 : 200);
-    hidden = false;
-    if (late) await vi.waitFor(()=>{
-      expect(queue.tags).toContain("churn-verified-v1");
-      expect(existsSync(path.join(config.stateDir,"media-attribution.json"))).toBe(true);
-    },{timeout:5000});
-
+    // Closing drains registered cleanup, including late attribution.
+    await app.close();
+    expect(queue.tags).toContain("churn-verified-v1");
     const stored = JSON.parse(
       readFileSync(
         path.join(config.stateDir, "media-attribution.json"),
@@ -4718,8 +4722,7 @@ describe("disk shares", () => {
         addedBy: { id: "user-alex", name: "Alex" },
       }),
     );
-    await app.close();
-  }, 16000);
+  });
 
   it("lets only admins change disk share limits", async () => {
     installFetch((url) => {
@@ -8000,6 +8003,7 @@ function updateGrabTags(current: string, url: string, init?: RequestInit) {
   return [...tags].join(",");
 }
 
+import { onTestFinished } from "vitest";
 import { importState } from "./import-state.js";
 function simulatedQueue() {
   let added = "";
