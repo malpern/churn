@@ -465,7 +465,7 @@ export function createDirectImporter(
     const file = journal(original);
     try {
       const saved = JSON.parse(readFileSync(file,"utf8")) as {
-        target:DirectImportTarget; before:[number,number|null][];
+        recorded:number; target:DirectImportTarget; before:[number,number|null][];
       };
       const before: DirectImportFileIds = new Map(saved.before.map(([id, old]) => [id, old ?? undefined]));
       const after = await deps.fileIds(saved.target).catch(() => undefined);
@@ -473,9 +473,25 @@ export function createDirectImporter(
       const marked = (rows:QbittorrentTorrent[]) => rows.some(t =>
         transferKey(original) === transferKey(t) && splitTags(t.tags).includes(DIRECT_IMPORT_FAILED_TAG));
       let rows = await deps.queue();
-      if (after && importLanded(before, after)) {
-        const withoutFailure = rows.map(t => ({...t,tags:splitTags(t.tags).filter(tag => tag !== DIRECT_IMPORT_FAILED_TAG).join(",")}));
-        if (!stillAuthorized(original, withoutFailure)) return;
+      const stripped = () => rows.map(t => ({...t,tags:splitTags(t.tags).filter(tag => tag !== DIRECT_IMPORT_FAILED_TAG).join(",")}));
+      if (stillAuthorized(original, stripped(), false)) {
+        // Dispatch was journalled. Restore its protective marker first.
+        await deps.addTags(hash,[DIRECT_IMPORTED_TAG]);
+        rows = await deps.queue();
+      }
+      if (!stillAuthorized(original, stripped())) return;
+      const target = saved.target;
+      const ids = [hash,original.infohash_v1,original.infohash_v2].map(normalizeInfoHash).filter(id => id && !/^0+$/.test(id));
+      const history = after && importLanded(before, after) && deps.history
+        ? await deps.history(target.service,new Date(saved.recorded).toISOString()).catch(() => []) : [];
+      const landed = history.filter(h => h.eventType === "downloadFolderImported" &&
+        Date.parse(h.date ?? "") >= saved.recorded && ids.includes(normalizeInfoHash(h.downloadId)));
+      const matches = target.service === "radarr" ? landed.some(h => h.movieId === target.arrId) :
+        target.episodeIds.length > 0 && target.episodeIds.every(id => landed.some(h =>
+          h.seriesId === target.arrId && h.episodeId === id));
+      rows = await deps.queue();
+      if (!stillAuthorized(original, stripped())) return;
+      if (matches) {
         if (marked(rows)) {
           await deps.removeTags(hash,[DIRECT_IMPORT_FAILED_TAG]);
           if (!stillAuthorized(original,await deps.queue())) return;

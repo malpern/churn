@@ -17,16 +17,12 @@ import { errorMessage } from "./upstream/states.js";
 export const DIRECT_DOWNLOAD_TAG = "churn-direct";
 
 /**
- * Direct downloads save into qBittorrent's download folder, like Sonarr and
- * Radarr grabs, and seed from there; churn has the arr import a copy into the
- * library (direct-import.ts). The tags record where each torrent is, so a
- * restart picks up where it left off without a state file:
- * - `churn-import`: saved outside the library; churn imports it once finished.
- *   Direct downloads without it predate this and were saved into the library.
- * - `churn-imported`: the arr accepted the import. Set before the import is
- *   sent, so a crash in between can never import the same files twice.
- * - `churn-import-failed`: every attempt failed. Remove it in qBittorrent to
- *   try again.
+ * Direct downloads seed outside the library. Sonarr or Radarr imports a
+ * copy. Keep the state directory across upgrades. Versioned transfers need
+ * both the verified receipt and queue tags. The journal tracks preparation,
+ * dispatch and uncertain outcomes. Never clear status tags to force a retry.
+ * Use scripts/recover-pending-import.ts for staged transfers or, after checking
+ * history and stopping the scanner, scripts/retry-uncertain-import.ts.
  */
 export const DIRECT_PENDING_TAG = "churn-unverified";
 export const DIRECT_IMPORT_TAG = "churn-import";
@@ -371,7 +367,7 @@ function verifiedLocation(row:QbittorrentTorrent, root:string): Location | undef
   const content = row.content_path;
   if (!content) return {root:expected};
   if (typeof content !== "string" || !path.posix.isAbsolute(content) || content.split("/").includes("..") ||
-      !path.posix.resolve(content).startsWith(expected + "/")) return;
+      (path.posix.resolve(content) !== expected && !path.posix.resolve(content).startsWith(expected + "/"))) return;
   return {root:expected, content:path.posix.resolve(content)};
 }
 
@@ -993,7 +989,7 @@ export async function migrateDirectDownloadCategories(
 /** Explicit operator recovery after a restart. The expected content ID must
  * come from the original provider, not the unverified queue entry. */
 export async function recoverPendingImport(
-  client: Pick<GrabClient, "getTorrents" | "addTags" | "removeTags"> & Partial<Pick<GrabClient, "deleteRequestTag">>,
+  client: Pick<GrabClient, "getTorrents" | "addTags" | "removeTags"> & Partial<Pick<GrabClient, "deleteRequestTag" | "getDefaultSavePath">>,
   expected: { hash: string; media: string; owner: string; coverage: string },
   stateDir: string,
 ): Promise<void> {
@@ -1008,7 +1004,9 @@ export async function recoverPendingImport(
   const one = matches[0];
   if (rawMatches(raw, [id]).length !== 1 || matches.length !== 1 || !one || aliasConflict(one, id) || !confirmedTransfer(one) ||
       one.category !== directDownloadCategory(media.kind)) throw refused();
-  const root = one.save_path ?? path.posix.join(DEFAULT_DOWNLOAD_ROOT,one.category!);
+  const base = client.getDefaultSavePath ? (await client.getDefaultSavePath()).trim() : DEFAULT_DOWNLOAD_ROOT;
+  if (!path.posix.isAbsolute(base) || base.split("/").includes("..")) throw refused();
+  const root = path.posix.join(base, directDownloadCategory(media.kind));
   const location = verifiedLocation(one,root);
   if (!location) throw refused();
   const hash = transferId(one.hash);
