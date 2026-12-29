@@ -31,10 +31,12 @@ const magnet="magnet:?xt=urn:btih:";
 const hybrid="magnet:?xt=urn:btmh:1220";
 const attempt = (mode:string) => scenario(1,1,mode);
 function scenario(confirmAt: number, pending = 1, mode = "normal") {
+	const is = (...cases:string[]) => cases.includes(mode);
 	const deferred: (() => Promise<void>)[] = [];
 	const beforeDeletion: number[][] = [];
 	const accounting: number[] = [];
 	const controller = new AbortController();
+	let completed = false;
 	let elapsed = 0;
 	let polls = 0;
 	let verifying = false;
@@ -56,99 +58,99 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
 		ensureCategory: async () => {},
 		removeTags: async (_hashes: string[], remove: string[]) => {
 			mutations.push([..._hashes, ...remove]);
-			if (mode === "hybridRetry" && !lostRemoval && remove.some(tag=>tag.startsWith("churn-import-v1-"))) {
+			if (is("hybridRetry") && !lostRemoval && remove.some(tag=>tag.startsWith("churn-import-v1-"))) {
 				lostRemoval=true; throw new Error("unavailable");
 			}
-			if (mode === "lateTwin" && polls === 1) throw new Error("retry");
-			if (mode === "blocked" || (mode === "retryEnable" && polls <= 8)) throw new Error("cannot update tags");
+			if (is("lateTwin") && polls === 1) throw new Error("retry");
+			if (is("blocked") || (is("retryEnable") && polls <= 8)) throw new Error("cannot update tags");
 			verifying = true;
-			if (mode === "silent") return;
+			if (is("silent")) return;
 			if (!_hashes.includes(PRIMARY)) return;
-			if (mode === "partialPending" && polls === 1) remove = [PENDING];
-			if (mode === "partialTicket" && polls === 1) remove = [ticket!];
+			if (is("partialPending") && polls === 1) remove = [PENDING];
+			if (is("partialTicket") && polls === 1) remove = [ticket!];
 			tags = tags.split(",").filter(tag => !remove.includes(tag)).join(",");
-			if (mode === "changedMedia") tags = tags.replace(SERIES, "churn-series-9");
+			if (is("changedMedia")) tags = tags.replace(SERIES, "churn-series-9");
 		},
-		deleteRequestTag: async (tag: string) => { beforeDeletion.push([...accounting]); removed.push(tag); tags = tags.split(",").filter(t => t !== tag).join(","); if (mode === "cleanup") throw new Error("cleanup"); },
+		deleteRequestTag: async (tag: string) => { beforeDeletion.push([...accounting]); removed.push(tag); tags = tags.split(",").filter(t => t !== tag).join(","); if (is("cleanup")) throw new Error("cleanup"); },
 		getTorrents: async (timeout = 500) => {
-			if (mode === "shutdown" && verifying) controller.abort();
+			if (is("shutdown") && verifying) controller.abort();
 			if (adds && !verifying) polls++;
 			verifying = false;
-			if (mode === "malformed" && polls >= 8) return {} as never;
+			if (is("malformed") && polls >= 8) return {} as never;
 			if (mode.startsWith("malformedMatch")) {
 				const one = {...existing,hash:PRIMARY};
 				const rows = [one, {...one, name: 42 as never}];
 				return mode.endsWith("reverse") ? rows.reverse() : rows;
 			}
 			if (mode.startsWith("existing")) return [{hash: PRIMARY, state: DOWNLOADING,
-				category: mode === "existingWrong" ? "tv" : CATEGORY,
+				category: is("existingWrong") ? "tv" : CATEGORY,
 				tags: episodeTags +
-					(mode === "existingExtra" ? ",churn-series-2" : "")}];
-			if (mode === "incomplete") return [{hash: OTHER, state: DOWNLOADING, tags: "churn-direct,churn-series-1"}];
+					(is("existingExtra") ? ",churn-series-2" : "")}];
+			if (is("incomplete")) return [{hash: OTHER, state: DOWNLOADING, tags: "churn-direct,churn-series-1"}];
 			if (mode.startsWith("magnet:conflict")) {
 				const rows = ["a", "b"].map(c => ({hash: c.repeat(40), state: DOWNLOADING}));
 				return mode.endsWith("reverse") ? rows.reverse() : rows;
 			}
-			if (mode === "magnet:truncated") return [{hash: OTHER, infohash_v2: "c".repeat(64), state: DOWNLOADING,
+			if (is("magnet:truncated")) return [{hash: OTHER, infohash_v2: "c".repeat(64), state: DOWNLOADING,
 				category: CATEGORY, tags: episodeTags}];
-			if (mode === "magnet:noImport") return [{hash: OTHER, category: CATEGORY, state: DOWNLOADING, tags: "churn-direct,churn-series-1"}];
-			if (mode === "magnet:badV1" || mode === "magnet:badV2") return [{hash: OTHER,
+			if (is("magnet:noImport")) return [{hash: OTHER, category: CATEGORY, state: DOWNLOADING, tags: "churn-direct,churn-series-1"}];
+			if (is("magnet:badV1","magnet:badV2")) return [{hash: OTHER,
 					infohash_v1: alternate, infohash_v2: hybridId, category: CATEGORY, state: DOWNLOADING, tags: episodeTags}];
 			if (mode.startsWith("magnet:split")) {
 				const rows = [{...existing,hash:alternate,infohash_v2:hybridId},
 					{hash: OTHER, state: DOWNLOADING}];
 				return mode.endsWith("reverse") ? rows.reverse() : rows;
 			}
-			if (mode === "magnet:btmh") return [{...existing,hash:alternate,infohash_v2:hybridId}];
-			if (!adds && mode === "magnet:zeros") return [{hash: alternate, infohash_v1: "0".repeat(40), state: "missingFiles"}];
-			if (mode === "magnet:pending") return [{hash: OTHER, state: DOWNLOADING, tags: "churn-direct,churn-import,churn-unverified"}];
-			if (mode === "magnet:pendingNew") return [];
-			if (mode === "magnet:zeros" && adds) return [{hash: PRIMARY, category: CATEGORY, save_path:SAVE_PATH, size: 42, state: DOWNLOADING, tags}];
+			if (is("magnet:btmh")) return [{...existing,hash:alternate,infohash_v2:hybridId}];
+			if (!adds && is("magnet:zeros")) return [{hash: alternate, infohash_v1: "0".repeat(40), state: "missingFiles"}];
+			if (is("magnet:pending")) return [{hash: OTHER, state: DOWNLOADING, tags: "churn-direct,churn-import,churn-unverified"}];
+			if (is("magnet:pendingNew")) return [];
+			if (is("magnet:zeros") && adds) return [{hash: PRIMARY, category: CATEGORY, save_path:SAVE_PATH, size: 42, state: DOWNLOADING, tags}];
 			if (mode.startsWith("magnet:")) return [{hash: OTHER, state: mode.slice(7)}];
-			if (adds && mode === "latency") {
+			if (adds && is("latency")) {
 				elapsed += Math.min(timeout, 100);
 				if (timeout < 100) throw new Error("timeout");
 			}
-			if (adds && mode === "transient" && polls === 1) { throw new Error("temporary"); }
-			if (adds && mode === "duplicate") return [{hash: OTHER, state: DOWNLOADING, tags: SERIES}];
-			if (adds && mode === "race" && polls === 1) return [{hash: OTHER, state: DOWNLOADING}];
+			if (adds && is("transient") && polls === 1) { throw new Error("temporary"); }
+			if (adds && is("duplicate")) return [{hash: OTHER, state: DOWNLOADING, tags: SERIES}];
+			if (adds && is("race") && polls === 1) return [{hash: OTHER, state: DOWNLOADING}];
 			if (adds && polls >= confirmAt) {
-				const state = ["error", "missingFiles"].includes(mode) ? mode : DOWNLOADING;
-				const entry = { save_path:mode==="noPath"?undefined:SAVE_PATH, category: mode === "wrongCategory" || (mode === "changedCategory" && tags.includes("churn-import")) ? "sonarr" : CATEGORY, size: 42, tags: mode === "untagged" ? "" : tags, state, hash: PRIMARY, name: "Renamed by provider" };
-				if (mode === "provisional") return [polls === 1 && !tags.includes("churn-import")
+				const state = is("error", "missingFiles") ? mode : DOWNLOADING;
+				const entry = { save_path:is("noPath")?undefined:SAVE_PATH, category: is("wrongCategory") || (is("changedCategory") && tags.includes("churn-import")) ? "sonarr" : CATEGORY, size: 42, tags: is("untagged") ? "" : tags, state, hash: PRIMARY, name: "Renamed by provider" };
+				if (is("provisional")) return [polls === 1 && !tags.includes("churn-import")
 					? {...entry, state:"metaDL", size:0, content_path:"/data/churn-tv/Temporary"}
 					: {...entry, content_path:"/data/churn-tv/Show.mkv"}];
-				if (mode === "delayMedia" && polls <= 9) return [{ ...entry, tags: tags.replace(SERIES, "") }];
-				if (mode === "extra") return [{ ...entry, tags: tags + ",churn-series-2" }];
+				if (is("delayMedia") && polls <= 9) return [{ ...entry, tags: tags.replace(SERIES, "") }];
+				if (is("extra")) return [{ ...entry, tags: tags + ",churn-series-2" }];
 				if (mode.startsWith("omit:")) return [{ ...entry, tags: tags.split(",").filter(t => !t.startsWith(mode.slice(5))).join(",") }];
 				if (mode.startsWith("active:")) return [{ ...entry, state: mode.slice(7) }];
-				if ((mode === "meta" || (mode === "earlySize" && !tags.includes("churn-import"))) && polls === 1) return [{ ...entry, size: 0, state: "metaDL" }];
-				if (mode === "lateTags" && polls === 1) return [{ ...entry, tags: "" }];
-				if (mode === "badTwin" || (mode === "lateTwin" && polls === 2)) return [entry, {...entry, hash: alternate, name: 2 as never}];
+				if ((is("meta") || (is("earlySize") && !tags.includes("churn-import"))) && polls === 1) return [{ ...entry, size: 0, state: "metaDL" }];
+				if (is("lateTags") && polls === 1) return [{ ...entry, tags: "" }];
+				if (is("badTwin") || (is("lateTwin") && polls === 2)) return [entry, {...entry, hash: alternate, name: 2 as never}];
 				if (mode.startsWith("hybrid") && tags.includes("churn-import-v1-")) return [{...entry, infohash_v1:PRIMARY, infohash_v2:"d".repeat(64)}];
-				if (mode === "commitTwin" && tags.includes(VERIFIED)) return [entry, {...entry, hash: alternate, tags: ticket!}];
-				if (mode === "secondHolder" && !tags.includes(ticket!)) return [entry, {...entry, hash: alternate, tags: ticket!}];
-				if (mode === "truncated") return [{...entry, infohash_v2:"b".repeat(64)}];
-				if (mode === "vanished" && polls === 1) return [{...entry, infohash_v1:alternate, tags:tags.replace(SERIES,"")}];
-				if (mode === "lateAlias") return polls === 1 ? [entry, {...entry, tags: ""}] : [{...entry, infohash_v2:"c".repeat(64)}];
-				if (mode === "swapped" && polls === 1) return [{...entry, hash: alternate, state: 5 as never}];
-				if (mode === "wrongID") return [{ ...entry, tags, hash: alternate }];
-				if (mode === "two" || mode === "reverse" || (polls === 1 && mode.startsWith("brief"))) {
+				if (is("commitTwin") && tags.includes(VERIFIED)) return [entry, {...entry, hash: alternate, tags: ticket!}];
+				if (is("secondHolder") && !tags.includes(ticket!)) return [entry, {...entry, hash: alternate, tags: ticket!}];
+				if (is("truncated")) return [{...entry, infohash_v2:"b".repeat(64)}];
+				if (is("vanished") && polls === 1) return [{...entry, infohash_v1:alternate, tags:tags.replace(SERIES,"")}];
+				if (is("lateAlias")) return polls === 1 ? [entry, {...entry, tags: ""}] : [{...entry, infohash_v2:"c".repeat(64)}];
+				if (is("swapped") && polls === 1) return [{...entry, hash: alternate, state: 5 as never}];
+				if (is("wrongID")) return [{ ...entry, tags, hash: alternate }];
+				if (is("two","reverse") || (polls === 1 && mode.startsWith("brief"))) {
 					const rows = [entry, { ...entry, hash: alternate }];
-					return mode === "two" || mode === "brief" ? rows : rows.reverse();
+					return is("two","brief") ? rows : rows.reverse();
 				}
-				if (mode === "complete") return [{ ...entry, tags: tags + ",churn-imported", state: "uploading", progress: 1 }];
-				if (mode === "lateImported" && !tags.includes(PENDING)) return [{...entry,tags:tags+",churn-imported"}];
-				if (mode === "imported") return [{ ...entry, tags: tags + ",churn-imported" }];
-				if (mode === "importFailed") return [{ ...entry, tags: tags + ",churn-import-failed" }];
-				if (mode === "zeroQueue") return [{ ...entry, hash: "0".repeat(40) }];
-				if (mode === "zero") return [{ ...entry, infohash_v2: "0".repeat(64) }];
-				if (mode === "placeholder" && polls === 9) return [{ tags }];
-				if (mode === "noState") return [{ tags, hash: entry.hash }];
-				if (mode === "noHash") return [{ tags, state }];
-				if (mode === "badHash") return [{ tags, state, hash: "bad" }];
-				if (mode === "mixed") return [null as never, entry];
-				if (mode === "conflict") return [{ ...entry, state: "error" }, { hash: OTHER, state: DOWNLOADING }];
+				if (completed || is("complete")) return [{ ...entry, tags: tags + ",churn-imported", state: "uploading", progress: 1 }];
+				if (is("lateImported") && !tags.includes(PENDING)) return [{...entry,tags:tags+",churn-imported"}];
+				if (is("imported")) return [{ ...entry, tags: tags + ",churn-imported" }];
+				if (is("importFailed")) return [{ ...entry, tags: tags + ",churn-import-failed" }];
+				if (is("zeroQueue")) return [{ ...entry, hash: "0".repeat(40) }];
+				if (is("zero")) return [{ ...entry, infohash_v2: "0".repeat(64) }];
+				if (is("placeholder") && polls === 9) return [{ tags }];
+				if (is("noState")) return [{ tags, hash: entry.hash }];
+				if (is("noHash")) return [{ tags, state }];
+				if (is("badHash")) return [{ tags, state, hash: "bad" }];
+				if (is("mixed")) return [null as never, entry];
+				if (is("conflict")) return [{ ...entry, state: "error" }, { hash: OTHER, state: DOWNLOADING }];
 				return [entry];
 			}
 			return [{ tags: "churn-direct,churn-series-1", name: "South.Park.S28E01.1080p.WEB-DL", hash: "a".repeat(40) }];
@@ -156,41 +158,48 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
 		addTorrent: async (input: { tags?: string[] }) => {
 			adds++;
 			ticket = input.tags?.find(t => t.startsWith("churn-request-"));
-			tags = (input.tags ?? []).filter(t => mode !== "lostMarker" || t !== PENDING).join(",");
-			if (mode === "invisible" || mode === "unsafe" || mode === "unsafeReject") tags = tags.replace(PENDING, "churn-import");
+			tags = (input.tags ?? []).filter(t => !is("lostMarker") || t !== PENDING).join(",");
+			if (is("invisible","unsafe","unsafeReject")) tags = tags.replace(PENDING, "churn-import");
 			if (mode === "unauthorized" || mode === "http") throw new UpstreamError("qbittorrent", mode, "Rejected");
-			if (mode === "duplicate") throw new UpstreamError("qbittorrent", "http", "Rejected");
-			if (mode === "invalid") throw new UpstreamError("qbittorrent", "invalid_response", "Invalid response");
-			if (mode === "invisible" || mode === "failure" || mode === "unsafeReject") return { added: 0, pending: 0, failed: 1, torrentIds: [] };
-			if (mode === "multiple") return { added: 2, pending: 0, failed: 0, torrentIds: [] };
-			if (mode === "mixedResult") return { added: 1, pending: 0, failed: 1, torrentIds: [] };
-			if (mode === "lost") throw new Error("connection lost");
-			return { added: 1 - pending, pending, failed: 0, torrentIds: pending ? [] : [mode === "zero" ? "0".repeat(64) : PRIMARY] };
+			if (is("duplicate")) throw new UpstreamError("qbittorrent", "http", "Rejected");
+			if (is("invalid")) throw new UpstreamError("qbittorrent", "invalid_response", "Invalid response");
+			if (is("invisible","failure","unsafeReject")) return { added: 0, pending: 0, failed: 1, torrentIds: [] };
+			if (is("multiple")) return { added: 2, pending: 0, failed: 0, torrentIds: [] };
+			if (is("mixedResult")) return { added: 1, pending: 0, failed: 1, torrentIds: [] };
+			if (is("lost")) throw new Error("connection lost");
+			return { added: 1 - pending, pending, failed: 0, torrentIds: pending ? [] : [is("zero") ? "0".repeat(64) : PRIMARY] };
 		},
 		addTags: async (ids: string[], values: string[]) => {
 			mutations.push([...ids, ...values]);
 			verifying = true;
-			if (mode === "markerDuringAdd") tags = tags.replace(PENDING, "");
+			if (is("markerDuringAdd")) tags = tags.replace(PENDING, "");
 			if (ids.includes(PRIMARY)) tags += "," + values.join(",");
 		},
 	};
 	const run = () => grabTorrentDirect(config,
-		{ size: 42, infoHash: mode === "lateAlias" ? "c".repeat(64) : mode === "magnet:badV2" ? "e".repeat(64) : mode === "magnet:mismatch" ? PRIMARY : mode === "badListing" ? "xyz" : mode === "zeroListing" ? "0".repeat(40) : mode === "magnet:zeros" ? undefined : mode === "lost" || mode === "swapped" || mode.startsWith("brief") ? undefined : mode.startsWith("magnet:") || ["incomplete", "different"].includes(mode) ? OTHER : PRIMARY, title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: mode === "provisional" || mode === "earlySize" ? magnet + PRIMARY + "#title" : mode === "fragment" ? "magnet:?dn=Example#&xt=urn:btih:" + PRIMARY : mode === "magnet:zeros" ? magnet + PRIMARY : mode === "ftp" ? "ftp://test.invalid/release" : mode.startsWith("invalidTopic:") ? "magnet:?xt=" + mode.slice(13) : mode.startsWith("magnet:conflict") ? magnet + "a".repeat(40) + "&xt=urn:btih:" + PRIMARY : ["magnet:btmh", "magnet:badV1", "magnet:split", "magnet:split-reverse"].includes(mode) ? hybrid + hybridId : mode.startsWith("magnet:") ? magnet + OTHER : "https://prowlarr.test/1/download?link=example" },
+		{ size: 42, infoHash: is("lateAlias") ? "c".repeat(64) : is("magnet:badV2") ? "e".repeat(64) : is("magnet:mismatch") ? PRIMARY : is("badListing") ? "xyz" : is("zeroListing") ? "0".repeat(40) : is("magnet:zeros") ? undefined : is("lost","swapped") || mode.startsWith("brief") ? undefined : mode.startsWith("magnet:") || is("incomplete", "different") ? OTHER : PRIMARY, title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: is("provisional","earlySize") ? magnet + PRIMARY + "#title" : is("fragment") ? "magnet:?dn=Example#&xt=urn:btih:" + PRIMARY : is("magnet:zeros") ? magnet + PRIMARY : is("ftp") ? "ftp://test.invalid/release" : mode.startsWith("invalidTopic:") ? "magnet:?xt=" + mode.slice(13) : mode.startsWith("magnet:conflict") ? magnet + "a".repeat(40) + "&xt=urn:btih:" + PRIMARY : is("magnet:btmh", "magnet:badV1", "magnet:split", "magnet:split-reverse") ? hybrid + hybridId : mode.startsWith("magnet:") ? magnet + OTHER : "https://prowlarr.test/1/download?link=example" },
 		{ kind: "series", arrId: 1, title: "South Park", coverage: { seasonNumbers: [28], episodeNumbers: [1] } },
 		{ client, signal: controller.signal, actor: { id: "sam", name: "Sam", isAdmin: false },
 			quota: { reserve: async (_, n) => { accounting.push(n); }, release: (_, n) => { accounting.push(-n); } },
-			deferCleanup: work => { deferred.push(work); }, monotonic: () => elapsed, pause: async ms => { elapsed += mode === "slow" ? 7000 : ms; } });
+			deferCleanup: work => { deferred.push(work); }, monotonic: () => elapsed, pause: async ms => { elapsed += is("slow") ? 7000 : ms; } });
 	const released = () => expect(accounting).toEqual([42,-42]);
 	const quarantined = () => expect(importable()).toBe(false);
 	const settle = () => deferred[0]!();
 	const importable = () => awaitsDirectImport({tags,hash:PRIMARY,category:CATEGORY,progress:1,state:"uploading"});
-	return { stateDir:config.stateDir, run, released, quarantined, settle, mutations, tags: () => tags, importable, beforeDeletion, accounting, removed, deferred, ticket: () => ticket, counts: () => ({ polls, adds }) };
+	return { complete:()=>{completed=true;}, stateDir:config.stateDir, run, released, quarantined, settle, mutations, tags: () => tags, importable, beforeDeletion, accounting, removed, deferred, ticket: () => ticket, counts: () => ({ polls, adds }) };
 }
 
 it.each([0, 1])("does not report a rejected remote link as grabbed (pending %i)", async pending => {
 	const test = scenario(Infinity, pending);
 	await expect(test.run()).rejects.toMatchObject({ code: "download_unconfirmed", statusCode: 502 });
 	expect(test.counts()).toEqual({ polls: 8, adds: 1 });
+});
+
+it("does not promise a second import from a completed transfer", async () => {
+	const test = await confirmed(scenario(1));
+	test.complete();
+	await unconfirmed(test,"download_needs_attention");
+	expect(test.counts().adds).toBe(1);
 });
 
 it("sends once per ticket", async () => {

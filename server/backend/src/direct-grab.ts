@@ -724,7 +724,7 @@ export async function grabTorrentDirect(
 			return entry.category === category && transferId(entry.hash) && confirmedTransfer(entry) &&
 				owners.length <= 1 && (!ownerTag || owners.length === 1 || additions.includes(ownerTag)) &&
 				matchesStaging([...persisted, ...additions], expected.concat(additions.filter(t => OWNER_TAG_PATTERN.test(t)))) &&
-				(hasImportMarker(entry) ? validImportPermission(entry) : persisted.includes(DIRECT_IMPORTED_TAG));
+				!persisted.includes(DIRECT_IMPORTED_TAG) && validImportPermission(entry);
     };
 		const missing = /^magnet:/i.test(url) ? missingTags(torrent, mediaTag, ownerTag, coversTag) : [];
 		// A legacy import can be in flight even after its marker disappears.

@@ -422,9 +422,12 @@ describe("library scan watcher", () => {
       getTorrents: async () => [blocked, clean],
       getTorrentFiles: async (hash) => [{ name: hash === "blocked" ? "setup.exe" : "movie.mp4" }],
     });
+    const snapshot=vi.fn();
+    Object.assign(importer,{snapshot});
     removeTorrent.mockRejectedValueOnce(new Error("offline"));
     for (let i = 0; i < 3; i++) {
       await watcher.pollOnce();
+      expect(snapshot).toHaveBeenLastCalledWith([blocked,clean]);
       expect(importer.poll).toHaveBeenLastCalledWith([clean]);
     }
     expect(removeTorrent).toHaveBeenCalledTimes(2);

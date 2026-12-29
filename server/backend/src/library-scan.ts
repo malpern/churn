@@ -249,6 +249,9 @@ export function createLibraryScanWatcher(
       return;
     }
 
+    let observed = directEnabled;
+    try { if (observed) await importer.snapshot?.(torrents); }
+    catch { observed = false; }
     const rejected = await rejectExecutableTorrents(torrents);
     if (rejected.size > 0) {
       for (const [key, pending] of pendingDirect) {
@@ -269,10 +272,9 @@ export function createLibraryScanWatcher(
     const current = now();
     await recategorizeDirect(torrents, current);
     try {
-      await importer.snapshot?.(torrents);
       // An empty or unavailable file list is not clearance to import.
       // Retry on the next poll, including when removal of a bad payload failed.
-      await importer.poll(torrents.filter((torrent) => {
+      if (observed) await importer.poll(torrents.filter((torrent) => {
         const hash = torrentHash(torrent);
         return hash && torrent.has_metadata !== false && inspectedDirect.get(hash) === "safe";
       }));

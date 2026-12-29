@@ -397,8 +397,7 @@ it.each(["/data/churn-tv/child/..", "/data/elsewhere/Show"])(
 
 it.each([undefined, "", "   ", "relative"])("refuses an unusable save path %s", async save_path => {
   const fake = fakes();
-  const attempt = importer(fake.deps, { t: 0 }).poll([torrent({ save_path })]);
-  await attempt;
+  await importer(fake.deps, { t: 0 }).poll([torrent({ save_path })]);
   expect(fake.started).toEqual([]);
 });
 
@@ -578,8 +577,13 @@ it.each(["lost", "overlap", "alias"])("protects dispatch across %s", async mode 
 
 it.each([0,401,403])("rolls back explicit authentication failure %s", async code => {
 	const fake = fakes({start:async () => { throw new UpstreamError("sonarr",code ? "http":"unauthorized","refused",code); }});
-	await importer(fake.deps,{t:0}).poll([torrent()]);
+	const clock={t:0},run=importer(fake.deps,clock);
+	await run.poll([torrent()]);
 	expect(fake.calls.at(-1)).toBe("remove aaaa churn-imported");
+	fake.finish(77);
+	clock.t=60000;
+	await run.poll([torrent()]);
+	expect(fake.calls.filter(c=>c==="add aaaa "+SENT)).toHaveLength(1);
 });
 
 it("flags missing commands", async () => {
@@ -936,14 +940,15 @@ it.each([0,1,2])("limits failed preparations %i",async changed => {
 });
 
 it.each(["aliasUncertain","during","commandRepair","lateSent","aliasAfter","ambiguousSent","gone","legacyAlias","returning","latePin","restored","retryRegrab","aliasLate","pinnedAgain","aliasReconcile","sentAgain","partialTerminal","retrySwitch","forgotten","repairLost","runningSwitch","lostSwitch","lateDeselect","pendingExpansion","vanished","tracked","round","pack","joined","twice","outage","retarget","interrupted","exhaust","incomplete","expanded","mixed","moved","history","replaced","prepared","deleted","unrelated","badPath","newId","legacyPrepared","legacyReplaced","legacyDeleted"])("resumes a verified dispatch after restart: %s",async mode => {
+	const is = (...cases:string[]) => cases.includes(mode);
 	const cfg = config();
-	let t = mode === "round" ? 1500 : 1000, landed = false, sends = 0, queries = 0, outage = false;
+	let t = is("round") ? 1500 : 1000, landed = false, sends = 0, queries = 0, outage = false;
 	let tags:string[] = [];
-	const pack = ["during","commandRepair","partialTerminal","repairLost","lateDeselect","pack","joined","twice","outage","retarget","interrupted","exhaust","incomplete","expanded","mixed","pendingExpansion"].includes(mode);
+	const pack = is("during","commandRepair","partialTerminal","repairLost","lateDeselect","pack","joined","twice","outage","retarget","interrupted","exhaust","incomplete","expanded","mixed","pendingExpansion");
 	let missing = 0, moved = false;
 	const payloads:DirectImportFile[][] = [];
 	const alternateEpisode = async () => [{...episodeItem,path:FIRST,series:{id:9},episodes:[{id:18}]}];
-	const row = () => torrent({...(mode==="tracked"&&t>1000?{save_path:"/data/churn-tv/"}:{}),...(moved ? {content_path:"/data/churn-tv/Other.mkv"} : {}),...(pack ? {content_path:"/data/churn-tv/Pack"} : {}),category:TV,tags:tags.join(",")});
+	const row = () => torrent({...(is("tracked")&&t>1000?{save_path:"/data/churn-tv/"}:{}),...(moved ? {content_path:"/data/churn-tv/Other.mkv"} : {}),...(pack ? {content_path:"/data/churn-tv/Pack"} : {}),category:TV,tags:tags.join(",")});
 	const client = {
 		getTorrents:async () => [row()],
 		addTags:async (_:string[],added:string[]) => {tags.push(...added);},
@@ -954,26 +959,26 @@ it.each(["aliasUncertain","during","commandRepair","lateSent","aliasAfter","ambi
 			tags = [DIRECT,SERIES,"churn-import"];
 			return;
 		}
-		const media = (ticket === "second" && ["gone","returning","newId","runningSwitch","lostSwitch","retrySwitch"].includes(mode) || ticket === "third" && ["retarget","interrupted"].includes(mode)) ? OTHER : SERIES;
+		const media = (ticket === "second" && is("gone","returning","newId","runningSwitch","lostSwitch","retrySwitch") || ticket === "third" && is("retarget","interrupted")) ? OTHER : SERIES;
 		tags = [DIRECT,media,"churn-request-"+ticket,PENDING];
 		await recoverPending(client,{hash:HASH,media,owner:"-",coverage:"-"},cfg.stateDir);
 	}
-	if(mode==="lateSent"){
+	if(is("lateSent")){
 		migrate(cfg.stateDir,[torrent()]);
 		migrate(cfg.stateDir,[adding(torrent(),[SENT])]);
 	}
-	if(mode==="aliasAfter"){
+	if(is("aliasAfter")){
 		const prior=adding(torrent({hash:V2}),[SENT]);
 		migrate(cfg.stateDir,[prior]);
 		const rows=[{...prior,infohash_v1:HASH}];
 		await restart(cfg,fakes({queue:async()=>rows}),()=>t).poll(rows);
 	}
-	if (mode.endsWith("Alias") || mode==="aliasLate") migrate(cfg.stateDir,[torrent(),adding(torrent({hash:V2}),[SENT])]);
-	if (mode==="sentAgain" || mode==="ambiguousSent") {
-		if(mode==="sentAgain") migrate(cfg.stateDir,[]);
-		migrate(cfg.stateDir,[adding(torrent(),mode==="sentAgain"?[SENT]:[SENT,"churn-series-11"])]);
+	if (mode.endsWith("Alias") || is("aliasLate")) migrate(cfg.stateDir,[torrent(),adding(torrent({hash:V2}),[SENT])]);
+	if (is("sentAgain","ambiguousSent")) {
+		if(is("sentAgain")) migrate(cfg.stateDir,[]);
+		migrate(cfg.stateDir,[adding(torrent(),is("sentAgain")?[SENT]:[SENT,"churn-series-11"])]);
 	}
-	if (mode==="restored") {
+	if (is("restored")) {
 		migrate(cfg.stateDir,[]);
 		tags=[DIRECT,SERIES,"churn-import"];
 		expect(approved(cfg.stateDir,row())).toBe(false);
@@ -981,41 +986,41 @@ it.each(["aliasUncertain","during","commandRepair","lateSent","aliasAfter","ambi
 		expect(approved(cfg.stateDir,row())).toBe(true);
 		return;
 	}
-	if (mode==="latePin") {
+	if (is("latePin")) {
 		const alias=V2;
 		tags=[DIRECT,SERIES,"churn-request-other",PENDING];
 		await recoverPending({...client,getTorrents:async()=>[{...row(),hash:alias,content_path:"/data/churn-tv/other.mkv"}]},
 			{hash:alias,media:SERIES,owner:"-",coverage:"-"},cfg.stateDir);
 	}
 	await verify("first");
-	if (mode === "moved") {
+	if (is("moved")) {
 		moved = true;
 		await expect(recoverPending(client,selection(),cfg.stateDir)).rejects.toThrow();
 		return;
 	}
 	const fake = fakes({
-		...(pack ? {fileNames:async () => ["expanded","mixed","pendingExpansion"].includes(mode) && !missing ? ["Pack/a.mkv"] : ["Pack/a.mkv","Pack/b.mkv"]} : {}),
-		preview:async () => outage ? [] : pack ? (mode === "joined"
+		...(pack ? {fileNames:async () => is("expanded","mixed","pendingExpansion") && !missing ? ["Pack/a.mkv"] : ["Pack/a.mkv","Pack/b.mkv"]} : {}),
+		preview:async () => outage ? [] : pack ? (is("joined")
 			? [{...episodeItem,path:FIRST,episodes:[{id:12},{id:13}]}]
 			: [12,13].map((id,i) => ({...episodeItem,path:"/data/churn-tv/Pack/"+(i ? "b" : "a")+".mkv",episodes:[{id}]}))) : tags.includes(OTHER) ? [{...episodeItem,series:{id:9},episodes:[{id:18}]}] : [episodeItem],
-		queue:async () => outage && mode !== "outage" && mode !== "retarget" ? [] : [row()],
-		addTags:async (_,added) => {tags.push(...added); if(["prepared","legacyPrepared"].includes(mode) && t === 1000) outage = true;},
+		queue:async () => outage && !is("outage") && !is("retarget") ? [] : [row()],
+		addTags:async (_,added) => {tags.push(...added); if(is("prepared","legacyPrepared") && t === 1000) outage = true;},
 		removeTags:async (_,removed) => {tags = tags.filter(t => !removed.includes(t));},
-		start:async (_,files) => { payloads.push(files); sends++; if((["retryRegrab","retrySwitch"].includes(mode) && sends === 1) || (mode === "repairLost" && sends === 2) || mode === "lostSwitch" || mode === "aliasUncertain" || mode === "history" || ["replaced","legacyReplaced"].includes(mode)) throw new Error("lost"); return {id:99}; },
-		fileIds:async target => pack ? new Map(target.episodeIds.map(id=>[id,landed && id !== missing && !(mode === "mixed" && id === 13) && id !== 14 ? id+50 : undefined])) : target.arrId === 9 ? new Map([[18,undefined]]) : new Map([[12,landed ? 77 : undefined]]),
+		start:async (_,files) => { payloads.push(files); sends++; if((is("retryRegrab","retrySwitch") && sends === 1) || (is("repairLost") && sends === 2) || is("lostSwitch","aliasUncertain","history","replaced","legacyReplaced")) throw new Error("lost"); return {id:99}; },
+		fileIds:async target => pack ? new Map(target.episodeIds.map(id=>[id,landed && id !== missing && !(is("mixed") && id === 13) && id !== 14 ? id+50 : undefined])) : target.arrId === 9 ? new Map([[18,undefined]]) : new Map([[12,landed ? 77 : undefined]]),
 		command:async (_,id) => {queries++; return {id,status:landed ? "completed" : "queued"};},
 		commands:async () => [],
-		history:async (_,since) => landed ? (pack ? [12,13] : [12]).map(episodeId=>({seriesId:3,episodeId,eventType:IMPORTED,data:mode==="badPath"?{droppedPath:"/wrong"}:undefined,downloadId:mode === "unrelated" ? "d".repeat(40) : HASH,date:new Date(mode === "repairLost" || mode === "round" ? 1000 : t).toISOString()})).filter(h=>Date.parse(h.date)>=Date.parse(since)) : []
+		history:async (_,since) => landed ? (pack ? [12,13] : [12]).map(episodeId=>({seriesId:3,episodeId,eventType:IMPORTED,data:is("badPath")?{droppedPath:"/wrong"}:undefined,downloadId:is("unrelated") ? "d".repeat(40) : HASH,date:new Date(is("repairLost","round") ? 1000 : t).toISOString()})).filter(h=>Date.parse(h.date)>=Date.parse(since)) : []
 	});
 	const make = () => restart(cfg,fake,()=>t);
 	const poll = () => make().poll([row()]);
-	if(mode==="latePin") {
+	if(is("latePin")) {
 		fake.deps.queue=async()=>[tags.includes(SENT)?{...row(),infohash_v1:HASH,infohash_v2:V2}:row()];
 		await poll();
 		expect(sends).toBe(0);
 		return;
 	}
-	if(mode==="aliasLate"||mode==="legacyAlias") {
+	if(is("aliasLate","legacyAlias")) {
 		let reveal=false;
 		fake.deps.queue=async()=>[reveal ? {...row(),infohash_v1:HASH,infohash_v2:V2} : row()];
 		fake.deps.preview=async()=>{ reveal=true; return [episodeItem]; };
@@ -1023,7 +1028,7 @@ it.each(["aliasUncertain","during","commandRepair","lateSent","aliasAfter","ambi
 		expect(sends).toBe(0);
 		return;
 	}
-	if(mode==="pinnedAgain"){
+	if(is("pinnedAgain")){
 		tags=[DIRECT,"churn-request-second",PENDING,SERIES];
 		const magnet={...client,getTorrents:async()=>[{...row(),state:"metaDL",content_path:"/data/churn-tv/temporary"}]};
 		await recoverPending(magnet,selection(),cfg.stateDir);
@@ -1034,20 +1039,20 @@ it.each(["aliasUncertain","during","commandRepair","lateSent","aliasAfter","ambi
 	}
 	await poll();
 	t += 1000;
-	if(["replaced","legacyReplaced"].includes(mode) || ["prepared","legacyPrepared"].includes(mode)) {
+	if(is("replaced","legacyReplaced","prepared","legacyPrepared")) {
 		outage = false;
 		await verify("second");
 		await poll();
-		if(["replaced","legacyReplaced"].includes(mode)) {
+		if(is("replaced","legacyReplaced")) {
 			expect(sends).toBe(1);
 			t += 7200000;
 			await make().authorizeRetry(HASH,SERIES);
 		}
 		await poll();
-		expect(sends).toBe(["prepared","legacyPrepared"].includes(mode) ? 1 : 2);
+		expect(sends).toBe(is("prepared","legacyPrepared") ? 1 : 2);
 		return;
 	}
-	if(["sentAgain","ambiguousSent","aliasAfter","lateSent"].includes(mode)){
+	if(is("sentAgain","ambiguousSent","aliasAfter","lateSent")){
 		expect(sends).toBe(0);
 		await make().authorizeRetry(HASH,SERIES);
 		await poll();
@@ -1059,7 +1064,7 @@ it.each(["aliasUncertain","during","commandRepair","lateSent","aliasAfter","ambi
 		expect(sends).toBe(2);
 		return;
 	}
-	if(mode==="partialTerminal"){
+	if(is("partialTerminal")){
 		fake.deps.command=async()=>({id:99,name:"ManualImport",status:"failed",queued:new Date(t).toISOString(),body:{files:[payloads[0]![0]!]}});
 		await poll();
 		t+=7200000;
@@ -1067,9 +1072,9 @@ it.each(["aliasUncertain","during","commandRepair","lateSent","aliasAfter","ambi
 		expect(sends).toBe(1);
 		return;
 	}
-	if(mode==="aliasReconcile" || mode==="aliasUncertain"){
+	if(is("aliasReconcile","aliasUncertain")){
 		tags.push(FAILED);
-		landed=mode==="aliasReconcile"; if(!landed) t += 7200000;
+		landed=is("aliasReconcile"); if(!landed) t += 7200000;
 		let disclose=!landed; fake.deps.queue=async()=>[disclose ? {...row(),infohash_v1:HASH,infohash_v2:V2} : row()];
 		const history=fake.deps.history!;
 		fake.deps.history=async(service,since)=>{
@@ -1086,7 +1091,7 @@ it.each(["aliasUncertain","during","commandRepair","lateSent","aliasAfter","ambi
 		expect(sends).toBe(1);
 		return;
 	}
-	if(mode==="retryRegrab") {
+	if(is("retryRegrab")) {
 		t+=7200000;
 		await make().authorizeRetry(HASH,SERIES);
 		await verify("second");
@@ -1095,7 +1100,7 @@ it.each(["aliasUncertain","during","commandRepair","lateSent","aliasAfter","ambi
 		expect(sends).toBe(1);
 		return;
 	}
-	if(mode==="retrySwitch"){
+	if(is("retrySwitch")){
 		await verify("second");
 		await poll();
 		t+=7200000;
@@ -1106,17 +1111,17 @@ it.each(["aliasUncertain","during","commandRepair","lateSent","aliasAfter","ambi
 		expect(sends).toBe(1);
 		return;
 	}
-	if (mode === "forgotten") {
+	if (is("forgotten")) {
 		tags=[PENDING,DIRECT,SERIES];
 		moved=true;
 		await expect(recoverPending(client,selection(),cfg.stateDir)).rejects.toThrow();
 		return;
 	}
-	if (mode === "runningSwitch" || mode === "lostSwitch") {
+	if (is("runningSwitch","lostSwitch")) {
 		await verify("second");
 		await poll();
 		expect(sends).toBe(1);
-		if (mode === "runningSwitch") expect(queries).toBe(1);
+		if (is("runningSwitch")) expect(queries).toBe(1);
 		else expect(tags).toContain(FAILED);
 		landed = true;
 		t+=15000;
@@ -1129,7 +1134,7 @@ it.each(["aliasUncertain","during","commandRepair","lateSent","aliasAfter","ambi
 		expect(sends).toBe(2);
 		return;
 	}
-	if(mode === "pendingExpansion") {
+	if(is("pendingExpansion")) {
 		missing = 13;
 		await verify("second");
 		await poll();
@@ -1140,7 +1145,7 @@ it.each(["aliasUncertain","during","commandRepair","lateSent","aliasAfter","ambi
 		expect(payloads[1]?.map(file => file.episodeIds)).toEqual([[13]]);
 		return;
 	}
-	if(mode === "vanished") {
+	if(is("vanished")) {
 		landed = true;
 		fake.deps.fileIds = async () => new Map([[12,undefined]]);
 		await poll();
@@ -1150,12 +1155,12 @@ it.each(["aliasUncertain","during","commandRepair","lateSent","aliasAfter","ambi
 		expect(tags).toContain(FAILED);
 		return;
 	}
-	if(mode === "tracked") {
+	if(is("tracked")) {
 		await poll();
 		expect(queries).toBe(1);
 		expect(tags).not.toContain(FAILED);
 	}
-	if (mode === "repairLost") {
+	if (is("repairLost")) {
 		landed = true;
 		await poll();
 		missing=13;
@@ -1173,10 +1178,10 @@ it.each(["aliasUncertain","during","commandRepair","lateSent","aliasAfter","ambi
 	await poll();
 	if(pack) {
 		expect(tags).not.toContain(FAILED);
-		missing = mode === "mixed" ? 12 : 13;
-		outage = mode === "outage" || mode === "retarget";
+		missing = is("mixed") ? 12 : 13;
+		outage = is("outage","retarget");
 		await verify("second");
-		if(mode==="commandRepair"){
+		if(is("commandRepair")){
 			fake.deps.history=async()=>[];
 			fake.deps.command=async()=>({id:99,name:"ManualImport",status:"failed",queued:new Date(t).toISOString(),body:{files:payloads.at(-1)!}});
 			for(let i=0;i<3;i++) { t+=200000; await poll(); await poll(); }
@@ -1187,7 +1192,7 @@ it.each(["aliasUncertain","during","commandRepair","lateSent","aliasAfter","ambi
 			expect(payloads.at(-1)?.flatMap(f=>f.episodeIds)).toEqual([13]);
 			return;
 		}
-		if(mode==="interrupted"){
+		if(is("interrupted")){
 			fake.deps.queue=async()=>tags.includes(SENT)?[]:[row()];
 			await poll();
 			expect(tags).toContain(SENT);
@@ -1199,7 +1204,7 @@ it.each(["aliasUncertain","during","commandRepair","lateSent","aliasAfter","ambi
 			expect(tags).toContain(FAILED);
 			return;
 		}
-		if (mode === "lateDeselect") {
+		if (is("lateDeselect")) {
 			let deselected = false;
 			fake.deps.fileNames = async () => deselected ? ["Pack/a.mkv"] : ["Pack/a.mkv","Pack/b.mkv"];
 			const prior = fake.deps.fileIds;
@@ -1213,9 +1218,9 @@ it.each(["aliasUncertain","during","commandRepair","lateSent","aliasAfter","ambi
 			expect(tags).not.toContain(SENT);
 			return;
 		}
-		if (mode === "incomplete") fake.deps.preview = async () => [{...episodeItem,path:FIRST,episodes:[{id:14}]}];
-		if (mode !== "exhaust") await poll();
-		if(mode === "exhaust") {
+		if (is("incomplete")) fake.deps.preview = async () => [{...episodeItem,path:FIRST,episodes:[{id:14}]}];
+		if (!is("exhaust")) await poll();
+		if(is("exhaust")) {
 			const saved = fake.deps.preview;
 			fake.deps.preview = async () => [];
 			// Use a new ticket for the failing attempt.
@@ -1228,11 +1233,11 @@ it.each(["aliasUncertain","during","commandRepair","lateSent","aliasAfter","ambi
 			expect(payloads.at(-1)?.flatMap(f => f.episodeIds)).toEqual([13]);
 			return;
 		}
-		if(mode === "incomplete") {
+		if(is("incomplete")) {
 			expect(sends).toBe(1);
 			return;
 		}
-		if(mode === "retarget") {
+		if(is("retarget")) {
 			outage = false;
 			await verify("third");
 			let firstRead = true;
@@ -1254,41 +1259,41 @@ it.each(["aliasUncertain","during","commandRepair","lateSent","aliasAfter","ambi
 
 			return;
 		}
-		if(mode === "outage") {
+		if(is("outage")) {
 			outage = false;
 			await verify("third");
 			await poll();
 		}
-		if(mode==="during"){
+		if(is("during")){
 			missing=12;
 			for(let i=0;i<4;i++) { t+=300000; await poll(); }
 			expect(payloads[2]?.flatMap(f=>f.episodeIds)).toEqual([12]);
 			return;
 		}
-		if(mode === "twice") {
+		if(is("twice")) {
 			missing = 0;
 			await poll();
 			missing = 12;
 			await verify("third");
 			await poll();
 		}
-		expect(payloads.slice(1).flatMap(files => files.flatMap(f => f.episodeIds))).toEqual(mode === "joined" ? [] : mode === "twice" ? [13,12] : mode === "mixed" ? [12,13] : [13]);
+		expect(payloads.slice(1).flatMap(files => files.flatMap(f => f.episodeIds))).toEqual(is("joined") ? [] : is("twice") ? [13,12] : is("mixed") ? [12,13] : [13]);
 		return;
 	}
-	if (mode === "unrelated" || mode==="badPath") {
+	if (is("unrelated","badPath")) {
 		expect(tags).toContain(FAILED);
 		expect(sends).toBe(1);
 		return;
 	}
-	if (["gone","returning","newId","deleted","legacyDeleted"].includes(mode)) {
+	if (is("gone","returning","newId","deleted","legacyDeleted")) {
 		landed = false;
 		await verify("second");
 		const ids=fake.deps.fileIds;
-		if(mode==="gone") fake.deps.fileIds=async t=>{if(t.arrId===3) throw new UpstreamError("sonarr","http","gone",404);return ids(t);};
+		if(is("gone")) fake.deps.fileIds=async t=>{if(t.arrId===3) throw new UpstreamError("sonarr","http","gone",404);return ids(t);};
 		const preview=fake.deps.preview;
-		if(mode==="returning") fake.deps.preview=async(...a)=>{landed=true;return preview(...a);};
+		if(is("returning")) fake.deps.preview=async(...a)=>{landed=true;return preview(...a);};
 		await poll();
-		expect(sends).toBe(mode==="returning"?1:2);
+		expect(sends).toBe(is("returning")?1:2);
 		return;
 	}
 	expect(tags).not.toContain(FAILED);
