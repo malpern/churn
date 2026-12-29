@@ -182,7 +182,8 @@ describe("importLanded", () => {
 
 describe("createDirectImporter", () => {
   it("tags, imports by copy and follows the import into the library", async () => {
-    const fake = fakes();
+    const fake = fakes({history:async () => [{downloadId:fake.started[0]?.[0]?.downloadId,seriesId:3,episodeId:12,
+      eventType:"downloadFolderImported",date:new Date(500).toISOString()}]});
     const clock = { t: 0 };
     const log: string[] = [];
     const run = importer(fake.deps, clock, log);
@@ -777,7 +778,8 @@ it.each(["marker","partial","failed","concurrent","retry"])("protects dispatch a
     start:async () => { sends++; if(mode === "retry") throw new Error("lost"); return {id:33}; },
     fileIds:async target => new Map(target.episodeIds.map(id => [id,finished && id === 12 ? 99 : undefined])),
     command:async () => ({id:33,status:mode === "failed" ? "failed" : "completed"}),
-    history:async () => [], commands:async () => []
+    history:async () => mode === "marker" ? [{downloadId:HASH,seriesId:3,episodeId:12,
+      eventType:"downloadFolderImported",date:new Date(500).toISOString()}] : [], commands:async () => []
   });
   const make = () => createDirectImporter(settings,{deps:fake.deps,now:()=>t});
   const first = make();
@@ -823,7 +825,7 @@ it("retires a failed preparation after three throwing marker writes",async () =>
   expect(fake.started).toHaveLength(0);
 });
 
-it.each(["tracked","history","replaced","prepared"])("resumes a verified dispatch after restart: %s",async mode => {
+it.each(["tracked","history","replaced","prepared","deleted","unrelated"])("resumes a verified dispatch after restart: %s",async mode => {
   const settings = config();
   let t = 1000, landed = false, sends = 0, queries = 0, outage = false;
   let tags:string[] = [];
@@ -846,7 +848,7 @@ it.each(["tracked","history","replaced","prepared"])("resumes a verified dispatc
     fileIds:async () => new Map([[12,landed ? 77 : undefined]]),
     command:async (_,id) => {queries++; return {id,status:landed ? "completed" : "queued"};},
     commands:async () => [],
-    history:async () => landed ? [{seriesId:3,episodeId:12,eventType:"downloadFolderImported",downloadId:HASH,date:new Date(t).toISOString()}] : []
+    history:async () => landed ? [{seriesId:3,episodeId:12,eventType:"downloadFolderImported",downloadId:mode === "unrelated" ? "d".repeat(40) : HASH,date:new Date(t).toISOString()}] : []
   });
   const make = () => createDirectImporter(settings,{deps:fake.deps,now:()=>t});
   const poll = () => make().poll([row()]);
@@ -872,9 +874,32 @@ it.each(["tracked","history","replaced","prepared"])("resumes a verified dispatc
   }
   landed = true;
   await poll();
+  if (mode === "unrelated") {
+    expect(tags).toContain("churn-import-failed");
+    expect(sends).toBe(1);
+    return;
+  }
+  if (mode === "deleted") {
+    landed = false;
+    await verify("second");
+    await poll();
+    expect(sends).toBe(2);
+    return;
+  }
   expect(tags).not.toContain("churn-import-failed");
   tags = tags.filter(t => t !== "churn-imported");
   await poll();
   expect(tags).toContain("churn-imported");
   expect(sends).toBe(1);
+});
+
+it("rechecks selection after preview before dispatch",async () => {
+  let selected = true;
+  const fake = fakes({
+    fileNames:async () => selected ? ["Show.S01E02.1080p.mkv"] : [],
+    preview:async () => {selected = false; return [episodeItem];}
+  });
+  await importer(fake.deps,{t:100}).poll([torrent()]);
+  expect(fake.started).toHaveLength(0);
+  expect(fake.calls).toContain("remove aaaa churn-imported");
 });

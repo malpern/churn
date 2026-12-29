@@ -267,6 +267,18 @@ export function createDirectImporter(
       }
       const media = "churn-" + (entry.target.service === "radarr" ? "movie" : "series") + "-" + entry.target.arrId;
       if (!splitTags(row.tags).includes(media)) throw new Error("transfer target changed");
+      if (entry.completed) {
+        const files = await deps.fileIds(entry.target);
+        const wanted = entry.target.service === "radarr" ? [entry.target.arrId] : entry.target.episodeIds;
+        if (!wanted.length || wanted.some(id => !files.has(id))) throw new Error("missing target");
+        if (wanted.some(id => files.get(id) === undefined)) {
+          // A fresh verified request may restore deleted files. Never
+          // transfer the old completion receipt to that request.
+          if (!stillAuthorized(row,await deps.queue(),false)) throw new Error("transfer changed");
+          rmSync(journal(row));
+          return;
+        }
+      }
       persist(row,{...entry,ticket,metadata:metadata(row)});
     }
     return readJournal(row);
@@ -379,6 +391,11 @@ export function createDirectImporter(
     }
   }
 
+  async function selectedNames(hash:string) {
+    return (await deps.fileNames(hash)).filter(name => name && !path.posix.isAbsolute(name)
+      && !name.split("/").some(part => !part || part === "." || part === ".."));
+  }
+
   /** Returns true when an import was sent to the arr. */
   async function start(
     hash: string,
@@ -407,8 +424,7 @@ export function createDirectImporter(
 
     let files: DirectImportFile[];
     try {
-      const names = (await deps.fileNames(hash)).filter(name => name && !path.posix.isAbsolute(name)
-        && !name.split("/").some(part => !part || part === "." || part === ".."));
+      const names = await selectedNames(hash);
       const allowed = new Set(names.map(name => path.posix.join(save, name)));
       const single = names.length === 1 && (names[0] === relative || !relative);
       const location = single ? path.posix.join(save, names[0]!) : folder;
@@ -455,12 +471,17 @@ export function createDirectImporter(
 
     let command: ServarrCommand;
     try {
+      const selected = new Set((await selectedNames(hash)).map(name => path.posix.join(save,name)));
       const rows = await deps.queue();
       if (!stillAuthorized(torrent, rows)) {
         if (stillAuthorized(torrent, rows, false)) {
           rmSync(journal(torrent));
           await fail(hash, name, state, "the downloader did not save the import marker");
         }
+        return false;
+      }
+      if (files.some(f => !selected.has(f.path))) {
+        await untag(hash,torrent);
         return false;
       }
       dispatch = remember(torrent, target, before, files);
@@ -572,6 +593,7 @@ export function createDirectImporter(
           if (!stillAuthorized(original,await deps.queue())) return;
         }
         persist(original,{...saved,command:undefined,completed:true});
+        log(`direct import: ${original.name ?? hash} is in the library`);
         return;
       }
       if (!marked(rows) && stillAuthorized(original, rows)) {
@@ -605,24 +627,6 @@ export function createDirectImporter(
     if (["completed", "failed", "aborted", "cancelled", "orphaned"].includes(status)) {
       const after = await deps.fileIds(running.target).catch(() => undefined);
       if (!after) return reconcile();
-      if (status === "completed" && importLanded(running.before, after)) {
-        // Never discard the journal while the protective marker is absent.
-        try {
-          if (!deps.queue) return;
-          let rows = await deps.queue();
-          if (stillAuthorized(running.original, rows, false)) {
-            await deps.addTags(hash,[DIRECT_IMPORTED_TAG]);
-            rows = await deps.queue();
-          }
-          if (!stillAuthorized(running.original,rows)) return reconcile();
-          const saved = readJournal(running.original);
-          if (!saved || saved.dispatch !== running.dispatch) return;
-          persist(running.original,{...saved,command:undefined,completed:true});
-          states.delete(hash);
-          log(`direct import: ${name} is in the library`);
-        } catch { return reconcile(); }
-        return;
-      }
       // A failed command can still have copied some members of a pack.
       if (!after.size || after.size !== running.before.size || [...running.before].some(([id,old]) =>
           !after.has(id) || after.get(id) !== old)) {
