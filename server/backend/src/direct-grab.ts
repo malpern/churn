@@ -238,8 +238,9 @@ export function parseCoverageTag(tags: string | undefined): DownloadCoverage | u
   return undefined;
 }
 
-function validQueue(value: unknown): value is QbittorrentTorrent[] {
-  return Array.isArray(value) && value.every(t => t && typeof t === "object" &&
+function queueEntries(value: unknown): QbittorrentTorrent[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(t => t && typeof t === "object" &&
     [t.hash, t.infohash_v1, t.infohash_v2, t.state, t.tags, t.name].every(field =>
       field == null || typeof field === "string"));
 }
@@ -353,6 +354,7 @@ export async function grabTorrentDirect(
       const deadline = now() + 6500;
       const hash = normalizeInfoHash(release.infoHash);
       let found = false;
+      let sawSubmission = false;
       for (const delay of [0, 250, 500, 1000, 1000, 1000, 1000, 1500]) {
         const budget = Math.floor(deadline - now());
         if (budget <= 0) break;
@@ -366,15 +368,21 @@ export async function grabTorrentDirect(
         } catch {
           continue;
         }
-        if (!validQueue(queue)) continue;
-        const healthy = queue.filter(t => !["error", "missingfiles"].includes((t.state ?? "").toLowerCase()));
-        if (healthy.some(t => splitTags(t.tags).includes(ticket) ||
-            (added && [t.hash, t.infohash_v1, t.infohash_v2].some(value => normalizeInfoHash(value) === added)))) {
-          found = true;
-          break;
+        const entries = queueEntries(queue);
+        const matches = (t: QbittorrentTorrent, id: string) =>
+          [t.hash, t.infohash_v1, t.infohash_v2].some(value => normalizeInfoHash(value) === id);
+        const healthy = (t: QbittorrentTorrent) => !["error", "missingfiles"].includes((t.state ?? "").toLowerCase());
+        const submitted = entries.find(t => splitTags(t.tags).includes(ticket));
+        if (submitted) sawSubmission = true;
+        if (added || sawSubmission) {
+          const exact = submitted ?? (added && entries.find(t => matches(t, added)));
+          if (exact && healthy(exact) && (!added || matches(exact, added))) {
+            found = true;
+            break;
+          }
+          continue;
         }
-        const duplicate = hash && healthy.find(t => [t.hash, t.infohash_v1, t.infohash_v2]
-          .some(value => normalizeInfoHash(value) === hash));
+        const duplicate = hash && entries.find(t => healthy(t) && matches(t, hash));
         if (duplicate) {
           await tagExistingTorrent(client, duplicate, missingTags(duplicate, mediaTag, ownerTag, coversTag));
           return { title: release.title?.trim() || target.title, savePath, alreadyDownloading: true };
@@ -415,7 +423,7 @@ export async function grabTorrentDirect(
           for (const delay of [2000, 5000, 10000, 20000, 30000]) {
             await pause(delay);
             const queue = await client.getTorrents(Math.min(1200, config.requestTimeoutMs)).catch(() => []);
-            if (validQueue(queue) && queue.some(t => splitTags(t.tags).includes(ticket))) break;
+            if (queueEntries(queue).some(t => splitTags(t.tags).includes(ticket))) break;
           }
         } finally {
           await cleanup();
@@ -495,8 +503,7 @@ async function findExistingTorrent(
 ): Promise<QbittorrentTorrent | undefined> {
   let torrents: QbittorrentTorrent[];
   try {
-    torrents = await client.getTorrents();
-    if (!validQueue(torrents)) return undefined;
+    torrents = queueEntries(await client.getTorrents());
   } catch {
     return undefined;
   }

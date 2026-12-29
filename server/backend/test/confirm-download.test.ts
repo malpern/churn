@@ -22,7 +22,13 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
       if (adds && mode === "latency") elapsed += 100;
       if (adds && mode === "transient" && !polls) { polls++; throw new Error("temporary"); }
       if (adds && mode === "duplicate") return [{hash: "c".repeat(40), tags: "churn-series-1"}];
-      if (adds && ++polls >= confirmAt) return [{ tags: pending ? tags : "", state: mode, hash: "b".repeat(40), name: "Renamed by provider" }];
+      if (adds && ++polls >= confirmAt) {
+        const state = ["error", "missingFiles"].includes(mode) ? mode : "downloading";
+        const entry = { tags: pending ? tags : "", state, hash: "b".repeat(40), name: "Renamed by provider" };
+        if (mode === "mixed") return [null as never, entry];
+        if (mode === "conflict") return [{ ...entry, state: "error" }, { hash: "c".repeat(40), state: "downloading" }];
+        return [entry];
+      }
       return [{ tags: "churn-direct,churn-series-1", name: "South.Park.S28E01.1080p.WEB-DL", hash: "a".repeat(40) }];
     },
     addTorrent: async (input: { tags?: string[] }) => {
@@ -134,4 +140,12 @@ it("survives malformed queue data while reconciling a late add", async () => {
   await expect(test.deferred[0]!()).resolves.toBeUndefined();
   expect(test.removed).toEqual([test.ticket()]);
   expect(test.accounting).toEqual([42, -42]);
+});
+
+it("ignores malformed unrelated records while confirming a tagged torrent", async () => {
+  await expect(scenario(1, 1, "mixed").run()).resolves.toMatchObject({ alreadyDownloading: false });
+});
+
+it.each([0, 1])("never substitutes the advertised hash for a broken submission (pending %i)", async pending => {
+  await expect(scenario(1, pending, "conflict").run()).rejects.toMatchObject({code: "download_unconfirmed"});
 });
