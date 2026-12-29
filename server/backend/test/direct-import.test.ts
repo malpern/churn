@@ -832,11 +832,11 @@ it("retires a failed preparation after three throwing marker writes",async () =>
   expect(fake.started).toHaveLength(0);
 });
 
-it.each(["tracked","round","pack","joined","twice","outage","retarget","exhaust","incomplete","expanded","moved","history","replaced","prepared","deleted","unrelated","newId","legacyPrepared","legacyReplaced","legacyDeleted"])("resumes a verified dispatch after restart: %s",async mode => {
+it.each(["tracked","round","pack","joined","twice","outage","retarget","exhaust","incomplete","expanded","mixed","moved","history","replaced","prepared","deleted","unrelated","newId","legacyPrepared","legacyReplaced","legacyDeleted"])("resumes a verified dispatch after restart: %s",async mode => {
   const settings = config();
   let t = mode === "round" ? 1500 : 1000, landed = false, sends = 0, queries = 0, outage = false;
   let tags:string[] = [];
-  const pack = ["pack","joined","twice","outage","retarget","exhaust","incomplete","expanded"].includes(mode);
+  const pack = ["pack","joined","twice","outage","retarget","exhaust","incomplete","expanded","mixed"].includes(mode);
   let missing = 0, moved = false;
   const payloads:DirectImportFile[][] = [];
   const row = () => torrent({...(moved ? {content_path:"/data/churn-tv/Other.mkv"} : {}),...(pack ? {content_path:"/data/churn-tv/Pack"} : {}),category:"churn-tv",tags:tags.join(",")});
@@ -861,7 +861,7 @@ it.each(["tracked","round","pack","joined","twice","outage","retarget","exhaust"
     return;
   }
   const fake = fakes({
-    ...(pack ? {fileNames:async () => mode === "expanded" && !missing ? ["Pack/a.mkv"] : ["Pack/a.mkv","Pack/b.mkv"]} : {}),
+    ...(pack ? {fileNames:async () => ["expanded","mixed"].includes(mode) && !missing ? ["Pack/a.mkv"] : ["Pack/a.mkv","Pack/b.mkv"]} : {}),
     preview:async () => outage ? [] : pack ? (mode === "joined"
       ? [{...episodeItem,path:"/data/churn-tv/Pack/a.mkv",episodes:[{id:12},{id:13}]}]
       : [12,13].map((id,i) => ({...episodeItem,path:"/data/churn-tv/Pack/"+(i ? "b" : "a")+".mkv",episodes:[{id}]}))) : tags.includes("churn-series-9") ? [{...episodeItem,series:{id:9},episodes:[{id:18}]}] : [episodeItem],
@@ -869,7 +869,7 @@ it.each(["tracked","round","pack","joined","twice","outage","retarget","exhaust"
     addTags:async (_,added) => {tags.push(...added); if(["prepared","legacyPrepared"].includes(mode) && t === 1000) outage = true;},
     removeTags:async (_,removed) => {tags = tags.filter(t => !removed.includes(t));},
     start:async (_,files) => { payloads.push(files); sends++; if(mode === "history" || ["replaced","legacyReplaced"].includes(mode)) throw new Error("lost"); return {id:99}; },
-    fileIds:async target => pack ? new Map(target.episodeIds.map(id=>[id,landed && id !== missing && id !== 14 ? id+50 : undefined])) : target.arrId === 9 ? new Map([[18,undefined]]) : new Map([[12,landed ? 77 : undefined]]),
+    fileIds:async target => pack ? new Map(target.episodeIds.map(id=>[id,landed && id !== missing && !(mode === "mixed" && id === 13) && id !== 14 ? id+50 : undefined])) : target.arrId === 9 ? new Map([[18,undefined]]) : new Map([[12,landed ? 77 : undefined]]),
     command:async (_,id) => {queries++; return {id,status:landed ? "completed" : "queued"};},
     commands:async () => [],
     history:async () => landed ? (pack ? [12,13] : [12]).map(episodeId=>({seriesId:3,episodeId,eventType:"downloadFolderImported",downloadId:mode === "unrelated" ? "d".repeat(40) : HASH,date:new Date(mode === "round" ? 1000 : t).toISOString()})) : []
@@ -900,7 +900,7 @@ it.each(["tracked","round","pack","joined","twice","outage","retarget","exhaust"
   await poll();
   if(pack) {
     expect(tags).not.toContain("churn-import-failed");
-    missing = 13;
+    missing = mode === "mixed" ? 12 : 13;
     outage = mode === "outage" || mode === "retarget";
     await verify("second");
     if (mode === "incomplete") fake.deps.preview = async () => [{...episodeItem,path:"/data/churn-tv/Pack/a.mkv",episodes:[{id:14}]}];
@@ -925,6 +925,8 @@ it.each(["tracked","round","pack","joined","twice","outage","retarget","exhaust"
     if(mode === "retarget") {
       outage = false;
       await verify("third");
+      let firstRead = true;
+      fake.deps.queue = async () => { if(firstRead) { firstRead = false; return []; } return [row()]; };
       fake.deps.preview = async () => [{...episodeItem,path:"/data/churn-tv/Pack/a.mkv",series:{id:9},episodes:[{id:18}]}];
       fake.deps.fileIds = async target => target.arrId === 9 ? new Map([[18,undefined]]) : new Map([[12,62],[13,undefined]]);
       await poll();
@@ -943,7 +945,7 @@ it.each(["tracked","round","pack","joined","twice","outage","retarget","exhaust"
       await verify("third");
       await poll();
     }
-    expect(payloads.slice(1).flatMap(files => files.flatMap(f => f.episodeIds))).toEqual(mode === "joined" ? [] : mode === "twice" ? [13,12] : [13]);
+    expect(payloads.slice(1).flatMap(files => files.flatMap(f => f.episodeIds))).toEqual(mode === "joined" ? [] : mode === "twice" ? [13,12] : mode === "mixed" ? [12,13] : [13]);
     return;
   }
   if (mode === "unrelated") {

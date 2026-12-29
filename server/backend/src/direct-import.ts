@@ -302,9 +302,11 @@ export function createDirectImporter(
   // may be discarded. A timeout still needs the operator's history check.
   async function restoreJournal(row: QbittorrentTorrent): Promise<Journal | undefined> {
     if (!existsSync(journal(row))) {
-      if (!existsSync(repair(row)) || !awaitsDirectImport(row) ||
-          retryState(row).attempts >= DIRECT_IMPORT_MAX_ATTEMPTS || !deps.queue ||
-          !stillAuthorized(row,await deps.queue(),false)) return;
+      if (!existsSync(repair(row))) return;
+      if (!awaitsDirectImport(row) || retryState(row).attempts >= DIRECT_IMPORT_MAX_ATTEMPTS) return;
+      if (!deps.queue || !stillAuthorized(row,await deps.queue(),false)) {
+        throw new Error("repair authorization unavailable");
+      }
       // Re-evaluate the prior target on every attempt, including a new
       // request after a failed preview. No dispatch has happened yet.
       const prior = JSON.parse(readFileSync(repair(row),"utf8")) as Journal;
@@ -517,10 +519,9 @@ export function createDirectImporter(
         if (!prior.completed || !prior.target) throw new Error("invalid repair evidence");
         const same = prior.target.arrId === target.arrId && prior.target.service === target.service;
         const originalIds = prior.target.service === "radarr" ? [prior.target.arrId] : prior.target.episodeIds;
-        const known = same ? await deps.fileIds(prior.target) : new Map(before);
-        const restoring = same && originalIds.some(id => known.get(id) === undefined);
-        const required = restoring ? originalIds : [...before.keys()];
-        if (!restoring) for (const [id,value] of before) known.set(id,value);
+        const previewIds = service === "radarr" ? [link.arrId] : target.episodeIds;
+        const required = [...new Set([...(same ? originalIds : []), ...previewIds])];
+        const known = await deps.fileIds({...target,episodeIds:service === "sonarr" ? required : []});
         const missing = required.filter(id => known.has(id) && known.get(id) === undefined);
         if (!required.length || required.some(id => !known.has(id))) throw new Error("unknown repair target");
         if (same && !missing.length && originalIds.every(id => known.get(id) !== undefined) &&
