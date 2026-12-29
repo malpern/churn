@@ -4015,19 +4015,15 @@ describe("create requests", () => {
     const radarrReleaseSearches: string[] = [];
     let radarrGrab: Record<string, unknown> | undefined;
     let radarrUpdate: Record<string, unknown> | undefined;
-    let observedTags: string | undefined;
+    const queue = simulatedQueue();
     installFetch((url, init) => {
-      if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
-        return jsonResponse(qbittorrentAdd ? [{hash: "a".repeat(40), size: 1000, state: "downloading", category: "churn-movies", tags: observedTags ?? qbittorrentAdd.get("tags")}] : []);
-      }
+      const reply = queue.respond(url,init);
+      if (reply) return reply;
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
         qbittorrentAdd = new URLSearchParams(String(init?.body));
+        queue.add(init);
         adds++;
-        return new Response("Ok.");
-      }
-      if (url.endsWith("/torrents/addTags") || url.endsWith("/torrents/removeTags") || url.endsWith("/torrents/deleteTags")) {
-        observedTags = updateGrabTags(observedTags ?? qbittorrentAdd?.get("tags") ?? "", url, init);
-        return new Response("");
+        return new Response("Ok.", { status: 200 });
       }
       if (url.includes("/movie/lookup")) return jsonResponse([movieLookup]);
       if (url.endsWith("/api/v3/movie")) {
@@ -4106,8 +4102,8 @@ describe("create requests", () => {
     expect(qbittorrentAdd?.get("savepath")).toBe("/data/churn-movies");
     expect(qbittorrentAdd?.get("category")).toBe("churn-movies");
     const addedTags = qbittorrentAdd?.get("tags")?.split(",") ?? [];
-    expect(observedTags).not.toContain("churn-request-");
-    expect(observedTags).toContain("churn-import");
+    expect(queue.tags).not.toContain("churn-request-");
+    expect(queue.tags).toContain("churn-import");
     expect(addedTags.slice(0, 3)).toEqual(["churn-direct", "churn-unverified", "churn-movie-7"]);
     expect(addedTags[3]).toMatch(/^churn-user-[0-9a-f]{16}$/);
     expect(qbittorrentAdd?.get("contentLayout")).toBe("Original");
@@ -4477,19 +4473,13 @@ describe("disk shares", () => {
         downloadUrl: "https://prowlarr.test/2/download?link=small",
       },
     ];
-    let added: string | undefined;
+    const queue = simulatedQueue();
     installFetch((url, init) => {
-      if (url.endsWith("/torrents/addTags") || url.endsWith("/torrents/removeTags") || url.endsWith("/torrents/deleteTags")) {
-        added = updateGrabTags(added ?? "", url, init);
-        return new Response("");
-      }
-      if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
-        return jsonResponse(added ? [{ hash: "a".repeat(40), category: added.includes("churn-series-") ? "churn-tv" : "churn-movies", tags: added, size: 1000, state: "downloading" }] : []);
-      }
+      const reply = queue.respond(url,init);
+      if (reply) return reply;
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
         adds.push(new URLSearchParams(String(init?.body)));
-        added = new URLSearchParams(String(init?.body)).get("tags") ?? undefined;
-        return jsonResponse({ success_count: 1, pending_count: 0, failure_count: 0, added_torrent_ids: ["a".repeat(40)] });
+        return queue.add(init);
       }
       if (url.includes("sonarr.test") && url.endsWith("/api/v3/series")) {
         return jsonResponse([]);
@@ -4644,18 +4634,12 @@ describe("disk shares", () => {
   });
 
   it("records the grabber as owner of an unclaimed title", async () => {
-    let added: string | undefined;
+    const queue = simulatedQueue();
     installFetch((url, init) => {
-      if (url.endsWith("/torrents/addTags") || url.endsWith("/torrents/removeTags") || url.endsWith("/torrents/deleteTags")) {
-        added = updateGrabTags(added ?? "", url, init);
-        return new Response("");
-      }
-      if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
-        return jsonResponse(added ? [{ hash: "a".repeat(40), category: added.includes("churn-series-") ? "churn-tv" : "churn-movies", tags: added, size: 1000, state: "downloading" }] : []);
-      }
+      const reply = queue.respond(url,init);
+      if (reply) return reply;
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
-        added = new URLSearchParams(String(init?.body)).get("tags") ?? undefined;
-        return jsonResponse({ success_count: 1, pending_count: 0, failure_count: 0, added_torrent_ids: ["a".repeat(40)] });
+        return queue.add(init);
       }
       if (url.endsWith("/api/v3/movie/7")) {
         return jsonResponse({ ...movieLookup, id: 7 });
@@ -6298,22 +6282,17 @@ describe("show releases", () => {
   function installShowReleaseFetch(
     handler: (url: string, init?: RequestInit) => Response | undefined,
   ) {
-    let added: string | undefined;
+    const queue = simulatedQueue();
     return installFetch((url, init) => {
       const handled = handler(url, init);
       if (handled) {
-        if (url.endsWith("/torrents/add") && handled.ok) added = new URLSearchParams(String(init?.body)).get("tags") ?? undefined;
+        if (url.endsWith("/torrents/add") && handled.ok) queue.add(init);
         return handled;
       }
-      if (url.endsWith("/torrents/addTags") || url.endsWith("/torrents/removeTags") || url.endsWith("/torrents/deleteTags")) {
-        added = updateGrabTags(added ?? "", url, init);
-        return new Response("");
-      }
-      if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
-        return jsonResponse(added ? [{ hash: "a".repeat(40), category: added.includes("churn-series-") ? "churn-tv" : "churn-movies", tags: added, size: 1000, state: "downloading" }] : []);
-      }
+      const reply = queue.respond(url,init);
+      if (reply) return reply;
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
-        added = new URLSearchParams(String(init?.body)).get("tags") ?? undefined;
+        queue.add(init);
         return new Response("Ok.", { status: 200 });
       }
       if (url.includes("sonarr.test") && url.endsWith("/api/v3/series/42") && init?.method !== "PUT" && init?.method !== "DELETE") {
@@ -8012,4 +7991,24 @@ function updateGrabTags(current: string, url: string, init?: RequestInit) {
     else tags.delete(tag);
   }
   return [...tags].join(",");
+}
+
+function simulatedQueue() {
+  let added = "";
+  return {
+    get tags() { return added; },
+    add(init?: RequestInit) {
+      added = new URLSearchParams(String(init?.body)).get("tags") ?? "";
+      return jsonResponse({ success_count: 1, pending_count: 0, failure_count: 0, added_torrent_ids: ["a".repeat(40)] });
+    },
+    respond(url:string, init?:RequestInit) {
+      if (url.endsWith("/torrents/addTags") || url.endsWith("/torrents/removeTags") || url.endsWith("/torrents/deleteTags")) {
+        added = updateGrabTags(added, url, init);
+        return new Response("");
+      }
+      if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
+        return jsonResponse(added ? [{ hash: "a".repeat(40), category: added.includes("churn-series-") ? "churn-tv" : "churn-movies", tags: added, size: 1000, state: "downloading" }] : []);
+      }
+    }
+  };
 }

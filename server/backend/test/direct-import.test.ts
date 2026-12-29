@@ -21,6 +21,7 @@ const FAILED = "churn-import-failed";
 const SENT = "churn-imported";
 const SERIES = "churn-series-3";
 const IMPORTED = "downloadFolderImported";
+const firstImport = async () => [{downloadId:HASH,seriesId:3,episodeId:12,eventType:IMPORTED,date:new Date(0).toISOString()}];
 
 
 function config(): AppConfig {
@@ -584,7 +585,7 @@ it("stops querying a missing command and flags the uncertain outcome", async () 
 it.each([false,true])("checks file IDs after a lost dispatch response, imported %s", async landed => {
   let reads = 0;
   const fake = fakes({
-    history:async () => [{downloadId:HASH,seriesId:3,episodeId:12,eventType:IMPORTED,date:new Date(0).toISOString()}],
+    history:firstImport,
 
     start:async () => { throw new Error("lost response"); },
     fileIds:async () => new Map([[12, ++reads > 1 && landed ? 123 : undefined]])
@@ -635,7 +636,7 @@ it.each(["rollback","late","beforeSend"])("resumes import journal after restart 
   const cfg = config();
   let row = torrent({infohash_v1:HASH}), writes = 0, landed = false, interrupted = false;
   const fake = fakes({
-    history:async () => [{downloadId:HASH,seriesId:3,episodeId:12,eventType:IMPORTED,date:new Date(0).toISOString()}],
+    history:firstImport,
 
     queue:async () => {
       if (!interrupted && mode === "rollback" && row.tags?.includes(SENT)) {
@@ -679,7 +680,7 @@ it("limits lost dispatch attempts to two per scan", async () => {
 
 it("allows a command without an ID time to land before warning", async () => {
   const fake = fakes({
-    history:async () => [{downloadId:HASH,seriesId:3,episodeId:12,eventType:IMPORTED,date:new Date(0).toISOString()}],
+    history:firstImport,
 start:async () => ({})});
   const clock = {t:0}, run = importer(fake.deps,clock);
   await run.poll([torrent()]);
@@ -922,7 +923,7 @@ it.each(["latePin","restored","retryRegrab","aliasLate","pinnedAgain","aliasReco
     fileIds:async target => pack ? new Map(target.episodeIds.map(id=>[id,landed && id !== missing && !(mode === "mixed" && id === 13) && id !== 14 ? id+50 : undefined])) : target.arrId === 9 ? new Map([[18,undefined]]) : new Map([[12,landed ? 77 : undefined]]),
     command:async (_,id) => {queries++; return {id,status:landed ? "completed" : "queued"};},
     commands:async () => [],
-    history:async () => landed ? (mode === "repairLost" && missing ? [] : pack ? [12,13] : [12]).map(episodeId=>({seriesId:3,episodeId,eventType:IMPORTED,data:mode==="badPath"?{droppedPath:"/wrong"}:undefined,downloadId:mode === "unrelated" ? "d".repeat(40) : HASH,date:new Date(mode === "round" ? 1000 : t).toISOString()})) : []
+    history:async (_,since) => landed ? (pack ? [12,13] : [12]).map(episodeId=>({seriesId:3,episodeId,eventType:IMPORTED,data:mode==="badPath"?{droppedPath:"/wrong"}:undefined,downloadId:mode === "unrelated" ? "d".repeat(40) : HASH,date:new Date(mode === "repairLost" || mode === "round" ? 1000 : t).toISOString()})).filter(h=>Date.parse(h.date)>=Date.parse(since)) : []
   });
   const make = () => restart(cfg,fake,()=>t);
   const poll = () => make().poll([row()]);
@@ -1018,8 +1019,10 @@ it.each(["latePin","restored","retryRegrab","aliasLate","pinnedAgain","aliasReco
     await poll();
     t+=7200000;
     await make().authorizeRetry(HASH,"churn-series-9");
+    landed=true;
+    fake.deps.history=async()=>[{episodeId:12,seriesId:3}];
     await poll();
-    expect(payloads[1]?.[0]?.episodeIds).toEqual([18]);
+    expect(sends).toBe(1);
     return;
   }
   if (mode === "forgotten") {
@@ -1035,7 +1038,8 @@ it.each(["latePin","restored","retryRegrab","aliasLate","pinnedAgain","aliasReco
     if (mode === "runningSwitch") expect(queries).toBe(1);
     else expect(tags).toContain(FAILED);
     landed = true;
-    for (let i=0;i<4;i++) await poll();
+    for (let i=0;i<6;i++) await poll();
+    expect(tags).not.toContain(SENT);
     expect(tags).toContain(FAILED);
     landed = false;
     await make().authorizeRetry(HASH,"churn-series-9");
@@ -1073,6 +1077,7 @@ it.each(["latePin","restored","retryRegrab","aliasLate","pinnedAgain","aliasReco
     landed = true;
     await poll();
     missing=13;
+    t+=3600000;
     await verify("second");
     await poll();
     expect(sends).toBe(2);
