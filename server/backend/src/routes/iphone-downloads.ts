@@ -34,7 +34,9 @@ export function registerIPhoneDownloads(app: FastifyInstance, sessions: SessionS
     if (!Array.isArray(data) || !data.every(p => typeof p?.id === "string" &&
       typeof p.device === "string" && typeof p.userId === "string" && Array.isArray(p.requests) &&
       p.requests.every((r: RequestEntry) => receipt(r?.id) && movieId(r.itemId)
-        && Number.isFinite(r.created)))) throw new Error("Invalid inbox");
+        && Number.isFinite(r.created))
+      && new Set(p.requests.map((r: RequestEntry) => r.id)).size === p.requests.length
+      && new Set(p.requests.map((r: RequestEntry) => r.itemId)).size === p.requests.length)) throw new Error("Invalid inbox");
     phones = data;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
@@ -52,7 +54,7 @@ export function registerIPhoneDownloads(app: FastifyInstance, sessions: SessionS
   function edit<T>(action: (next: Phone[]) => T): Promise<T> {
     const result = pending.then(async () => {
       const next = phones.filter(active).map(p => ({
-        ...p, requests: p.requests.filter(r => now() - r.created < lifetime),
+        ...p, requests: p.requests.filter(r => now() - r.created < lifetime).map(r => ({ ...r })),
       }));
       const value = action(next);
       if (JSON.stringify(next) !== JSON.stringify(phones)) {
@@ -101,7 +103,10 @@ export function registerIPhoneDownloads(app: FastifyInstance, sessions: SessionS
       const phone = next.find(p => p.id === body?.phoneId && p.userId === auth.user.id);
       if (!phone) throw new ApiError(404, "not_found", "Choose a signed-in iPhone");
       for (const itemId of ids) {
-        if (!phone.requests.some(r => r.itemId === itemId)) {
+        const existing = phone.requests.find(r => r.itemId === itemId);
+        if (existing) {
+          existing.created = now();
+        } else {
           phone.requests.push({ id: randomUUID(), itemId, created: now() });
         }
       }

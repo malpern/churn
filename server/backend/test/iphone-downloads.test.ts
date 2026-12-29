@@ -136,3 +136,20 @@ it("never publishes a failed write and accepts the next edit", async () => {
   await restart();
   expect((await inbox(phone)).json().requests.map((r: { itemId: string }) => r.itemId)).toEqual(["a", "c"]);
 });
+
+it("renews the lifetime of a repeated selection without duplicating it", async () => {
+  const { advance, mac, send, phone, inbox } = await fixture();
+  const target = (await inbox(phone)).json().phoneId;
+  await send(mac, target, ["a", "b"]);
+  advance(14 * 86400_000 - 1);
+  await send(mac, target, ["a"]);
+  advance(1);
+  expect((await inbox(phone)).json().requests).toEqual([{ id: expect.any(String), itemId: "a" }]);
+});
+
+it("refuses ambiguous receipts in stored queues", async () => {
+  const { restart, phone, inbox } = await fixture();
+  const requests = ["a", "b"].map(itemId => ({ id: "a".repeat(36), itemId, created: 0 }));
+  await restart(JSON.stringify([{ id: "p", device: "d", userId: "a", requests }]));
+  expect((await inbox(phone)).statusCode).toBe(503);
+});
