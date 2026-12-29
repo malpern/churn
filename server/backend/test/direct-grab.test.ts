@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { AppConfig } from "../src/config.js";
 import {
+  boundTicket,
   DIRECT_MOVIE_CATEGORY,
   DIRECT_TV_CATEGORY,
   grabTorrentDirect,
@@ -125,6 +126,15 @@ describe("direct grab media tags", () => {
   const movie = {kind: "movie", arrId: 7, title: "Dune", year: 2021, libraryPath: "/data/media/movies/Dune (2021)"} as const;
   const actor: AuthUser = {id: "user-alex", name: "Alex", isAdmin: false};
   const timing = {monotonic: () => 0, pause: async () => {}};
+  it("refuses an existing transfer with a duplicate request ticket",async () => {
+    const test = download(), settings = config();
+    await grabTorrentDirect(settings, release, movie, {...timing,client:test.client});
+    const rows = await test.client.getTorrents();
+    const ticket = boundTicket(rows[0]!)!;
+    expect(ticket).toBeTruthy();
+    const client = {...test.client,getTorrents:async () => [...rows,{...rows[0]!,hash:"d".repeat(40),tags:ticket}]};
+    await expect(grabTorrentDirect(settings,release,movie,{...timing,client})).rejects.toThrow();
+  });
   it("checks newly disclosed identities before import", async () => {
     const test = download();
     await grabTorrentDirect(config(), release, movie, {...timing, client: test.client});

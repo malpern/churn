@@ -237,6 +237,7 @@ export function createDirectImporter(
 
   // Rollback can clear the preparation journal. The retry budget for
   // this exact request survives that transition and a process restart.
+  const repair = (row:QbittorrentTorrent) => path.join(config.stateDir,"import-journal","repair-" + metadata(row));
   const budget = (row:QbittorrentTorrent) => path.join(config.stateDir,"import-retries",metadata(row));
   function retryState(row:QbittorrentTorrent): ImportState {
     const file = budget(row);
@@ -303,7 +304,9 @@ export function createDirectImporter(
           // The next preview must independently identify the verified new
           // target before it can send a command.
           if (!stillAuthorized(row,await deps.queue(),false)) throw new Error("transfer changed");
-          rmSync(journal(row));
+          // Preserve the previous completion through preview failures and
+          // restarts. Replacement commands may only fill absent files.
+          renameSync(journal(row),repair(row));
           return;
         }
       } else if (!sameTarget) throw new Error("outstanding target changed");
@@ -472,6 +475,18 @@ export function createDirectImporter(
     let before: DirectImportFileIds;
     try {
       before = await deps.fileIds(target);
+      if (existsSync(repair(torrent))) {
+        const ids = (file:DirectImportFile) => file.episodeIds ?? (file.movieId ? [file.movieId] : []);
+        const missing = [...before].filter(([,file]) => file === undefined).map(([id]) => id);
+        files = files.filter(file => ids(file).length && ids(file).every(id => missing.includes(id)));
+        const selected = new Set(files.flatMap(ids));
+        if (!files.length || missing.some(id => !selected.has(id))) {
+          await fail(hash,name,state,"cannot restore missing episodes without replacing existing files");
+          return false;
+        }
+        target.episodeIds = target.episodeIds.filter(id => selected.has(id));
+        before = new Map([...before].filter(([id]) => selected.has(id)));
+      }
       if (!deps.queue || !stillAuthorized(torrent, await deps.queue(), false)) return false;
       if (!approved(config.stateDir,torrent,true)) return false;
       // Tag first: if churn stops between sending the import and tagging it,
@@ -497,6 +512,14 @@ export function createDirectImporter(
       if (files.some(f => !selected.has(f.path))) {
         await untag(hash,torrent);
         return false;
+      }
+      if (existsSync(repair(torrent))) {
+        const current = await deps.fileIds(target);
+        if ([...before.keys()].some(id => !current.has(id) || current.get(id) !== undefined) ||
+            !stillAuthorized(torrent,await deps.queue())) {
+          await untag(hash,torrent);
+          return false;
+        }
       }
       dispatch = remember(torrent, target, before, files);
     } catch {
@@ -584,10 +607,12 @@ export function createDirectImporter(
       if (!stillAuthorized(original, stripped())) return;
       const target = saved.target;
       const ids = [hash,original.infohash_v1,original.infohash_v2].map(normalizeInfoHash).filter(id => id && !/^0+$/.test(id));
+      // Servarr can truncate event dates to whole seconds.
+      const since = Math.floor(saved.recorded / 1000) * 1000;
       const history = after && importLanded(before, after) && deps.history
-        ? await deps.history(target.service,new Date(saved.recorded).toISOString()).catch(() => []) : [];
+        ? await deps.history(target.service,new Date(since).toISOString()).catch(() => []) : [];
       const landed = history.filter(h => h.eventType === "downloadFolderImported" &&
-        Date.parse(h.date ?? "") >= saved.recorded && (h.downloadId
+        Date.parse(h.date ?? "") >= since && (h.downloadId
           ? ids.includes(normalizeInfoHash(h.downloadId))
           : typeof h.data?.droppedPath === "string" && saved.sources?.some(([id,source]) =>
               id === (target.service === "radarr" ? h.movieId : h.episodeId) && source === digest(h.data!.droppedPath!))));
@@ -710,9 +735,21 @@ export function createDirectImporter(
       ...t, tags:splitTags(t.tags).filter(tag => tag !== DIRECT_IMPORT_FAILED_TAG).join(",")
     }));
     if (!row || !splitTags(row.tags).includes(DIRECT_IMPORT_FAILED_TAG) ||
-        !splitTags(row.tags).includes(media) || !approved(config.stateDir,row) ||
-        !stillAuthorized(row,withoutFailure(rows))) throw refuse();
+        !splitTags(row.tags).includes(media) || !approved(config.stateDir,row)) throw refuse();
+    const link = parseMediaDownloadTag(row.tags);
+    if (!link || media !== "churn-" + link.kind + "-" + link.arrId) throw refuse();
     const saved = readJournal(row);
+    if (!saved) {
+      // A definitive failure has no possible outstanding dispatch. Clear
+      // the budget only after verifying removal of the warning on this row.
+      if (retryState(row).attempts < DIRECT_IMPORT_MAX_ATTEMPTS ||
+          !stillAuthorized(row,withoutFailure(rows),false)) throw refuse();
+      await deps.removeTags(hash,[DIRECT_IMPORT_FAILED_TAG]);
+      if (!stillAuthorized(row,await deps.queue(),false) || existsSync(journal(row))) throw refuse();
+      rmSync(budget(row));
+      return;
+    }
+    if (!stillAuthorized(row,withoutFailure(rows))) throw refuse();
     if (saved?.completed || saved?.command || !saved?.target || !saved.before?.length || !Number.isFinite(saved.recorded) ||
         now() - saved.recorded < timeoutMs || (saved.acceptedUntil ?? 0) > now()) throw refuse();
     const target = saved.target;

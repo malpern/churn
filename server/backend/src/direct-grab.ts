@@ -938,6 +938,11 @@ async function findExistingTorrent(
   }
 
   const torrents = queueEntries(raw);
+  const unique = (match?:QbittorrentTorrent) => {
+    const ticket = match && boundTicket(match);
+    if (ticket && ticketCount(raw,ticket)) throw conflict();
+    return match;
+  };
   if (hashes.length) {
     const matches = torrents.filter(t => {
       const ids = [t.hash, t.infohash_v1, t.infohash_v2].map(transferId);
@@ -952,14 +957,14 @@ async function findExistingTorrent(
       const ids = [match.hash, match.infohash_v1, match.infohash_v2].map(transferId);
       if (!supplied.every(hash => ids.includes(hash))) throw conflict();
     }
-    return match;
+    return unique(match);
   }
   if (!allowTitleMatch || topics.length) return undefined;
   const wantedTitle = normalizeTitle(release.title);
   if (wantedTitle.length < 16) {
     return undefined;
   }
-  return torrents.find((torrent) => normalizeTitle(torrent.name) === wantedTitle);
+  return unique(torrents.find((torrent) => normalizeTitle(torrent.name) === wantedTitle));
 }
 
 function normalizeTitle(value: string | undefined): string {
