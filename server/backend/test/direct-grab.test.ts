@@ -1,3 +1,4 @@
+import { awaitsDirectImport } from "../src/direct-import.js";
 import { describe, expect, it, vi } from "vitest";
 
 import type { AppConfig } from "../src/config.js";
@@ -122,9 +123,28 @@ describe("direct grab media tags", () => {
   }
   const movie = {kind: "movie", arrId: 7, title: "Dune", year: 2021, libraryPath: "/data/media/movies/Dune (2021)"} as const;
   const actor: AuthUser = {id: "user-alex", name: "Alex", isAdmin: false};
+  const timing = {monotonic: () => 0, pause: async () => {}};
+  it("checks newly disclosed identities before import", async () => {
+    const test = download();
+    await grabTorrentDirect(config(), release, movie, {...timing, client: test.client});
+    const row = {hash: release.infoHash, category: "churn-movies", tags: test.tags().join(","), progress: 1, state: "uploading"};
+    expect(awaitsDirectImport(row)).toBe(true);
+    expect(awaitsDirectImport({...row, infohash_v1: release.infoHash})).toBe(true);
+    expect(awaitsDirectImport({...row, infohash_v1: "c".repeat(40)})).toBe(false);
+    expect(awaitsDirectImport({...row, infohash_v2: release.infoHash + "d".repeat(24)})).toBe(false);
+  });
+  it.each([true, false])("does not invalidate permission by adding missing owner or coverage %s", async owner => {
+    const test = download();
+    const series = {kind:"series", arrId:3, title:"Show", seasonNumber:1, libraryPath:"/data/media/tv/Show"} as const;
+    await grabTorrentDirect(config(), release, series, {client:test.client});
+    const target = owner ? series : {...series, coverage:{seasonNumbers:[1], episodeNumbers:[1]}};
+    await expect(grabTorrentDirect(config(), release, target, {client:test.client, ...(owner ? {actor} : {})})).rejects.toMatchObject({code:"download_needs_attention"});
+    expect(test.client.addTags).toHaveBeenCalledTimes(1);
+  });
+
   it.each([true, false])("tags the new direct download with its media link and optional owner %s", async owned => {
     const test = download();
-    const result = await grabTorrentDirect(config(), release, movie, {client: test.client, ...(owned ? {actor} : {})});
+    const result = await grabTorrentDirect(config(), release, movie, {...timing, client: test.client, ...(owned ? {actor} : {})});
     expect(result.alreadyDownloading).toBe(false);
     const input = test.client.addTorrent.mock.calls[0]![0];
     expect(input.category).toBe("churn-movies");
@@ -137,7 +157,7 @@ describe("direct grab media tags", () => {
     const test = download();
     const result = await grabTorrentDirect(config(), release, {
       kind: "series", arrId: 3, title: "Show", seasonNumber: 1, libraryPath: "/data/media/tv/Show",
-    }, {client: test.client});
+    }, {...timing, client: test.client});
     expect(result.savePath).toBe("/downloads/churn-tv");
     expect(test.calls).toEqual(["churn-tv", "add"]);
     expect(test.client.addTorrent.mock.calls[0]![0].category).toBe("churn-tv");
@@ -145,7 +165,7 @@ describe("direct grab media tags", () => {
 
   it.each([true, false])("backfills only the missing media tag and leaves an existing owner alone %s", async owned => {
     const test = download("churn-direct,churn-import" + (owned ? ",churn-user-0123456789abcdef" : ""));
-    const result = await grabTorrentDirect(config(), release, movie, {client: test.client, ...(owned ? {actor} : {})});
+    const result = await grabTorrentDirect(config(), release, movie, {...timing, client: test.client, ...(owned ? {actor} : {})});
     expect(result.alreadyDownloading).toBe(true);
     expect(test.client.addTags).toHaveBeenCalledWith([release.infoHash], ["churn-movie-7"]);
     expect(test.client.addTorrent).not.toHaveBeenCalled();

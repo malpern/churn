@@ -200,6 +200,10 @@ export function finishedDirectDownloadMessage(
   if (tags.includes(DIRECT_IMPORT_FAILED_TAG)) {
     return `Download finished, but ${arrName} could not import it into the library.`;
   }
+  if (tags.includes(DIRECT_PENDING_TAG) || tags.some(tag => tag.startsWith("churn-request-")) ||
+      (hasImportMarker(torrent) && !validImportPermission(torrent))) {
+    return "Download finished, but Churn has not verified it for import. Check Downloads.";
+  }
   if (hasImportMarker(torrent)) {
     return `Download finished in qBittorrent. ${arrName} is importing it into the library.`;
   }
@@ -309,14 +313,17 @@ function rawMatches(queue: unknown, hashes: string[]): unknown[] {
 
 // For new transfers the import permission itself commits to the fields
 // checked at staging. Recompute it at dispatch, including after a restart.
-// A magnet can gain a secondary alias later. Pin the aliases already known.
+// Pin both algorithms, even when the client initially reports only its
+// primary identity. A matching explicit alias is equivalent. A truncated
+// v2 handle must never stand in for a missing v1 identity.
 const permissionPrefix = "churn-import-v1-";
-function permission(row: QbittorrentTorrent, mask = (transferId(row.infohash_v1) ? 1 : 0) |
-    (transferId(row.infohash_v2) ? 2 : 0)): string {
+function permission(row: QbittorrentTorrent): string {
+  const primary = transferId(row.hash);
+  const v2 = transferId(row.infohash_v2) ?? (primary?.length === 64 ? primary : null);
+  const v1 = transferId(row.infohash_v1) ?? (!v2 && primary?.length === 40 ? primary : null);
   const metadata = splitTags(row.tags).filter(t => /^churn-(movie|series|user|covers)-/.test(t)).sort();
-  const fields = [transferId(row.hash), row.category, mask & 1 ? transferId(row.infohash_v1) : null,
-    mask & 2 ? transferId(row.infohash_v2) : null, metadata];
-  return permissionPrefix + mask + "-" + createHash("sha256").update(JSON.stringify(fields)).digest("hex");
+  const fields = [primary, row.category, v1, v2, metadata];
+  return permissionPrefix + createHash("sha256").update(JSON.stringify(fields)).digest("hex");
 }
 export function hasImportMarker(row: QbittorrentTorrent): boolean {
   return splitTags(row.tags).some(t => t === DIRECT_IMPORT_TAG || t.startsWith(permissionPrefix));
@@ -325,8 +332,7 @@ export function validImportPermission(row: QbittorrentTorrent, legacy = true): b
   const tags = splitTags(row.tags);
   const markers = tags.filter(t => t.startsWith(permissionPrefix));
   if (!markers.length) return legacy && tags.includes(DIRECT_IMPORT_TAG);
-  const mask = Number(markers[0]![permissionPrefix.length]);
-  return markers.length === 1 && mask >= 0 && mask <= 3 && markers[0] === permission(row, mask);
+  return markers.length === 1 && markers[0] === permission(row);
 }
 
 function matchesStaging(tags: string[], required: string[]): boolean {
@@ -398,9 +404,10 @@ export async function grabTorrentDirect(
       return entry.category === category && transferId(entry.hash) && confirmedTransfer(entry) &&
         owners.length <= 1 && (!ownerTag || owners.length === 1 || additions.includes(ownerTag)) &&
         matchesStaging([...persisted, ...additions], expected.concat(additions.filter(t => OWNER_TAG_PATTERN.test(t)))) &&
-        (validImportPermission(entry) || persisted.includes(DIRECT_IMPORTED_TAG));
+        (hasImportMarker(entry) ? validImportPermission(entry) : persisted.includes(DIRECT_IMPORTED_TAG));
     };
     const missing = /^magnet:/i.test(url) ? missingTags(torrent, mediaTag, ownerTag, coversTag) : [];
+    if (missing.length && splitTags(torrent.tags).some(t => t.startsWith(permissionPrefix))) throw refuse();
     if (!valid(torrent, missing)) throw refuse();
     if (missing.length) {
       const hash = transferId(torrent.hash)!;
