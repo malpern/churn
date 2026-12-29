@@ -2,7 +2,7 @@ import { UpstreamError } from "../src/errors.js";
 import { awaitsDirectImport } from "../src/direct-import.js";
 import { expect, it } from "vitest";
 import type { AppConfig } from "../src/config.js";
-import { grabTorrentDirect } from "../src/direct-grab.js";
+import { grabTorrentDirect, recoverPendingImport } from "../src/direct-grab.js";
 
 function scenario(confirmAt: number, pending = 1, mode = "normal") {
   const deferred: (() => Promise<void>)[] = [];
@@ -18,7 +18,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
     getDefaultSavePath: async () => "/data",
     ensureCategory: async () => {},
     removeTags: async (_hashes: string[], remove: string[]) => {
-      if (mode === "blocked") throw new Error("cannot update tags");
+      if (mode === "blocked" || (mode === "retryEnable" && polls <= 8)) throw new Error("cannot update tags");
       tags = tags.split(",").filter(tag => !remove.includes(tag)).join(",");
     },
     deleteRequestTag: async (tag: string) => { beforeDeletion.push([...accounting]); removed.push(tag); if (mode === "cleanup") throw new Error("cleanup"); },
@@ -32,6 +32,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
       }
       if (mode === "magnet:btmh") return [{hash: "d".repeat(40), infohash_v2: "a".repeat(64), state: "downloading", tags: "churn-direct,churn-import,churn-series-1"}];
       if (mode === "magnet:zeros") return [{hash: "d".repeat(40), infohash_v1: "0".repeat(40), state: "missingFiles"}];
+      if (mode === "magnet:pending") return [{hash: "c".repeat(40), state: "downloading", tags: "churn-direct,churn-import,churn-unverified"}];
       if (mode.startsWith("magnet:")) return [{hash: "c".repeat(40), state: mode.slice(7)}];
       if (adds && mode === "latency") elapsed += 100;
       if (adds && mode === "transient" && polls === 1) { throw new Error("temporary"); }
@@ -329,4 +330,32 @@ it("does not report success if enabling import fails", async () => {
   const test = scenario(1, 1, "blocked");
   await expect(test.run()).rejects.toMatchObject({code: "download_unconfirmed"});
   expect(test.importable()).toBe(false);
+});
+
+it("resumes import authorization independently of the released quota", async () => {
+  const test = scenario(1, 1, "retryEnable");
+  await expect(test.run()).rejects.toMatchObject({code: "download_unconfirmed"});
+  expect(test.accounting).toEqual([42, -42]);
+  await test.deferred[0]!();
+  expect(test.importable()).toBe(true);
+  expect(test.accounting).toEqual([42, -42]);
+});
+
+it("does not use a magnet to bypass a pending import", async () => {
+  await expect(scenario(1, 0, "magnet:pending").run()).rejects.toMatchObject({code: "download_needs_attention"});
+});
+
+it("revalidates a staged transfer after restart and refuses a conflicting provider identity", async () => {
+  const media = "churn-series-1", owner = "churn-user-0123456789abcdef", hash = "a".repeat(40);
+  const removed: string[][] = [];
+  const client = {
+    getTorrents: async () => [{ hash, category: "churn-tv", state: "downloading",
+      tags: ["churn-direct", "churn-import", "churn-unverified", media, owner].join(",") }],
+    removeTags: async (ids: string[], tags: string[]) => { removed.push([...ids, ...tags]); },
+  };
+  const expected = { hash, media, owner, coverage: "-" };
+  await expect(recoverPendingImport(client, { ...expected, hash: "b".repeat(40) })).rejects.toThrow();
+  expect(removed).toEqual([]);
+  await recoverPendingImport(client, expected);
+  expect(removed).toEqual([[hash, "churn-unverified"]]);
 });

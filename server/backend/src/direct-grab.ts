@@ -312,6 +312,11 @@ export async function grabTorrentDirect(
   const mediaTag = mediaDownloadTag(target.kind, target.arrId);
   const ownerTag = options.actor ? mediaOwnerTag(options.actor.id) : undefined;
   const coversTag = coverageTag(target.coverage);
+  const blocked = (torrent: QbittorrentTorrent) => {
+    const tags = splitTags(torrent.tags);
+    return tags.includes(DIRECT_PENDING_TAG) || tags.includes(DIRECT_IMPORT_FAILED_TAG) ||
+      ["error", "missingfiles"].includes((torrent.state ?? "").toLowerCase());
+  };
   const existing = await findExistingTorrent(client, release, false);
   if (existing) {
     const persisted = splitTags(existing.tags);
@@ -320,7 +325,7 @@ export async function grabTorrentDirect(
       !persisted.includes(DIRECT_PENDING_TAG) && !persisted.includes(DIRECT_IMPORT_FAILED_TAG) && persisted.includes(mediaTag) &&
       (!ownerTag || hasOwnerTag(existing.tags)) && (!coversTag || persisted.includes(coversTag));
     if (/^https?:/i.test(url) ? !confirmedTransfer(existing) || !markedForImport
-        : ["error", "missingfiles"].includes((existing.state ?? "").toLowerCase())) {
+        : blocked(existing)) {
       throw new ApiError(409, "download_needs_attention",
         "This copy is already in Downloads but needs attention. Check it before choosing another copy.");
     }
@@ -356,13 +361,16 @@ export async function grabTorrentDirect(
     return confirmedTransfer(exact) && (!added || matches(exact)) ? exact : undefined;
   };
   let enabled = false;
-  const enableImport = async (transfer: QbittorrentTorrent) => {
+  let authorizationPending = false;
+  const enableImport = async (transfer: QbittorrentTorrent, timeout = 1200) => {
+    authorizationPending = true;
     // Only remove the staging marker from the verified transfer. Deleting
     // the correlation tag alone must never authorize a failed submission.
     const hash = transferId(transfer.hash);
-    if (!hash) return false;
+    if (!hash || timeout <= 0) return false;
     try {
-      await client.removeTags([hash], [DIRECT_PENDING_TAG]);
+      await client.removeTags([hash], [DIRECT_PENDING_TAG], Math.min(timeout, 1200, config.requestTimeoutMs));
+      authorizationPending = false;
       enabled = true;
       return true;
     } catch {
@@ -446,13 +454,13 @@ export async function grabTorrentDirect(
         }
         if (charged(queue)) releaseStorage();
         const exact = identify(queue);
-        if (exact && await enableImport(exact)) {
+        if (exact && await enableImport(exact, Math.floor(deadline - now()))) {
           needsReconciliation = !released;
           found = true;
           break;
         }
       }
-      if (!found) needsReconciliation = !released;
+      if (!found) needsReconciliation = !released || authorizationPending;
       if (!found) throw new ApiError(502, "download_unconfirmed",
         "Churn couldn’t confirm this download. Check Downloads before trying another copy.");
     }
@@ -464,7 +472,7 @@ export async function grabTorrentDirect(
     // qBittorrent reports a duplicate add as a failure. Re-check after the
     // failed add so a double click still behaves like the first click.
     const current = await findExistingTorrent(client, release, true);
-    if (current && !["error", "missingfiles"].includes((current.state ?? "").toLowerCase())) {
+    if (current && !blocked(current)) {
       await tagExistingTorrent(client, current, missingTags(current, mediaTag, ownerTag, coversTag));
       return {
         title: release.title?.trim() || target.title,
@@ -494,7 +502,8 @@ export async function grabTorrentDirect(
             // conflicting ID can already count against this user's quota.
             const exact = !enabled && identify(queue);
             if (exact && !await enableImport(exact)) continue;
-            if (charged(queue)) break;
+            if (charged(queue)) releaseStorage();
+            if (released && !authorizationPending) break;
           }
         } finally {
           await cleanup();
@@ -686,4 +695,32 @@ export async function migrateDirectDownloadCategories(
     moved.push(...hashes);
   }
   return moved;
+}
+
+/** Explicit operator recovery after a restart. The expected content ID must
+ * come from the original provider, not the unverified queue entry. */
+export async function recoverPendingImport(
+  client: Pick<GrabClient, "getTorrents" | "removeTags">,
+  expected: { hash: string; media: string; owner: string; coverage: string },
+): Promise<void> {
+  const id = transferId(expected.hash);
+  const media = parseMediaDownloadTag(expected.media);
+  const refused = () => new Error("Cannot verify this pending import. No authorization granted.");
+  if (!id || !media || !MEDIA_TAG_PATTERN.test(expected.media) || !OWNER_TAG_PATTERN.test(expected.owner) ||
+      (expected.coverage !== "-" && !COVERAGE_TAG_PATTERN.test(expected.coverage))) throw refused();
+  const queue = queueEntries(await client.getTorrents());
+  const matches = queue.filter(t => [t.hash, t.infohash_v1, t.infohash_v2].some(h => transferId(h) === id));
+  const one = matches[0];
+  if (matches.length !== 1 || !one || !confirmedTransfer(one) ||
+      one.category !== directDownloadCategory(media.kind)) throw refused();
+  const hash = transferId(one.hash);
+  const tags = splitTags(one.tags);
+  const tickets = tags.filter(tag => tag.startsWith("churn-request-"));
+  if (!hash || tickets.length > 1 ||
+      (tickets.length && queue.filter(t => splitTags(t.tags).includes(tickets[0]!)).length !== 1)) throw refused();
+  const required = [DIRECT_DOWNLOAD_TAG, DIRECT_PENDING_TAG, DIRECT_IMPORT_TAG, expected.media, expected.owner];
+  if (expected.coverage !== "-") required.push(expected.coverage);
+  if (!required.every(tag => tags.includes(tag)) ||
+      tags.some(tag => tag.startsWith("churn-") && !required.includes(tag) && !tickets.includes(tag))) throw refused();
+  await client.removeTags([hash], [DIRECT_PENDING_TAG, ...tickets]);
 }
