@@ -452,8 +452,9 @@ function approve(dir:string, marker:string, location:Location,row:Torrent) {
 const legacyFile = (dir:string) => path.join(dir,"verified-imports","legacy-v1.json");
 const legacyGrants = (dir:string):string[] => JSON.parse(readFileSync(legacyFile(dir),"utf8"));
 function legacyKey(row:Torrent) {
+  const location=verifiedLocation(row,row.save_path ?? "");
   return createHash("sha256").update(JSON.stringify([transferId(row.hash),LEGACY_DIRECT_CATEGORIES[row.category ?? ""] ?? row.category,
-    row.save_path, provisional(row) ? null : row.content_path || null,importMetadata(row)])).digest("hex");
+    location?.root ?? row.save_path, location ? location.content : row.content_path,importMetadata(row)])).digest("hex");
 }
 export const failureReceipt=(dir:string,row:Torrent)=>receipt(dir,"failed-"+legacyKey(row));
 export function migrateLegacyImports(dir:string,rows:Torrent[],initialOnly=false) {

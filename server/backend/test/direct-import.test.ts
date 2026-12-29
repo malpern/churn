@@ -1506,14 +1506,15 @@ it.each([SENT,FAILED])("preserves legacy completion when a marker disappears: %s
 
 it("keeps a migrated tv grant after category repair",()=>{
 	const cfg=config();
-	migrateLegacyImports(cfg.stateDir,[torrent({category:"tv"})]);
+	migrateLegacyImports(cfg.stateDir,[torrent({category:"tv",save_path:"/data/churn-tv/"})]);
 	expect(approved(cfg.stateDir,torrent({category:TV}))).toBe(true);
 });
 
-it.each(["snapshot","late","v2",SENT,FAILED])("checked legacy recovery %s",async late=>{
+it.each(["snapshot","late","v2",SENT,FAILED,"sentMeta","failedMeta"])("checked legacy recovery %s",async late=>{
 	const cfg=config();
-	if(late!=="snapshot") migrateLegacyImports(cfg.stateDir,late==="late"?[torrent()]:[]);
-	let row:QbittorrentTorrent=adding(torrent(late==="v2"?{infohash_v2:HASH+"e".repeat(24)}:{}),[late===FAILED?FAILED:SENT]);
+	if(late.endsWith("Meta")) migrateLegacyImports(cfg.stateDir,[adding(torrent({state:"metaDL"}),[late==="sentMeta"?SENT:FAILED])]);
+	else if(late!=="snapshot") migrateLegacyImports(cfg.stateDir,late==="late"?[torrent()]:[]);
+	let row:QbittorrentTorrent=adding(torrent(late==="v2"?{infohash_v2:HASH+"e".repeat(24)}:{}),[late===FAILED||late==="failedMeta"?FAILED:SENT]);
 	const fake=fakes(oneRow(()=>row,r=>row=r));
 	const make=()=>restart(cfg,fake,()=>0);
 	await make().poll([row]);
@@ -1521,6 +1522,7 @@ it.each(["snapshot","late","v2",SENT,FAILED])("checked legacy recovery %s",async
 	await make().authorizeRetry(HASH,SERIES);
 	if(late===SENT) expect(approved(cfg.stateDir,{...row,infohash_v1:"b".repeat(40)},true)).toBe(false);
 	if(late!=="v2") row={...row,infohash_v1:HASH,infohash_v2:V2};
+	await make().poll([row]);
 	await make().poll([row]);
 	expect(fake.started).toHaveLength(1);
 });
