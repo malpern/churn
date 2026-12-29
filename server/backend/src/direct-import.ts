@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { AppConfig } from "./config.js";
 import {
@@ -88,7 +90,16 @@ export interface DirectImporter {
   poll(torrents: QbittorrentTorrent[]): Promise<void>;
 }
 
+function transferKey(row: QbittorrentTorrent): string {
+  const tags = splitTags(row.tags).filter(t => t.startsWith("churn-") &&
+    t !== DIRECT_IMPORTED_TAG && t !== DIRECT_IMPORT_FAILED_TAG).sort();
+  return createHash("sha256").update(JSON.stringify([
+    normalizeInfoHash(row.hash), row.category, row.save_path, row.content_path, tags,
+  ])).digest("hex");
+}
+
 interface ImportState {
+  original: QbittorrentTorrent;
   attempts: number;
   nextTryAt: number;
   running?: {
@@ -188,6 +199,16 @@ export function createDirectImporter(
   const log = options.log ?? (() => undefined);
   const states = new Map<string, ImportState>();
 
+  // Only pre-dispatch or definitively failed attempts can be undone.
+  // Persist the intent before changing the queue. No credentials or paths
+  // from the download are stored in the journal.
+  const pending = (row: QbittorrentTorrent) => path.join(config.stateDir, "import-rollback", transferKey(row));
+  function remember(row: QbittorrentTorrent) {
+    const file = pending(row);
+    mkdirSync(path.dirname(file), {recursive:true});
+    writeFileSync(file, "", {mode:0o600});
+  }
+
   async function poll(torrents: QbittorrentTorrent[]): Promise<void> {
     const present = new Set<string>();
     let starts = 0;
@@ -197,7 +218,16 @@ export function createDirectImporter(
         continue;
       }
       present.add(hash);
+      if (existsSync(pending(torrent))) {
+        await untag(hash, torrent);
+        continue;
+      }
+      if (states.has(hash) && transferKey(states.get(hash)!.original) !== transferKey(torrent)) states.delete(hash);
       const state = states.get(hash);
+      if (state && state.attempts >= DIRECT_IMPORT_MAX_ATTEMPTS) {
+        await giveUp(hash, state.original, torrent.name ?? hash, "retry limit reached");
+        continue;
+      }
       if (state?.running) {
         await follow(hash, torrent, state);
         continue;
@@ -208,7 +238,7 @@ export function createDirectImporter(
       if (state && now() < state.nextTryAt) {
         continue;
       }
-      if (await start(hash, torrent, state ?? { attempts: 0, nextTryAt: 0 })) {
+      if (await start(hash, torrent, state ?? { original: torrent, attempts: 0, nextTryAt: 0 })) {
         starts += 1;
       }
     }
@@ -229,7 +259,7 @@ export function createDirectImporter(
     const link = parseMediaDownloadTag(torrent.tags);
     const folder = torrent.content_path;
     if (!link || !folder) {
-      await giveUp(hash, name, "it has no media link or content path");
+      await giveUp(hash, torrent, name, "it has no media link or content path");
       return false;
     }
     const save = torrent.save_path;
@@ -237,7 +267,7 @@ export function createDirectImporter(
     if (!save || !path.posix.isAbsolute(save) || !path.posix.isAbsolute(folder) ||
         folder.split("/").includes("..") || save.split("/").includes("..") ||
         path.posix.resolve(save) === "/" || relative === undefined || relative === ".." || relative.startsWith("../")) {
-      await giveUp(hash, name, "content path is not a distinct download inside the save folder");
+      await giveUp(hash, torrent, name, "content path is not a distinct download inside the save folder");
       return false;
     }
     const service: ArrServiceId = link.kind === "movie" ? "radarr" : "sonarr";
@@ -284,6 +314,7 @@ export function createDirectImporter(
       if (!deps.queue || !stillAuthorized(torrent, await deps.queue(), false)) return false;
       // Tag first: if churn stops between sending the import and tagging it,
       // the next start must not send the same import again.
+      remember(torrent);
       await deps.addTags(hash, [DIRECT_IMPORTED_TAG]);
     } catch (error) {
       await fail(hash, name, state, `could not prepare the import: ${errorMessage(error)}`);
@@ -295,6 +326,7 @@ export function createDirectImporter(
       if (!deps.queue || !stillAuthorized(torrent, await deps.queue())) {
         return false;
       }
+      rmSync(pending(torrent));
       command = await deps.start(service, files);
     } catch (error) {
       await untag(hash, torrent);
@@ -396,15 +428,16 @@ export function createDirectImporter(
     state.nextTryAt = now() + retryMs;
     states.set(hash, state);
     if (state.attempts >= DIRECT_IMPORT_MAX_ATTEMPTS) {
-      await giveUp(hash, name, reason);
+      await giveUp(hash, state.original, name, reason);
       return;
     }
     log(`direct import: ${name} failed (attempt ${state.attempts}): ${reason}`);
   }
 
-  async function giveUp(hash: string, name: string, reason: string): Promise<void> {
+  async function giveUp(hash: string, original: QbittorrentTorrent, name: string, reason: string): Promise<void> {
     log(`direct import: giving up on ${name}: ${reason}`);
     try {
+      if (!deps.queue || !stillAuthorized(original, await deps.queue(), false)) return;
       await deps.addTags(hash, [DIRECT_IMPORT_FAILED_TAG]);
       states.delete(hash);
     } catch {
@@ -414,10 +447,16 @@ export function createDirectImporter(
 
   async function untag(hash: string, original: QbittorrentTorrent): Promise<void> {
     try {
-      if (!deps.queue || !stillAuthorized(original, await deps.queue())) return;
-      await deps.removeTags(hash, [DIRECT_IMPORTED_TAG]);
+      if (!existsSync(pending(original))) remember(original);
+      if (!deps.queue) return;
+      let rows = await deps.queue();
+      if (stillAuthorized(original, rows)) {
+        await deps.removeTags(hash, [DIRECT_IMPORTED_TAG]);
+        rows = await deps.queue();
+      }
+      if (stillAuthorized(original, rows, false)) rmSync(pending(original), {force:true});
     } catch {
-      // Without the tag removed the retry waits for a restart; nothing breaks.
+      log("direct import: rollback pending until the transfer can be verified");
     }
   }
 

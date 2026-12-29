@@ -19,7 +19,7 @@ const HASH = "a".repeat(40);
 
 function config(): AppConfig {
   return {
-    requestTimeoutMs: 500,
+    stateDir: importState(), requestTimeoutMs: 500,
     services: {
       jellyfin: { id: "jellyfin", name: "Jellyfin", url: "http://jellyfin.test", apiKey: "j" },
       sonarr: { id: "sonarr", name: "Sonarr", url: "http://sonarr.test", apiKey: "s" },
@@ -98,6 +98,10 @@ function importer(deps: DirectImporterDeps, clock: { t: number }, log: string[] 
   let queue: QbittorrentTorrent[] = [];
   const run = createDirectImporter(config(), {
     deps: {queue:async () => queue, ...deps,
+      removeTags: async (hash, tags) => {
+        await deps.removeTags(hash, tags);
+        for (const row of queue) if (row.hash === hash) row.tags = row.tags!.split(",").filter(t => !tags.includes(t)).join(",");
+      },
       addTags: async (hash, tags) => {
         await deps.addTags(hash, tags);
         for (const row of queue) if (row.hash === hash) row.tags += "," + tags.join(",");
@@ -456,4 +460,46 @@ it.each(["missingFiles", "error", "replaced"])("never changes a replacement or u
   await importer(fake.deps, {t:0}).poll([torrent()]);
   expect(fake.started).toHaveLength(0);
   expect(fake.calls.some(call => /^(add|remove) /.test(call))).toBe(false);
+});
+
+it.each(["preview", "command"])("retries safely after a queue outage at %s and restart", async mode => {
+  const settings = {...config(), stateDir:importState()};
+  let row = torrent(), outage = false, firstRun = true;
+  const fake = fakes({
+    queue: async () => outage ? [] : [row],
+    addTags: async (_, tags) => {
+      row = {...row, tags:row.tags + "," + tags.join(",")};
+      if (firstRun && mode === "preview") outage = true;
+    },
+    removeTags: async (_, tags) => {
+      row = {...row, tags:row.tags!.split(",").filter(t => !tags.includes(t)).join(",")};
+    }
+  });
+  const make = () => createDirectImporter(settings,{deps:fake.deps,now:() => 0});
+  const first = make();
+  await first.poll([row]);
+  if (mode === "command") {
+    fake.finish(undefined,"failed");
+    outage = true;
+    await first.poll([row]);
+  }
+  expect(row.tags).toContain("churn-imported");
+  outage = false;
+  const second = make();
+  await second.poll([row]);
+  expect(row.tags).not.toContain("churn-imported");
+  firstRun = false;
+  await second.poll([row]);
+  expect(fake.started).toHaveLength(mode === "command" ? 2 : 1);
+});
+
+it("never marks a replacement as failed on the last attempt", async () => {
+  let current = torrent(), t = 0;
+  const fake = fakes({queue:async () => [current], preview:async () => {
+    if (t === 2000) current = torrent({tags:"churn-direct,churn-import,churn-movie-7"});
+    return [];
+  }});
+  const run = createDirectImporter({...config(),stateDir:importState()}, {deps:fake.deps,now:()=>t,retryMs:1000});
+  for (; t <= 2000; t += 1000) await run.poll([torrent()]);
+  expect(fake.calls.some(call => call.includes("churn-import-failed"))).toBe(false);
 });
