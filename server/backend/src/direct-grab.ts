@@ -6,6 +6,7 @@ import type { AppConfig } from "./config.js";
 import { ApiError, UpstreamError } from "./errors.js";
 import {
   createQbittorrentClient,
+  isActiveTorrent,
   normalizeInfoHash,
   type QbittorrentTorrent,
 } from "./upstream/qbittorrent.js";
@@ -347,8 +348,7 @@ export async function grabTorrentDirect(
   const accounted = (t: QbittorrentTorrent) => {
     if (!options.quota || !ownerTag || bytes <= 0) return true;
     return splitTags(t.tags).includes(ownerTag) && typeof t.size === "number" &&
-      Number.isFinite(t.size) && t.size > 0 && t.state === "downloading" &&
-      (t.progress ?? 0) < 0.999 && t.amount_left !== 0;
+      Number.isFinite(t.size) && t.size > 0 && isActiveTorrent(t);
   };
   const bytes = release.size ?? 0;
   if (options.quota && options.actor) {
@@ -380,6 +380,9 @@ export async function grabTorrentDirect(
       return undefined;
     });
     if (ticket) {
+      if (result && result.failed > 0 && !result.added && !result.pending) {
+        throw new UpstreamError("qbittorrent", "http", "qBittorrent rejected that torrent");
+      }
       added = result?.added === 1 && !result.pending && !result.failed && result.torrentIds.length === 1
         ? transferId(result.torrentIds[0]) : undefined;
       const pause = options.pause ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));

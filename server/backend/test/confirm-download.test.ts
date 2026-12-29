@@ -27,6 +27,8 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
       if (adds && polls >= confirmAt) {
         const state = ["error", "missingFiles"].includes(mode) ? mode : "downloading";
         const entry = { size: 42, tags: mode === "untagged" || mode === "zero" ? "" : tags, state, hash: "b".repeat(40), name: "Renamed by provider" };
+        if (mode.startsWith("omit:")) return [{ ...entry, tags: tags.split(",").filter(t => !t.startsWith(mode.slice(5))).join(",") }];
+        if (mode.startsWith("active:")) return [{ ...entry, state: mode.slice(7) }];
         if (mode === "meta" && polls === 1) return [{ ...entry, size: 0, state: "metaDL" }];
         if (mode === "lateTags" && polls === 1) return [{ ...entry, tags: "" }];
         if (mode === "wrongID") return [{ ...entry, tags, hash: "d".repeat(40) }];
@@ -46,6 +48,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
       tags = (input.tags ?? []).join(",");
       if (mode === "unauthorized" || mode === "http") throw new UpstreamError("qbittorrent", mode, "Rejected");
       if (mode === "duplicate") throw new UpstreamError("qbittorrent", "http", "Rejected");
+      if (mode === "failure") return { added: 0, pending: 0, failed: 1, torrentIds: [] };
       if (mode === "lost") throw new Error("connection lost");
       return { added: 1 - pending, pending, failed: 0, torrentIds: pending ? [] : [mode === "zero" ? "0".repeat(64) : "b".repeat(40)] };
     },
@@ -53,7 +56,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
   };
   const run = () => grabTorrentDirect(config,
     { size: 42, infoHash: mode === "lost" ? undefined : "c".repeat(40), title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: mode.startsWith("magnet:") ? "magnet:?xt=urn:btih:" + "c".repeat(40) : "https://prowlarr.test/1/download?link=example" },
-    { kind: "series", arrId: 1, title: "South Park" },
+    { kind: "series", arrId: 1, title: "South Park", coverage: { seasonNumbers: [28], episodeNumbers: [1] } },
     { client, actor: { id: "sam", name: "Sam", isAdmin: false },
       quota: { reserve: async (_, n) => { accounting.push(n); }, release: (_, n) => { accounting.push(-n); } },
       deferCleanup: work => { deferred.push(work); }, monotonic: () => elapsed, pause: async ms => { elapsed += mode === "slow" ? 7000 : ms; } });
@@ -205,4 +208,23 @@ it("waits for the persistent ownership and import tags even on structured succes
   await expect(test.run()).resolves.toMatchObject({alreadyDownloading: false});
   expect(test.counts().polls).toBe(2);
   await expect(scenario(1, 0, "untagged").run()).rejects.toMatchObject({code: "download_unconfirmed"});
+});
+
+it("releases a definitive structured rejection immediately", async () => {
+  const test = scenario(1, 0, "failure");
+  await expect(test.run()).rejects.toMatchObject({code: "qbittorrent_grab_failed"});
+  expect(test.counts().polls).toBe(0);
+  expect(test.deferred).toHaveLength(0);
+  expect(test.accounting).toEqual([42, -42]);
+});
+
+it.each(["forcedDL", "stalledDL", "queuedDL"])("avoids double charging %s", async state => {
+  const test = scenario(1, 1, "active:" + state);
+  await expect(test.run()).resolves.toMatchObject({alreadyDownloading: false});
+  expect(test.accounting).toEqual([42, -42]);
+  expect(test.deferred).toHaveLength(0);
+});
+
+it.each(["churn-user-", "churn-import", "churn-series-", "churn-covers-"])("requires %s even with the ticket", async tag => {
+  await expect(scenario(1, 1, "omit:" + tag).run()).rejects.toMatchObject({ code: "download_unconfirmed" });
 });
