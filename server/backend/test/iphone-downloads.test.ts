@@ -262,3 +262,12 @@ it.concurrent("keeps the last phone check-in across a graceful restart", async c
   advance(1);
   expect((await get(mac)).json().phones).toHaveLength(0);
 });
+
+it.concurrent("omits a request expiring during publication", async ctx => {
+  const {phone,mac,send,inbox,advance,hook}=await fixture(ctx);
+  const id=(await inbox(phone)).json().phoneId;
+  await send(mac,id,["film"]);
+  advance(14*86400_000-1);
+  hook.staged=async()=>advance(1);
+  expect((await inbox(phone)).json().requests).toEqual([]);
+});

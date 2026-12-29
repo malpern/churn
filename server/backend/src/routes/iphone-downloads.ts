@@ -174,9 +174,11 @@ export function registerIPhoneDownloads(app: FastifyInstance, sessions: SessionS
       const seen = now();
       if (seen - phone.seen >= 3600_000) phone.seen = seen;
       phone.requests = phone.requests.filter(r => !received.includes(r.id));
-      return { phoneId: phone.id, requests: phone.requests.map(({ id, itemId }) => ({ id, itemId })) };
+      return { phoneId: phone.id, requests: phone.requests };
     }, value => { heartbeats.set(value.phoneId, now()); });
     check(auth,"phone");
-    return result;
+    const cutoff = now() - lifetime;
+    return { phoneId: result.phoneId, requests: result.requests
+      .filter(r => r.created > cutoff).map(({id,itemId}) => ({id,itemId})) };
   });
 }

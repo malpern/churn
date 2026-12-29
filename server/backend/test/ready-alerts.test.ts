@@ -168,7 +168,7 @@ it.concurrent("forgets a dead token, tries again after a refusal, and never tell
   expect(store.get("ada-phone")).toBeUndefined();
 });
 
-for (const change of ["logout","person","session","registration"]) it.concurrent("checks the recipient after a suspended read: "+change,async ctx=>{
+for (const change of ["logout","person","session","registration","token","bundleId","registeredAt","environment"]) it.concurrent("checks the recipient after a suspended read: "+change,async ctx=>{
   const {state,store,alerts,pass,requests}=fixture(ctx);
   state.signedIn=state.signedIn.slice(0,1);
   state.downloads=[movie];
@@ -186,9 +186,23 @@ for (const change of ["logout","person","session","registration"]) it.concurrent
   if(change==="person") state.signedIn[0]!.userId="ben";
   if(change==="session") state.signedIn[0]!.accessToken="new";
   if(change==="registration") store.remove("ada-phone");
+  const replacement = {
+    token:token(8),bundleId:"com.example.replacement",registeredAt:state.now,environment:"sandbox"
+  } as const;
+  if(change in replacement) {
+    const previous=store.get("ada-phone")!;
+    // Identical re-registration is a no-op until the old registration is removed.
+    if(change==="registeredAt") store.remove("ada-phone");
+    store.put({...previous,[change]:replacement[change as keyof typeof replacement]});
+  }
   resume();
   await checking;
   expect(requests).toHaveLength(0);
+  if(change in replacement) {
+    state.onLibrary=undefined;
+    await pass(5*MINUTE);
+    expect(requests.map(r=>r.token)).toEqual([store.get("ada-phone")!.token]);
+  }
 });
 
 it.concurrent("drops a device expiring during a library read before the next sweep", async ctx=>{
