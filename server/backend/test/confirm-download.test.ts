@@ -681,3 +681,10 @@ it("reports missing durable approval after a restart", async () => {
   expect(finishedDirectDownloadMessage(withImportStatus([row],sample.stateDir)[0]!, "Sonarr")).toContain("importing");
   expect(finishedDirectDownloadMessage(withImportStatus([row],importState())[0]!, "Sonarr")).toContain("not verified");
 });
+
+it("refuses a moved torrent before the first import scan", async () => {
+  const sample = scenario(1);
+  await sample.run();
+  const moved = {hash:"b".repeat(40),state:"uploading",category:"churn-tv",progress:1,tags:sample.tags(),save_path:"/elsewhere",content_path:"/elsewhere/test.mkv"};
+  expect(finishedDirectDownloadMessage(withImportStatus([moved],sample.stateDir)[0]!, "Sonarr")).toContain("not verified");
+});

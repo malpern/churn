@@ -22,7 +22,7 @@ import {
 import {
   createArrClient,
   type ArrServiceId,
-  type ServarrCommand,
+  type ServarrCommand, type ServarrHistoryRecord,
   type ServarrManualImportItem,
 } from "./upstream/servarr.js";
 import { errorMessage } from "./upstream/states.js";
@@ -64,6 +64,8 @@ export interface DirectImportTarget {
 export type DirectImportFileIds = Map<number, number | undefined>;
 
 export interface DirectImporterDeps {
+  history?(service:ArrServiceId, since:string):Promise<ServarrHistoryRecord[]>;
+  commands?(service:ArrServiceId):Promise<ServarrCommand[]>;
   queue?(): Promise<QbittorrentTorrent[]>;
   fileNames(hash: string): Promise<string[]>;
   preview(
@@ -201,7 +203,7 @@ export function importLanded(
 export function createDirectImporter(
   config: AppConfig,
   options: DirectImporterOptions = {},
-): DirectImporter {
+): DirectImporter & {authorizeRetry(hash:string,media:string):Promise<void>} {
   const deps: DirectImporterDeps = { ...defaultDeps(config), ...options.deps };
   const now = options.now ?? Date.now;
   const retryMs = options.retryMs ?? DEFAULT_IMPORT_RETRY_MS;
@@ -215,16 +217,18 @@ export function createDirectImporter(
   interface Journal {
     infohash_v1?: string;
     infohash_v2?: string;
+    recorded:number;
+    acceptedUntil?: number;
     target?: DirectImportTarget;
     before?: [number,number|null][];
   }
   const journal = (row: QbittorrentTorrent) => path.join(config.stateDir, "import-journal",
     transferKey({...row,infohash_v1:undefined,infohash_v2:undefined}));
 
-  function remember(row: QbittorrentTorrent, target?:DirectImportTarget, before?:DirectImportFileIds) {
+  function remember(row: QbittorrentTorrent, target?:DirectImportTarget, before?:DirectImportFileIds, acceptedUntil?:number, recorded = now()) {
     const file = journal(row);
     mkdirSync(path.dirname(file), {recursive:true});
-    const entry:Journal = {infohash_v1:row.infohash_v1,infohash_v2:row.infohash_v2,
+    const entry:Journal = {recorded,acceptedUntil, infohash_v1:row.infohash_v1,infohash_v2:row.infohash_v2,
       target,before:before ? [...before].map(([id, old]) => [id, old ?? null]) : undefined};
     writeFileSync(file + ".tmp", JSON.stringify(entry), {mode:0o600,flush:true});
     renameSync(file + ".tmp",file);
@@ -257,6 +261,7 @@ export function createDirectImporter(
         continue;
       }
       present.add(hash);
+      if (!approved(config.stateDir,torrent,true)) continue;
       const previous = states.get(hash);
       if (previous && !compatible(previous.original, torrent)) {
         if (previous.running) {
@@ -271,13 +276,14 @@ export function createDirectImporter(
       try {
         const entry = readJournal(torrent);
         if (entry && (entry.infohash_v1 !== torrent.infohash_v1 || entry.infohash_v2 !== torrent.infohash_v2)) {
-          remember(torrent,entry.target,entry.before ? new Map(entry.before.map(([id,f]) => [id, f ?? undefined])) : undefined);
+          remember(torrent,entry.target,entry.before ? new Map(entry.before.map(([id,f]) => [id, f ?? undefined])) : undefined,entry.acceptedUntil,entry.recorded);
         }
         if (state?.running) {
           await follow(hash, torrent, state);
           continue;
         }
         if (entry) {
+          if (entry.acceptedUntil && now() < entry.acceptedUntil) continue;
           if (entry.target && entry.before) await retryStatus(hash, torrent);
           else await untag(hash, torrent);
           continue;
@@ -290,7 +296,7 @@ export function createDirectImporter(
         await giveUp(hash, state.original, torrent.name ?? hash, "retry limit reached");
         continue;
       }
-      if (!awaitsDirectImport(torrent) || !approved(config.stateDir, torrent) || starts >= STARTS_PER_POLL) {
+      if (!awaitsDirectImport(torrent) || starts >= STARTS_PER_POLL) {
         continue;
       }
       if (state && now() < state.nextTryAt) {
@@ -403,13 +409,14 @@ export function createDirectImporter(
         // A lost response can hide an accepted command. Keep the marker.
         // Normal import history will trigger indexing if it succeeded.
         await reconcileUncertain(hash, torrent, target, before);
-        return false;
+        return true;
       }
       await untag(hash, torrent);
       await fail(hash, name, state, `${service} refused the import: ${errorMessage(error)}`);
-      return false;
+      return true;
     }
     if (typeof command.id !== "number") {
+      remember(torrent,target,before,now()+timeoutMs);
       // Accepted without an id to follow. The import history still triggers the
       // Jellyfin scan, so leave it tagged as imported.
       states.delete(hash);
@@ -571,7 +578,45 @@ export function createDirectImporter(
     }
   }
 
-  return { poll };
+  // Operator only, while the regular scanner is stopped. Require a fresh
+  // independent history check and no live manual import before retrying.
+  async function authorizeRetry(hash:string, media:string) {
+    const refuse = () => new Error("Import outcome is not clear. No retry authorized.");
+    if (polling || !deps.queue || !deps.history || !deps.commands || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(hash)) throw refuse();
+    const rows = await deps.queue();
+    const row = rows.find(t => normalizeInfoHash(t.hash) === hash);
+    const withoutFailure = (items:QbittorrentTorrent[]) => items.map(t => ({
+      ...t, tags:splitTags(t.tags).filter(tag => tag !== DIRECT_IMPORT_FAILED_TAG).join(",")
+    }));
+    if (!row || !splitTags(row.tags).includes(DIRECT_IMPORT_FAILED_TAG) ||
+        !splitTags(row.tags).includes(media) || !approved(config.stateDir,row) ||
+        !stillAuthorized(row,withoutFailure(rows))) throw refuse();
+    const saved = readJournal(row);
+    if (!saved?.target || !saved.before?.length || !Number.isFinite(saved.recorded) ||
+        now() - saved.recorded < timeoutMs || (saved.acceptedUntil ?? 0) > now()) throw refuse();
+    const target = saved.target;
+    if (media !== "churn-" + (target.service === "radarr" ? "movie" : "series") + "-" + target.arrId) throw refuse();
+    const commands = await deps.commands(target.service);
+    if (!Array.isArray(commands) || commands.some(c => !c.name ||
+        (c.name.toLowerCase().includes("manualimport") && !["completed","failed","aborted","cancelled"].includes(c.status?.toLowerCase() ?? "")))) throw refuse();
+    const history = await deps.history(target.service,new Date(saved.recorded - timeoutMs).toISOString());
+    if (!Array.isArray(history) || history.some(h => normalizeInfoHash(h.downloadId) === hash ||
+        (target.service === "radarr" ? !h.movieId || h.movieId === target.arrId :
+          !h.seriesId || h.seriesId === target.arrId || target.episodeIds.includes(h.episodeId ?? -1)))) throw refuse();
+    const files = await deps.fileIds(target);
+    if (files.size !== saved.before.length || saved.before.some(([id,old]) =>
+        !files.has(id) || (files.get(id) ?? null) !== old)) throw refuse();
+    const latest = await deps.queue();
+    if (!stillAuthorized(row,withoutFailure(latest)) ||
+        !latest.some(t => transferKey(t) === transferKey(row) && splitTags(t.tags).includes(DIRECT_IMPORT_FAILED_TAG))) throw refuse();
+    await deps.removeTags(hash,[DIRECT_IMPORT_FAILED_TAG]);
+    if (!stillAuthorized(row,await deps.queue())) throw refuse();
+    await untag(hash,row);
+    if (existsSync(journal(row)) || !stillAuthorized(row,await deps.queue(),false)) throw refuse();
+    states.delete(hash);
+  }
+
+  return { poll, authorizeRetry };
 }
 
 export function completedNames(files: QbittorrentTorrentFile[]): string[] {
@@ -584,6 +629,8 @@ function defaultDeps(config: AppConfig): DirectImporterDeps {
     createArrClient(service, config.services[service], Math.max(config.requestTimeoutMs, 10_000));
   const qbittorrent = () => createQbittorrentClient(config.qbittorrent, config.requestTimeoutMs);
   return {
+    commands: service => arr(service).getCommands(),
+    history: (service,since) => arr(service).getImportsSince(since),
     queue: () => qbittorrent().getTorrents(),
     fileNames: async hash => completedNames(await qbittorrent().getTorrentFiles(hash)),
     preview: (service, input) => arr(service).previewManualImport(input),

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, mkdirSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 
@@ -361,14 +361,37 @@ export function validImportPermission(row: QbittorrentTorrent, legacy = true): b
 function receipt(dir: string, marker: string): string {
   return path.join(dir, "verified-imports", createHash("sha256").update(marker).digest("hex"));
 }
-function approve(dir: string, marker: string) {
+interface Location { root:string; content?:string }
+
+function verifiedLocation(row:QbittorrentTorrent, root:string): Location | undefined {
+  if (!root || !path.posix.isAbsolute(root) || path.posix.resolve(root) === "/" || root.split("/").includes("..")) return;
+  const expected = path.posix.resolve(root);
+  if (row.save_path && (typeof row.save_path !== "string" || !path.posix.isAbsolute(row.save_path) ||
+      path.posix.resolve(row.save_path) !== expected || row.save_path.split("/").includes(".."))) return;
+  const content = row.content_path;
+  if (!content) return {root:expected};
+  if (typeof content !== "string" || !path.posix.isAbsolute(content) || content.split("/").includes("..") ||
+      !path.posix.resolve(content).startsWith(expected + "/")) return;
+  return {root:expected, content:path.posix.resolve(content)};
+}
+
+function approve(dir:string, marker:string, location:Location) {
   const file = receipt(dir, marker);
   mkdirSync(path.dirname(file), {recursive:true});
-  writeFileSync(file, "", {mode:0o600});
+  writeFileSync(file + ".tmp", JSON.stringify(location), {mode:0o600,flush:true});
+  renameSync(file + ".tmp",file);
 }
-export function approved(dir: string, row: QbittorrentTorrent): boolean {
+
+export function approved(dir:string, row:QbittorrentTorrent, pin = false): boolean {
   const marker = splitTags(row.tags).find(tag => tag.startsWith(permissionPrefix));
-  return marker ? existsSync(receipt(dir, marker)) : validImportPermission(row);
+  if (!marker) return validImportPermission(row);
+  try {
+    const saved = JSON.parse(readFileSync(receipt(dir,marker),"utf8")) as Location;
+    const location = verifiedLocation(row, saved.root);
+    if (!location || (saved.content && location.content !== saved.content)) return false;
+    if (pin && !saved.content && location.content) approve(dir,marker,location);
+    return validImportPermission(row);
+  } catch { return false; }
 }
 
 // The original scan may be filtered, or the preview may have taken
@@ -503,6 +526,7 @@ export async function grabTorrentDirect(
   const supplied = [...topics, advertised].filter((id): id is string => !!id);
   let authorizedHash: string | undefined;
   let transitionAttempted = false;
+  let pinnedContent: string | undefined;
   const identify = (queue: unknown) => {
     if (ambiguous || added === null) return undefined;
     const known = added ? [...supplied, added] : supplied;
@@ -540,6 +564,9 @@ export async function grabTorrentDirect(
       transitionAttempted && transferId(t.hash) === authorizedHash);
     if (candidates.length !== 1) return undefined;
     const exact = candidates[0]!;
+    const location = verifiedLocation(exact,savePath);
+    if (!location || (pinnedContent && pinnedContent !== location.content)) { ambiguous = true; return undefined; }
+    pinnedContent = location.content;
     if (exact.category !== category) return undefined;
     const tags = splitTags(exact.tags);
     const hash = transferId(exact.hash);
@@ -629,7 +656,7 @@ export async function grabTorrentDirect(
         }
       }
       if (!validImportPermission(latest) || !splitTags(latest.tags).includes(permission(latest, ticket))) return false;
-      approve(config.stateDir, permission(latest, ticket));
+      approve(config.stateDir, permission(latest, ticket), verifiedLocation(latest,savePath)!);
       enabled = true;
       return true;
     } catch {
@@ -981,6 +1008,9 @@ export async function recoverPendingImport(
   const one = matches[0];
   if (rawMatches(raw, [id]).length !== 1 || matches.length !== 1 || !one || aliasConflict(one, id) || !confirmedTransfer(one) ||
       one.category !== directDownloadCategory(media.kind)) throw refused();
+  const root = one.save_path ?? path.posix.join(DEFAULT_DOWNLOAD_ROOT,one.category!);
+  const location = verifiedLocation(one,root);
+  if (!location) throw refused();
   const hash = transferId(one.hash);
   const tags = splitTags(one.tags);
   const tickets = tags.filter(tag => tag.startsWith("churn-request-"));
@@ -1021,6 +1051,9 @@ export async function recoverPendingImport(
         ![current.hash, current.infohash_v1, current.infohash_v2].some(h => transferId(h) === id) ||
         !confirmedTransfer(current) || current.category !== one.category) throw refused();
     stable(current);
+    const updated = verifiedLocation(current, root);
+    if (!updated || (location.content && location.content !== updated.content)) throw refused();
+    location.content = updated.content;
     const observed = splitTags(current.tags);
     const wanted = staged ? required : required.filter(t => t !== DIRECT_PENDING_TAG && !tickets.includes(t));
     if (observed.includes(commitTag) !== committed || (!rollback && !observed.includes(permission(current, binding))) || !matchesStaging(observed, wanted) || observed.includes(DIRECT_IMPORTED_TAG) || !validImportPermission(current, committed)) throw refused();
@@ -1045,7 +1078,7 @@ export async function recoverPendingImport(
     try {
       await client.addTags([hash], [commitTag]);
       await verify(false, true);
-      approve(stateDir, replacement);
+      approve(stateDir, replacement, location);
     } catch (error) {
       await client.removeTags([hash], [commitTag]).catch(() => {});
       throw error;

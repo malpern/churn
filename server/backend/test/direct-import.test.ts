@@ -638,3 +638,51 @@ it.each(["rollback","late","beforeSend"])("resumes import journal after restart 
     expect(writes).toBe(mode === "rollback" ? 0 : 1);
   }
 });
+
+it("limits lost dispatch attempts to two per scan", async () => {
+  let sends = 0;
+  const fake = fakes({start:async () => { sends++; throw new Error("response lost"); }});
+  await importer(fake.deps,{t:0}).poll(["a","b","c"].map(c => torrent({hash:c.repeat(40)})));
+  expect(sends).toBe(2);
+});
+
+it("allows a command without an ID time to land before warning", async () => {
+  const fake = fakes({start:async () => ({})});
+  const clock = {t:0}, run = importer(fake.deps,clock);
+  await run.poll([torrent()]);
+  const marked = torrent({tags:"churn-direct,churn-import,churn-series-3,churn-imported"});
+  clock.t = 5000;
+  await run.poll([marked]);
+  fake.finish(40);
+  clock.t = 61000;
+  await run.poll([marked]);
+  expect(fake.calls).not.toContain("add aaaa churn-import-failed");
+});
+
+it.each(["safe","history","active","changed"])("manual retry after restart requires independent evidence: %s", async mode => {
+  const settings = config();
+  let row = torrent(), time = 1000, sends = 0;
+  const fake = fakes({
+    queue:async () => [row],
+    addTags:async (_, tags) => { row = {...row,tags:row.tags+","+tags.join(",")}; },
+    removeTags:async (_, tags) => { row = {...row,tags:row.tags!.split(",").filter(t => !tags.includes(t)).join(",")}; },
+    start:async () => { sends++; throw new Error("no reply"); },
+    history:async () => mode === "history" ? [{seriesId:3,episodeId:12}] : [],
+    commands:async () => mode === "active" ? [{name:"ManualImport",status:"queued"}] : [],
+  });
+  const make = () => createDirectImporter(settings,{deps:fake.deps,now:()=>time});
+  await make().poll([row]);
+  time += 3 * 3600000;
+  if (mode === "changed") fake.finish(17);
+  const restarted = make();
+  if (mode === "safe") {
+    await restarted.authorizeRetry(HASH, "churn-series-3");
+    expect(row.tags).not.toContain("churn-imported");
+    await make().poll([row]);
+    expect(sends).toBe(2);
+  } else {
+    await expect(restarted.authorizeRetry(HASH, "churn-series-3")).rejects.toThrow();
+    expect(row.tags).toContain("churn-imported");
+    expect(sends).toBe(1);
+  }
+});

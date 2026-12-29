@@ -594,6 +594,10 @@ export function createArrClient(service: ArrServiceId, config: ServiceConfig, ti
       return get<ServarrManualImportItem[]>(`/api/v3/manualimport?${query.toString()}`);
     },
 
+    async getCommands(): Promise<ServarrCommand[]> {
+      return get<ServarrCommand[]>("/api/v3/command");
+    },
+
     async getCommand(id: number): Promise<ServarrCommand> {
       return get<ServarrCommand>(`/api/v3/command/${id}`);
     },
