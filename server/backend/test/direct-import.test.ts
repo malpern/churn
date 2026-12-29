@@ -388,11 +388,17 @@ it("never asks for a preview of filesystem root", async () => {
 
 it("excludes skipped, incomplete and unverified torrent members", () => {
   expect(completedNames([{ name: "done", priority: 1, progress: 1 }, { name: "skip", priority: 0, progress: 1 },
-    { name: "partial", progress: 0.5 }, { name: "unknown" }])).toEqual(["done"]);
+    { name: "partial", priority: 1, progress: 0.5 }, { name: "unknown", priority: 1 }, { name: "unselected", progress: 1 }])).toEqual(["done"]);
 });
 
 it("keeps the sole selected member of a rootless pack", async () => {
   const fake = fakes();
   await importer(fake.deps, { t: 0 }).poll([torrent({ content_path: "/data/churn-tv" })]);
   expect(fake.started).toEqual([[expect.objectContaining({path: episodeItem.path})]]);
+});
+
+it("does not collapse a sibling with trailing filename space into a selected file", async () => {
+  const fake = fakes({ preview: async () => [{ ...episodeItem, path: episodeItem.path + " " }, episodeItem] });
+  await importer(fake.deps, { t: 0 }).poll([torrent()]);
+  expect(fake.started).toEqual([[expect.objectContaining({ path: episodeItem.path })]]);
 });

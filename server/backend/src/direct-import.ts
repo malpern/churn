@@ -130,7 +130,7 @@ export function importableFiles(
 ): DirectImportFile[] {
   const files: DirectImportFile[] = [];
   for (const item of items) {
-    const filePath = item.path?.trim();
+    const filePath = item.path;
     if (!filePath || (item.rejections ?? []).some((r) => /\bsample\b/i.test(r.reason ?? ""))) {
       continue;
     }
@@ -223,12 +223,12 @@ export function createDirectImporter(
   ): Promise<boolean> {
     const name = torrent.name?.trim() || hash;
     const link = parseMediaDownloadTag(torrent.tags);
-    const folder = torrent.content_path?.trim();
+    const folder = torrent.content_path;
     if (!link || !folder) {
       await giveUp(hash, name, "it has no media link or content path");
       return false;
     }
-    const save = torrent.save_path?.trim();
+    const save = torrent.save_path;
     const relative = save ? path.posix.relative(save, folder) : undefined;
     if (!save || !path.posix.isAbsolute(save) || !path.posix.isAbsolute(folder) ||
         folder.split("/").includes("..") || save.split("/").includes("..") ||
@@ -253,7 +253,7 @@ export function createDirectImporter(
         return false;
       }
       const items = (await previewFor(service, location, single))
-        .filter(item => item.path && allowed.has(path.posix.normalize(item.path.trim())));
+        .filter(item => item.path && allowed.has(item.path));
       files = importableFiles(items, link.kind, link.arrId);
       if (files.length === 0) {
         const reasons = items
@@ -312,7 +312,7 @@ export function createDirectImporter(
     const root = path.posix.normalize(folder);
     if (!path.posix.isAbsolute(root) || root === "/") return [];
     const selected = (item: ServarrManualImportItem) => {
-      const file = item.path?.trim();
+      const file = item.path;
       if (!file || !path.posix.isAbsolute(file) || file.split("/").includes("..")) return false;
       const relative = path.posix.relative(root, file);
       return relative !== ".." && !relative.startsWith("../");
@@ -320,7 +320,7 @@ export function createDirectImporter(
     // A single-file torrent can have its filename as content_path. Some
     // versions accept only a directory. Never submit its siblings.
     if (single) {
-      const exact = (item: ServarrManualImportItem) => selected(item) && path.posix.normalize(item.path!.trim()) === root;
+      const exact = (item: ServarrManualImportItem) => selected(item) && path.posix.normalize(item.path!) === root;
       const direct = await deps.preview(service, { folder: root }).catch(() => []);
       if (direct.some(exact)) return direct.filter(exact);
       const parent = path.posix.dirname(root);
@@ -416,7 +416,7 @@ export function createDirectImporter(
 }
 
 export function completedNames(files: QbittorrentTorrentFile[]): string[] {
-  return files.filter(file => file.priority !== 0 && (file.progress ?? 0) >= 1)
+  return files.filter(file => typeof file.priority === "number" && file.priority > 0 && file.progress === 1)
     .map(file => file.name ?? "");
 }
 
