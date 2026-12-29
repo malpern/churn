@@ -33,6 +33,7 @@ function config(): AppConfig {
 function torrent(overrides: Partial<QbittorrentTorrent> = {}): QbittorrentTorrent {
   return {
     hash: HASH,
+    category: overrides.tags?.includes("churn-movie-") ? "churn-movies" : "churn-tv",
     state: "uploading",
     name: "Show.S01E02.1080p",
     progress: 1,
@@ -840,7 +841,7 @@ it("retires a failed preparation after three throwing marker writes",async () =>
   expect(fake.started).toHaveLength(0);
 });
 
-it.each(["aliasLate","pinnedAgain","aliasReconcile","sentAgain","partialTerminal","retrySwitch","forgotten","repairLost","runningSwitch","lostSwitch","lateDeselect","pendingExpansion","vanished","tracked","round","pack","joined","twice","outage","retarget","exhaust","incomplete","expanded","mixed","moved","history","replaced","prepared","deleted","unrelated","newId","legacyPrepared","legacyReplaced","legacyDeleted"])("resumes a verified dispatch after restart: %s",async mode => {
+it.each(["retryRegrab","aliasLate","pinnedAgain","aliasReconcile","sentAgain","partialTerminal","retrySwitch","forgotten","repairLost","runningSwitch","lostSwitch","lateDeselect","pendingExpansion","vanished","tracked","round","pack","joined","twice","outage","retarget","exhaust","incomplete","expanded","mixed","moved","history","replaced","prepared","deleted","unrelated","newId","legacyPrepared","legacyReplaced","legacyDeleted"])("resumes a verified dispatch after restart: %s",async mode => {
   const settings = config();
   let t = mode === "round" ? 1500 : 1000, landed = false, sends = 0, queries = 0, outage = false;
   let tags:string[] = [];
@@ -878,7 +879,7 @@ it.each(["aliasLate","pinnedAgain","aliasReconcile","sentAgain","partialTerminal
     queue:async () => outage && mode !== "outage" && mode !== "retarget" ? [] : [row()],
     addTags:async (_,added) => {tags.push(...added); if(["prepared","legacyPrepared"].includes(mode) && t === 1000) outage = true;},
     removeTags:async (_,removed) => {tags = tags.filter(t => !removed.includes(t));},
-    start:async (_,files) => { payloads.push(files); sends++; if((mode === "retrySwitch" && sends === 1) || (mode === "repairLost" && sends === 2) || mode === "lostSwitch" || mode === "history" || ["replaced","legacyReplaced"].includes(mode)) throw new Error("lost"); return {id:99}; },
+    start:async (_,files) => { payloads.push(files); sends++; if((["retryRegrab","retrySwitch"].includes(mode) && sends === 1) || (mode === "repairLost" && sends === 2) || mode === "lostSwitch" || mode === "history" || ["replaced","legacyReplaced"].includes(mode)) throw new Error("lost"); return {id:99}; },
     fileIds:async target => pack ? new Map(target.episodeIds.map(id=>[id,landed && id !== missing && !(mode === "mixed" && id === 13) && id !== 14 ? id+50 : undefined])) : target.arrId === 9 ? new Map([[18,undefined]]) : new Map([[12,landed ? 77 : undefined]]),
     command:async (_,id) => {queries++; return {id,status:landed ? "completed" : "queued"};},
     commands:async () => [],
@@ -941,6 +942,15 @@ it.each(["aliasLate","pinnedAgain","aliasReconcile","sentAgain","partialTerminal
     };
     await poll();
     expect(tags).not.toContain("churn-import-failed");
+    expect(sends).toBe(1);
+    return;
+  }
+  if(mode==="retryRegrab") {
+    t+=7200000;
+    await make().authorizeRetry(HASH,"churn-series-3");
+    await verify("second");
+    landed=true;
+    await poll();
     expect(sends).toBe(1);
     return;
   }
@@ -1352,4 +1362,19 @@ it("allows checked recovery of a pre-upgrade dispatch marker",async()=>{
   await make().authorizeRetry(HASH,"churn-series-3");
   await make().poll([row]);
   expect(fake.started).toHaveLength(1);
+});
+
+it("rejects a malformed migration snapshot without freezing empty grants",()=>{
+  const settings=config();
+  expect(()=>migrateLegacyImports(settings.stateDir,{} as never)).toThrow();
+  migrateLegacyImports(settings.stateDir,[torrent()]);
+  expect(approved(settings.stateDir,torrent())).toBe(true);
+});
+it.each(["tv","churn-tv"])("never imports while in a watched category after %s",async category=>{
+  const settings=config();
+  migrateLegacyImports(settings.stateDir,[torrent({category})]);
+  let row=torrent({category:"tv"});
+  const fake=fakes({queue:async()=>[row],addTags:async(_,tags)=>{row={...row,tags:row.tags+","+tags.join(",")}}});
+  await createDirectImporter(settings,{deps:fake.deps}).poll([row]);
+  expect(fake.started).toHaveLength(0);
 });

@@ -248,7 +248,7 @@ export function createDirectImporter(
       for (const candidate of [digest(id),existsSync(aliasFile(id)) ? readFileSync(aliasFile(id),"utf8") : null]) {
         if (!candidate) continue;
         if (!/^[0-9a-f]{64}$/.test(candidate)) throw new Error("invalid import index");
-        if (existsSync(path.join(records,candidate)) || existsSync(path.join(records,"repair-"+candidate))) found.add(candidate);
+        if (existsSync(path.join(records,"checked-"+candidate)) || existsSync(path.join(records,candidate)) || existsSync(path.join(records,"repair-"+candidate))) found.add(candidate);
       }
     }
     if (found.size > 1) throw new Error("conflicting import identities");
@@ -265,16 +265,29 @@ export function createDirectImporter(
     return digest(JSON.stringify([[...allowed].sort(),files.map(file =>
       JSON.stringify([file.path,file.movieId,[...(file.episodeIds ?? [])].sort()])).sort()]));
   }
+  const checked = (row:QbittorrentTorrent) => path.join(records,"checked-"+recordId(row));
   function retryState(row:QbittorrentTorrent): ImportState {
     const file = budget(row);
     const saved = existsSync(file) ? JSON.parse(readFileSync(file,"utf8")) : {attempts:0,nextTryAt:0};
     if (!Number.isSafeInteger(saved.attempts) || saved.attempts < 0 || !Number.isFinite(saved.nextTryAt)) {
       throw new Error("invalid retry state");
     }
-    return {original:row,selection:saved.selection,attempts:saved.attempts,nextTryAt:saved.nextTryAt};
+    const selection = existsSync(checked(row)) ? readFileSync(checked(row),"utf8") : saved.selection;
+    return {original:row,selection,attempts:saved.attempts,nextTryAt:saved.nextTryAt};
   }
 
   function saveBudget(state:ImportState) {
+    if (state.selection) {
+      const file=checked(state.original);
+      mkdirSync(records,{recursive:true});
+      for (const id of aliases(state.original)) {
+        const index=aliasFile(id);
+        writeFileSync(index+".tmp",path.basename(file).slice("checked-".length),{mode:0o600,flush:true});
+        renameSync(index+".tmp",index);
+      }
+      writeFileSync(file+".tmp",state.selection,{mode:0o600,flush:true});
+      renameSync(file+".tmp",file);
+    }
     const file = budget(state.original);
     mkdirSync(path.dirname(file),{recursive:true});
     writeFileSync(file + ".tmp",JSON.stringify({selection:state.selection,attempts:state.attempts,nextTryAt:state.nextTryAt}),{mode:0o600,flush:true});
@@ -418,6 +431,8 @@ export function createDirectImporter(
         continue;
       }
 
+      const media = parseMediaDownloadTag(torrent.tags);
+      if (!media || torrent.category !== (media.kind === "movie" ? "churn-movies" : "churn-tv")) continue;
       if (!approved(config.stateDir,torrent)) continue;
       let state: ImportState;
       try {
@@ -600,7 +615,7 @@ export function createDirectImporter(
       const verifiedRow = {...verified.find(t => normalizeInfoHash(t.hash) === hash)!};
       // An alias first seen during preview may resolve to another
       // outstanding dispatch. Never overwrite it with a new preparation.
-      if (existsSync(journal(verifiedRow)) || repair(verifiedRow) !== repair(torrent)) return false;
+      if (retryState(verifiedRow).selection !== state.selection || existsSync(journal(verifiedRow)) || repair(verifiedRow) !== repair(torrent)) return false;
       if (!state.selection && legacyOutstanding(config.stateDir,verifiedRow)) return false;
       torrent = verifiedRow;
       state.original = torrent;
@@ -649,7 +664,7 @@ export function createDirectImporter(
         }
         torrent = {...finalRows.find(t => normalizeInfoHash(t.hash) === hash)!};
       }
-      if (!state.selection && legacyOutstanding(config.stateDir,torrent)) {
+      if (retryState(torrent).selection !== state.selection || (!state.selection && legacyOutstanding(config.stateDir,torrent))) {
         await untag(hash,torrent);
         return false;
       }
@@ -775,6 +790,7 @@ export function createDirectImporter(
         }
         persist(original,{...saved,target:completedTarget,command:undefined,completed:true});
         rmSync(repair(original),{force:true});
+        rmSync(checked(original),{force:true});
         rmSync(budget(original),{force:true});
         log(`direct import: ${original.name ?? hash} is in the library`);
         return;

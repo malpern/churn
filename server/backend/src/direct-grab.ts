@@ -426,6 +426,7 @@ function legacyKey(row:QbittorrentTorrent) {
     row.save_path, row.state === "metaDL" || row.state === "forcedMetaDL" ? null : row.content_path || null,importMetadata(row)])).digest("hex");
 }
 export function migrateLegacyImports(dir:string, rows:QbittorrentTorrent[]) {
+  if (!Array.isArray(rows) || queueEntries(rows).length !== rows.length) throw new Error("Incomplete migration snapshot");
   const file = legacyFile(dir);
   if (lstatSync(file,{throwIfNoEntry:false})) return;
   const eligible = queueEntries(rows).filter(row => transferId(row.hash) && !boundTicket(row) &&
@@ -625,7 +626,11 @@ export async function grabTorrentDirect(
       // the write and its read-back does not orphan the legacy transfer.
       const expected = {...torrent,tags:[...splitTags(torrent.tags),...missing].join(",")};
       const transition = receipt(config.stateDir,"backfill-"+legacyKey(expected));
-      if (!lstatSync(transition,{throwIfNoEntry:false})) publish(transition,[legacyKey(torrent)]);
+      if (!lstatSync(transition,{throwIfNoEntry:false})) {
+        const grants = JSON.parse(readFileSync(legacyFile(config.stateDir),"utf8"));
+        const key = legacyKey(torrent);
+        publish(transition,[grants.includes(key) ? key : legacyKey({...torrent,content_path:undefined})]);
+      }
       await client.addTags([hash], missing).catch(() => { throw refuse(); });
       const updated = await findExistingTorrent(client, release, false);
       if (!updated || transferId(updated.hash) !== hash || !approved(config.stateDir,updated) || !valid(updated, []) ||
