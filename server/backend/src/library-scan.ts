@@ -285,6 +285,7 @@ export function createLibraryScanWatcher(
         !isDirectDownloadTorrent(torrent) ||
         // Imported through an arr: its history event triggers the scan.
         isImportedDirectDownload(torrent) ||
+        torrent.tags?.split(",").some(t=>t.trim()==="churn-unverified" || t.trim().startsWith("churn-request-")) ||
         !isCompletedTorrent(torrent)
       ) {
         continue;

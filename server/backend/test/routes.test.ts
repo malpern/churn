@@ -4701,7 +4701,10 @@ describe("disk shares", () => {
     });
     expect(grabbed.statusCode).toBe(late ? 502 : 200);
     hidden = false;
-    if (late) await vi.waitFor(()=>expect(queue.tags).toContain("churn-verified-v1"),{timeout:5000});
+    if (late) await vi.waitFor(()=>{
+      expect(queue.tags).toContain("churn-verified-v1");
+      expect(existsSync(path.join(config.stateDir,"media-attribution.json"))).toBe(true);
+    },{timeout:5000});
 
     const stored = JSON.parse(
       readFileSync(

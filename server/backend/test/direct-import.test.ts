@@ -693,7 +693,7 @@ start:async () => ({})});
   expect(fake.calls).not.toContain("add aaaa churn-import-failed");
 });
 
-it.each(["lateSelection","lateCommand","lateHistory","safe","history","active","changed","otherEpisode","newPreview","newFile"])("manual retry after restart requires independent evidence: %s", async mode => {
+it.each(["lateFile","lateSelection","lateCommand","lateHistory","safe","history","active","changed","otherEpisode","newPreview","newFile"])("manual retry after restart requires independent evidence: %s", async mode => {
   const cfg = config();
   let row = torrent(), time = 1000, sends = 0;
   const fake = fakes({
@@ -709,11 +709,12 @@ it.each(["lateSelection","lateCommand","lateHistory","safe","history","active","
   time += 3 * 3600000;
   if (mode === "changed") fake.finish(17);
   const restarted = make();
-  if (["lateSelection","lateCommand","lateHistory","safe","otherEpisode","newPreview","newFile"].includes(mode)) {
+  if (["lateFile","lateSelection","lateCommand","lateHistory","safe","otherEpisode","newPreview","newFile"].includes(mode)) {
     await restarted.authorizeRetry(HASH, SERIES);
     expect(row.tags).not.toContain(SENT);
     if(mode.startsWith("late")){
       if(mode==="lateCommand") fake.deps.commands=async()=>[{name:"ManualImport",status:"queued"}];
+      else if(mode==="lateFile") fake.deps.commands=async()=>{fake.finish(17);return [];};
       else if(mode==="lateSelection") {
         let selected=true;
         const names=fake.deps.fileNames;
@@ -1366,6 +1367,17 @@ it("retires an unsent preparation if verifying the failure marker timed out",asy
   expect(row.tags).toContain(FAILED);
   await make().authorizeRetry(HASH,SERIES);
   expect(row.tags).not.toContain(FAILED);
+});
+
+it("refuses a legacy dispatch under another title",async()=>{
+  const cfg=config();
+  migrateLegacyImports(cfg.stateDir,[adding(torrent(),[SENT])]);
+  let row=torrent({tags:"churn-direct,churn-import,churn-series-9"});
+  await expect(recoverPendingImport({
+    getTorrents:async()=>[row],
+    addTags:async(_,tags)=>{row=adding(row,tags);},
+    removeTags:async(_,tags)=>{row=removing(row,tags);}
+  },{hash:HASH,media:"churn-series-9",owner:"-",coverage:"-"},cfg.stateDir)).rejects.toThrow();
 });
 
 it("does not let concurrent recovery overwrite the first verified path",async () => {

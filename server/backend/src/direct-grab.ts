@@ -7,7 +7,6 @@ import type { AppConfig } from "./config.js";
 import { ApiError, UpstreamError } from "./errors.js";
 import {
   createQbittorrentClient,
-  isActiveTorrent,
   normalizeInfoHash,
   type QbittorrentTorrent,
 } from "./upstream/qbittorrent.js";
@@ -458,7 +457,6 @@ export function migrateLegacyImports(dir:string, rows:QbittorrentTorrent[]) {
 
 // Called only after durable selection and absence checks by the operator path.
 export function legacyOutstanding(dir:string,row:QbittorrentTorrent) {
-  if (!boundTicket(row)) return false;
   const grants = JSON.parse(readFileSync(legacyFile(dir),"utf8"));
   return identities(row).some(id=>grants.includes("uncertain:"+id));
 }
@@ -823,6 +821,8 @@ export async function grabTorrentDirect(
       return false;
     }
   };
+  // Activity depends on the tag parser. Resolve it after module initialization.
+  const {isActiveTorrent} = await import("./qbittorrent-activity.js");
   const accounted = (t: QbittorrentTorrent) => {
     if (!options.quota || !ownerTag || bytes <= 0) return true;
     const tags = splitTags(t.tags);

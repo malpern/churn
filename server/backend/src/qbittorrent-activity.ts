@@ -20,7 +20,7 @@ import {
   tokenize,
   torrentBelongsToShow,
 } from "./qbittorrent-show.js";
-import { isActiveTorrent, type QbittorrentTorrent } from "./upstream/qbittorrent.js";
+import type { QbittorrentTorrent } from "./upstream/qbittorrent.js";
 import type {
   ServarrMovieResource,
   ServarrSeriesResource,
@@ -73,7 +73,24 @@ interface ActivityBucket {
   torrents: QbittorrentTorrent[];
 }
 
-export { isActiveTorrent } from "./upstream/qbittorrent.js";
+/** Active means still downloading; completed/seeding torrents are not shown. */
+export function isActiveTorrent(torrent: QbittorrentTorrent): boolean {
+  const progress = fraction(torrent.progress);
+  const size = positive(torrent.size);
+  const amountLeft = nonNegative(torrent.amount_left);
+  if (progress !== undefined && progress >= 0.999) {
+    return false;
+  }
+  if (progress === undefined && amountLeft === 0 && size !== undefined) {
+    return false;
+  }
+
+  const state = (torrent.state ?? "").trim().toLowerCase();
+  if (state.endsWith("up") || state === "uploading") {
+    return false;
+  }
+  return true;
+}
 
 /**
  * Group qBittorrent's active downloads by the local Sonarr/Radarr catalog.

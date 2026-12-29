@@ -431,7 +431,7 @@ describe("library scan watcher", () => {
     expect(removeTorrent).toHaveBeenCalledWith("blocked", true);
   });
 
-  it("keeps a direct torrent that contains only media files", async () => {
+  it.each(["",",churn-unverified",",churn-request-test"])("keeps a direct torrent that contains only media files: %s", async stage => {
     const nowMs = 1_000_000_000_000;
     const torrent = {
       hash: "clean-hash",
@@ -439,7 +439,7 @@ describe("library scan watcher", () => {
       progress: 1,
       completion_on: nowMs / 1_000 - 5,
       has_metadata: true,
-      tags: "churn-direct",
+      tags: "churn-direct"+stage,
     };
     const { watcher, refresh, removeTorrent, getTorrentFiles } = watcherFor([], {
       now: () => nowMs,
@@ -453,7 +453,7 @@ describe("library scan watcher", () => {
     await watcher.pollOnce();
     expect(getTorrentFiles).toHaveBeenCalledTimes(1);
     expect(removeTorrent).not.toHaveBeenCalled();
-    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(refresh).toHaveBeenCalledTimes(stage ? 0 : 1);
   });
 
   it("retries a direct download until Jellyfin exposes it", async () => {

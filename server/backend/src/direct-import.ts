@@ -515,7 +515,7 @@ export function createDirectImporter(
   }
 
   /** Returns true when an import was sent to the arr. */
-  const unresolved = (row:QbittorrentTorrent) => !existsSync(repair(row)) && legacyOutstanding(config.stateDir,row);
+  const unresolved = (row:QbittorrentTorrent) => !!boundTicket(row) && !existsSync(repair(row)) && legacyOutstanding(config.stateDir,row);
   async function idle(service:ArrServiceId) {
     const commands=await deps.commands?.(service);
     return Array.isArray(commands) && commands.every(c=>c.name && (!c.name.toLowerCase().includes("manualimport") ||
@@ -682,16 +682,6 @@ export function createDirectImporter(
         await untag(hash,torrent);
         return false;
       }
-      if (state.selection || existsSync(repair(torrent))) {
-        const current = await deps.fileIds(target);
-        const finalRows = await deps.queue();
-        if ([...before.keys()].some(id => !current.has(id) || current.get(id) !== undefined) ||
-            !stillAuthorized(torrent,finalRows)) {
-          await untag(hash,torrent);
-          return false;
-        }
-        torrent = {...finalRows.find(t => normalizeInfoHash(t.hash) === hash)!};
-      }
       if (retryState(torrent).selection !== state.selection || (!state.selection && unresolved(torrent))) {
         await untag(hash,torrent);
         return false;
@@ -704,6 +694,14 @@ export function createDirectImporter(
         }
         if (!await idle(service)) {
           await fail(hash,name,state,"another import is active",true);
+          return false;
+        }
+      }
+      if (state.selection || existsSync(repair(torrent))) {
+        const current = await deps.fileIds(target);
+        if ([...before.keys()].some(id => !current.has(id) || current.get(id) !== undefined)) {
+          await untag(hash,torrent);
+          await giveUp(hash,torrent,name,"target changed");
           return false;
         }
       }

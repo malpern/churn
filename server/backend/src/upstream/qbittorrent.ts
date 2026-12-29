@@ -93,25 +93,6 @@ export interface QbittorrentAddTorrentResult {
 }
 
 /** qBittorrent accepts an optional `urn:btih:` prefix; compare bare hashes. */
-/** Active means still downloading; completed/seeding torrents are not shown. */
-export function isActiveTorrent(torrent: QbittorrentTorrent): boolean {
-  const progress = typeof torrent.progress === "number" && torrent.progress >= 0 && torrent.progress <= 1
-    ? torrent.progress : undefined;
-  const hasSize = typeof torrent.size === "number" && Number.isFinite(torrent.size) && torrent.size > 0;
-  if (progress !== undefined && progress >= 0.999) {
-    return false;
-  }
-  if (progress === undefined && torrent.amount_left === 0 && hasSize) {
-    return false;
-  }
-
-  const state = (torrent.state ?? "").trim().toLowerCase();
-  if (state.endsWith("up") || state === "uploading") {
-    return false;
-  }
-  return true;
-}
-
 export function normalizeInfoHash(value: string | undefined): string {
   return (value ?? "")
     .trim()
