@@ -72,7 +72,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
         if (mode === "extra") return [{ ...entry, tags: tags + ",churn-series-2" }];
         if (mode.startsWith("omit:")) return [{ ...entry, tags: tags.split(",").filter(t => !t.startsWith(mode.slice(5))).join(",") }];
         if (mode.startsWith("active:")) return [{ ...entry, state: mode.slice(7) }];
-        if (mode === "meta" && polls === 1) return [{ ...entry, size: 0, state: "metaDL" }];
+        if ((mode === "meta" || (mode === "earlySize" && !tags.includes("churn-import"))) && polls === 1) return [{ ...entry, size: 0, state: "metaDL" }];
         if (mode === "lateTags" && polls === 1) return [{ ...entry, tags: "" }];
         if (mode === "badTwin" || (mode === "lateTwin" && polls === 2)) return [entry, {...entry, hash: "d".repeat(40), name: 2 as never}];
         if (mode === "swapped" && polls === 1) return [{...entry, hash: "d".repeat(40), state: 5 as never}];
@@ -100,11 +100,11 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
       adds++;
       ticket = input.tags?.find(t => t.startsWith("churn-request-"));
       tags = (input.tags ?? []).filter(t => mode !== "lostMarker" || t !== "churn-unverified").join(",");
-      if (mode === "unsafe" || mode === "unsafeReject") tags = tags.replace("churn-unverified", "churn-import");
+      if (mode === "invisible" || mode === "unsafe" || mode === "unsafeReject") tags = tags.replace("churn-unverified", "churn-import");
       if (mode === "unauthorized" || mode === "http") throw new UpstreamError("qbittorrent", mode, "Rejected");
       if (mode === "duplicate") throw new UpstreamError("qbittorrent", "http", "Rejected");
       if (mode === "invalid") throw new UpstreamError("qbittorrent", "invalid_response", "Invalid response");
-      if (mode === "failure" || mode === "unsafeReject") return { added: 0, pending: 0, failed: 1, torrentIds: [] };
+      if (mode === "invisible" || mode === "failure" || mode === "unsafeReject") return { added: 0, pending: 0, failed: 1, torrentIds: [] };
       if (mode === "multiple") return { added: 2, pending: 0, failed: 0, torrentIds: [] };
       if (mode === "mixedResult") return { added: 1, pending: 0, failed: 1, torrentIds: [] };
       if (mode === "lost") throw new Error("connection lost");
@@ -119,7 +119,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
     },
   };
   const run = () => grabTorrentDirect(config,
-    { size: 42, infoHash: mode === "magnet:mismatch" ? "b".repeat(40) : mode === "badListing" ? "xyz" : mode === "zeroListing" ? "0".repeat(40) : mode === "magnet:zeros" ? undefined : mode === "lost" || mode === "swapped" || mode.startsWith("brief") ? undefined : mode.startsWith("magnet:") || ["incomplete", "different"].includes(mode) ? "c".repeat(40) : "b".repeat(40), title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: mode === "magnet:zeros" ? "magnet:?xt=urn:btih:" + "b".repeat(40) : mode === "ftp" ? "ftp://test.invalid/release" : mode.startsWith("invalidTopic:") ? "magnet:?xt=" + mode.slice(13) : mode.startsWith("magnet:conflict") ? "magnet:?xt=urn:btih:" + "a".repeat(40) + "&xt=urn:btih:" + "b".repeat(40) : mode === "magnet:btmh" ? "magnet:?xt=urn:btmh:1220" + "a".repeat(64) : mode.startsWith("magnet:") ? "magnet:?xt=urn:btih:" + "c".repeat(40) : "https://prowlarr.test/1/download?link=example" },
+    { size: 42, infoHash: mode === "magnet:mismatch" ? "b".repeat(40) : mode === "badListing" ? "xyz" : mode === "zeroListing" ? "0".repeat(40) : mode === "magnet:zeros" ? undefined : mode === "lost" || mode === "swapped" || mode.startsWith("brief") ? undefined : mode.startsWith("magnet:") || ["incomplete", "different"].includes(mode) ? "c".repeat(40) : "b".repeat(40), title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: mode === "earlySize" ? "magnet:?xt=urn:btih:" + "b".repeat(40) + "#title" : mode === "fragment" ? "magnet:?dn=Example#&xt=urn:btih:" + "b".repeat(40) : mode === "magnet:zeros" ? "magnet:?xt=urn:btih:" + "b".repeat(40) : mode === "ftp" ? "ftp://test.invalid/release" : mode.startsWith("invalidTopic:") ? "magnet:?xt=" + mode.slice(13) : mode.startsWith("magnet:conflict") ? "magnet:?xt=urn:btih:" + "a".repeat(40) + "&xt=urn:btih:" + "b".repeat(40) : mode === "magnet:btmh" ? "magnet:?xt=urn:btmh:1220" + "a".repeat(64) : mode.startsWith("magnet:") ? "magnet:?xt=urn:btih:" + "c".repeat(40) : "https://prowlarr.test/1/download?link=example" },
     { kind: "series", arrId: 1, title: "South Park", coverage: { seasonNumbers: [28], episodeNumbers: [1] } },
     { client, actor: { id: "sam", name: "Sam", isAdmin: false },
       quota: { reserve: async (_, n) => { accounting.push(n); }, release: (_, n) => { accounting.push(-n); } },
@@ -173,7 +173,7 @@ it.each(["unauthorized", "http"])("preserves a definitive %s rejection", async m
   const test = scenario(Infinity, 1, mode);
   await expect(test.run()).rejects.toMatchObject({ code: "qbittorrent_grab_failed" });
   expect(test.deferred).toHaveLength(0);
-  expect(test.removed).toEqual([test.ticket()]);
+  expect(test.removed).toEqual([]);
 });
 
 it("covers the full confirmation window and cleans up a late transfer independently", async () => {
@@ -197,13 +197,13 @@ it.each(["error", "missingFiles"])("checks even a structured success in %s", asy
   await expect(scenario(1, 0, state).run()).rejects.toMatchObject({ code: "download_unconfirmed" });
 });
 
-it("releases a timed out reservation exactly once even when cleanup fails", async () => {
+it("releases a timed out reservation without deleting its unresolved ticket", async () => {
   const test = scenario(Infinity, 1, "cleanup");
   await expect(test.run()).rejects.toMatchObject({ code: "download_unconfirmed" });
   expect(test.accounting).toEqual([42]);
   await test.deferred[0]!();
   expect(test.accounting).toEqual([42, -42]);
-  expect(test.removed).toEqual([test.ticket()]);
+  expect(test.removed).toEqual([]);
 });
 
 it("leaves time for a final queue read when reads take 100 ms", async () => {
@@ -281,7 +281,7 @@ it("waits for the persistent ownership and import tags even on structured succes
 it("releases a definitive structured rejection immediately", async () => {
   const test = scenario(1, 0, "failure");
   await expect(test.run()).rejects.toMatchObject({code: "qbittorrent_grab_failed"});
-  expect(test.counts().polls).toBe(1); // Cleanup verifies ticket absence.
+  expect(test.counts().polls).toBe(0); // Never strip a failed request ticket.
   expect(test.deferred).toHaveLength(0);
   expect(test.accounting).toEqual([42, -42]);
 });
@@ -528,4 +528,22 @@ it.each(["multiple", "mixedResult", "magnet:pendingNew"])("requires a single ver
   await expect(test.run()).rejects.toMatchObject({code:"download_unconfirmed"});
   await test.deferred[0]!();
   expect(test.importable()).toBe(false);
+});
+
+it("does not remove a hidden rejected transfer's last import safeguard", async () => {
+  const test = scenario(Infinity, 1, "invisible");
+  await expect(test.run()).rejects.toMatchObject({code:"qbittorrent_grab_failed"});
+  expect(test.importable()).toBe(false);
+});
+it("does not treat an exact topic in a fragment as an identity", async () => {
+  const test = scenario(1, 1, "fragment");
+  await expect(test.run()).rejects.toMatchObject({code:"conflicting_transfer"});
+  expect(test.counts().adds).toBe(0);
+});
+
+it("accounts for newly known size on authorization readback and ignores display fragments", async () => {
+  const test = scenario(1, 1, "earlySize");
+  await test.run();
+  expect(test.accounting).toEqual([42, -42]);
+  expect(test.deferred).toHaveLength(0);
 });

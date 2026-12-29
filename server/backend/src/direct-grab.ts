@@ -390,7 +390,7 @@ export async function grabTorrentDirect(
   }
 
   const magnet = /^magnet:/i.test(url);
-  const topics = magnet ? new URLSearchParams(url.slice(8)).getAll("xt").map(magnetTopic) : [];
+  const topics = magnet ? new URL(url).searchParams.getAll("xt").map(magnetTopic) : [];
   const ticket = "churn-request-" + randomUUID();
   const requestTags = [
     DIRECT_DOWNLOAD_TAG, DIRECT_PENDING_TAG, mediaTag,
@@ -469,6 +469,7 @@ export async function grabTorrentDirect(
       const verify = async (staged: boolean) => {
         const current = identify(await client.getTorrents(budget()));
         if (!current || transferId(current.hash) !== hash) return false;
+        if (accounted(current)) releaseStorage();
         if (clock() > end) return false;
         const observed = splitTags(current.tags);
         return observed.includes(DIRECT_PENDING_TAG) === staged &&
@@ -602,12 +603,9 @@ export async function grabTorrentDirect(
       releaseStorage();
       // Once authorization begins the ticket itself is also a safety gate.
       // Never strip it from an uncertain transfer as a housekeeping action.
-      if (options.signal?.aborted) return;
-      {
-        if ((!enabled && authorizedHash) || ambiguous) return;
-        const raw = await client.getTorrents(Math.min(1200, config.requestTimeoutMs)).catch(() => undefined);
-        if (!Array.isArray(raw) || ticketCount(raw, ticket) !== 0) return;
-      }
+      if (!enabled || ambiguous || options.signal?.aborted) return;
+      const raw = await client.getTorrents(Math.min(1200, config.requestTimeoutMs)).catch(() => undefined);
+      if (!Array.isArray(raw) || ticketCount(raw, ticket) !== 0) return;
       if (!options.signal?.aborted) await client.deleteRequestTag(ticket).catch(() => {
         console.warn("qBittorrent request tag cleanup failed");
       });
@@ -727,7 +725,7 @@ async function findExistingTorrent(
   const source = directDownloadSource(release) ?? "";
   const magnet = /^magnet:/i.test(source);
   const advertised = normalizeInfoHash(release.infoHash);
-  const topics = magnet ? new URLSearchParams(source.slice(8)).getAll("xt") : [];
+  const topics = magnet ? new URL(source).searchParams.getAll("xt") : [];
   const hashes = topics.map(magnetTopic).filter((id): id is string => !!id);
   if (!topics.length) {
     const id = transferId(advertised);
