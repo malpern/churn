@@ -193,8 +193,13 @@ export function isDirectDownloadTorrent(torrent: QbittorrentTorrent): boolean {
 }
 
 /** Status line for a finished direct download that is not playable yet. */
+const receiptPresent = Symbol("verified transfer");
+export function withImportStatus(torrents: QbittorrentTorrent[], dir: string): QbittorrentTorrent[] {
+  return torrents.map(row => boundTicket(row) ? {...row, [receiptPresent]: approved(dir, row)} : row);
+}
+
 export function finishedDirectDownloadMessage(
-  torrent: QbittorrentTorrent,
+  torrent: QbittorrentTorrent & { [receiptPresent]?: boolean },
   arrName: "Sonarr" | "Radarr",
 ): string {
   const tags = splitTags(torrent.tags);
@@ -204,7 +209,7 @@ export function finishedDirectDownloadMessage(
   if (tags.includes(DIRECT_IMPORT_FAILED_TAG)) {
     return `Download finished, but ${arrName} could not import it into the library.`;
   }
-  if (tags.includes(DIRECT_PENDING_TAG) || tags.some(tag => tag.startsWith("churn-request-")) ||
+  if ((boundTicket(torrent) && !torrent[receiptPresent]) || tags.includes(DIRECT_PENDING_TAG) || tags.some(tag => tag.startsWith("churn-request-")) ||
       (hasImportMarker(torrent) && !validImportPermission(torrent))) {
     return "Download finished, but Churn has not verified it for import. Check Downloads.";
   }

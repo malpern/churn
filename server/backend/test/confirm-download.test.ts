@@ -1,6 +1,6 @@
 import { importState } from "./import-state.js";
 import Fastify from "fastify";
-import { directGrabLifetime } from "../src/direct-grab.js";
+import { directGrabLifetime, finishedDirectDownloadMessage } from "../src/direct-grab.js";
 import { UpstreamError } from "../src/errors.js";
 import { awaitsDirectImport } from "../src/direct-import.js";
 import { expect, it } from "vitest";
@@ -672,4 +672,11 @@ it.each(["churn-unverified","churn-verified-v1"])("rejects an imported marker ap
     addTags: async (_, added) => { tags.push(...added); if (added.includes(when)) tags.push("churn-imported"); },
     removeTags: async (_, removed) => { tags = tags.filter(t => !removed.includes(t)); if (removed.includes(when)) tags.push("churn-imported"); },
   }, {hash, media,owner:"-",coverage:"-"}, importState())).rejects.toThrow();
+});
+
+it("reports missing durable approval after a restart", async () => {
+  const sample = scenario(1);
+  await sample.run();
+  const row = {hash:"b".repeat(40),state:"uploading",category:"churn-tv",progress:1,tags:sample.tags()};
+  expect(finishedDirectDownloadMessage(row, "Sonarr")).toContain("not verified");
 });

@@ -332,7 +332,12 @@ export function createDirectImporter(
 
     let command: ServarrCommand;
     try {
-      if (!deps.queue || !stillAuthorized(torrent, await deps.queue())) {
+      const rows = await deps.queue();
+      if (!stillAuthorized(torrent, rows)) {
+        if (stillAuthorized(torrent, rows, false)) {
+          rmSync(pending(torrent));
+          await fail(hash, name, state, "the downloader did not save the import marker");
+        }
         return false;
       }
       rmSync(pending(torrent));
@@ -348,8 +353,7 @@ export function createDirectImporter(
       if (!rejected) {
         // A lost response can hide an accepted command. Keep the marker.
         // Normal import history will trigger indexing if it succeeded.
-        states.delete(hash);
-        log("direct import: unknown dispatch outcome, check import history before retrying " + name);
+        await reconcileUncertain(hash, torrent, target, before);
         return false;
       }
       await untag(hash, torrent);
@@ -394,6 +398,19 @@ export function createDirectImporter(
     return (await deps.preview(service, { folder: root })).filter(selected);
   }
 
+  async function reconcileUncertain(hash: string, original: QbittorrentTorrent,
+      target: DirectImportTarget, before: DirectImportFileIds): Promise<void> {
+    states.delete(hash);
+    const after = await deps.fileIds(target).catch(() => undefined);
+    if (after && importLanded(before, after)) return;
+    log("direct import: status uncertain, check import history for " + (original.name ?? hash));
+    try {
+      if (deps.queue && stillAuthorized(original, await deps.queue())) {
+        await deps.addTags(hash, [DIRECT_IMPORT_FAILED_TAG]);
+      }
+    } catch { log("direct import: could not mark the unresolved command for " + hash); }
+  }
+
   async function follow(hash: string, torrent: QbittorrentTorrent, state: ImportState): Promise<void> {
     const running = state.running;
     if (!running) {
@@ -402,17 +419,7 @@ export function createDirectImporter(
     const name = torrent.name?.trim() || hash;
     const reconcile = async () => {
       if (now() - running.startedAt < timeoutMs) return;
-      states.delete(hash);
-      const after = await deps.fileIds(running.target).catch(() => undefined);
-      if (after && importLanded(running.before, after)) return;
-      // Preserve the dispatch marker. An uncertain outcome needs attention,
-      // never a second command. Mark only the verified original transfer.
-      log("direct import: status uncertain, check import history for " + name);
-      try {
-        if (deps.queue && stillAuthorized(running.original, await deps.queue())) {
-          await deps.addTags(hash, [DIRECT_IMPORT_FAILED_TAG]);
-        }
-      } catch { log("direct import: could not mark the unresolved command for " + name); }
+      await reconcileUncertain(hash, running.original, running.target, running.before);
     };
     let command: ServarrCommand;
     try {

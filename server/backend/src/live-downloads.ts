@@ -1,3 +1,4 @@
+import { withImportStatus } from "./direct-grab.js";
 import type { AppConfig } from "./config.js";
 import { movieTorrentActivity } from "./qbittorrent-activity.js";
 import { mapShowTorrentDownloads } from "./qbittorrent-show.js";
@@ -108,7 +109,7 @@ export async function loadQbittorrentTorrents(
     config.qbittorrent,
     Math.min(config.requestTimeoutMs, 2_000),
   );
-  return client.getTorrents();
+  return withImportStatus(await client.getTorrents(), config.stateDir);
 }
 
 export async function movieLiveDownload(

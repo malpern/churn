@@ -552,3 +552,25 @@ it("stops querying a missing command and flags the uncertain outcome", async () 
   expect(fake.calls).toContain("add aaaa churn-import-failed");
   expect(fake.started).toHaveLength(1);
 });
+
+it.each([false,true])("checks file IDs after a lost dispatch response, imported %s", async landed => {
+  let reads = 0;
+  const fake = fakes({
+    start:async () => { throw new Error("lost response"); },
+    fileIds:async () => new Map([[12, ++reads > 1 && landed ? 123 : undefined]])
+  });
+  const run = importer(fake.deps,{t:0});
+  await run.poll([torrent()]);
+  expect(reads).toBe(2);
+  expect(fake.calls.includes("add aaaa churn-import-failed")).toBe(!landed);
+  expect(fake.calls.includes("remove aaaa churn-imported")).toBe(false);
+});
+
+it("bounds rejected import marker writes", async () => {
+  const tags: string[] = [];
+  const fake = fakes({queue:async () => [torrent()],addTags:async (_, values) => { tags.push(...values); }});
+  const clock = {t:0}, run = importer(fake.deps,clock);
+  for (;clock.t<5000;clock.t+=1000) await run.poll([torrent()]);
+  expect(tags.slice(0,4)).toEqual(["churn-imported","churn-imported","churn-imported","churn-import-failed"]);
+  expect(fake.started).toHaveLength(0);
+});
