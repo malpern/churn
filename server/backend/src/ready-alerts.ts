@@ -99,6 +99,11 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
   const decisions = new Map<string,number>();
   const trim = () => {
     const cutoff=now()-REMEMBER_MS;
+    for (const [key, devices] of told) {
+      for (const [deviceId, time] of devices) if (time < cutoff) untell(key,deviceId);
+      if (!devices.size) told.delete(key);
+    }
+
     for (const [key,time] of decisions) if (Math.abs(time)<cutoff) decisions.delete(key);
 
   };
@@ -198,10 +203,6 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       if (!downloading.has(key)) title.leftAt ??= at;
       if (title.leftAt !== undefined && at - title.leftAt > GIVE_UP_MS) pending.delete(key);
     }
-    for (const [key, devices] of told) {
-      for (const [deviceId, time] of devices) if (at - time > REMEMBER_MS) untell(key,deviceId);
-      if (!devices.size) told.delete(key);
-    }
     return downloading;
   }
 
@@ -254,6 +255,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     // Without qBittorrent the list is empty, which would read as "all done".
     if (activity.services.some((service) => service.state !== "ok")) return;
     const at = now();
+    trim();
     const downloading = noteDownloads(activity, at);
 
     // Each person's library, read at most once a pass and only when needed.
@@ -324,6 +326,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       const at = Math.max(1,now());
       const pending = new Map<string,number>();
       const mine = new Set<string>();
+      const newTitles = new Set<string>();
       const prefix = "["+JSON.stringify(deviceId)+",";
       const used = [...decisions.keys()].filter(key=>key.startsWith(prefix)).length;
       for (const [index,key] of keys.entries()) {
@@ -336,9 +339,11 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         }
         if (sending.has(JSON.stringify([deviceId,key]))) throw new ApiError(503,"claim_pending","Push in progress. Please retry.");
         const grant=!told.get(key)?.has(deviceId);
+        if (grant) newTitles.add(key);
         if (id) pending.set(token,grant ? at : -at);
       }
-      if (used+pending.size>10000) throw new ApiError(429,"too_many_claims","Too many new alerts for this device.");
+      const retained = [...told.values()].filter(devices=>devices.has(deviceId)).length;
+      if ((pending.size && used+pending.size>10000) || (newTitles.size && retained+newTitles.size>10000)) throw new ApiError(429,"too_many_claims","Too many new alerts for this device.");
       const added = new Set<string>();
       for (const [index,key] of keys.entries()) {
         const id=claimIds?.[index]?.toLowerCase();

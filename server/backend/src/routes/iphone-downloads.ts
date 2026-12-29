@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { rename, rm, writeFile } from "node:fs/promises";
+import { readFileSync, renameSync } from "node:fs";
+import { rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { type AuthContext, requireAuth, type SessionStore } from "../auth.js";
@@ -26,7 +26,7 @@ interface Phone {
 /** Only IDs cross devices. The receiving iPhone resolves them against its own
  * authenticated movie library and uses its normal offline player. */
 export function registerIPhoneDownloads(app: FastifyInstance, sessions: SessionStore, stateDir: string,
-                                          now = Date.now): void {
+                                          now = Date.now, staged?: () => Promise<void>): void {
   const file = path.join(stateDir, "iphone-downloads.json");
   let phones: Phone[] = [];
   let available = true;
@@ -62,7 +62,7 @@ export function registerIPhoneDownloads(app: FastifyInstance, sessions: SessionS
   }
   // Serialize enqueue, receipt and cancellation. Publish only durable edits.
   let pending = Promise.resolve();
-  function edit<T>(action: (next: Phone[]) => T, publish?: (value: T) => void): Promise<T> {
+  function edit<T>(validate: (next: Phone[]) => void, action: (next: Phone[]) => T, publish?: (value: T) => void): Promise<T> {
     const result = pending.then(async () => {
       const next = phones.filter(active).map(p => ({
         ...p, requests: p.requests.filter(r => now() - r.created < lifetime).map(r => ({ ...r })),
@@ -71,8 +71,11 @@ export function registerIPhoneDownloads(app: FastifyInstance, sessions: SessionS
       if (JSON.stringify(next) !== JSON.stringify(phones)) {
         const tmp = file + "." + randomUUID();
         try {
-          await writeFile(tmp, JSON.stringify(next), { mode: 0o600, flag: "wx" });
-          await rename(tmp, file);
+          await writeFile(tmp, JSON.stringify(next), { mode: 0o600, flag: "wx", flush:true });
+          if (staged) await staged();
+          // No yield between the last authorization check and publication.
+          validate(next);
+          renameSync(tmp, file);
         } catch (error) {
           await rm(tmp, { force: true }).catch(() => undefined);
           throw error;
@@ -94,7 +97,7 @@ export function registerIPhoneDownloads(app: FastifyInstance, sessions: SessionS
     if (!current || current.deviceId !== auth.deviceId || current.user.id !== auth.user.id) {
       throw new ApiError(401, "unauthorized", "Sign in again");
     }
-    if (auth.kind !== "device" || auth.deviceKind !== kind) {
+    if (current.kind !== "device" || current.deviceKind !== kind || auth.kind !== "device" || auth.deviceKind !== kind) {
       throw new ApiError(403, "forbidden", "Use a paired " + kind);
     }
   }
@@ -120,6 +123,10 @@ export function registerIPhoneDownloads(app: FastifyInstance, sessions: SessionS
       throw new ApiError(400, "invalid_items", "Choose up to 50 movies");
     }
     await edit(next => {
+      check(auth, "computer");
+      const target=next.find(p=>p.id===body?.phoneId && p.userId===auth.user.id);
+      if (!target || !active(target) || !recent(target)) throw new ApiError(404,"not_found","Choose a signed-in iPhone");
+    }, next => {
       check(auth, "computer");
       const phone = next.find(p => p.id === body?.phoneId && p.userId === auth.user.id && recent(p));
       if (!phone) throw new ApiError(404, "not_found", "Choose a signed-in iPhone");
@@ -148,7 +155,7 @@ export function registerIPhoneDownloads(app: FastifyInstance, sessions: SessionS
         !received.every(receipt)) {
       throw new ApiError(400, "invalid_receipt", "Expected request IDs");
     }
-    return edit(next => {
+    const result = await edit(()=>check(auth,"phone"), next => {
       check(auth, "phone");
       let phone = next.find(p => p.device === auth.deviceId && p.userId === auth.user.id);
       if (!phone) {
@@ -160,5 +167,7 @@ export function registerIPhoneDownloads(app: FastifyInstance, sessions: SessionS
       phone.requests = phone.requests.filter(r => !received.includes(r.id));
       return { phoneId: phone.id, requests: phone.requests.map(({ id, itemId }) => ({ id, itemId })) };
     }, value => { heartbeats.set(value.phoneId, now()); });
+    check(auth,"phone");
+    return result;
   });
 }

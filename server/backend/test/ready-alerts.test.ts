@@ -264,3 +264,24 @@ for (const change of ["logout","person","session","registration"]) it.concurrent
   await checking;
   expect(requests).toHaveLength(0);
 });
+
+it.concurrent("expires a previous announcement without an activity check",ctx=>{
+  const {alerts,state}=fixture(ctx);
+  const key=["movie:329865"];
+  expect(alerts.claim("ada-phone",key,["old"])).toEqual(key);
+  state.now+=31*24*60*MINUTE;
+  expect(alerts.claim("ada-phone",key,["next"])).toEqual(key);
+  expect(alerts.claim("ada-phone",key,["next"])).toEqual(key);
+  expect(alerts.claim("ada-phone",key,["different"])).toEqual([]);
+});
+
+it.concurrent("bounds legacy and mixed title claims without losing replay",ctx=>{
+  const {alerts}=fixture(ctx);
+  const claim=()=>alerts.claim("ada-phone",["movie:0"],["original"]);
+  expect(claim()).toEqual(["movie:0"]);
+  for(let i=0;i<100;i++) alerts.claim("ada-phone",Array.from({length:100},(_,j)=>"movie:"+(100*i+j)));
+  expect(()=>alerts.claim("ada-phone",["movie:10001"])).toThrow(/too many/i);
+  expect(()=>alerts.claim("ada-phone",["movie:10002"],["new"])).toThrow(/too many/i);
+  expect(claim()).toEqual(["movie:0"]);
+  expect(alerts.claim("ada-mac",["movie:10001"])).toEqual(["movie:10001"]);
+});
