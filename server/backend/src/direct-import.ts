@@ -808,7 +808,7 @@ export function createDirectImporter(
       }
       const saved = readJournal(running.original);
       const members = command.body?.files;
-      if (command.id !== running.commandId || command.name?.toLowerCase() !== "manualimport" ||
+      if ((!members && !command.queued) || command.id !== running.commandId || command.name?.toLowerCase() !== "manualimport" ||
           (command.queued != null && !(Math.abs(Date.parse(command.queued)-running.startedAt) <= 60000)) ||
           (members != null && (!Array.isArray(members) || !members.length || members.some(file =>
             !file.path || !saved?.sources?.some(([,source]) => digest(file.path!) === source) ||

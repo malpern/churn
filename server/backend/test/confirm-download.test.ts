@@ -19,6 +19,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
   let tags = "";
   let ticket: string | undefined;
   const removed: string[] = [];
+  let lostRemoval = false;
   const mutations: string[][] = [];
   const config = { stateDir: importState(), requestTimeoutMs: 500, qbittorrent: { url: "http://test", apiKey: "fixture" } } as AppConfig;
   const client = {
@@ -26,6 +27,9 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
     ensureCategory: async () => {},
     removeTags: async (_hashes: string[], remove: string[]) => {
       mutations.push([..._hashes, ...remove]);
+      if (mode === "hybridRetry" && !lostRemoval && remove.some(tag=>tag.startsWith("churn-import-v1-"))) {
+        lostRemoval=true; throw new Error("unavailable");
+      }
       if (mode === "lateTwin" && polls === 1) throw new Error("retry");
       if (mode === "blocked" || (mode === "retryEnable" && polls <= 8)) throw new Error("cannot update tags");
       verifying = true;
@@ -95,7 +99,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
         if ((mode === "meta" || (mode === "earlySize" && !tags.includes("churn-import"))) && polls === 1) return [{ ...entry, size: 0, state: "metaDL" }];
         if (mode === "lateTags" && polls === 1) return [{ ...entry, tags: "" }];
         if (mode === "badTwin" || (mode === "lateTwin" && polls === 2)) return [entry, {...entry, hash: "d".repeat(40), name: 2 as never}];
-        if (mode === "hybrid" && tags.includes("churn-import-v1-")) return [{...entry, infohash_v1:"b".repeat(40), infohash_v2:"d".repeat(64)}];
+        if (mode.startsWith("hybrid") && tags.includes("churn-import-v1-")) return [{...entry, infohash_v1:"b".repeat(40), infohash_v2:"d".repeat(64)}];
         if (mode === "commitTwin" && tags.includes("churn-verified-v1")) return [entry, {...entry, hash: "d".repeat(40), tags: ticket!}];
         if (mode === "secondHolder" && !tags.includes(ticket!)) return [entry, {...entry, hash: "d".repeat(40), tags: ticket!}];
         if (mode === "truncated") return [{...entry, infohash_v2:"b".repeat(64)}];
@@ -642,8 +646,8 @@ it("rebinds a recovered hybrid to both verified identities", async () => {
   expect(awaitsDirectImport({...row(), infohash_v2:"e".repeat(64)})).toBe(false);
 });
 
-it("pins the second identity disclosed during staging", async () => {
-  const sample = scenario(1, 1, "hybrid");
+it.each(["hybrid","hybridRetry"])("pins the second identity disclosed during staging: %s", async mode => {
+  const sample = scenario(1, 1, mode);
   await sample.run();
   const row = {tags:sample.tags(),hash:"b".repeat(40),infohash_v1:"b".repeat(40),infohash_v2:"d".repeat(64),state:"uploading",progress:1,category:"churn-tv"};
   expect(awaitsDirectImport(row)).toBe(true);

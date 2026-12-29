@@ -74,7 +74,7 @@ function fakes(overrides: Partial<DirectImporterDeps> = {}) {
     },
     command: async (_service, id): Promise<ServarrCommand> => {
       calls.push(`command ${id}`);
-      return { id, name:"ManualImport", status };
+      return { id, name:"ManualImport",body:{files:started.at(-1)}, status };
     },
     fileIds: async (target): Promise<DirectImportFileIds> =>
       new Map((target.service === "radarr" ? [target.arrId] : target.episodeIds).map((id) => [id, fileId])),
@@ -1073,7 +1073,7 @@ it("keeps the retry deadline and three-attempt limit across restarts",async () =
     queue:async () => [row],
     addTags:async (_,tags) => {row = {...row,tags:row.tags+","+tags.join(",")};},
     removeTags:async (_,tags) => {row = {...row,tags:row.tags!.split(",").filter(tag => !tags.includes(tag)).join(",")};},
-    command:async () => ({id:77,name:"ManualImport",status:"failed"})
+    command:async () => ({id:77,name:"ManualImport",queued:new Date(t).toISOString(),status:"failed"})
   });
   const poll = () => createDirectImporter(settings,{deps:fake.deps,now:()=>t,retryMs:1000}).poll([row]);
   for (let i=0;i<5;i++) {
@@ -1243,14 +1243,14 @@ it("refuses legacy tags added to a staged transfer", async () => {
   await run();
   expect(fake.started).toHaveLength(0);
 });
-it.each(["wrongId","wrongType","wrongDate"])("refuses reused command after restart: %s",async mode=>{
+it.each(["wrongId","wrongType","wrongDate","missingEvidence"])("refuses reused command after restart: %s",async mode=>{
   const settings = config();
   let row=torrent(),t=500000;
   const fake=fakes({
     queue:async()=>[row],
     addTags:async(_,tags)=>{row={...row,tags:row.tags+","+tags.join(",")}},
     removeTags:async(_,tags)=>{row={...row,tags:row.tags!.split(",").filter(tag=>!tags.includes(tag)).join(",")}},
-    command:async()=>({id:mode==="wrongId"?15:77,name:mode==="wrongType"?"RefreshSeries":"ManualImport",queued:new Date(mode==="wrongDate"?0:t).toISOString(),status:"completed"})
+    command:async()=>({id:mode==="wrongId"?15:77,name:mode==="wrongType"?"RefreshSeries":"ManualImport",queued:mode==="missingEvidence"?undefined:new Date(mode==="wrongDate"?0:t).toISOString(),status:"completed"})
   });
   const poll=()=>createDirectImporter(settings,{deps:fake.deps,now:()=>t}).poll([row]);
   await poll();
@@ -1266,4 +1266,15 @@ it.each(["","/data/churn-tv/temporary"])("pins final legacy metadata after %s", 
   migrateLegacyImports(settings.stateDir,[torrent({state:"metaDL",content_path})]);
   expect(approved(settings.stateDir,torrent(),true)).toBe(true);
   expect(approved(settings.stateDir,torrent({content_path:"/data/churn-tv/other.mkv"}),true)).toBe(false);
+});
+
+it("preserves legacy completion when a marker disappears",async()=>{
+  const settings=config();
+  let row=torrent({tags:torrent().tags+",churn-imported"});
+  const fake=fakes({queue:async()=>[row],addTags:async(_,tags)=>{row={...row,tags:row.tags+","+tags.join(",")}}});
+  const poll=()=>createDirectImporter(settings,{deps:fake.deps}).poll([row]);
+  await poll();
+  row=torrent();
+  await poll();
+  expect(fake.started).toHaveLength(0);
 });

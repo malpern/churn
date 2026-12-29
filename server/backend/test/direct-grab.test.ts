@@ -105,7 +105,7 @@ describe("direct grab media tags", () => {
       getDefaultSavePath: async () => "/downloads/",
       ensureCategory: async (name: string) => { calls.push(name); throw new Error("exists"); },
       getTorrents: async () => tags.length ? [{
-        hash: release.infoHash, category, tags: tags.join(","), state: "metaDL", size: 42
+        hash: release.infoHash, category, tags: tags.join(","), state: "metaDL", size: 42, save_path:"/downloads/"+category
       }] : [],
       addTorrent: vi.fn(async (input: {tags?: string[]; category?: string}) => {
         calls.push("add");
@@ -188,6 +188,7 @@ describe("direct grab media tags", () => {
     const settings = config();
     const result = await grabTorrentDirect(settings, release, movie, {...timing, client: test.client, ...(owned ? {actor} : {})});
     expect(approved(settings.stateDir,(await test.client.getTorrents())[0]!)).toBe(true);
+    expect(approved(settings.stateDir,{...(await test.client.getTorrents())[0]!,state:"uploading",save_path:"/downloads/churn-movies",content_path:"/downloads/churn-movies/final.mkv"},true)).toBe(true);
     expect(result.alreadyDownloading).toBe(true);
     expect(test.client.addTags).toHaveBeenCalledWith([release.infoHash], ["churn-movie-7"]);
     expect(test.client.addTorrent).not.toHaveBeenCalled();

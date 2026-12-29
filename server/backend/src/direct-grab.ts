@@ -432,7 +432,7 @@ export function migrateLegacyImports(dir:string, rows:QbittorrentTorrent[]) {
     isDirectDownloadTorrent(row) && validImportPermission(row) &&
     !splitTags(row.tags).some(t=>t===DIRECT_PENDING_TAG || t.startsWith("churn-request-")) &&
     rawMatches(rows,identities(row)).length === 1);
-  try { publish(file,eligible.map(legacyKey)); }
+  try { publish(file,eligible.map(row => (splitTags(row.tags).includes(DIRECT_IMPORTED_TAG) ? "sent:" : "") + legacyKey(row))); }
   catch(error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
 }
 
@@ -444,6 +444,7 @@ export function approved(dir:string, row:QbittorrentTorrent, pin = false): boole
       const grants = JSON.parse(readFileSync(legacyFile(dir),"utf8"));
       if (!Array.isArray(grants)) return false;
       const granted = (key:string) => {
+        if (grants.includes("sent:"+key)) return splitTags(row.tags).includes(DIRECT_IMPORTED_TAG);
         if (grants.includes(key)) return true;
         const file = receipt(dir,"backfill-"+key);
         if (!lstatSync(file,{throwIfNoEntry:false})) return false;
@@ -454,7 +455,7 @@ export function approved(dir:string, row:QbittorrentTorrent, pin = false): boole
       // Metadata may finish after migration. Pin the first verified path
       // under the original save directory, just as for a new magnet.
       const pending = legacyKey({...row,content_path:undefined});
-      if (!grants.includes(pending) || !row.save_path) return false;
+      if (!granted(pending) || !row.save_path) return false;
       const location = verifiedLocation(row,row.save_path);
       if (!location?.content) return false;
       const file = receipt(dir,"legacy-"+pending);
@@ -677,8 +678,13 @@ export async function grabTorrentDirect(
     }
     const staged = tags.includes(DIRECT_PENDING_TAG) || holders === 1;
     if ((staged && tags.includes(commitTag)) || tags.includes(DIRECT_IMPORTED_TAG)) return undefined;
-    if (hasImportMarker(exact) && (!validImportPermission(exact, false) || boundTicket(exact) !== ticket)) return undefined;
-    if (transitionAttempted && (!validImportPermission(exact, false) || hash !== authorizedHash)) return undefined;
+    const markers = tags.filter(t => t.startsWith(permissionPrefix));
+    const strengthening = transitionAttempted && !staged && !tags.includes(commitTag) &&
+      hash === authorizedHash && markers.length === 2 && new Set(markers).size === 2 &&
+      markers.includes(permission(exact,ticket)) &&
+      markers.every(marker => [1,2,3].some(mask=>marker===permission(exact,ticket,mask)));
+    if (!strengthening && hasImportMarker(exact) && (!validImportPermission(exact, false) || boundTicket(exact) !== ticket)) return undefined;
+    if (!strengthening && transitionAttempted && (!validImportPermission(exact, false) || hash !== authorizedHash)) return undefined;
     const required = transitionAttempted ? requestTags.filter(t =>
       (t !== DIRECT_PENDING_TAG && t !== ticket) || tags.includes(t)) : requestTags;
     if (!matchesStaging(tags, required)) return undefined;
@@ -741,9 +747,9 @@ export async function grabTorrentDirect(
         // the stronger binding before enabling dispatch.
         const full = permission(latest, ticket);
         const previous = splitTags(latest.tags).filter(t => t.startsWith(permissionPrefix));
-        if (!previous.includes(full)) {
-          await client.addTags([hash], [full], budget());
-          await client.removeTags([hash], previous, budget());
+        if (!previous.includes(full) || previous.length > 1) {
+          if (!previous.includes(full)) await client.addTags([hash], [full], budget());
+          await client.removeTags([hash], previous.filter(marker=>marker!==full), budget());
           if (!await verify(false) || !splitTags(latest.tags).includes(full)) return false;
         }
         let committed = false;
