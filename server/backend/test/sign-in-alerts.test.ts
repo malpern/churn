@@ -120,14 +120,6 @@ describe("ready alerts", () => {
     expect((await claim(["movie:1", "movie:3"])).json()).toEqual({ keys: ["movie:3"] });
     expect((await claim(["../etc"])).statusCode).toBe(400);
     expect((await claim("movie:1")).statusCode).toBe(400);
-    const retry = (claimIds:unknown) => app.inject({method:"POST",url:"/api/v1/ready-alerts/claim",headers:phone,
-      payload:{keys:["movie:4"],claimIds}});
-    const ids=["f276f860-3e21-456c-a263-5436ab459327"];
-    expect((await retry(ids)).json()).toEqual({keys:["movie:4"]});
-    expect((await retry(ids)).json()).toEqual({keys:["movie:4"]});
-    expect((await retry([])).statusCode).toBe(400);
-    expect((await retry(["bad"])).statusCode).toBe(400);
-    expect((await app.inject({method:"POST",url:"/api/v1/ready-alerts/claim",headers:phone,payload:{keys:["movie:4","movie:4"],claimIds:[...ids,...ids]}})).json()).toEqual({keys:["movie:4"]});
     await app.close();
   });
 

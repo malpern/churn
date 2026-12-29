@@ -61,20 +61,7 @@ export function registerSignInAlertRoutes(
     if (!Array.isArray(keys) || keys.length > MAX_CLAIMS || !keys.every((key) => typeof key === "string" && KEY_PATTERN.test(key))) {
       throw new ApiError(400, "invalid_keys", "keys must be titles such as movie:438631 or series:371980");
     }
-    const ids=(request.body as {claimIds?:unknown}).claimIds;
-    if (ids !== undefined && (!Array.isArray(ids) || ids.length !== keys.length ||
-        !ids.every(id=>typeof id === "string" && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)))) {
-      throw new ApiError(400,"invalid_claim_ids","Each title needs a claim identifier.");
-    }
-    if (Array.isArray(ids)) {
-      const byTitle = new Map<string,string>();
-      for (const [i,key] of keys.entries()) {
-        const id = (ids[i] as string).toLowerCase();
-        if (byTitle.has(key) && byTitle.get(key)!==id) throw new ApiError(400,"conflicting_claim","Use one claim per title.");
-        byTitle.set(key,id);
-      }
-    }
-    return { keys: deps.ready.claim(auth.deviceId, keys as string[],ids as string[]|undefined) };
+    return { keys: deps.ready.claim(auth.deviceId, keys as string[]) };
   });
 
   app.delete("/api/sign-in-alerts", async (request, reply) => {

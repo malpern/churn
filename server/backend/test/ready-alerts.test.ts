@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
@@ -24,7 +24,7 @@ function fixture({ onTestFinished }: { onTestFinished: (cleanup: () => void) => 
   onTestFinished(() => rmSync(stateDir, { recursive: true, force: true }));
   const store = createSignInAlertStore({ stateDir });
   const requests: ApnsRequest[] = [];
-  const answers: (ApnsResult | Promise<ApnsResult>)[] = [];
+  const answers: ApnsResult[] = [];
   const state = {
     devices: undefined as undefined | (() => {deviceId:string; userId:string; accessToken:string; deviceKind:string}[]),
     onLibrary: undefined as undefined | (() => Promise<void>),
@@ -168,82 +168,6 @@ it.concurrent("forgets a dead token, tries again after a refusal, and never tell
   expect(store.get("ada-phone")).toBeUndefined();
 });
 
-it.concurrent("replays a lost local claim only to its request on that device after restart",ctx=>{
-  const {alerts,build}=fixture(ctx);
-  const keys=["movie:329865"];
-  const ids=["f276f860-3e21-456c-a263-5436ab459327"];
-  expect(alerts.claim("ada-phone",keys,ids)).toEqual(keys);
-  const next=build();
-  expect(next.claim("ada-phone",keys,ids)).toEqual(keys);
-  expect(next.claim("ada-phone",keys,["f276f860-3e21-456c-a263-5436ab459328"])).toEqual([]);
-  expect(next.claim("ada-phone",keys)).toEqual([]);
-  expect(next.claim("ada-mac",keys)).toEqual(keys);
-  expect(next.claim("ada-mac",keys,ids)).toEqual([]);
-});
-
-it.concurrent("a replay cannot consume the next download of the same title",async ctx=>{
-  const {alerts,build,state,pass}=fixture(ctx);
-  const keys=["movie:329865"];
-  const ids=["f276f860-3e21-456c-a263-5436ab459327"];
-  expect(alerts.claim("ada-phone",keys,ids)).toEqual(keys);
-  expect(alerts.claim("ada-phone",keys,ids.map(id=>id.toUpperCase()))).toEqual(keys);
-  state.downloads=[movie];
-  await pass(MINUTE);
-  const next=build();
-  expect(next.claim("ada-phone",keys,ids)).toEqual(keys);
-  expect(next.claim("ada-phone",keys,["f276f860-3e21-456c-a263-5436ab459328"])).toEqual(keys);
-});
-
-it.concurrent("rejects an unsaved claim and permits retry after restart", ctx=>{
-  const {alerts,stateDir,build}=fixture(ctx);
-  const target=path.join(stateDir,"ready-alerts.json");
-  mkdirSync(target);
-  const claim=()=>alerts.claim("ada-phone",["movie:1"],["first"]);
-  expect(claim).toThrow();
-  rmSync(target,{recursive:true});
-  expect(alerts.claim("ada-phone",["movie:1"],["second"])).toEqual(["movie:1"]);
-  expect(build().claim("ada-phone",["movie:1"],["first"])).toEqual([]);
-});
-
-it.concurrent("one device at its limit cannot evict other decisions",async ctx=>{
-  const {alerts,state,pass,build}=fixture(ctx);
-  const keys=["movie:329865"];
-  expect(alerts.claim("ada-phone",keys,["first"])).toEqual(keys);
-  for(let i=0;i<50;i++){
-    const batch=Array.from({length:200},(_,j)=>"movie:"+(200*i+j));
-    alerts.claim("ada-mac",batch,batch);
-  }
-  expect(()=>alerts.claim("ada-mac",["movie:10001"],["extra"])).toThrow();
-  state.downloads=[movie];
-  await pass(MINUTE);
-  const next=build();
-  expect(next.claim("ada-phone",keys,["first"])).toEqual(keys);
-  expect(next.claim("ada-phone",keys,["second"])).toEqual(keys);
-  expect(next.claim("ada-mac",["movie:1"],["movie:1"])).toEqual(["movie:1"]);
-});
-
-it.concurrent("retries the same claim after a pending push fails",async ctx=>{
-  const {state,answers,alerts,pass,requests}=fixture(ctx);
-  state.signedIn=state.signedIn.slice(0,1);
-  state.downloads=[movie];
-  await pass(MINUTE);
-  state.downloads=[];
-  state.libraries.ada=[inLibrary("Movie",329865,new Date(state.now).toISOString())];
-  let complete!:(value:ApnsResult)=>void;
-  answers.push(new Promise(resolve=>{complete=resolve}));
-  await pass(SECOND);
-  state.now+=10*MINUTE;
-  const checking=alerts.check();
-  const claim=()=>alerts.claim("ada-phone",["movie:329865"],["attempt"]);
-  try {
-    for(let i=0;i<100 && !requests.length;i++) await Promise.resolve();
-    expect(requests).toHaveLength(1);
-    expect(claim).toThrow(/retry/i);
-  } finally { complete({status:503}); await checking; }
-  expect(claim()).toEqual(["movie:329865"]);
-  expect(claim()).toEqual(["movie:329865"]);
-});
-
 for (const change of ["logout","person","session","registration"]) it.concurrent("checks the recipient after a suspended read: "+change,async ctx=>{
   const {state,store,alerts,pass,requests}=fixture(ctx);
   state.signedIn=state.signedIn.slice(0,1);
@@ -265,27 +189,6 @@ for (const change of ["logout","person","session","registration"]) it.concurrent
   resume();
   await checking;
   expect(requests).toHaveLength(0);
-});
-
-it.concurrent("expires a previous announcement without an activity check",ctx=>{
-  const {alerts,state}=fixture(ctx);
-  const key=["movie:329865"];
-  expect(alerts.claim("ada-phone",key,["old"])).toEqual(key);
-  state.now+=31*24*60*MINUTE;
-  expect(alerts.claim("ada-phone",key,["next"])).toEqual(key);
-  expect(alerts.claim("ada-phone",key,["next"])).toEqual(key);
-  expect(alerts.claim("ada-phone",key,["different"])).toEqual([]);
-});
-
-it.concurrent("bounds legacy and mixed title claims without losing replay",ctx=>{
-  const {alerts}=fixture(ctx);
-  const claim=()=>alerts.claim("ada-phone",["movie:0"],["original"]);
-  expect(claim()).toEqual(["movie:0"]);
-  for(let i=0;i<100;i++) alerts.claim("ada-phone",Array.from({length:100},(_,j)=>"movie:"+(100*i+j)));
-  expect(()=>alerts.claim("ada-phone",["movie:10001"])).toThrow(/too many/i);
-  expect(()=>alerts.claim("ada-phone",["movie:10002"],["new"])).toThrow(/too many/i);
-  expect(claim()).toEqual(["movie:0"]);
-  expect(alerts.claim("ada-mac",["movie:10001"])).toEqual(["movie:10001"]);
 });
 
 it.concurrent("drops a device expiring during a library read before the next sweep", async ctx=>{

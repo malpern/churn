@@ -3,7 +3,6 @@ import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import type { ApnsSender } from "./apns.js";
-import { ApiError } from "./errors.js";
 import { tokenTail } from "./live-activity-push.js";
 import { summaryKey } from "./live-activity-summary.js";
 import type { SignInAlertRegistration, SignInAlertStore } from "./sign-in-alerts.js";
@@ -55,7 +54,6 @@ interface State {
   pending: Record<string, Pending>;
   /** Title key, then device id: when that device was told, Unix ms. */
   told: Record<string, Record<string, number>>;
-  decisions?: Record<string,number>;
 }
 
 export interface ReadyDevice {
@@ -94,20 +92,6 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
   const log = options.log ?? { info: () => {}, warn: () => {} };
   const file = path.join(options.stateDir, STORE_FILE);
   const pending = new Map<string, Pending>();
-  // A positive timestamp is a grant, a negative one is a refusal. These
-  // outlive the current download so replay cannot claim a later arrival.
-  const decisions = new Map<string,number>();
-  const trim = () => {
-    const cutoff=now()-REMEMBER_MS;
-    for (const [key, devices] of told) {
-      for (const [deviceId, time] of devices) if (time < cutoff) untell(key,deviceId);
-      if (!devices.size) told.delete(key);
-    }
-
-    for (const [key,time] of decisions) if (Math.abs(time)<cutoff) decisions.delete(key);
-
-  };
-  const sending = new Set<string>();
   const told = new Map<string, Map<string, number>>();
   let saved = "";
   let running: Promise<void> | undefined;
@@ -121,10 +105,6 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         pending.set(key, value as unknown as Pending);
       }
     }
-    if (isObject(state.decisions)) {
-      for (const [key,time] of Object.entries(state.decisions)) if (typeof time==="number") decisions.set(key,time);
-      trim();
-    }
     for (const [key, value] of Object.entries(state.told)) {
       if (isObject(value)) {
         told.set(key, new Map(Object.entries(value).filter((entry): entry is [string, number] => typeof entry[1] === "number")));
@@ -136,25 +116,22 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     }
   }
 
-  function persist(required=false): void {
-    trim();
+  function persist(): void {
     const state: State = {
       pending: Object.fromEntries(pending),
-      decisions:Object.fromEntries(decisions),
       told: Object.fromEntries([...told].map(([key, devices]) => [key, Object.fromEntries(devices)])),
     };
     const next = JSON.stringify(state);
     if (next === saved) return;
     const temp = `${file}.${randomUUID()}.tmp`;
     try {
-      writeFileSync(temp, next, { mode: 0o600, flag: "wx", flush:true });
+      writeFileSync(temp, next, { mode: 0o600, flag: "wx" });
       renameSync(temp, file);
       saved = next;
     } catch (error) {
-      if (required) throw new ApiError(503,"claim_unavailable","Could not save the alert. Please retry.");
       log.warn(`ready alerts: couldn't save: ${(error as Error).message}`);
     } finally {
-      try { rmSync(temp, { force: true }); } catch { log.warn("ready alerts: temporary file cleanup failed"); }
+      rmSync(temp, { force: true });
     }
   }
 
@@ -203,13 +180,16 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       if (!downloading.has(key)) title.leftAt ??= at;
       if (title.leftAt !== undefined && at - title.leftAt > GIVE_UP_MS) pending.delete(key);
     }
+    for (const [key, devices] of told) {
+      for (const [deviceId, time] of devices) if (at - time > REMEMBER_MS) devices.delete(deviceId);
+      if (devices.size === 0) told.delete(key);
+    }
     return downloading;
   }
 
   async function send(key: string, title: string, record: SignInAlertRegistration): Promise<void> {
     // Before the push, so an app claiming it meanwhile stays quiet.
-    const reservation = JSON.stringify([record.deviceId,key]);
-    sending.add(reservation);
+    tell(key, record.deviceId);
     try {
       const result = await sender.send({
         environment: record.environment,
@@ -227,7 +207,8 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
           churnReady: { key },
         },
       });
-      if (result.status >= 200 && result.status < 300) return tell(key,record.deviceId);
+      if (result.status >= 200 && result.status < 300) return;
+      untell(key, record.deviceId);
       if (result.status === 410 || (result.status === 400 && DEAD_TOKEN_REASONS.has(result.reason ?? ""))) {
         log.info(`ready alerts: token ${tokenTail(record.token)} is gone (${result.reason ?? result.status}); forgetting it`);
         if (store.get(record.deviceId)?.token === record.token) store.remove(record.deviceId);
@@ -238,8 +219,9 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       }
       log.warn(`ready alerts: APNs refused ${tokenTail(record.token)}: ${result.status} ${result.reason ?? ""}`);
     } catch (error) {
+      untell(key, record.deviceId);
       log.warn(`ready alerts: push to ${tokenTail(record.token)} failed: ${(error as Error).message}`);
-    } finally { sending.delete(reservation); }
+    }
   }
 
   async function check(): Promise<void> {
@@ -255,7 +237,6 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     // Without qBittorrent the list is empty, which would read as "all done".
     if (activity.services.some((service) => service.state !== "ok")) return;
     const at = now();
-    trim();
     const downloading = noteDownloads(activity, at);
 
     // Each person's library, read at most once a pass and only when needed.
@@ -321,50 +302,11 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       return running;
     },
     /** Which of these arrivals this device should announce itself: those it hasn't been told about. */
-    claim(deviceId: string, keys: string[], claimIds?:string[]): string[] {
-      trim();
-      const at = Math.max(1,now());
-      const pending = new Map<string,number>();
-      const mine = new Set<string>();
-      const newTitles = new Set<string>();
-      const prefix = "["+JSON.stringify(deviceId)+",";
-      const used = [...decisions.keys()].filter(key=>key.startsWith(prefix)).length;
-      for (const [index,key] of keys.entries()) {
-        const id=claimIds?.[index]?.toLowerCase();
-        const token=JSON.stringify([deviceId,key,id]);
-        const prior=id ? decisions.get(token) : undefined;
-        if (prior !== undefined) {
-          if (prior>0) mine.add(key);
-          continue;
-        }
-        if (sending.has(JSON.stringify([deviceId,key]))) throw new ApiError(503,"claim_pending","Push in progress. Please retry.");
-        const grant=!told.get(key)?.has(deviceId);
-        if (grant) newTitles.add(key);
-        if (id) pending.set(token,grant ? at : -at);
-      }
-      const retained = [...told.values()].filter(devices=>devices.has(deviceId)).length;
-      if ((pending.size && used+pending.size>10000) || (newTitles.size && retained+newTitles.size>10000)) throw new ApiError(429,"too_many_claims","Too many new alerts for this device.");
-      const added = new Set<string>();
-      for (const [index,key] of keys.entries()) {
-        const id=claimIds?.[index]?.toLowerCase();
-        if (id && !pending.has(JSON.stringify([deviceId,key,id]))) continue;
-        if (!told.get(key)?.has(deviceId)) {
-          tell(key,deviceId);
-          added.add(key);
-          mine.add(key);
-        }
-      }
-      for (const [key,time] of pending) decisions.set(key,time);
-      try { persist(true); }
-      catch(error) {
-        for (const key of pending.keys()) decisions.delete(key);
-        for (const key of added) {
-          untell(key,deviceId);
-          if (!told.get(key)?.size) told.delete(key);
-        }
-        throw error;
-      }
-      return [...mine];
+    claim(deviceId: string, keys: string[]): string[] {
+      const mine = keys.filter((key) => !told.get(key)?.has(deviceId));
+      for (const key of mine) tell(key, deviceId);
+      persist();
+      return mine;
     },
   };
 }

@@ -8947,7 +8947,6 @@ export interface operations {
             content: {
                 "application/json": {
                     keys: string[];
-                    claimIds?: string[];
                 };
             };
         };
