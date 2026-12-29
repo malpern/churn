@@ -91,6 +91,15 @@ export function registerIPhoneDownloads(app: FastifyInstance, sessions: SessionS
     return result;
   }
 
+  // Flush coalesced check-ins on a normal server update.
+  app.addHook("onClose", async () => {
+    await pending;
+    if (!available || !heartbeats.size) return;
+    await edit(() => {}, next => {
+      for (const phone of next) phone.seen = heartbeats.get(phone.id) ?? phone.seen;
+    });
+  });
+
   function check(auth: AuthContext, kind: "computer" | "phone") {
     if (!available) throw new ApiError(503, "unavailable", "The iPhone queue is unavailable");
     const current = sessions.get(auth.sessionId);

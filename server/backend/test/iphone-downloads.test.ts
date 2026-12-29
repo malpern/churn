@@ -250,3 +250,15 @@ for(const kind of ["phone","computer","destination"]) it.concurrent("revoked dur
   expect(response.statusCode).toBe(kind==="destination"?404:401);
   expect(readFileSync(file,"utf8")).toBe(before);
 });
+
+it.concurrent("keeps the last phone check-in across a graceful restart", async ctx => {
+  const { restart, phone, mac, get, inbox, advance } = await fixture(ctx);
+  await inbox(phone);
+  advance(1800_000);
+  await inbox(phone);
+  await restart();
+  advance(30 * 86400_000 - 1);
+  expect((await get(mac)).json().phones).toHaveLength(1);
+  advance(1);
+  expect((await get(mac)).json().phones).toHaveLength(0);
+});
