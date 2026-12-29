@@ -341,3 +341,11 @@ it("keeps only files inside the selected pack even when the title matches", asyn
   await importer(fake.deps, { t: 0 }).poll([torrent({ content_path: folder })]);
   expect(fake.started).toEqual([[expect.objectContaining({ path: folder + "/Show.mkv" })]]);
 });
+
+it.each(["/data/churn-tv", "/data/churn-tv/child/..", "/data/elsewhere/Show"])(
+  "never previews a shared or unrelated download path %s", async content_path => {
+    const fake = fakes();
+    await importer(fake.deps, { t: 0 }).poll([torrent({ content_path, save_path: "/data/churn-tv" })]);
+    expect(fake.calls.some(call => call.startsWith("preview"))).toBe(false);
+  },
+);

@@ -226,6 +226,13 @@ export function createDirectImporter(
       await giveUp(hash, name, "it has no media link or content path");
       return false;
     }
+    const save = torrent.save_path?.trim();
+    const relative = save ? path.posix.relative(save, folder) : undefined;
+    if (folder.split("/").includes("..") || (save && (!path.posix.isAbsolute(save) ||
+        !relative || relative === ".." || relative.startsWith("../")))) {
+      await giveUp(hash, name, "content path is not a distinct download inside the save folder");
+      return false;
+    }
     const service: ArrServiceId = link.kind === "movie" ? "radarr" : "sonarr";
     if (!config.services[service].apiKey) {
       return false;
