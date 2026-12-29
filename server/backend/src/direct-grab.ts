@@ -447,7 +447,9 @@ export function migrateLegacyImports(dir:string, rows:QbittorrentTorrent[]) {
   const grants = eligible.flatMap(row => {
     const tags = splitTags(row.tags);
     const prefix = tags.includes(DIRECT_IMPORTED_TAG) ? "sent:" : tags.includes(DIRECT_IMPORT_FAILED_TAG) ? "failed:" : "";
-    return [prefix+legacyKey(row),...(prefix ? identities(row).map(id=>"uncertain:"+id) : [])];
+    const known = (["infohash_v1","infohash_v2"] as const).flatMap(field=>
+      transferId(row[field]) ? [field+":"+transferId(row.hash)+":"+transferId(row[field])] : []);
+    return [...known,prefix+legacyKey(row),...(prefix ? identities(row).map(id=>"uncertain:"+id) : [])];
   });
   try { publish(file,grants); }
   catch(error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
@@ -480,6 +482,10 @@ export function approved(dir:string, row:QbittorrentTorrent, pin = false): boole
     try {
       const grants = JSON.parse(readFileSync(legacyFile(dir),"utf8"));
       if (!Array.isArray(grants)) return false;
+      for (const field of ["infohash_v1","infohash_v2"] as const) {
+        const prefix=field+":"+transferId(row.hash)+":";
+        if (grants.some(key=>key.startsWith(prefix) && key!==prefix+transferId(row[field]))) return false;
+      }
       const granted = (key:string) => {
         const sent = grants.includes("sent:"+key);
         if (sent || grants.includes("failed:"+key)) {

@@ -347,7 +347,7 @@ export function createDirectImporter(
         deps.queue && stillAuthorized(row,await deps.queue(),false) && approved(config.stateDir,row,true)) {
       if (!entry.target) {
         rmSync(journal(row));
-        return;
+        return restoreJournal(row);
       }
       const media = "churn-" + (entry.target.service === "radarr" ? "movie" : "series") + "-" + entry.target.arrId;
       const sameTarget = splitTags(row.tags).includes(media);
@@ -990,6 +990,7 @@ export function createDirectImporter(
         if (required.some(id => !files.has(id) || files.get(id) !== undefined)) throw refuse();
         const history = await deps.history(service,new Date(0).toISOString());
         if (!Array.isArray(history) || history.some(h => aliases(row).includes(normalizeInfoHash(h.downloadId)) ||
+            (h.data?.droppedPath && allowed.has(h.data.droppedPath)) ||
             (service === "radarr" ? !h.movieId || h.movieId === link.arrId :
               !h.episodeId || episodeIds.includes(h.episodeId)))) throw refuse();
       return selection;
