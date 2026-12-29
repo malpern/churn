@@ -770,7 +770,7 @@ it.each(["id","path","movie","other"])("checks evidence from the original dispat
     fileIds:async () => new Map([[movie ? 7 : 12,landed ? 65 : undefined]]),
     history:async () => [{date,eventType:IMPORTED,...(movie ? {movieId:7} : {episodeId:12,seriesId:3}),
       downloadId:mode === "id" ? fake.started[0]?.[0]?.downloadId : undefined,
-      data:{droppedPath:mode === "id" || mode === "other" ? "/other.mkv" : fake.started[0]?.[0]?.path}}]
+      data:{droppedPath:mode === "id" ? undefined : mode === "other" ? "/other.mkv" : fake.started[0]?.[0]?.path}}]
   });
   const run = importer(fake.deps,clock);
   await run.poll([row]);
@@ -859,7 +859,7 @@ it("retires a failed preparation after three throwing marker writes",async () =>
   expect(fake.started).toHaveLength(0);
 });
 
-it.each(["latePin","restored","retryRegrab","aliasLate","pinnedAgain","aliasReconcile","sentAgain","partialTerminal","retrySwitch","forgotten","repairLost","runningSwitch","lostSwitch","lateDeselect","pendingExpansion","vanished","tracked","round","pack","joined","twice","outage","retarget","interrupted","exhaust","incomplete","expanded","mixed","moved","history","replaced","prepared","deleted","unrelated","newId","legacyPrepared","legacyReplaced","legacyDeleted"])("resumes a verified dispatch after restart: %s",async mode => {
+it.each(["latePin","restored","retryRegrab","aliasLate","pinnedAgain","aliasReconcile","sentAgain","partialTerminal","retrySwitch","forgotten","repairLost","runningSwitch","lostSwitch","lateDeselect","pendingExpansion","vanished","tracked","round","pack","joined","twice","outage","retarget","interrupted","exhaust","incomplete","expanded","mixed","moved","history","replaced","prepared","deleted","unrelated","badPath","newId","legacyPrepared","legacyReplaced","legacyDeleted"])("resumes a verified dispatch after restart: %s",async mode => {
   const settings = config();
   let t = mode === "round" ? 1500 : 1000, landed = false, sends = 0, queries = 0, outage = false;
   let tags:string[] = [];
@@ -915,7 +915,7 @@ it.each(["latePin","restored","retryRegrab","aliasLate","pinnedAgain","aliasReco
     fileIds:async target => pack ? new Map(target.episodeIds.map(id=>[id,landed && id !== missing && !(mode === "mixed" && id === 13) && id !== 14 ? id+50 : undefined])) : target.arrId === 9 ? new Map([[18,undefined]]) : new Map([[12,landed ? 77 : undefined]]),
     command:async (_,id) => {queries++; return {id,status:landed ? "completed" : "queued"};},
     commands:async () => [],
-    history:async () => landed ? (mode === "repairLost" && missing ? [] : pack ? [12,13] : [12]).map(episodeId=>({seriesId:3,episodeId,eventType:IMPORTED,downloadId:mode === "unrelated" ? "d".repeat(40) : HASH,date:new Date(mode === "round" ? 1000 : t).toISOString()})) : []
+    history:async () => landed ? (mode === "repairLost" && missing ? [] : pack ? [12,13] : [12]).map(episodeId=>({seriesId:3,episodeId,eventType:IMPORTED,data:mode==="badPath"?{droppedPath:"/wrong"}:undefined,downloadId:mode === "unrelated" ? "d".repeat(40) : HASH,date:new Date(mode === "round" ? 1000 : t).toISOString()})) : []
   });
   const make = () => restart(settings,fake,()=>t);
   const poll = () => make().poll([row()]);
@@ -980,6 +980,12 @@ it.each(["latePin","restored","retryRegrab","aliasLate","pinnedAgain","aliasReco
     };
     await poll();
     expect(tags).not.toContain(FAILED);
+    const alias="e".repeat(64);
+    const changed=()=>({...row(),hash:alias});
+    tags=["churn-direct",SERIES,"churn-unverified"];
+    await recoverPendingImport({...client,getTorrents:async()=>[changed()]},{hash:alias,media:SERIES,owner:"-",coverage:"-"},settings.stateDir);
+    fake.deps.queue=async()=>[changed()];
+    await make().poll([changed()]);
     expect(sends).toBe(1);
     return;
   }
@@ -1150,7 +1156,7 @@ it.each(["latePin","restored","retryRegrab","aliasLate","pinnedAgain","aliasReco
     expect(payloads.slice(1).flatMap(files => files.flatMap(f => f.episodeIds))).toEqual(mode === "joined" ? [] : mode === "twice" ? [13,12] : mode === "mixed" ? [12,13] : [13]);
     return;
   }
-  if (mode === "unrelated") {
+  if (mode === "unrelated" || mode==="badPath") {
     expect(tags).toContain(FAILED);
     expect(sends).toBe(1);
     return;
@@ -1288,17 +1294,19 @@ it("defers when the pack baseline omits an episode",async () => {
   expect(fake.started).toHaveLength(0);
 });
 
-it.each(["source","history","library","missing"])("refuses unproven legacy retry: %s",async mode => {
+it.each(["older","source","history","library","missing"])("refuses unproven legacy retry: %s",async mode => {
   const settings = config();
   let row = torrent({tags:torrent().tags+",churn-import-failed"});
   const fake = fakes({
     queue:async () => [row],
-    history:async () => mode==="source"?[{episodeId:99,data:{droppedPath:episodeItem.path!}}]:mode === "history" ? [{seriesId:3,episodeId:12,downloadId:HASH}] : [],
+    history:async () => mode==="older"?[{episodeId:12,downloadId:"d".repeat(64),data:{droppedPath:"/old"},date:new Date(0).toISOString()}]:mode==="source"?[{episodeId:99,data:{droppedPath:episodeItem.path!}}]:mode === "history" ? [{seriesId:3,episodeId:12,downloadId:HASH}] : [],
     fileIds:async () => mode === "missing" ? new Map() : new Map([[12,mode === "library" ? 17 : undefined]]),
     removeTags:async (_,tags) => {row = removing(row,tags);}
   });
   migrateLegacyImports(settings.stateDir,[row]);
-  await expect(createDirectImporter(settings,{deps:fake.deps,now:()=>5000}).authorizeRetry(HASH,SERIES)).rejects.toThrow();
+  const retry=createDirectImporter(settings,{deps:fake.deps,now:()=>5000}).authorizeRetry(HASH,SERIES);
+  if (mode==="older") return expect(retry).resolves.toBeUndefined();
+  await expect(retry).rejects.toThrow();
   expect(row.tags).toContain(FAILED);
 });
 

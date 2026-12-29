@@ -767,9 +767,8 @@ export function createDirectImporter(
         [...before].every(([id,old]) => after.get(id) !== undefined && (after.get(id) === -1 || after.get(id) !== old)))) && deps.history
         ? await deps.history(target.service,new Date(since).toISOString()).catch(() => []) : [];
       const landed = history.filter(h => h.eventType === "downloadFolderImported" &&
-        Date.parse(h.date ?? "") >= since && (h.downloadId
-          ? ids.includes(normalizeInfoHash(h.downloadId))
-          : typeof h.data?.droppedPath === "string" && saved.sources?.some(([id,source]) =>
+        Date.parse(h.date ?? "") >= since && (!h.downloadId || ids.includes(normalizeInfoHash(h.downloadId))) &&
+          (h.data?.droppedPath == null ? !!h.downloadId : typeof h.data.droppedPath === "string" && saved.sources?.some(([id,source]) =>
               id === (target.service === "radarr" ? h.movieId : h.episodeId) && source === digest(h.data!.droppedPath!))));
       const matches = target.service === "radarr" ? landed.some(h => h.movieId === target.arrId) :
         target.episodeIds.length > 0 && target.episodeIds.every(id => landed.some(h =>
@@ -794,7 +793,11 @@ export function createDirectImporter(
             }
           }
         }
-        persist(original,{...saved,target:completedTarget,command:undefined,completed:true});
+        rows = await deps.queue();
+        if (!stillAuthorized(original,rows)) return;
+        const final=rows.find(r=>normalizeInfoHash(r?.hash)===hash)!;
+        if (!approved(config.stateDir,final,true) || readJournal(final)?.dispatch!==saved.dispatch) return;
+        persist(final,{...saved,target:completedTarget,command:undefined,completed:true});
         rmSync(repair(original),{force:true});
         rmSync(checked(original),{force:true});
         rmSync(budget(original),{force:true});
@@ -991,8 +994,8 @@ export function createDirectImporter(
         const history = await deps.history(service,new Date(0).toISOString());
         if (!Array.isArray(history) || history.some(h => aliases(row).includes(normalizeInfoHash(h.downloadId)) ||
             (h.data?.droppedPath && allowed.has(h.data.droppedPath)) ||
-            (service === "radarr" ? !h.movieId || h.movieId === link.arrId :
-              !h.episodeId || episodeIds.includes(h.episodeId)))) throw refuse();
+            ((!h.downloadId || !h.data?.droppedPath) && (service === "radarr" ? !h.movieId || h.movieId === link.arrId :
+              !h.episodeId || episodeIds.includes(h.episodeId))))) throw refuse();
       return selection;
     };
     const saved = readJournal(row);
