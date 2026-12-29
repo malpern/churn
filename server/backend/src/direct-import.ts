@@ -9,7 +9,7 @@ import {
   DIRECT_IMPORTED_TAG,
   DIRECT_IMPORT_FAILED_TAG,
   hasImportMarker,
-  queueEntries, migratedSent, legacyOutstanding, recordLegacyRetry, migrateLegacyImports, validImportPermission, stillAuthorized, approved, importMetadata, boundTicket,
+  failureReceipt, queueEntries, migratedSent, legacyOutstanding, recordLegacyRetry, migrateLegacyImports, validImportPermission, stillAuthorized, approved, importMetadata, boundTicket,
   isDirectDownloadTorrent,
   parseMediaDownloadTag,
 } from "./direct-grab.js";
@@ -541,6 +541,11 @@ export function createDirectImporter(
       ["completed","failed","aborted","cancelled"].includes(c.status?.toLowerCase() ?? "")));
   }
   const boundary = (saved:Journal) => Math.floor(saved.recorded/1000)*1000;
+  function retryable(row:QbittorrentTorrent,files:DirectImportFileIds,selection:string) {
+    return [...files.values()].every(id=>id===undefined) || evidence(row).some(e=>
+      e.definitive && e.selection===selection && e.before?.length===files.size &&
+      e.before.every(([id,v])=>files.has(id)&&files.get(id)===(v??undefined)));
+  }
   async function clearPrior(row:QbittorrentTorrent,saved:Journal) {
     if (!saved.target || !saved.before || !deps.history) return false;
     const history = await deps.history(saved.target.service,new Date(boundary(saved)).toISOString());
@@ -659,9 +664,7 @@ export function createDirectImporter(
         before = new Map([...before].filter(([id]) => selected.has(id)));
       }
       if (state.selection && (state.selection !== selectionKey(allowed,files) ||
-          ([...before.values()].some(id => id !== undefined) && !evidence(torrent).some(e=>
-            e.definitive && e.selection===state.selection && e.before?.length===before.size &&
-            e.before.every(([id,v])=>before.has(id)&&before.get(id)===(v??undefined)))))) {
+          !retryable(torrent,before,state.selection))) {
         await giveUp(hash,torrent,name,"authorized selection changed");
         return false;
       }
@@ -877,7 +880,9 @@ export function createDirectImporter(
       }
       if (!marked(rows) && stillAuthorized(original, rows)) {
         log("direct import: status uncertain, check import history for " + (original.name ?? hash));
-        await deps.addTags(hash, [DIRECT_IMPORT_FAILED_TAG]);
+        if(!boundTicket(original) && retryState(original).attempts>=DIRECT_IMPORT_MAX_ATTEMPTS)
+        writeFileSync(failureReceipt(config.stateDir,original),"failed",{flush:true});
+      await deps.addTags(hash, [DIRECT_IMPORT_FAILED_TAG]);
         rows = await deps.queue();
       }
       // Keep checking for late success even after the warning is visible.
@@ -972,6 +977,8 @@ export function createDirectImporter(
     log(`direct import: giving up on ${name}: ${reason}`);
     try {
       if (!deps.queue || !stillAuthorized(original, await deps.queue(), false)) return;
+      if(!boundTicket(original) && retryState(original).attempts>=DIRECT_IMPORT_MAX_ATTEMPTS)
+        writeFileSync(failureReceipt(config.stateDir,original),"failed",{flush:true});
       await deps.addTags(hash, [DIRECT_IMPORT_FAILED_TAG]);
       const updated = await deps.queue();
       if (queueEntries(updated).some(row => compatible(original,row) && splitTags(row.tags).includes(DIRECT_IMPORT_FAILED_TAG))) {
@@ -1056,7 +1063,7 @@ export function createDirectImporter(
         if (!selected.length || !required.length) throw refuse();
         const selection = selectionKey(allowed,selected);
         const files = await deps.fileIds({service,arrId:link.arrId,episodeIds});
-        if (required.some(id => !files.has(id) || files.get(id) !== undefined)) throw refuse();
+        if (required.some(id => !files.has(id)) || !retryable(row,files,selection)) throw refuse();
         if (!await clearHistory(row,{service,arrId:link.arrId,episodeIds},allowed)) throw refuse();
       return selection;
     };
@@ -1079,6 +1086,7 @@ export function createDirectImporter(
       if (selection) recordLegacyRetry(config.stateDir,row);
       await deps.removeTags(hash,sent ? [DIRECT_IMPORT_FAILED_TAG,DIRECT_IMPORTED_TAG] : [DIRECT_IMPORT_FAILED_TAG]);
       if (!stillAuthorized(row,await deps.queue(),false) || existsSync(journal(row))) throw refuse();
+      rmSync(failureReceipt(config.stateDir,row),{force:true});
       if (!selection) rmSync(budget(row),{force:true});
       return;
     }

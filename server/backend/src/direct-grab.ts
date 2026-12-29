@@ -435,6 +435,7 @@ function legacyKey(row:QbittorrentTorrent) {
   return createHash("sha256").update(JSON.stringify([transferId(row.hash),LEGACY_DIRECT_CATEGORIES[row.category ?? ""] ?? row.category,
     row.save_path, row.state === "metaDL" || row.state === "forcedMetaDL" ? null : row.content_path || null,importMetadata(row)])).digest("hex");
 }
+export const failureReceipt=(dir:string,row:QbittorrentTorrent)=>receipt(dir,"failed-"+legacyKey(row));
 export function migrateLegacyImports(dir:string, rows:QbittorrentTorrent[]) {
   const file = legacyFile(dir);
   if (lstatSync(file,{throwIfNoEntry:false})) {
@@ -442,6 +443,7 @@ export function migrateLegacyImports(dir:string, rows:QbittorrentTorrent[]) {
     for(const row of queueEntries(rows)) {
       if(boundTicket(row) || !isDirectDownloadTorrent(row) ||
         !splitTags(row.tags).some(t=>t===DIRECT_IMPORTED_TAG||t===DIRECT_IMPORT_FAILED_TAG)) continue;
+      if(!splitTags(row.tags).includes(DIRECT_IMPORTED_TAG) && lstatSync(failureReceipt(dir,row),{throwIfNoEntry:false})) continue;
       const digest=createHash("sha256").update(transferId(row.hash) ?? "").digest("hex");
       if(lstatSync(path.join(dir,"import-journal",digest),{throwIfNoEntry:false})) continue;
       for(const id of identities(row)) {

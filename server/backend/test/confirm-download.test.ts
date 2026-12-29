@@ -247,29 +247,16 @@ it.each(["error", "missingFiles"])("checks even a structured success in %s", asy
   await unconfirmed(scenario(1, 0, state));
 });
 
-it("releases a timed out reservation without deleting its unresolved ticket", async () => {
-  const test = await unconfirmed(scenario(Infinity, 1, "cleanup"));
+it.each(["cleanup","malformed","invalid"])("settles %s reservations once",async mode=>{
+  const test = await unconfirmed(mode==="invalid"?scenario(1,0,mode):scenario(Infinity,1,mode));
   expect(test.accounting).toEqual([42]);
-  await test.deferred[0]!();
-  expect(test.accounting).toEqual([42, -42]);
-  expect(test.removed).toEqual([]);
+  await expect(test.deferred[0]!()).resolves.toBeUndefined();
+  expect(test.accounting).toEqual([42,-42]);
+  if(mode!=="invalid") expect(test.removed).toEqual([]);
 });
 
 it("leaves time for a final queue read when reads take 100 ms", async () => {
   await confirmed(scenario(8, 1, "latency"));
-});
-
-it.each(["error", "missingFiles"])("refuses an existing %s magnet without resubmitting", async state => {
-  const test = scenario(1, 0, "magnet:" + state);
-  await unconfirmed(test,"download_needs_attention");
-  expect(test.counts().adds).toBe(0);
-});
-
-it("survives malformed queue data while reconciling a late add", async () => {
-  const test = await unconfirmed(scenario(Infinity, 1, "malformed"));
-  await expect(test.deferred[0]!()).resolves.toBeUndefined();
-  expect(test.removed).toEqual([]);
-  expect(test.accounting).toEqual([42, -42]);
 });
 
 it("ignores malformed unrelated records while confirming a tagged torrent", async () => {
@@ -329,8 +316,8 @@ it("releases a definitive structured rejection immediately", async () => {
   expect(test.accounting).toEqual([42, -42]);
 });
 
-it.each(["forcedDL", "stalledDL", "queuedDL"])("avoids double charging %s", async state => {
-  const test = await confirmed(scenario(1, 1, "active:" + state));
+it.each(["earlySize","forcedDL", "stalledDL", "queuedDL"])("avoids double charging %s", async state => {
+  const test = await confirmed(scenario(1,1,state==="earlySize"?state:"active:"+state));
   expect(test.accounting).toEqual([42, -42]);
   expect(test.deferred).toHaveLength(0);
 });
@@ -338,7 +325,6 @@ it.each(["forcedDL", "stalledDL", "queuedDL"])("avoids double charging %s", asyn
 it.each(["churn-user-", PENDING, "churn-series-", "churn-covers-"])("requires %s even with the ticket", async tag => {
   await unconfirmed(scenario(1, 1, "omit:" + tag));
 });
-
 
 it("releases the reservation before cleanup starts", async () => {
   const test = scenario(1);
@@ -350,28 +336,16 @@ it("ignores zero placeholder hashes when checking for a magnet", async () => {
   await confirmed(scenario(1, 0, "magnet:zeros"));
 });
 
-it("does not confirm a malformed response even with a later tagged torrent", async () => {
-  const test = await unconfirmed(scenario(1, 0, "invalid"));
-  expect(test.accounting).toEqual([42]);
-  await test.deferred[0]!();
-  expect(test.accounting).toEqual([42, -42]);
-});
-
-it("refuses to report a retry as successful when import tags never arrived", async () => {
-  const test = scenario(1, 1, "incomplete");
-  await unconfirmed(test,"download_needs_attention");
+it.each(["magnet:error","magnet:missingFiles","incomplete","magnet:noImport","magnet:unknown"])("blocks %s before mutating",async mode=>{
+  const test=await unconfirmed(scenario(1,/error|missingFiles/.test(mode)?0:1,mode),"download_needs_attention");
   expect(test.counts().adds).toBe(0);
 });
 
-
-it.each(["magnet:btmh","fragment","magnet:conflict", "magnet:conflict-reverse"])("rejects conflicting topics %s", async mode => {
+it.each(["magnet:mismatch","magnet:btmh","fragment","magnet:conflict", "magnet:conflict-reverse"])("rejects conflicting topics %s", async mode => {
   const test = scenario(1, 1, mode);
   await unconfirmed(test,"conflicting_transfer");
   expect(test.counts().adds).toBe(0);
 });
-
-
-
 
 it("releases the reservation for an imported and completed download", async () => {
   const test = await unconfirmed(scenario(1, 1, "complete"));
@@ -533,24 +507,10 @@ it.each(["unsafeReject", "swapped", "malformedMatch", "malformedMatch-reverse"])
   expect(test.importable()).toBe(false);
 });
 
-it.each(["magnet:mismatch", "magnet:noImport", "magnet:unknown"])("blocks %s before mutating", async mode => {
-  const test = scenario(1, 1, mode);
-  await unconfirmed(test,mode === "magnet:mismatch" ? "conflicting_transfer" : "download_needs_attention");
-  expect(test.counts().adds).toBe(0);
-});
-
-
 it("does not remove a hidden rejected transfer's last import safeguard", async () => {
   const test = scenario(Infinity, 1, "invisible");
   await unconfirmed(test,"qbittorrent_grab_failed");
   expect(test.importable()).toBe(false);
-});
-
-it("accounts for newly known size on authorization readback and ignores display fragments", async () => {
-  const test = scenario(1, 1, "earlySize");
-  await test.run();
-  expect(test.accounting).toEqual([42, -42]);
-  expect(test.deferred).toHaveLength(0);
 });
 
 it.each(["magnet:truncated", "magnet:badV1", "magnet:badV2", "magnet:split", "magnet:split-reverse"])("rejects an explicit conflicting alias for %s", async mode => {
@@ -562,8 +522,6 @@ it("keeps authorization staged when shutdown interrupts the verification read", 
   expect(test.importable()).toBe(false);
   expect(test.accounting).toEqual([42, -42]);
 });
-
-
 
 it.each(["partialPending", "partialTicket"])("finishes a partial transition %s", async mode => {
   const test = scenario(1, 1, mode);

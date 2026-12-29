@@ -1248,14 +1248,16 @@ it("rechecks selection after preview before dispatch",async () => {
   expect(fake.calls).toContain("remove aaaa churn-imported");
 });
 
-it.each([0,1,2,3,4])("limits retries after restart %s",async changed => {
+it.each([0,1,2,3,4,5])("limits retries after restart %s",async changed => {
   const cfg = config();
   let row = torrent(), t = 1000;
   const fake = fakes({
     ...oneRow(()=>row,r=>row=r),
     command:async () => ({id:77,name:"ManualImport",body:{files:[{path:episodeItem.path!,downloadId:HASH,seriesId:3,episodeIds:[12]}]},queued:new Date(t).toISOString(),status:"failed"})
   });
-  if(changed===4) fake.deps.fileIds=async()=>new Map([[12,55]]);
+  const preview=fake.deps.preview;
+  if(changed===5) fake.deps.preview=async()=>[];
+  if(changed>=4) fake.deps.fileIds=async()=>new Map([[12,55]]);
   if(changed===1 || changed===2) fake.deps.fileNames=async()=>{
     if(!row.tags!.includes(SENT)) return [VIDEO];
     if(changed===2) throw Error();
@@ -1273,10 +1275,11 @@ it.each([0,1,2,3,4])("limits retries after restart %s",async changed => {
     t += 1500;
   }
   expect(row.tags).toContain(FAILED);
-  if(changed) return;
+  if(changed && changed<4) return;
+  fake.deps.preview=preview;
   await restart(cfg,fake,()=>t).authorizeRetry(HASH,SERIES);
   await poll();
-  expect(fake.started.length).toBe(4);
+  expect(fake.started.length).toBe(changed===5?1:4);
 });
 
 it("does not discard newly disclosed aliases between the last two reads",async () => {
