@@ -249,11 +249,11 @@ export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: nu
       const value = parsed as Record<string, unknown>;
       const added = integerCount(value.success_count);
       const pending = value.pending_count === undefined ? 0 : nonNegativeInteger(value.pending_count);
-      const failed = nonNegative(Number(value.failure_count)) ?? 0;
+      const failed = value.failure_count === undefined ? 0 : integerCount(value.failure_count);
       const torrentIds = Array.isArray(value.added_torrent_ids)
         ? value.added_torrent_ids.map(id => typeof id === "string" ? id : "")
         : value.added_torrent_ids == null ? [] : [""];
-      if (added === undefined || pending === undefined || failed < 0) {
+      if (added === undefined || pending === undefined || failed === undefined) {
         throw new UpstreamError(
           "qbittorrent",
           "invalid_response",
@@ -435,8 +435,4 @@ function integerCount(value: unknown): number | undefined {
 
 function nonNegativeInteger(value: unknown): number | undefined {
   return integerCount(value);
-}
-
-function nonNegative(value: number): number | undefined {
-  return Number.isFinite(value) && value >= 0 ? value : undefined;
 }

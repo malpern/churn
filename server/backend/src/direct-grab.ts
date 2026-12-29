@@ -389,12 +389,14 @@ export async function grabTorrentDirect(
     };
   }
 
-  const ticket = /^https?:/i.test(url) ? "churn-request-" + randomUUID() : undefined;
+  const magnet = /^magnet:/i.test(url);
+  const topics = magnet ? new URLSearchParams(url.slice(8)).getAll("xt").map(magnetTopic) : [];
+  const ticket = "churn-request-" + randomUUID();
   const requestTags = [
-    DIRECT_DOWNLOAD_TAG, ticket ? DIRECT_PENDING_TAG : DIRECT_IMPORT_TAG, mediaTag,
+    DIRECT_DOWNLOAD_TAG, DIRECT_PENDING_TAG, mediaTag,
     ...(ownerTag ? [ownerTag] : []),
     ...(coversTag ? [coversTag] : []),
-    ...(ticket ? [ticket] : []),
+    ticket,
   ];
   let needsReconciliation = false;
   let added: string | null | undefined;
@@ -403,7 +405,7 @@ export async function grabTorrentDirect(
   let authorizedHash: string | undefined;
   let transitionAttempted = false;
   const identify = (queue: unknown) => {
-    if (ambiguous || added === null || !ticket) return undefined;
+    if (ambiguous || added === null) return undefined;
     const holders = ticketCount(queue, ticket);
     if (holders > 1) {
       ambiguous = true;
@@ -439,7 +441,8 @@ export async function grabTorrentDirect(
         (!tags.includes(DIRECT_IMPORT_TAG) && !tags.includes(DIRECT_IMPORTED_TAG)))) return undefined;
     if (!matchesStaging(tags, staged ? requestTags : requestTags.filter(t => t !== DIRECT_PENDING_TAG && t !== ticket))) return undefined;
     const ids = [exact.hash, exact.infohash_v1, exact.infohash_v2].map(transferId);
-    if ((advertised && !ids.includes(advertised)) || (added && !ids.includes(added))) return undefined;
+    if (topics.some(topic => !topic || !ids.includes(topic)) ||
+        (!magnet && advertised && !ids.includes(advertised)) || (added && !ids.includes(added))) return undefined;
     if (rawMatches(queue, ids.filter((id): id is string => !!id)).length !== 1) {
       ambiguous = true;
       return undefined;
@@ -477,7 +480,6 @@ export async function grabTorrentDirect(
           await client.addTags([hash], [DIRECT_IMPORT_TAG], budget());
           if (!await verify(true)) return false;
         }
-        if (!ticket) return false;
         const timeLeft = budget();
         transitionAttempted = true;
         await client.removeTags([hash], [DIRECT_PENDING_TAG, ticket], timeLeft);
@@ -496,7 +498,7 @@ export async function grabTorrentDirect(
     return isActiveTorrent(t) || (t.progress === 1 && tags.includes(DIRECT_IMPORTED_TAG) &&
       !tags.includes(DIRECT_IMPORT_FAILED_TAG));
   };
-  const charged = (queue: unknown) => ticket && queueEntries(queue).some(t =>
+  const charged = (queue: unknown) => queueEntries(queue).some(t =>
     (splitTags(t.tags).includes(ticket) || (enabled && transferId(t.hash) === authorizedHash)) && [t.hash, t.infohash_v1, t.infohash_v2].some(transferId) && accounted(t));
   let released = false;
   const releaseStorage = () => {
@@ -527,7 +529,7 @@ export async function grabTorrentDirect(
       autoTMM: false,
     }).catch(error => {
       // A dropped response can still leave a live transfer. Verify by ticket.
-      if (!ticket || error instanceof ApiError) throw error;
+      if (error instanceof ApiError) throw error;
       if (error instanceof UpstreamError && error.kind === "invalid_response") {
         added = null;
         needsReconciliation = true;
@@ -538,13 +540,15 @@ export async function grabTorrentDirect(
           (error.kind === "http" && (error.status ?? 400) < 500 && error.status !== 408))) throw error;
       return undefined;
     });
-    if (ticket) {
+    {
       if (result && result.failed > 0 && !result.added && !result.pending) {
         throw new UpstreamError("qbittorrent", "http", "qBittorrent rejected that torrent");
       }
       // Undefined means the legacy or pending response supplied no ID.
       // Null means the response supplied contradictory or invalid IDs.
-      if (result && result.torrentIds.length > 0) {
+      if (result && (result.added + result.pending !== 1 || result.failed !== 0)) {
+        added = null;
+      } else if (result && result.torrentIds.length > 0) {
         added = result.torrentIds.length === 1 ? transferId(result.torrentIds[0]) ?? null : null;
       }
       const pause = options.pause ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
@@ -580,7 +584,7 @@ export async function grabTorrentDirect(
     if (error instanceof ApiError && error.code === "download_unconfirmed") throw error;
     // Never turn a rejected URL into success based on another user's
     // concurrent transfer. A magnet, unlike a URL, specifies its content.
-    if (ticket) throw directGrabError(error);
+    if (!magnet || !(error instanceof UpstreamError) || error.kind !== "http") throw directGrabError(error);
     // qBittorrent reports a duplicate add as a failure. Re-check after the
     // failed add so a double click still behaves like the first click.
     const current = await findExistingTorrent(client, release, true);
@@ -598,7 +602,7 @@ export async function grabTorrentDirect(
       releaseStorage();
       // Once authorization begins the ticket itself is also a safety gate.
       // Never strip it from an uncertain transfer as a housekeeping action.
-      if (!ticket || options.signal?.aborted) return;
+      if (options.signal?.aborted) return;
       {
         if ((!enabled && authorizedHash) || ambiguous) return;
         const raw = await client.getTorrents(Math.min(1200, config.requestTimeoutMs)).catch(() => undefined);
@@ -608,7 +612,7 @@ export async function grabTorrentDirect(
         console.warn("qBittorrent request tag cleanup failed");
       });
     };
-    if (ticket && needsReconciliation) {
+    if (needsReconciliation) {
       // Keep the reservation while the provider may still finish. Never
       // resubmit the URL. Expire after 67 seconds of waits plus bounded
       // queue reads so a failed provider cannot reserve space indefinitely.

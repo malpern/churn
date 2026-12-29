@@ -53,8 +53,10 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
       }
       if (mode === "magnet:noImport") return [{hash: "c".repeat(40), category: "churn-tv", state: "downloading", tags: "churn-direct,churn-series-1"}];
       if (mode === "magnet:btmh") return [{hash: "d".repeat(40), infohash_v2: "a".repeat(64), category: "churn-tv", state: "downloading", tags: "churn-direct,churn-import,churn-series-1,churn-user-0123456789abcdef,churn-covers-s28-e1"}];
-      if (mode === "magnet:zeros") return [{hash: "d".repeat(40), infohash_v1: "0".repeat(40), state: "missingFiles"}];
+      if (!adds && mode === "magnet:zeros") return [{hash: "d".repeat(40), infohash_v1: "0".repeat(40), state: "missingFiles"}];
       if (mode === "magnet:pending") return [{hash: "c".repeat(40), state: "downloading", tags: "churn-direct,churn-import,churn-unverified"}];
+      if (mode === "magnet:pendingNew") return [];
+      if (mode === "magnet:zeros" && adds) return [{hash: "b".repeat(40), category: "churn-tv", size: 42, state: "downloading", tags}];
       if (mode.startsWith("magnet:")) return [{hash: "c".repeat(40), state: mode.slice(7)}];
       if (adds && mode === "latency") {
         elapsed += Math.min(timeout, 100);
@@ -103,6 +105,8 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
       if (mode === "duplicate") throw new UpstreamError("qbittorrent", "http", "Rejected");
       if (mode === "invalid") throw new UpstreamError("qbittorrent", "invalid_response", "Invalid response");
       if (mode === "failure" || mode === "unsafeReject") return { added: 0, pending: 0, failed: 1, torrentIds: [] };
+      if (mode === "multiple") return { added: 2, pending: 0, failed: 0, torrentIds: [] };
+      if (mode === "mixedResult") return { added: 1, pending: 0, failed: 1, torrentIds: [] };
       if (mode === "lost") throw new Error("connection lost");
       return { added: 1 - pending, pending, failed: 0, torrentIds: pending ? [] : [mode === "zero" ? "0".repeat(64) : "b".repeat(40)] };
     },
@@ -115,7 +119,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
     },
   };
   const run = () => grabTorrentDirect(config,
-    { size: 42, infoHash: mode === "magnet:mismatch" ? "b".repeat(40) : mode === "badListing" ? "xyz" : mode === "zeroListing" ? "0".repeat(40) : mode === "magnet:zeros" ? "0".repeat(40) : mode === "lost" || mode === "swapped" || mode.startsWith("brief") ? undefined : mode.startsWith("magnet:") || ["incomplete", "different"].includes(mode) ? "c".repeat(40) : "b".repeat(40), title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: mode === "ftp" ? "ftp://test.invalid/release" : mode.startsWith("invalidTopic:") ? "magnet:?xt=" + mode.slice(13) : mode.startsWith("magnet:conflict") ? "magnet:?xt=urn:btih:" + "a".repeat(40) + "&xt=urn:btih:" + "b".repeat(40) : mode === "magnet:btmh" ? "magnet:?xt=urn:btmh:1220" + "a".repeat(64) : mode.startsWith("magnet:") ? "magnet:?xt=urn:btih:" + "c".repeat(40) : "https://prowlarr.test/1/download?link=example" },
+    { size: 42, infoHash: mode === "magnet:mismatch" ? "b".repeat(40) : mode === "badListing" ? "xyz" : mode === "zeroListing" ? "0".repeat(40) : mode === "magnet:zeros" ? undefined : mode === "lost" || mode === "swapped" || mode.startsWith("brief") ? undefined : mode.startsWith("magnet:") || ["incomplete", "different"].includes(mode) ? "c".repeat(40) : "b".repeat(40), title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: mode === "magnet:zeros" ? "magnet:?xt=urn:btih:" + "b".repeat(40) : mode === "ftp" ? "ftp://test.invalid/release" : mode.startsWith("invalidTopic:") ? "magnet:?xt=" + mode.slice(13) : mode.startsWith("magnet:conflict") ? "magnet:?xt=urn:btih:" + "a".repeat(40) + "&xt=urn:btih:" + "b".repeat(40) : mode === "magnet:btmh" ? "magnet:?xt=urn:btmh:1220" + "a".repeat(64) : mode.startsWith("magnet:") ? "magnet:?xt=urn:btih:" + "c".repeat(40) : "https://prowlarr.test/1/download?link=example" },
     { kind: "series", arrId: 1, title: "South Park", coverage: { seasonNumbers: [28], episodeNumbers: [1] } },
     { client, actor: { id: "sam", name: "Sam", isAdmin: false },
       quota: { reserve: async (_, n) => { accounting.push(n); }, release: (_, n) => { accounting.push(-n); } },
@@ -517,4 +521,11 @@ it.each(["magnet:mismatch", "magnet:noImport", "magnet:unknown"])("blocks %s bef
   const test = scenario(1, 1, mode);
   await expect(test.run()).rejects.toMatchObject({code: mode === "magnet:mismatch" ? "conflicting_transfer" : "download_needs_attention"});
   expect(test.counts().adds).toBe(0);
+});
+
+it.each(["multiple", "mixedResult", "magnet:pendingNew"])("requires a single verified result for %s", async mode => {
+  const test = scenario(1, 1, mode);
+  await expect(test.run()).rejects.toMatchObject({code:"download_unconfirmed"});
+  await test.deferred[0]!();
+  expect(test.importable()).toBe(false);
 });

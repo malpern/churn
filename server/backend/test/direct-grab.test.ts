@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { AppConfig } from "../src/config.js";
 import {
@@ -17,9 +17,6 @@ import {
 import { ApiError } from "../src/errors.js";
 import type { AuthUser } from "../src/auth.js";
 
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
 
 function config(): AppConfig {
   return {
@@ -97,259 +94,75 @@ describe("direct grab media tags", () => {
     expect(parseCoverageTag("churn-direct")).toBeUndefined();
   });
 
-  it("tags a new direct download with its media link", async () => {
-    const bodies: URLSearchParams[] = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-        const url = String(input);
-        if (url.endsWith("/api/v2/torrents/info")) {
-          return new Response("[]", {
-            status: 200,
-            headers: { "content-type": "application/json" },
-          });
-        }
-        if (url.endsWith("/api/v2/torrents/add")) {
-          bodies.push(new URLSearchParams(String(init?.body)));
-          return new Response("Ok.", { status: 200 });
-        }
-        throw new Error(`unexpected URL ${url}`);
+  function download(existing?: string) {
+    let tags = existing?.split(",") ?? [];
+    let category = "churn-movies";
+    const calls: string[] = [];
+    const client = {
+      getDefaultSavePath: async () => "/downloads/",
+      ensureCategory: async (name: string) => { calls.push(name); throw new Error("exists"); },
+      getTorrents: async () => tags.length ? [{
+        hash: release.infoHash, category, tags: tags.join(","), state: "metaDL", size: 42
+      }] : [],
+      addTorrent: vi.fn(async (input: {tags?: string[]; category?: string}) => {
+        calls.push("add");
+        category = input.category!;
+        tags = [...input.tags!];
+        return {added: 1, pending: 0, failed: 0, torrentIds: [release.infoHash]};
       }),
-    );
-
-    const result = await grabTorrentDirect(config(), release, {
-      kind: "movie",
-      arrId: 7,
-      title: "Dune",
-      year: 2021,
-      libraryPath: "/data/media/movies/Dune (2021)",
-    });
-
+      addTags: vi.fn(async (ids: string[], values: string[]) => {
+        if (ids.includes(release.infoHash)) tags.push(...values);
+      }),
+      removeTags: async (ids: string[], values: string[]) => {
+        if (ids.includes(release.infoHash)) tags = tags.filter(t => !values.includes(t));
+      },
+      deleteRequestTag: async () => {},
+    };
+    return {client, calls, tags: () => tags};
+  }
+  const movie = {kind: "movie", arrId: 7, title: "Dune", year: 2021, libraryPath: "/data/media/movies/Dune (2021)"} as const;
+  const actor: AuthUser = {id: "user-alex", name: "Alex", isAdmin: false};
+  it.each([true, false])("tags the new direct download with its media link and optional owner %s", async owned => {
+    const test = download();
+    const result = await grabTorrentDirect(config(), release, movie, {client: test.client, ...(owned ? {actor} : {})});
     expect(result.alreadyDownloading).toBe(false);
-    expect(bodies[0]?.get("tags")).toBe("churn-direct,churn-import,churn-movie-7");
-    // Not "movies": Radarr watches that category and would import it again.
-    expect(bodies[0]?.get("category")).toBe("churn-movies");
+    const input = test.client.addTorrent.mock.calls[0]![0];
+    expect(input.category).toBe("churn-movies");
+    expect(input.tags).toContain("churn-unverified");
+    expect(input.tags).not.toContain("churn-import");
+    expect(test.tags().sort()).toEqual(["churn-direct","churn-movie-7","churn-import", ...(owned ? [mediaOwnerTag(actor.id)] : [])].sort());
   });
 
   it("creates churn's category before adding, and adds anyway if that fails", async () => {
-    const calls: string[] = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-        const url = String(input);
-        calls.push(url.replace("http://qbittorrent.test:8080/api/v2/torrents/", ""));
-        if (url.endsWith("/app/defaultSavePath")) {
-          // Not the installer default, so the answer must be used.
-          return new Response("/downloads/", { status: 200 });
-        }
-        if (url.endsWith("/info")) {
-          return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
-        }
-        if (url.endsWith("/createCategory")) {
-          expect(new URLSearchParams(String(init?.body)).get("category")).toBe("churn-tv");
-          return new Response("boom", { status: 500 });
-        }
-        if (url.endsWith("/add")) {
-          expect(new URLSearchParams(String(init?.body)).get("category")).toBe("churn-tv");
-          return new Response("Ok.", { status: 200 });
-        }
-        throw new Error(`unexpected URL ${url}`);
-      }),
-    );
-
+    const test = download();
     const result = await grabTorrentDirect(config(), release, {
-      kind: "series",
-      arrId: 3,
-      title: "Show",
-      seasonNumber: 1,
-      libraryPath: "/data/media/tv/Show",
-    });
-
-    // Downloaded outside the library; churn imports it from there.
+      kind: "series", arrId: 3, title: "Show", seasonNumber: 1, libraryPath: "/data/media/tv/Show",
+    }, {client: test.client});
     expect(result.savePath).toBe("/downloads/churn-tv");
-    expect(calls).toEqual([
-      "http://qbittorrent.test:8080/api/v2/app/defaultSavePath",
-      "info",
-      "createCategory",
-      "add",
-    ]);
+    expect(test.calls).toEqual(["churn-tv", "add"]);
+    expect(test.client.addTorrent.mock.calls[0]![0].category).toBe("churn-tv");
   });
 
-  it("backfills the media tag on an existing torrent", async () => {
-    const tagBodies: URLSearchParams[] = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-        const url = String(input);
-        if (url.endsWith("/api/v2/torrents/info")) {
-          return new Response(
-            JSON.stringify([
-              {
-                hash: "abc123abc123abc123abc123abc123abc123abcd",
-                name: "abc123abc123abc123abc123abc123abc123abcd",
-                category: "churn-movies",
-                tags: "churn-direct,churn-import" + (tagBodies.length ? ",churn-movie-7" : ""),
-                state: "metaDL",
-                has_metadata: false,
-              },
-            ]),
-            { status: 200, headers: { "content-type": "application/json" } },
-          );
-        }
-        if (url.endsWith("/api/v2/torrents/addTags")) {
-          tagBodies.push(new URLSearchParams(String(init?.body)));
-          return new Response(null, { status: 200 });
-        }
-        throw new Error(`unexpected URL ${url}`);
-      }),
-    );
-
-    const result = await grabTorrentDirect(config(), release, {
-      kind: "movie",
-      arrId: 7,
-      title: "Dune",
-      year: 2021,
-      libraryPath: "/data/media/movies/Dune (2021)",
-    });
-
+  it.each([true, false])("backfills only the missing media tag and leaves an existing owner alone %s", async owned => {
+    const test = download("churn-direct,churn-import" + (owned ? ",churn-user-0123456789abcdef" : ""));
+    const result = await grabTorrentDirect(config(), release, movie, {client: test.client, ...(owned ? {actor} : {})});
     expect(result.alreadyDownloading).toBe(true);
-    expect(tagBodies[0]?.get("hashes")).toBe("abc123abc123abc123abc123abc123abc123abcd");
-    expect(tagBodies[0]?.get("tags")).toBe("churn-movie-7");
-  });
-
-  it("tags a new direct download with the owner's tag", async () => {
-    const actor: AuthUser = { id: "user-alex", name: "Alex", isAdmin: false };
-    const bodies: URLSearchParams[] = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-        const url = String(input);
-        if (url.endsWith("/api/v2/torrents/info")) {
-          return new Response("[]", {
-            status: 200,
-            headers: { "content-type": "application/json" },
-          });
-        }
-        if (url.endsWith("/api/v2/torrents/add")) {
-          bodies.push(new URLSearchParams(String(init?.body)));
-          return new Response("Ok.", { status: 200 });
-        }
-        throw new Error(`unexpected URL ${url}`);
-      }),
-    );
-
-    await grabTorrentDirect(
-      config(),
-      release,
-      {
-        kind: "movie",
-        arrId: 7,
-        title: "Dune",
-        year: 2021,
-        libraryPath: "/data/media/movies/Dune (2021)",
-      },
-      { actor },
-    );
-
-    expect(bodies[0]?.get("tags")).toBe(
-      `churn-direct,churn-import,churn-movie-7,${mediaOwnerTag(actor.id)}`,
-    );
+    expect(test.client.addTags).toHaveBeenCalledWith([release.infoHash], ["churn-movie-7"]);
+    expect(test.client.addTorrent).not.toHaveBeenCalled();
   });
 
   it("does not start the download when the quota rejects it", async () => {
-    const released: Array<{ actorId: string; bytes: number }> = [];
-    const reserved: number[] = [];
+    const test = download();
     const quota: GrabQuota = {
-      reserve: async (_actor, bytes) => {
-        reserved.push(bytes);
-        throw new ApiError(409, "disk_share_exceeded", "no");
-      },
-      release: (actorId, bytes) => {
-        released.push({ actorId, bytes });
-      },
+      reserve: vi.fn(async () => { throw new ApiError(409, "disk_share_exceeded", "no"); }),
+      release: vi.fn(),
     };
-    let addCalls = 0;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: string | URL | Request) => {
-        const url = String(input);
-        if (url.endsWith("/api/v2/torrents/info")) {
-          return new Response("[]", {
-            status: 200,
-            headers: { "content-type": "application/json" },
-          });
-        }
-        if (url.endsWith("/api/v2/torrents/add")) {
-          addCalls += 1;
-          return new Response("Ok.", { status: 200 });
-        }
-        throw new Error(`unexpected URL ${url}`);
-      }),
-    );
-
-    await expect(
-      grabTorrentDirect(
-        config(),
-        { ...release, size: 11 * 1024 ** 3 },
-        {
-          kind: "movie",
-          arrId: 7,
-          title: "Dune",
-          year: 2021,
-          libraryPath: "/data/media/movies/Dune (2021)",
-        },
-        { actor: { id: "user-alex", name: "Alex", isAdmin: false }, quota },
-      ),
-    ).rejects.toMatchObject({ statusCode: 409, code: "disk_share_exceeded" });
-    expect(reserved).toEqual([11 * 1024 ** 3]);
-    expect(addCalls).toBe(0);
-    expect(released).toEqual([]);
-  });
-
-  it("leaves another person's owner tag alone on an existing torrent", async () => {
-    const tagBodies: URLSearchParams[] = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-        const url = String(input);
-        if (url.endsWith("/api/v2/torrents/info")) {
-          return new Response(
-            JSON.stringify([
-              {
-                hash: "abc123abc123abc123abc123abc123abc123abcd",
-                name: "abc123abc123abc123abc123abc123abc123abcd",
-                category: "churn-movies",
-                tags: "churn-direct,churn-import,churn-user-0123456789abcdef" + (tagBodies.length ? ",churn-movie-7" : ""),
-                state: "metaDL",
-                has_metadata: false,
-              },
-            ]),
-            { status: 200, headers: { "content-type": "application/json" } },
-          );
-        }
-        if (url.endsWith("/api/v2/torrents/addTags")) {
-          tagBodies.push(new URLSearchParams(String(init?.body)));
-          return new Response(null, { status: 200 });
-        }
-        throw new Error(`unexpected URL ${url}`);
-      }),
-    );
-
-    const result = await grabTorrentDirect(
-      config(),
-      release,
-      {
-        kind: "movie",
-        arrId: 7,
-        title: "Dune",
-        year: 2021,
-        libraryPath: "/data/media/movies/Dune (2021)",
-      },
-      { actor: { id: "user-alex", name: "Alex", isAdmin: false } },
-    );
-
-    expect(result.alreadyDownloading).toBe(true);
-    expect(tagBodies[0]?.get("tags")).toBe("churn-movie-7");
+    const size = 11 * 1024 ** 3;
+    await expect(grabTorrentDirect(config(), {...release, size}, movie, {actor, quota, client: test.client}))
+      .rejects.toMatchObject({statusCode: 409, code: "disk_share_exceeded"});
+    expect(quota.reserve).toHaveBeenCalledWith(actor, size);
+    expect(test.client.addTorrent).not.toHaveBeenCalled();
+    expect(quota.release).not.toHaveBeenCalled();
   });
 });
 
