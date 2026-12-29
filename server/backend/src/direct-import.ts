@@ -441,7 +441,7 @@ export function createDirectImporter(
         const entry = await restoreJournal(torrent);
         // Re-grabbing the same hash must not forget an unknown legacy
         // dispatch. Require the checked retry path to bind a new selection.
-        if (!entry && !state.selection && legacyOutstanding(config.stateDir,torrent)) {
+        if (!entry && !state.selection && unresolved(torrent)) {
           await giveUp(hash,torrent,torrent.name ?? hash,"check pre-upgrade import history before retry");
           continue;
         }
@@ -509,6 +509,21 @@ export function createDirectImporter(
   }
 
   /** Returns true when an import was sent to the arr. */
+  const unresolved = (row:QbittorrentTorrent) => !existsSync(repair(row)) && legacyOutstanding(config.stateDir,row);
+  async function idle(service:ArrServiceId) {
+    const commands=await deps.commands?.(service);
+    return Array.isArray(commands) && commands.every(c=>c.name && (!c.name.toLowerCase().includes("manualimport") ||
+      ["completed","failed","aborted","cancelled"].includes(c.status?.toLowerCase() ?? "")));
+  }
+  async function clearHistory(row:QbittorrentTorrent,{service,arrId,episodeIds}:DirectImportTarget,allowed:Set<string>) {
+        const history = await deps.history?.(service,new Date(0).toISOString());
+        if (!Array.isArray(history) || history.some(h => aliases(row).includes(normalizeInfoHash(h.downloadId)) ||
+            (h.data?.droppedPath && allowed.has(h.data.droppedPath)) ||
+            ((!h.downloadId || !h.data?.droppedPath) && (service === "radarr" ? !h.movieId || h.movieId === arrId :
+              !h.episodeId || episodeIds.includes(h.episodeId))))) return false;
+    return true;
+  }
+
   async function start(
     hash: string,
     torrent: QbittorrentTorrent,
@@ -617,7 +632,7 @@ export function createDirectImporter(
       // An alias first seen during preview may resolve to another
       // outstanding dispatch. Never overwrite it with a new preparation.
       if (retryState(verifiedRow).selection !== state.selection || existsSync(journal(verifiedRow)) || repair(verifiedRow) !== repair(torrent)) return false;
-      if (!state.selection && legacyOutstanding(config.stateDir,verifiedRow)) return false;
+      if (!state.selection && unresolved(verifiedRow)) return false;
       torrent = verifiedRow;
       state.original = torrent;
       if (!approved(config.stateDir,torrent,true)) return false;
@@ -665,7 +680,11 @@ export function createDirectImporter(
         }
         torrent = {...finalRows.find(t => normalizeInfoHash(t.hash) === hash)!};
       }
-      if (retryState(torrent).selection !== state.selection || (!state.selection && legacyOutstanding(config.stateDir,torrent))) {
+      if (retryState(torrent).selection !== state.selection || (!state.selection && unresolved(torrent))) {
+        await untag(hash,torrent);
+        return false;
+      }
+      if (state.selection && (!await clearHistory(torrent,target,allowed) || !await idle(service))) {
         await untag(hash,torrent);
         return false;
       }
@@ -673,7 +692,7 @@ export function createDirectImporter(
       if (!stillAuthorized(torrent,final)) return false;
       torrent = {...final.find(t=>normalizeInfoHash(t?.hash) === hash)!};
       if (!approved(config.stateDir,torrent,true) || readJournal(torrent)?.dispatch !== preparation ||
-          retryState(torrent).selection !== state.selection || (!state.selection && legacyOutstanding(config.stateDir,torrent))) return false;
+          retryState(torrent).selection !== state.selection || (!state.selection && unresolved(torrent))) return false;
       state.original = torrent;
       dispatch = remember(torrent, target, before, files,selectionKey(allowed,files));
     } catch {
@@ -991,11 +1010,7 @@ export function createDirectImporter(
         const selection = selectionKey(allowed,selected);
         const files = await deps.fileIds({service,arrId:link.arrId,episodeIds});
         if (required.some(id => !files.has(id) || files.get(id) !== undefined)) throw refuse();
-        const history = await deps.history(service,new Date(0).toISOString());
-        if (!Array.isArray(history) || history.some(h => aliases(row).includes(normalizeInfoHash(h.downloadId)) ||
-            (h.data?.droppedPath && allowed.has(h.data.droppedPath)) ||
-            ((!h.downloadId || !h.data?.droppedPath) && (service === "radarr" ? !h.movieId || h.movieId === link.arrId :
-              !h.episodeId || episodeIds.includes(h.episodeId))))) throw refuse();
+        if (!await clearHistory(row,{service,arrId:link.arrId,episodeIds},allowed)) throw refuse();
       return selection;
     };
     const saved = readJournal(row);
@@ -1005,11 +1020,9 @@ export function createDirectImporter(
       if (!stillAuthorized(row,withoutFailure(rows),!!sent)) throw refuse();
       // Legacy failures and early path errors predate the retry counter.
       // Require an explicit operator request and a verified idle queue.
-      const commands = await deps.commands(link.kind === "movie" ? "radarr" : "sonarr");
-      if (!Array.isArray(commands) || commands.some(c => !c.name || (c.name.toLowerCase().includes("manualimport") &&
-          !["completed","failed","aborted","cancelled"].includes(c.status?.toLowerCase() ?? "")))) throw refuse();
+      if (!await idle(link.kind === "movie" ? "radarr" : "sonarr")) throw refuse();
       let selection:string|undefined;
-      if (sent || !existsSync(budget(row)) || retryState(row).selection || legacyOutstanding(config.stateDir,row)) {
+      if (sent || !existsSync(budget(row)) || retryState(row).selection || unresolved(row)) {
         selection = await checkedSelection();
       }
       const latest = await deps.queue();
@@ -1028,9 +1041,7 @@ export function createDirectImporter(
     const target = saved.target;
     if (!saved.previewReplacement && media !== "churn-" + (target.service === "radarr" ? "movie" : "series") + "-" + target.arrId) throw refuse();
     if (!saved.selection || saved.before.some(([,old])=>old !== null)) throw refuse();
-    const commands = await deps.commands(target.service);
-    if (!Array.isArray(commands) || commands.some(c => !c.name ||
-        (c.name.toLowerCase().includes("manualimport") && !["completed","failed","aborted","cancelled"].includes(c.status?.toLowerCase() ?? "")))) throw refuse();
+    if (!await idle(target.service)) throw refuse();
     const history = await deps.history(target.service,new Date(saved.recorded - timeoutMs).toISOString());
     if (conflicts(row,saved,history)) throw refuse();
     const files = await deps.fileIds(target);
