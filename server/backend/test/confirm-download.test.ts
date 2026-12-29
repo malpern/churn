@@ -91,6 +91,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
         if ((mode === "meta" || (mode === "earlySize" && !tags.includes("churn-import"))) && polls === 1) return [{ ...entry, size: 0, state: "metaDL" }];
         if (mode === "lateTags" && polls === 1) return [{ ...entry, tags: "" }];
         if (mode === "badTwin" || (mode === "lateTwin" && polls === 2)) return [entry, {...entry, hash: "d".repeat(40), name: 2 as never}];
+        if (mode === "commitTwin" && tags.includes("churn-verified-v1")) return [entry, {...entry, hash: "d".repeat(40), tags: ticket!}];
         if (mode === "secondHolder" && !tags.includes(ticket!)) return [entry, {...entry, hash: "d".repeat(40), tags: ticket!}];
         if (mode === "truncated") return [{...entry, infohash_v2:"b".repeat(64)}];
         if (mode === "vanished" && polls === 1) return [{...entry, infohash_v1:"d".repeat(40), tags:tags.replace("churn-series-1","")}];
@@ -143,7 +144,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
     { client, signal: controller.signal, actor: { id: "sam", name: "Sam", isAdmin: false },
       quota: { reserve: async (_, n) => { accounting.push(n); }, release: (_, n) => { accounting.push(-n); } },
       deferCleanup: work => { deferred.push(work); }, monotonic: () => elapsed, pause: async ms => { elapsed += mode === "slow" ? 7000 : ms; } });
-  return { run, mutations, importable: () => awaitsDirectImport({tags, hash:"b".repeat(40), category:"churn-tv", progress: 1, state: "uploading"}), beforeDeletion, accounting, removed, deferred, ticket: () => ticket, counts: () => ({ polls, adds }) };
+  return { run, mutations, tags: () => tags, importable: () => awaitsDirectImport({tags, hash:"b".repeat(40), category:"churn-tv", progress: 1, state: "uploading"}), beforeDeletion, accounting, removed, deferred, ticket: () => ticket, counts: () => ({ polls, adds }) };
 }
 
 it.each([0, 1])("does not report a rejected remote link as grabbed (pending %i)", async pending => {
@@ -344,9 +345,9 @@ it("refuses to report a retry as successful when import tags never arrived", asy
   expect(test.counts().adds).toBe(0);
 });
 
-it("uses a magnet v2 exact topic in preference to the listing", async () => {
+it("rejects an unconfirmed v1 listing even with the v2 topic", async () => {
   const test = scenario(1, 1, "magnet:btmh");
-  await expect(test.run()).resolves.toMatchObject({alreadyDownloading: true});
+  await expect(test.run()).rejects.toMatchObject({code:"conflicting_transfer"});
   expect(test.counts().adds).toBe(0);
 });
 
@@ -608,9 +609,24 @@ it.each(["partialPending", "partialTicket"])("finishes a partial transition %s",
   expect(test.importable()).toBe(true);
 });
 
-it("does not grant import when a second holder appears during guard removal", async () => {
-  const sample = scenario(1, 1, "secondHolder");
+it.each(["secondHolder","commitTwin"])("does not grant import when a second holder appears during %s", async mode => {
+  const sample = scenario(1, 1, mode);
   await expect(sample.run()).rejects.toMatchObject({code:"download_unconfirmed"});
   for (const work of sample.deferred) await work();
   expect(sample.importable()).toBe(false);
+});
+
+it("rebinds a recovered hybrid to both verified identities", async () => {
+  const sample = scenario(1, 1, "blocked");
+  await expect(sample.run()).rejects.toMatchObject({code:"download_unconfirmed"});
+  let tags = sample.tags().split(",");
+  const v1 = "b".repeat(40), v2 = "d".repeat(64);
+  const row = () => ({tags: tags.join(","), hash:v1, infohash_v1:v1, infohash_v2:v2, state:"uploading", progress:1, category:"churn-tv"});
+  await recoverPendingImport({
+    getTorrents: async () => [row()],
+    addTags: async (_, added) => { tags.push(...added); },
+    removeTags: async (_, removed) => { tags = tags.filter(t => !removed.includes(t)); },
+  }, {hash:v2, media:"churn-series-1",owner:tags.find(t => t.startsWith("churn-user-"))!, coverage:"churn-covers-s28-e1"});
+  expect(awaitsDirectImport(row())).toBe(true);
+  expect(awaitsDirectImport({...row(), infohash_v2:"e".repeat(64)})).toBe(false);
 });

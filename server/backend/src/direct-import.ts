@@ -5,7 +5,7 @@ import {
   DIRECT_IMPORTED_TAG,
   DIRECT_IMPORT_FAILED_TAG,
   hasImportMarker,
-  validImportPermission,
+  validImportPermission, stillAuthorized, requiresImportVerification,
   isDirectDownloadTorrent,
   parseMediaDownloadTag,
 } from "./direct-grab.js";
@@ -61,6 +61,7 @@ export interface DirectImportTarget {
 export type DirectImportFileIds = Map<number, number | undefined>;
 
 export interface DirectImporterDeps {
+  queue?(): Promise<QbittorrentTorrent[]>;
   fileNames(hash: string): Promise<string[]>;
   preview(
     service: ArrServiceId,
@@ -289,6 +290,10 @@ export function createDirectImporter(
 
     let command: ServarrCommand;
     try {
+      if (requiresImportVerification(torrent) && (!deps.queue || !stillAuthorized(torrent, await deps.queue()))) {
+        await untag(hash);
+        return false;
+      }
       command = await deps.start(service, files);
     } catch (error) {
       await untag(hash);
@@ -427,6 +432,7 @@ function defaultDeps(config: AppConfig): DirectImporterDeps {
     createArrClient(service, config.services[service], Math.max(config.requestTimeoutMs, 10_000));
   const qbittorrent = () => createQbittorrentClient(config.qbittorrent, config.requestTimeoutMs);
   return {
+    queue: () => qbittorrent().getTorrents(),
     fileNames: async hash => completedNames(await qbittorrent().getTorrentFiles(hash)),
     preview: (service, input) => arr(service).previewManualImport(input),
     start: async (service, files) =>
