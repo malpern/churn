@@ -224,3 +224,13 @@ it("hides a stale phone until it checks in again without losing fresh requests",
   expect((await inbox(phone)).json().requests).toEqual([{ id: expect.any(String), itemId: "x" }]);
   expect((await get(mac)).json().phones[0].id).toBe(target);
 });
+
+it("does not advertise stale phones when recording a check-in fails", async () => {
+  const { phone, inbox, advance, mac, get, file } = await fixture();
+  await inbox(phone);
+  advance(31 * 86400_000);
+  renameSync(file, file + ".original");
+  mkdirSync(file);
+  expect((await inbox(phone)).statusCode).toBe(500);
+  expect((await get(mac)).json().phones).toEqual([]);
+});

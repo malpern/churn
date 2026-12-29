@@ -33,7 +33,7 @@ export function registerIPhoneDownloads(app: FastifyInstance, sessions: SessionS
   try {
     const data = JSON.parse(readFileSync(file, "utf8"));
     if (!Array.isArray(data) || !data.every(p => receipt(p?.id) && Number.isFinite(p.seen) &&
-      typeof p.device === "string" && typeof p.userId === "string" && Array.isArray(p.requests) && p.requests.length <= 50 &&
+      typeof p.device === "string" && p.device.trim() && typeof p.userId === "string" && p.userId.trim() && Array.isArray(p.requests) && p.requests.length <= 50 &&
       p.requests.every((r: RequestEntry) => receipt(r?.id) && movieId(r.itemId)
         && Number.isFinite(r.created))
       && new Set(p.requests.map((r: RequestEntry) => r.id)).size === p.requests.length
@@ -62,7 +62,7 @@ export function registerIPhoneDownloads(app: FastifyInstance, sessions: SessionS
   }
   // Serialize enqueue, receipt and cancellation. Publish only durable edits.
   let pending = Promise.resolve();
-  function edit<T>(action: (next: Phone[]) => T): Promise<T> {
+  function edit<T>(action: (next: Phone[]) => T, publish?: (value: T) => void): Promise<T> {
     const result = pending.then(async () => {
       const next = phones.filter(active).map(p => ({
         ...p, requests: p.requests.filter(r => now() - r.created < lifetime).map(r => ({ ...r })),
@@ -81,6 +81,7 @@ export function registerIPhoneDownloads(app: FastifyInstance, sessions: SessionS
         const activeIds = new Set(next.map(p => p.id));
         for (const id of heartbeats.keys()) if (!activeIds.has(id)) heartbeats.delete(id);
       }
+      publish?.(value);
       return value;
     });
     pending = result.then(() => {}, () => {});
@@ -156,9 +157,8 @@ export function registerIPhoneDownloads(app: FastifyInstance, sessions: SessionS
       }
       const seen = now();
       if (seen - phone.seen >= 3600_000) phone.seen = seen;
-      heartbeats.set(phone.id, seen);
       phone.requests = phone.requests.filter(r => !received.includes(r.id));
       return { phoneId: phone.id, requests: phone.requests.map(({ id, itemId }) => ({ id, itemId })) };
-    });
+    }, value => { heartbeats.set(value.phoneId, now()); });
   });
 }
