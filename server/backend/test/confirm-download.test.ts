@@ -30,6 +30,7 @@ async function unconfirmed(test: ReturnType<typeof scenario>,code="download_unco
 const magnet="magnet:?xt=urn:btih:";
 const hybrid="magnet:?xt=urn:btmh:1220";
 const attempt = (mode:string) => scenario(1,1,mode);
+const rejected = (mode:string) => unconfirmed(attempt(mode));
 function scenario(confirmAt: number, pending = 1, mode = "normal") {
 	const is = (...cases:string[]) => cases.includes(mode);
 	const deferred: (() => Promise<void>)[] = [];
@@ -186,25 +187,25 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
 	const quarantined = () => expect(importable()).toBe(false);
 	const settle = () => deferred[0]!();
 	const importable = () => awaitsDirectImport({tags,hash:PRIMARY,category:CATEGORY,progress:1,state:"uploading"});
-	return { complete:()=>{completed=true;}, stateDir:config.stateDir, run, released, quarantined, settle, mutations, tags: () => tags, importable, beforeDeletion, accounting, removed, deferred, ticket: () => ticket, counts: () => ({ polls, adds }) };
+	return { complete:()=>{completed=true;}, stateDir:config.stateDir, run, released, quarantined, settle, mutations, tags: () => tags, importable, beforeDeletion, accounting, removed, deferred, ticket: () => ticket, counts:(n:number)=>expect([polls,adds]).toEqual([n,1]),added:(n=0)=>expect(adds).toBe(n),get polls(){return polls} };
 }
 
 it.each([0, 1])("does not report a rejected remote link as grabbed (pending %i)", async pending => {
 	const test = scenario(Infinity, pending);
 	await expect(test.run()).rejects.toMatchObject({ code: "download_unconfirmed", statusCode: 502 });
-	expect(test.counts()).toEqual({ polls: 8, adds: 1 });
+	test.counts(8);
 });
 
-it("does not promise a second import from a completed transfer", async () => {
+it("refuses unverified reimports", async () => {
 	const test = await confirmed(scenario(1));
 	test.complete();
 	await unconfirmed(test,"download_needs_attention");
-	expect(test.counts().adds).toBe(1);
+	test.added(1);
 });
 
 it("sends once per ticket", async () => {
 	const test = await confirmed(scenario(3));
-	expect(test.counts()).toEqual({ polls: 4, adds: 1 });
+	test.counts(4);
 });
 
 it("rejects concurrent hash matches", async () => {
@@ -225,12 +226,12 @@ it.each(["error", "missingFiles"])("does not confirm a ticket in %s", async stat
 
 it("recovers by ticket alone", async () => {
 	const test = await confirmed(scenario(2, 1, "lost"));
-	expect(test.counts()).toEqual({ polls: 3, adds: 1 });
+	test.counts(3);
 });
 
 it("respects polling deadline", async () => {
 	const test = await unconfirmed(scenario(2, 1, "slow"));
-	expect(test.counts()).toEqual({ polls: 1, adds: 1 });
+	test.counts(1);
 });
 
 it.each(["unauthorized", "http"])("preserves a definitive %s rejection", async mode => {
@@ -253,7 +254,7 @@ it("cleans up after late arrival", async () => {
 	expect(late.accounting).toEqual([42]);
 	await late.settle();
 	late.released();
-	expect(late.counts().polls).toBe(10);
+	expect(late.polls).toBe(10);
 	expect(late.removed).toEqual([late.ticket()]);
 });
 
@@ -287,7 +288,7 @@ it.each(["noPath","importFailed","lateImported","imported","two","reverse","zero
 
 it("requires the ticket despite a hash match", async () => {
 	const test = await confirmed(attempt("race"));
-	expect(test.counts().polls).toBe(3);
+	expect(test.polls).toBe(3);
 });
 
 it("ignores zero v2 aliases", async () => {
@@ -297,7 +298,7 @@ it("ignores zero v2 aliases", async () => {
 it("holds quota for unresolved tickets", async () => {
 	const test = await unconfirmed(scenario(9, 1, "placeholder"));
 	await test.settle();
-	expect(test.counts().polls).toBe(11);
+	expect(test.polls).toBe(11);
 	test.released();
 });
 
@@ -305,7 +306,7 @@ it.each([[1, "meta", 3], [0, "meta", 3]] as const)("holds storage for %s/%s", as
 	const test = await confirmed(scenario(1, pending, mode));
 	expect(test.accounting).toEqual([42]);
 	await test.settle();
-	expect(test.counts().polls).toBe(polls);
+	expect(test.polls).toBe(polls);
 	test.released();
 });
 
@@ -318,14 +319,14 @@ it("charges conflicting IDs once", async () => {
 
 it("waits for owner and import tags", async () => {
 	const test = await confirmed(scenario(1, 0, "lateTags"));
-	expect(test.counts().polls).toBe(3);
+	expect(test.polls).toBe(3);
 	await unconfirmed(scenario(1, 0, "untagged"));
 });
 
 it("releases on explicit rejection", async () => {
 	const test = scenario(1, 0, "failure");
 	await unconfirmed(test,"qbittorrent_grab_failed");
-	expect(test.counts().polls).toBe(0); // Never strip a failed request ticket.
+	expect(test.polls).toBe(0); // Never strip a failed request ticket.
 	expect(test.deferred).toHaveLength(0);
 	test.released();
 });
@@ -352,17 +353,17 @@ it("ignores zero magnet hashes", async () => {
 
 it.each(["magnet:error","magnet:missingFiles","incomplete","magnet:noImport","magnet:unknown"])("blocks %s before mutating",async mode=>{
 	const test=await unconfirmed(scenario(1,/error|missingFiles/.test(mode)?0:1,mode),"download_needs_attention");
-	expect(test.counts().adds).toBe(0);
+	test.added();
 });
 
 it.each(["magnet:mismatch","magnet:btmh","fragment","magnet:conflict", "magnet:conflict-reverse"])("rejects conflicting topics %s", async mode => {
 	const test = attempt(mode);
 	await unconfirmed(test,"conflicting_transfer");
-	expect(test.counts().adds).toBe(0);
+	test.added();
 });
 
 it("releases completed imports", async () => {
-	const test = await unconfirmed(attempt("complete"));
+	const test = await rejected("complete");
 	test.released();
 });
 
@@ -385,12 +386,12 @@ it("pins the confirmed identity", async () => {
 });
 
 it("reports import activation failure", async () => {
-	const test = await unconfirmed(attempt("blocked"));
+	const test = await rejected("blocked");
 	test.quarantined();
 });
 
 it("resumes after quota release", async () => {
-	const test = await unconfirmed(attempt("retryEnable"));
+	const test = await rejected("retryEnable");
 	test.released();
 	await test.settle();
 	expect(test.importable()).toBe(true);
@@ -419,14 +420,14 @@ it("rechecks provider identity on restart", async () => {
 });
 
 it("protects staged URLs without markers", async () => {
-	const test = await unconfirmed(attempt("lostMarker"));
+	const test = await rejected("lostMarker");
 	test.quarantined();
 });
 it("rejects ambiguous ticket metadata", async () => {
-	await unconfirmed(attempt("extra"));
+	await rejected("extra");
 });
 it("authorizes late metadata after charging", async () => {
-	const test = await unconfirmed(attempt("delayMedia"));
+	const test = await rejected("delayMedia");
 	test.released();
 	await test.settle();
 	expect(test.importable()).toBe(true);
@@ -446,13 +447,13 @@ it.each(["urn:btih:abc", "urn:btih:" + "0".repeat(40), "urn:btmh:1220abc", "unsu
 	"urn:btih:" + "a".repeat(40) + "&xt=urn:btmh:invalid"])("rejects invalid topics %s", async topic => {
 	const test = attempt("invalidTopic:" + topic);
 	await unconfirmed(test,"conflicting_transfer");
-	expect(test.counts().adds).toBe(0);
+	test.added();
 });
 
 it.each(["existingExtra", "existingWrong", "ftp"])("blocks incompatible direct downloads %s", async mode => {
 	const test = attempt(mode);
 	await expect(test.run()).rejects.toMatchObject({statusCode: 409});
-	expect(test.counts().adds).toBe(0);
+	test.added();
 });
 
 it.each(["normal", "twin", "changed", "alias", "before", "during", "changedSecondary", "onlyV2"])("rechecks recovery before enabling %s", async mode => {
@@ -550,7 +551,7 @@ it.each(["secondHolder","commitTwin"])("does not grant import when a second hold
 });
 
 it.each([true,false])("pins the original hybrid identity through recovery (restart %s)", async restart => {
-	const sample = restart ? await unconfirmed(attempt("blocked")) : await confirmed(scenario(1));
+	const sample = restart ? await rejected("blocked") : await confirmed(scenario(1));
 	let tags = sample.tags().split(","), removedOnce = false;
 	const v2 = "d".repeat(64), other = "e".repeat(64);
 	const row = () => ({tags:tags.join(","),hash:PRIMARY,save_path:SAVE_PATH,infohash_v1:PRIMARY,

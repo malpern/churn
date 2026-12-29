@@ -372,7 +372,7 @@ export function createDirectImporter(
 			}
 			throw new Error("refresh queue before replacement preview");
 		}
-		if (((entry.metadata !== metadata(row) && entry.ticket !== ticket) || (entry.completed && entry.previewReplacement)) && ticket &&
+		if (((ticket && entry.metadata !== metadata(row) && entry.ticket !== ticket) || (entry.completed && entry.previewReplacement && (ticket || entry.metadata===metadata(row)))) &&
 				compatible({...row,infohash_v1:entry.infohash_v1,infohash_v2:entry.infohash_v2},row) &&
 				deps.queue && authorized(row,await deps.queue(),false) && approved(dir,row,true)) {
 			if (!entry.target) {
@@ -882,7 +882,8 @@ export function createDirectImporter(
 					h.seriesId === target.arrId && h.episodeId === id));
 			rows = await snapshot();
 			if (!authorized(original, stripped())) return;
-			if (matches) {
+			const current=matches && await deps.fileIds(target);
+			if (current && after && targetIds(target).every(id=>current.get(id)!=null && current.get(id)===after.get(id))) {
 				if (marked(rows)) {
 					await deps.removeTags(hash,[FAILED]);
 					if (!authorized(original,await snapshot())) return;
@@ -1163,7 +1164,7 @@ export function createDirectImporter(
 		try {
 			const entry=readJournal(row);
 			if(!tagged(row,SENT)) return !entry && !existsSync(repair(row)) && !existsSync(budget(row)) && !existsSync(checked(row));
-			if(!entry?.completed || !entry.target || !entry.ticket || entry.ticket!==boundTicket(row)) return false;
+			if(!entry?.completed || !entry.target || entry.ticket!==boundTicket(row)) return false;
 			persist(row,{...entry,previewReplacement:true});
 			return true;
 		} finally {guard.close()}
