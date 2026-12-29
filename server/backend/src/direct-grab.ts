@@ -311,7 +311,7 @@ export async function grabTorrentDirect(
   }
 
   const url = directDownloadSource(release);
-  if (!url) {
+  if (!url || !/^(?:https?:\/\/|magnet:\?)/i.test(url) || !URL.canParse(url) || /[\r\n]/.test(url)) {
     throw new ApiError(
       409,
       "release_download_unavailable",
@@ -327,13 +327,19 @@ export async function grabTorrentDirect(
   const coversTag = coverageTag(target.coverage);
   const blocked = (torrent: QbittorrentTorrent) => {
     const tags = splitTags(torrent.tags);
-    return tags.includes(DIRECT_PENDING_TAG) || tags.includes(DIRECT_IMPORT_FAILED_TAG) ||
+    return (torrent.category !== undefined && torrent.category !== category) ||
+      tags.some(t => (MEDIA_TAG_PATTERN.test(t) && t !== mediaTag) ||
+        (COVERAGE_TAG_PATTERN.test(t) && t !== coversTag) || t.startsWith("churn-request-")) ||
+      tags.filter(t => OWNER_TAG_PATTERN.test(t)).length > 1 ||
+      tags.includes(DIRECT_PENDING_TAG) || tags.includes(DIRECT_IMPORT_FAILED_TAG) ||
       ["error", "missingfiles"].includes((torrent.state ?? "").toLowerCase());
   };
   const existing = await findExistingTorrent(client, release, false);
   if (existing) {
     const persisted = splitTags(existing.tags);
-    const markedForImport = persisted.includes(DIRECT_DOWNLOAD_TAG) &&
+    const owners = persisted.filter(t => OWNER_TAG_PATTERN.test(t));
+    const markedForImport = existing.category === category && owners.length <= 1 &&
+      matchesStaging(persisted, [DIRECT_DOWNLOAD_TAG, mediaTag, ...owners, ...(coversTag ? [coversTag] : [])]) &&
       (persisted.includes(DIRECT_IMPORT_TAG) || persisted.includes(DIRECT_IMPORTED_TAG)) &&
       !persisted.includes(DIRECT_PENDING_TAG) && !persisted.includes(DIRECT_IMPORT_FAILED_TAG) && persisted.includes(mediaTag) &&
       (!ownerTag || hasOwnerTag(existing.tags)) && (!coversTag || persisted.includes(coversTag));
@@ -778,12 +784,17 @@ export async function recoverPendingImport(
   if (expected.coverage !== "-") required.push(expected.coverage);
   if (!matchesStaging(tags, required) || tags.includes(DIRECT_IMPORTED_TAG)) throw refused();
   const verify = async (staged: boolean) => {
-    const rows = queueEntries(await client.getTorrents()).filter(t => transferId(t.hash) === hash);
+    const snapshot = await client.getTorrents();
+    if (tickets.length && ticketCount(snapshot, tickets[0]!) !== (staged ? 1 : 0)) throw refused();
+    const rows = queueEntries(snapshot).filter(t =>
+      [t.hash, t.infohash_v1, t.infohash_v2].some(h => transferId(h) === id || transferId(h) === hash));
     const current = rows[0];
-    if (rows.length !== 1 || !current || !confirmedTransfer(current) || current.category !== one.category) throw refused();
+    if (rows.length !== 1 || !current || transferId(current.hash) !== hash ||
+        ![current.hash, current.infohash_v1, current.infohash_v2].some(h => transferId(h) === id) ||
+        !confirmedTransfer(current) || current.category !== one.category) throw refused();
     const observed = splitTags(current.tags);
     const wanted = staged ? required : required.filter(t => t !== DIRECT_PENDING_TAG && !tickets.includes(t));
-    if (!matchesStaging(observed, wanted) || !observed.includes(DIRECT_IMPORT_TAG)) throw refused();
+    if (!matchesStaging(observed, wanted) || (staged && observed.includes(DIRECT_IMPORTED_TAG)) || !observed.includes(DIRECT_IMPORT_TAG)) throw refused();
   };
   if (!tags.includes(DIRECT_IMPORT_TAG)) {
     await client.addTags([hash], [DIRECT_IMPORT_TAG]);

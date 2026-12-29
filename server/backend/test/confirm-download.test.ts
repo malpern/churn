@@ -32,6 +32,10 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
       if (adds && !verifying) polls++;
       verifying = false;
       if (mode === "malformed" && polls >= 8) return {} as never;
+      if (mode.startsWith("existing")) return [{hash: "b".repeat(40), state: "downloading",
+        category: mode === "existingWrong" ? "tv" : "churn-tv",
+        tags: "churn-direct,churn-import,churn-series-1,churn-user-0123456789abcdef,churn-covers-s28-e1" +
+          (mode === "existingExtra" ? ",churn-series-2" : "")}];
       if (mode === "incomplete") return [{hash: "c".repeat(40), state: "downloading", tags: "churn-direct,churn-series-1"}];
       if (mode.startsWith("magnet:conflict")) {
         const rows = ["a", "b"].map(c => ({hash: c.repeat(40), state: "downloading"}));
@@ -96,7 +100,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
     },
   };
   const run = () => grabTorrentDirect(config,
-    { size: 42, infoHash: mode === "magnet:zeros" ? "0".repeat(40) : mode === "lost" || mode.startsWith("brief") ? undefined : mode.startsWith("magnet:") || ["incomplete", "different"].includes(mode) ? "c".repeat(40) : "b".repeat(40), title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: mode.startsWith("invalidTopic:") ? "magnet:?xt=" + mode.slice(13) : mode.startsWith("magnet:conflict") ? "magnet:?xt=urn:btih:" + "a".repeat(40) + "&xt=urn:btih:" + "b".repeat(40) : mode === "magnet:btmh" ? "magnet:?xt=urn:btmh:1220" + "a".repeat(64) : mode.startsWith("magnet:") ? "magnet:?xt=urn:btih:" + "c".repeat(40) : "https://prowlarr.test/1/download?link=example" },
+    { size: 42, infoHash: mode === "magnet:zeros" ? "0".repeat(40) : mode === "lost" || mode.startsWith("brief") ? undefined : mode.startsWith("magnet:") || ["incomplete", "different"].includes(mode) ? "c".repeat(40) : "b".repeat(40), title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: mode === "ftp" ? "ftp://test.invalid/release" : mode.startsWith("invalidTopic:") ? "magnet:?xt=" + mode.slice(13) : mode.startsWith("magnet:conflict") ? "magnet:?xt=urn:btih:" + "a".repeat(40) + "&xt=urn:btih:" + "b".repeat(40) : mode === "magnet:btmh" ? "magnet:?xt=urn:btmh:1220" + "a".repeat(64) : mode.startsWith("magnet:") ? "magnet:?xt=urn:btih:" + "c".repeat(40) : "https://prowlarr.test/1/download?link=example" },
     { kind: "series", arrId: 1, title: "South Park", coverage: { seasonNumbers: [28], episodeNumbers: [1] } },
     { client, actor: { id: "sam", name: "Sam", isAdmin: false },
       quota: { reserve: async (_, n) => { accounting.push(n); }, release: (_, n) => { accounting.push(-n); } },
@@ -419,4 +423,36 @@ it.each(["urn:btih:abc", "urn:btih:" + "0".repeat(40), "urn:btmh:1220abc", "unsu
   const test = scenario(1, 1, "invalidTopic:" + topic);
   await expect(test.run()).rejects.toMatchObject({code: "conflicting_transfer"});
   expect(test.counts().adds).toBe(0);
+});
+
+it.each(["existingExtra", "existingWrong", "ftp"])("blocks incompatible direct downloads %s", async mode => {
+  const test = scenario(1, 1, mode);
+  await expect(test.run()).rejects.toMatchObject({statusCode: 409});
+  expect(test.counts().adds).toBe(0);
+});
+
+it.each(["normal", "twin", "changed"])("rechecks recovery before enabling %s", async mode => {
+  const hash = "a".repeat(40), provider = "b".repeat(64), media = "churn-series-7";
+  let tags = ["churn-direct", "churn-unverified", media, "churn-request-1"];
+  const client = {
+    getTorrents: async () => {
+      const adding = tags.includes("churn-import");
+      const one = {hash, state: "downloading", category: "churn-tv", tags: tags.join(","),
+        infohash_v2: adding && mode === "changed" ? undefined : provider};
+      return adding && mode === "twin" ? [one, {...one, hash: "c".repeat(40), infohash_v2: undefined}] : [one];
+    },
+    addTags: async (ids: string[], values: string[]) => { expect(ids).toEqual([hash]); tags.push(...values); },
+    removeTags: async (ids: string[], values: string[]) => {
+      expect(ids).toEqual([hash]);
+      tags = tags.filter(t => !values.includes(t));
+    },
+  };
+  const result = recoverPendingImport(client, {hash: provider, owner: "-", media, coverage: "-"});
+  if (mode === "normal") {
+    await result;
+    expect(tags).toEqual(["churn-direct", media, "churn-import"]);
+  } else {
+    await expect(result).rejects.toThrow();
+    expect(tags).toContain("churn-unverified");
+  }
 });
