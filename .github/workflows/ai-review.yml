@@ -9,7 +9,7 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: ai-review-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+  group: ai-review-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}-${{ github.event.pull_request.base.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -72,7 +72,7 @@ jobs:
               count = len(parts) - 3
               expected = f"{count} problems: 0 important." if count else "No problems found."
               return (first == expected and re.fullmatch(r"    \S[^\r\n]*", parts[2])
-                      and all(re.fullmatch(r"    minor · \S[^\r\n]*:[1-9]\d* — \S[^\r\n]* \S[^\r\n]*", line)
+                      and all(re.fullmatch(r"    minor · \S[^\r\n]*:[1-9]\d* — \S[^\r\n]* Fix: \S[^\r\n]*", line)
                               for line in parts[3:]))
           deadline = time.monotonic() + 1200
           for _ in range(80):
