@@ -436,7 +436,17 @@ function legacyKey(row:QbittorrentTorrent) {
 }
 export function migrateLegacyImports(dir:string, rows:QbittorrentTorrent[]) {
   const file = legacyFile(dir);
-  if (lstatSync(file,{throwIfNoEntry:false}) || Array.isArray(rows) && !rows.length) return;
+  if (lstatSync(file,{throwIfNoEntry:false})) {
+    for(const row of queueEntries(rows)) {
+      if(boundTicket(row) || !isDirectDownloadTorrent(row) ||
+        !splitTags(row.tags).some(t=>t===DIRECT_IMPORTED_TAG||t===DIRECT_IMPORT_FAILED_TAG) || approved(dir,row)) continue;
+      for(const id of identities(row)) {
+        const name=receipt(dir,"prior-"+id);
+        if(!lstatSync(name,{throwIfNoEntry:false})) publish(name,[id]);
+      }
+    }
+    return;
+  }
   if (!Array.isArray(rows) || queueEntries(rows).length !== rows.length ||
       rows.some(row=>typeof row.tags !== "string" || (isDirectDownloadTorrent(row) &&
         (!transferId(row.hash) || typeof row.category !== "string" || !row.save_path || typeof row.save_path !== "string"))))
@@ -458,7 +468,7 @@ export function migrateLegacyImports(dir:string, rows:QbittorrentTorrent[]) {
 // Called only after durable selection and absence checks by the operator path.
 export function legacyOutstanding(dir:string,row:QbittorrentTorrent) {
   const grants = legacyGrants(dir);
-  return identities(row).some(id=>grants.includes("uncertain:"+id));
+  return identities(row).some(id=>grants.includes("uncertain:"+id)||!!lstatSync(receipt(dir,"prior-"+id),{throwIfNoEntry:false}));
 }
 
 export function migratedSent(dir:string,row:QbittorrentTorrent) {

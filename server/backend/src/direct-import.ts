@@ -453,7 +453,8 @@ export function createDirectImporter(
         // Re-grabbing the same hash must not forget an unknown legacy
         // dispatch. Require the checked retry path to bind a new selection.
         if (!entry && !state.selection && unresolved(torrent)) {
-          await giveUp(hash,torrent,torrent.name ?? hash,"check pre-upgrade import history before retry");
+          if(!splitTags(torrent.tags).some(t=>t===DIRECT_IMPORTED_TAG||t===DIRECT_IMPORT_FAILED_TAG))
+            await giveUp(hash,torrent,torrent.name ?? hash,"check pre-upgrade import history before retry");
           continue;
         }
         if (entry && (entry.infohash_v1 !== torrent.infohash_v1 || entry.infohash_v2 !== torrent.infohash_v2)) {
