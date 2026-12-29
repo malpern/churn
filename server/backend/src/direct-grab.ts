@@ -213,7 +213,7 @@ function uncertain(dir:string,r:Torrent){
 	return !boundTicket(r)&&legacyOutstanding(dir,r)&&!["retry-","recovered-"].some(p=>statEntry(receipt(dir,p+legacyKey(r))));
 }
 const receiptPresent = Symbol("verified transfer");
-export function withImportStatus(torrents: Torrent[], dir: string): Torrent[] {
+function queueIndex(torrents:Torrent[]){
 	const tickets = new Set<string>();
 	const counts = new Map<string,number>();
 	for (const row of torrents) {
@@ -221,6 +221,10 @@ export function withImportStatus(torrents: Torrent[], dir: string): Torrent[] {
 		if (typeof row.tags === "string") for (const tag of splitTags(row.tags)) tickets.add(tag);
 		for (const id of new Set(identities(row))) counts.set(id,(counts.get(id) ?? 0)+1);
 	}
+	return {counts,tickets};
+}
+export function withImportStatus(torrents: Torrent[], dir: string): Torrent[] {
+	const {counts,tickets}=queueIndex(torrents);
 	return withGrants(()=>queueEntries(torrents).map(row => {
 		const ticket = boundTicket(row);
 		if (!ticket && !hasImportMarker(row)) return row;
@@ -506,11 +510,12 @@ export function migrateLegacyImports(dir:string,rows:Torrent[],initialOnly=false
 			rows.some(row=>typeof row.tags !== "string" || (isDirectDownloadTorrent(row) &&
 				(!transferId(row.hash) || typeof row.category !== "string" || !row.save_path || typeof row.save_path !== "string"))))
 		throw new ApiError(503,"queue_unavailable","Incomplete migration snapshot. Retry when Downloads is available.");
+	const {counts}=queueIndex(rows);
 	const grants = rows.filter(isDirectDownloadTorrent).flatMap(row => {
 		const tags = splitTags(row.tags);
 		const prefix = tags.includes(DIRECT_IMPORTED_TAG) ? "sent:" : tags.includes(DIRECT_IMPORT_FAILED_TAG) ? "failed:" : "";
 		const pending=prefix ? identities(row).map(id=>"uncertain:"+id) : [];
-		if(boundTicket(row) || !validImportPermission(row) || rawMatches(rows,identities(row)).length!==1 ||
+		if(boundTicket(row) || !validImportPermission(row) || identities(row).some(id=>counts.get(id)!==1) ||
 			 tags.some(t=>t===DIRECT_PENDING_TAG || t.startsWith("churn-request-"))) return pending;
 		const known = (["infohash_v1","infohash_v2"] as const).flatMap(field=>
 			transferId(row[field]) ? [field+":"+transferId(row.hash)+":"+transferId(row[field])] : []);
@@ -562,9 +567,11 @@ export function approved(dir:string, row:Torrent, pin = false, operator=false): 
 	if (!validImportPermission(row)) return false;
 	if (!marker) {
 		try {
+			const id=transferId(row.hash);
+			if(!id || (transferId(id.length===40?row.infohash_v1:row.infohash_v2)??id)!==id) return false;
 			const {keys:grants,aliases}=grantIndex(dir);
 			for (const field of ["infohash_v1","infohash_v2"] as const) {
-				const prefix=field+":"+transferId(row.hash)+":";
+				const prefix=field+":"+id+":";
 				if (aliases.has(prefix) && aliases.get(prefix)!==prefix+transferId(row[field])) return false;
 			}
 			const granted = (key:string) => {
@@ -630,7 +637,7 @@ export function stillAuthorized(row: Torrent, queue: Torrent[], marked = true): 
 	if (!hash) return false;
 	const matches = queueEntries(queue).filter(t => transferId(t.hash) === hash);
 	const current = matches[0];
-	if (matches.length !== 1 || !current || !parseMediaDownloadTag(current.tags) || !isDirectDownloadTorrent(current) || !validImportPermission(current) ||
+	if (matches.length !== 1 || !current || current.has_metadata===false || !parseMediaDownloadTag(current.tags) || !isDirectDownloadTorrent(current) || !validImportPermission(current) ||
 			importMetadata(row) !== importMetadata(current) || current.category !== row.category ||
 			current.content_path !== row.content_path || current.save_path !== row.save_path ||
 			!["uploading","stalledUP","pausedUP","stoppedUP","queuedUP","forcedUP"].includes(current.state ?? "") || current.progress !== 1 ||

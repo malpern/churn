@@ -1368,21 +1368,7 @@ it.each(["legacy","corrected","reselected","existing"])("allows checked recovery
 	expect(fake.started).toHaveLength(1);
 });
 
-it("finds a dispatch via a verified secondary identity after restart",async () => {
-	const cfg = config();
-	let row = torrent({infohash_v2:"b".repeat(64)}), sends = 0;
-	const fake = fakes({
-		...oneRow(()=>row,r=>row=r),
-		start:async () => {sends++; throw new Error("lost");}
-	});
-	const poll = () => restart(cfg,fake,()=>1000).poll([row]);
-	await poll();
-	row = torrent({hash:"b".repeat(40),infohash_v2:"b".repeat(64)});
-	await poll();
-	expect(sends).toBe(1);
-});
-
-it("preserves an uncertain dispatch when preview reveals an alias",async () => {
+it.each([true,false])("preserves uncertain dispatch after restart (alias only in preview: %s)",async hidden => {
 	const cfg = config();
 	let row = torrent({infohash_v2:"b".repeat(64)}), sends = 0;
 	const fake = fakes({
@@ -1392,7 +1378,7 @@ it("preserves an uncertain dispatch when preview reveals an alias",async () => {
 	const poll = (snapshot:QbittorrentTorrent) => restart(cfg,fake,()=>1000).poll([snapshot]);
 	await poll(row);
 	row = torrent({hash:"b".repeat(40),infohash_v2:"b".repeat(64)});
-	await poll({...row,infohash_v2:undefined});
+	await poll(hidden?{...row,infohash_v2:undefined}:row);
 	expect(sends).toBe(1);
 });
 
@@ -1638,4 +1624,14 @@ it("pins known legacy aliases before scanning",()=>{
 	migrateLegacyImports(dir,[torrent({infohash_v2:V2})]);
 	expect(approved(dir,torrent({infohash_v2:"f".repeat(64)}))).toBe(false);
 	expect(approved(dir,torrent())).toBe(false);
+});
+
+it.each([0,1,2,3])("rejects identity or metadata loss %i",async n=>{
+	const c=config();
+	let r=torrent(),i=0;
+	migrateLegacyImports(c.stateDir,[r]);
+	if(!n) r.infohash_v1="b".repeat(40);
+	const f=fakes({...oneRow(()=>r,t=>r=t),queue:async()=>[{...r,has_metadata:++i!==n}]});
+	await restart(c,f,()=>0).poll([r]);
+	expect(f.started).toHaveLength(0);
 });
