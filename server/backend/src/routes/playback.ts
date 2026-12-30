@@ -1,3 +1,4 @@
+import { completeOnce } from "../playback-completions.js";
 import { parsePlaybackClient } from "../playback-clients.js";
 import { Readable } from "node:stream";
 
@@ -690,6 +691,23 @@ export function registerPlaybackRoutes(
     },
     (request, reply) => reportPlayback(request, reply, config, "stop"),
   );
+  app.put<{ Params: Static<typeof ItemParams>; Body: Static<typeof PlaybackReport>; Querystring: { viewing: string } }>(
+    "/api/playback/items/:itemId/stop",
+    {
+      schema: {
+        operationId: "completeViewing",
+        tags: ["playback"],
+        summary: "Confirm a downloaded episode once per viewing and signed-in session",
+        params: ItemParams,
+        querystring: Type.Object({
+          viewing: Type.String({ pattern: "^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$" }),
+        }),
+        body: ref(PlaybackReport),
+        response: { 204: noContent("Recorded in Jellyfin."), default: ref(ErrorResponse) },
+      },
+    },
+    (request, reply) => reportPlayback(request, reply, config, "stop", request.query.viewing),
+  );
 }
 
 function requestedTracks(query: { audio?: string; subtitle?: string }): PlaybackTracks {
@@ -780,6 +798,7 @@ async function reportPlayback(
   reply: FastifyReply,
   config: AppConfig,
   kind: ReportKind,
+  viewing?: string,
 ): Promise<unknown> {
   const auth = requireAuth(request);
   const itemId = request.params.itemId;
@@ -799,7 +818,19 @@ async function reportPlayback(
     } else if (kind === "progress") {
       await client.reportPlaybackProgress(bodies.progress);
     } else {
-      await client.reportPlaybackStopped(bodies.stop);
+      const send = () => client.reportPlaybackStopped(bodies.stop);
+      if (viewing) {
+        await completeOnce(config.stateDir, auth.sessionId, viewing, bodies.stop, send, async () => {
+          const item = await client.getItem(itemId, auth.user.id);
+          const data = item.UserData;
+          if (item.Id !== itemId || !data) {
+            throw new ApiError(503, "watch_state_unavailable", "No verified watch state for this episode.");
+          }
+          return JSON.stringify([data.Played, data.PlayCount, data.LastPlayedDate, data.PlaybackPositionTicks]);
+        });
+      } else {
+        await send();
+      }
     }
   } catch (error) {
     throw playbackRouteError(

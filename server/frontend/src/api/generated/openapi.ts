@@ -854,7 +854,8 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        put?: never;
+        /** Confirm a downloaded episode once per viewing and signed-in session */
+        put: operations["completeViewing"];
         /** Report that playback stopped */
         post: operations["reportPlaybackStop"];
         delete?: never;
@@ -5513,6 +5514,42 @@ export interface operations {
         requestBody?: {
             content: {
                 "application/json": components["schemas"]["PlaybackReport"] | null;
+            };
+        };
+        responses: {
+            /** @description Recorded in Jellyfin. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    completeViewing: {
+        parameters: {
+            query: {
+                viewing: string;
+            };
+            header?: never;
+            path: {
+                /** @description Jellyfin item id. */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaybackReport"];
             };
         };
         responses: {

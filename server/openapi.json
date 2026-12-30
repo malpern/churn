@@ -8214,6 +8214,59 @@
             }
           }
         }
+      },
+      "put": {
+        "operationId": "completeViewing",
+        "summary": "Confirm a downloaded episode once per viewing and signed-in session",
+        "tags": [
+          "playback"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaybackReport"
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$"
+            },
+            "in": "query",
+            "name": "viewing",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9-]{1,64}$"
+            },
+            "in": "path",
+            "name": "itemId",
+            "required": true,
+            "description": "Jellyfin item id."
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Recorded in Jellyfin."
+          },
+          "default": {
+            "description": "The request failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/library/requested": {
