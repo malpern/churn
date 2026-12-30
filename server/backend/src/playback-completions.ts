@@ -18,6 +18,7 @@ function syncDirectory(dir: string) {
 interface Retention {
   limit: number;
   perSession?: number;
+  opened?: (db: DatabaseSync) => void;
   expired: (sessionHash: string) => boolean;
   sync?: (directory: string) => void;
 }
@@ -36,9 +37,20 @@ export async function completeOnce(
   const key = digest(viewing.toLowerCase());
   const fingerprint = digest(JSON.stringify(stop));
   const { DatabaseSync: Database } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
-  const db: DatabaseSync = new Database(path.join(stateDir, "playback-receipts.sqlite"));
+  function open() {
+    const db = new Database(path.join(stateDir, "playback-receipts.sqlite"));
+    try {
+      policy.opened?.(db);
+      db.exec("PRAGMA busy_timeout=1000; PRAGMA synchronous=EXTRA");
+      return db;
+    } catch (error) {
+      db.close();
+      throw error;
+    }
+  }
+  const db = open();
   try {
-    db.exec(`PRAGMA busy_timeout=1000; PRAGMA synchronous=EXTRA;
+    db.exec(`
       CREATE TABLE IF NOT EXISTS receipts(
         owner TEXT, id TEXT, fingerprint TEXT, confirmed INTEGER DEFAULT 0,
         PRIMARY KEY(owner,id)) WITHOUT ROWID;
@@ -72,20 +84,28 @@ export async function completeOnce(
     (policy.sync ?? syncDirectory)(stateDir);
     db.prepare("INSERT INTO receipts(owner,id,fingerprint) VALUES(?,?,?)").run(owner, key, fingerprint);
     db.exec("COMMIT");
-    try {
-      await deliver();
-    } catch (error) {
-      // Only explicit rejection permits another attempt. Never time out an
-      // active claim or retry an ambiguous stop over a later viewing.
-      if (error instanceof UpstreamError && (error.kind === "unauthorized" ||
-          (error.status && error.status >= 400 && error.status < 500 && error.status !== 408))) {
-        db.prepare("DELETE FROM receipts WHERE owner=? AND id=?").run(owner, key);
-      }
-      throw error;
-    }
-    const result = db.prepare("UPDATE receipts SET confirmed=1 WHERE owner=? AND id=?").run(owner, key);
-    if (result.changes !== 1) throw new ApiError(409, "viewing_uncertain", "Playback confirmation is unavailable.");
   } finally {
     db.close();
   }
+
+  function settle(sql: string) {
+    const connection = open();
+    try {
+      return connection.prepare(sql).run(owner, key, fingerprint);
+    } finally {
+      connection.close();
+    }
+  }
+  try {
+    await deliver();
+  } catch (error) {
+    // Never release a claim on an ambiguous result.
+    if (error instanceof UpstreamError && (error.kind === "unauthorized" ||
+        (error.status && error.status >= 400 && error.status < 500 && error.status !== 408))) {
+      settle("DELETE FROM receipts WHERE owner=? AND id=? AND fingerprint=? AND confirmed=0");
+    }
+    throw error;
+  }
+  const result = settle("UPDATE receipts SET confirmed=1 WHERE owner=? AND id=? AND fingerprint=? AND confirmed=0");
+  if (result.changes !== 1) throw new ApiError(409, "viewing_uncertain", "Playback confirmation is unavailable.");
 }

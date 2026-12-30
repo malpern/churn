@@ -129,3 +129,44 @@ it("reserves space for other sessions without losing confirmations", async () =>
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+it("holds no database handles during concurrent upstream stops", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "churn-handles-"));
+  const handles: import("node:sqlite").DatabaseSync[] = [];
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  const pending = ["a", "b"].map(id => completeOnce(dir, "sam", id, {}, () => wait, {
+    opened: db => handles.push(db), limit: 10, expired: () => false,
+  }));
+  try {
+    expect(handles).toHaveLength(2);
+    expect(handles.every(db => !db.isOpen)).toBe(true);
+  } finally {
+    release();
+    await Promise.all(pending);
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+import { createMemorySessionStore, hashSessionId } from "../src/auth.js";
+import { writeFile } from "node:fs/promises";
+
+it("retains playback owners until revocation is durable", async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), "churn-owners-"));
+  const store = createMemorySessionStore({ stateDir, ttlMs: 60000, sweepIntervalMs: 0, flushDebounceMs: 60000 });
+  try {
+    const pair = () => store.create({id:"1", name:"Sam", isAdmin:false}, "token").cookieValue;
+    const old = pair();
+    await store.flush();
+    store.destroy(old);
+    const live = pair();
+    expect(store.receiptOwners()).toEqual(new Set([old,live].map(hashSessionId)));
+    await store.flush();
+    expect(store.receiptOwners()).toEqual(new Set([hashSessionId(live)]));
+    await writeFile(join(stateDir, "auth-state.json"), "{");
+    expect(store.receiptOwners()).toBeUndefined();
+  } finally {
+    await store.close();
+    await rm(stateDir, { recursive: true, force: true });
+  }
+});
