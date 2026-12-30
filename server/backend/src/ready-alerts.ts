@@ -45,6 +45,7 @@ const MAX_DESTINATIONS = Math.ceil(GIVE_UP_MS / READY_CHECK_MS) + 1;
 
 interface Pending {
   announced?: boolean;
+  accepted?: string[];
   title: string;
   /** When it left the downloads, Unix ms; unset while downloading. */
   leftAt?: number;
@@ -124,6 +125,8 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       if (isObject(value) && typeof value.title === "string" && isObject(value.before) && isObject(value.readyAt) &&
           Object.values(value.before).every(entry => entry === null || typeof entry === "string") &&
           Object.values(value.readyAt).every(Number.isFinite) &&
+          (value.accepted === undefined || (Array.isArray(value.accepted) &&
+            value.accepted.every(d => typeof d === "string" && /^[0-9a-f]{64}$/.test(d)))) &&
           (value.announced === undefined || typeof value.announced === "boolean") &&
           (value.leftAt === undefined || Number.isFinite(value.leftAt)) &&
           (value.lastLook === undefined || Number.isFinite(value.lastLook))) {
@@ -185,7 +188,13 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     }
   }
 
+  function alreadyTold(key: string, deviceId: string): boolean {
+    const record = store.get(deviceId);
+    return !!told.get(key)?.has(deviceId) || !!(record && pending.get(key)?.accepted?.includes(destination(record)));
+  }
+
   function delivered(key: string, record: SignInAlertRegistration): boolean {
+    if (pending.get(key)?.accepted?.includes(destination(record))) return true;
     const prior = told.get(key)?.get(record.deviceId);
     return typeof prior === "number" || (!!prior && (prior.destinations.length >= MAX_DESTINATIONS || prior.destinations.includes(destination(record))));
   }
@@ -250,7 +259,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     }
     const fresh = ids ? keys.filter((key, i) => !decisions.has(JSON.stringify([deviceId, key, ids[i]]))) : keys;
     if (ids) check(Array.from(decisions.values(), d => d.deviceId), fresh.length);
-    const grants = new Set(fresh.filter(key => !told.get(key)?.has(deviceId)));
+    const grants = new Set(fresh.filter(key => !alreadyTold(key, deviceId)));
     if (grants.size) check([...told.values()].flatMap(map => [...map.keys()]), grants.size);
   }
 
@@ -284,8 +293,12 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
 
   async function send(key: string, title: string, record: SignInAlertRegistration): Promise<void> {
     // A concurrent claim must never persist an unconfirmed push as delivered.
-    const delivery = JSON.stringify([record.deviceId, key]);
+    const address = destination(record);
+    const delivery = JSON.stringify(["address", address, key]);
+    if (sending.has(delivery) || delivered(key, record)) return;
+    const recipients = audience().filter(entry => destination(entry.record) === address).map(entry => entry.record);
     sending.add(delivery);
+    for (const recipient of recipients) sending.add(JSON.stringify([recipient.deviceId, key]));
     try {
       const result = await sender.send({
         environment: record.environment,
@@ -306,7 +319,12 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       if (result.status >= 200 && result.status < 300) {
         // Retain the accepted destination even during a registration gap.
         // Local delivery is suppressed, but another APNs address is eligible.
-        tell(key, record.deviceId, record);
+        const arrival = pending.get(key);
+        if (arrival) {
+          arrival.announced = true;
+          (arrival.accepted ??= []).push(address);
+        }
+        for (const recipient of recipients) tell(key, recipient.deviceId, recipient);
         return;
       }
       if (result.status === 410 || (result.status === 400 && DEAD_TOKEN_REASONS.has(result.reason ?? ""))) {
@@ -322,6 +340,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       log.warn(`ready alerts: push to ${tokenTail(record.token)} failed: ${(error as Error).message}`);
     } finally {
       sending.delete(delivery);
+      for (const recipient of recipients) sending.delete(JSON.stringify([recipient.deviceId, key]));
     }
   }
 
@@ -415,7 +434,9 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         }
       }
       const owners = pruneDecisions(at);
-      if (keys.some((key, i) => sending.has(JSON.stringify([deviceId, key])) &&
+      const registration = store.get(deviceId);
+      if (keys.some((key, i) => (sending.has(JSON.stringify([deviceId, key])) ||
+          (registration && sending.has(JSON.stringify(["address", destination(registration), key])))) &&
           !(claimIds && decisions.has(JSON.stringify([deviceId, key, claimIds[i]]))))) {
         throw new ApiError(503, "ready_push_pending", "Alert delivery pending. Try again.");
       }
@@ -432,7 +453,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
           if (previous.granted) mine.push(key);
           continue;
         }
-        const granted = !told.get(key)?.has(deviceId);
+        const granted = !alreadyTold(key, deviceId);
         if (receipt) {
           decisions.set(receipt, { deviceId, at, granted });
           added.set(receipt, key);

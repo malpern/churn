@@ -447,3 +447,24 @@ it.concurrent("cycling destinations cannot repeat an accepted push after restart
   await pass(2 * MINUTE, build());
   expect(requests.filter(r => r.token === original.token)).toHaveLength(1);
 });
+
+it.concurrent("one APNs destination receives a title once across simultaneous and replacement sessions", async ctx => {
+  const { state, store, pass, build, requests, alerts } = fixture(ctx);
+  const phone = state.signedIn[0]!;
+  const registration = store.get(phone.deviceId)!;
+  state.signedIn = [phone, { ...phone, deviceId: "second" }];
+  store.put({ ...registration, deviceId: "second" });
+  state.downloads = [movie];
+  await pass(MINUTE);
+  state.downloads = [];
+  state.libraries.ada = [inLibrary("Movie", 329865, "first")];
+  await pass(2 * MINUTE);
+  expect(requests).toHaveLength(1);
+  for (const device of state.signedIn) expect(alerts.claim(device.deviceId, ["movie:329865"])).toEqual([]);
+  state.signedIn = [{ ...phone, deviceId: "third" }];
+  store.put({ ...registration, deviceId: "third" });
+  const next = build();
+  await pass(3 * MINUTE, next);
+  expect(requests).toHaveLength(1);
+  expect(next.claim("third", ["movie:329865"])).toEqual([]);
+});
