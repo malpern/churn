@@ -317,6 +317,7 @@ describe("the sign-in alert sender", () => {
     const store = createSignInAlertStore(options);
     expect(store.list()).toEqual([]);
     expect(() => store.put(record("new"))).toThrow("unavailable");
+    expect(() => store.remove("other")).toThrow("unavailable");
     writeFileSync(journal, "");
     expect(createSignInAlertStore(options).list()).toMatchObject([record("other", OTHER_TOKEN)]);
   });
@@ -337,7 +338,7 @@ describe("the sign-in alert sender", () => {
     createSignInAlertStore(options).put(record("old"));
     const old = readFileSync(file);
     const interrupted = {...options, syncDirectory: () => { throw new Error("I/O"); }};
-    createSignInAlertStore(interrupted).put(record("new"));
+    expect(() => createSignInAlertStore(interrupted).put(record("new"))).toThrow("I/O");
     expect(readFileSync(file+".revoked","utf8")).toContain('"old"');
     expect(createSignInAlertStore(options).list()).toMatchObject([record("new")]);
     writeFileSync(file,old);
@@ -365,8 +366,17 @@ describe("the sign-in alert sender", () => {
     const stateDir = tempDir();
     const options = {stateDir,ownerOf:()=>"ada"};
     createSignInAlertStore(options).put({...record("old"),generation:"g"});
-    writeFileSync(path.join(stateDir,"sign-in-alerts.json.revoked"), JSON.stringify("old")+"\n");
-    expect(createSignInAlertStore(options).list()).toEqual([]);
+    const journal = path.join(stateDir,"sign-in-alerts.json.revoked");
+    writeFileSync(journal, JSON.stringify("old")+"\n");
+    const store = createSignInAlertStore(options);
+    expect(store.list()).toEqual([]);
+    chmodSync(journal,0o400);
+    try {
+      expect(() => store.put(record("old"))).toThrow("unavailable");
+      expect(createSignInAlertStore(options).list()).toEqual([]);
+    } finally { chmodSync(journal,0o600); }
+    store.put(record("old"));
+    expect(createSignInAlertStore(options).get("old")).toMatchObject(record("old"));
   });
 
   it("never restores the previous account from an ambiguous legacy destination after expiry", () => {

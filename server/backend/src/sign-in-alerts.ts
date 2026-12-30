@@ -60,6 +60,7 @@ function syncDirectory(dir: string): void {
 export function createSignInAlertStore(options: { stateDir: string; syncDirectory?: typeof syncDirectory; ownerOf?: (id: string) => string | undefined; onWarning?: (message: string) => void }) {
   const file = path.join(options.stateDir, STORE_FILE);
   const revoked = file + ".revoked";
+  const legacy = new Set<string>();
   let available = true;
   let records = new Map<string, SignInAlertRegistration>();
   try {
@@ -89,6 +90,7 @@ export function createSignInAlertStore(options: { stateDir: string; syncDirector
         if (!line) continue;
         const entry:unknown = JSON.parse(line);
         if (typeof entry === "string") {
+          legacy.add(entry);
           records.delete(entry);
           continue;
         }
@@ -113,7 +115,16 @@ export function createSignInAlertStore(options: { stateDir: string; syncDirector
           // If the rename is lost on reboot, the journal must still
           // disqualify the old owner in the previous snapshot.
           (options.syncDirectory ?? syncDirectory)(options.stateDir);
-          writeFileSync(revoked, "", {mode:0o600});
+        } catch (error) {
+          // The new snapshot is visible but may not survive a restart.
+          // Neither version is safe to use until the store is reopened.
+          available = false;
+          records.clear();
+          throw error;
+        }
+        try {
+          writeFileSync(revoked, "", {mode:0o600, flush:true});
+          legacy.clear();
         }
         catch { options.onWarning?.("sign-in alerts: could not compact revocations"); }
       }
@@ -151,6 +162,10 @@ export function createSignInAlertStore(options: { stateDir: string; syncDirector
     /** Adds or replaces the device's registration. */
     put(record: SignInAlertRegistration): void {
       if (!available) throw new Error("Alert registrations unavailable");
+      if (legacy.has(record.deviceId)) {
+        persist();
+        if (legacy.has(record.deviceId)) throw new Error("Alert registrations unavailable");
+      }
       const before = records;
       const next = new Map(records);
       if (ownerOf) {
@@ -177,18 +192,19 @@ export function createSignInAlertStore(options: { stateDir: string; syncDirector
       try {
         persist();
       } catch (error) {
-        records = new Map([...before].filter(([id]) => !displaced.includes(id)));
+        if (available) records = new Map([...before].filter(([id]) => !displaced.includes(id)));
         throw error;
       }
     },
     remove(deviceId: string): boolean {
+      if (!available) throw new Error("Alert registrations unavailable");
       const existing = records.get(deviceId);
       if (!existing) return false;
       records.delete(deviceId);
       try {
         persist();
       } catch (error) {
-        records.set(deviceId, existing);
+        if (available) records.set(deviceId, existing);
         throw error;
       }
       return true;
