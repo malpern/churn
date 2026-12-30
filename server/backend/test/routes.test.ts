@@ -7859,7 +7859,7 @@ describe("playback", () => {
     await app.close();
   });
 
-  it("records one completion per viewing and refuses a conflicting retry", async () => {
+  it.each(["PUT", "POST"] as const)("records one completion per viewing and refuses a conflicting retry %s", async (method) => {
     let calls = 0;
     installFetch((url) => {
       if (url.includes("/Items/item-1?")) return jsonResponse({ Id: "item-1", UserData: { Played: true } });
@@ -7870,7 +7870,7 @@ describe("playback", () => {
     const app = await buildAuthedServer(makeConfig());
     try {
       const send = (positionTicks: number, viewing = "d8533440-7e83-4474-995d-3dee132a87ab") =>
-        app.inject({ method: "PUT", url: "/api/v1/playback/items/item-1/stop?viewing=" + viewing,
+        app.inject({ method, url: "/api/v1/playback/items/item-1/stop?viewing=" + viewing,
           payload: { positionTicks, playSessionId: "session-1" } });
       expect((await send(500)).statusCode).toBe(204);
       expect((await send(500)).statusCode).toBe(204);

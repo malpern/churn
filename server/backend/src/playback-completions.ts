@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
-import { mkdir, open, readFile, readdir, unlink } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { link, mkdir, open, readFile, readdir, unlink } from "node:fs/promises";
 import path from "node:path";
 
 import { ApiError, UpstreamError } from "./errors.js";
@@ -8,80 +8,65 @@ function digest(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
-// The same viewing can be retried after a lost HTTP response or an app restart.
-// The directory belongs to one authenticated session. No credentials, media
-// identifiers or watch positions are written to it.
+// The playback service has no conditional stop or receipt lookup. A timeout
+// can mean success, even when the visible playback position hasn't changed.
+// Keep the claim until a definitive reply. Never steal it on a timer.
 export async function completeOnce(
   stateDir: string,
   session: string,
   viewing: string,
   stop: object,
   deliver: () => Promise<void>,
-  watchState: () => Promise<string>,
-  now: () => number = Date.now,
 ): Promise<void> {
   const dir = path.join(stateDir, "playback-completions", digest(session));
-  const base = path.join(dir, digest(viewing.toLowerCase()));
+  const file = path.join(dir, digest(viewing.toLowerCase()));
   const fingerprint = digest(JSON.stringify(stop));
-  const superseded = () => new ApiError(409, "viewing_superseded", "Watch history changed during delivery.");
-  const pending = () => new ApiError(409, "viewing_pending", "This completion is not confirmed yet.");
+  const uncertain = () => new ApiError(409, "viewing_uncertain", "Playback confirmation is unavailable.");
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  let file = base;
-  let original: string | undefined;
-  // Each attempt has its own exclusive claim. Never replace a claim while
-  // another request might still be delivering it.
-  for (let attempt = 0; ; attempt++) {
-    file = base + "." + attempt;
-    let record: string;
+
+  async function recorded(): Promise<boolean> {
+    let value: string;
     try {
-      record = await readFile(file, "utf8");
+      value = await readFile(file, "utf8");
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") break;
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
       throw error;
     }
-    const [signature, previous, timestamp] = record.slice(1).split(":");
-    if (!signature || !previous || !timestamp) throw pending();
-    if (signature !== fingerprint) {
+    if (value.slice(1) !== fingerprint) {
       throw new ApiError(409, "viewing_conflict", "This viewing has different playback data.");
     }
-    if (record.startsWith("1")) return;
-    if (record.startsWith("2")) throw superseded();
-    if (!record.startsWith("0") || !(now() - Number(timestamp) >= 300_000)) throw pending();
-    original = previous;
+    if (value !== "1" + fingerprint) throw uncertain();
+    return true;
   }
-  // Bound each session without expiring a receipt that could still be retried.
+
+  if (await recorded()) return;
   if ((await readdir(dir)).length >= 32768) {
     throw new ApiError(507, "completion_limit", "Playback receipt storage is full.");
   }
-  const before = digest(await watchState());
-  // If another viewing changed progress, retire this operation without
-  // confirming it. The device must keep the file and prefer the server position.
-  const changed = original !== undefined && before !== original;
-  let handle;
+  // A crash during preparation can leave only a private temporary file,
+  // never an empty published claim. link() is exclusive across processes.
+  const temp = path.join(dir, ".prepare-" + randomUUID());
+  const handle = await open(temp, "wx", 0o600);
   try {
-    handle = await open(file, "wx", 0o600);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") throw pending();
-    throw error;
-  }
-
-  try {
-    // Claim the operation before contacting Jellyfin. Concurrent calls can
-    // never both submit it. Only the single confirmed byte permits success.
+    await handle.writeFile("0" + fingerprint);
+    await handle.sync();
     try {
-      await handle.writeFile([(changed ? "2" : "0") + fingerprint, before, now()].join(":"));
-      await handle.sync();
+      await link(temp, file);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      if (await recorded()) return;
+      throw uncertain();
+    }
+    try {
       const directory = await open(dir, "r");
       try { await directory.sync(); } finally { await directory.close(); }
     } catch (error) {
       await unlink(file);
       throw error;
     }
-    if (changed) throw superseded();
     try {
       await deliver();
     } catch (error) {
-      // Never replay an ambiguous upstream timeout over more recent progress.
       if (error instanceof UpstreamError && (error.kind === "unauthorized" ||
           (error.status && error.status >= 400 && error.status < 500 && error.status !== 408))) {
         await unlink(file);
@@ -89,9 +74,10 @@ export async function completeOnce(
       throw error;
     }
     const result = await handle.write("1", 0);
-    if (result.bytesWritten !== 1) throw new Error("Could not confirm playback");
+    if (result.bytesWritten !== 1) throw uncertain();
     await handle.sync();
   } finally {
     await handle.close();
+    await unlink(temp);
   }
 }

@@ -5573,7 +5573,9 @@ export interface operations {
     };
     reportPlaybackStop: {
         parameters: {
-            query?: never;
+            query?: {
+                viewing?: string;
+            };
             header?: never;
             path: {
                 /** @description Jellyfin item id. */

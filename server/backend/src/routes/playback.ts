@@ -48,6 +48,7 @@ import { errorMessage } from "../upstream/states.js";
 
 type ReportKind = "start" | "progress" | "stop";
 
+const ViewingId = Type.String({ pattern: "^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$" });
 const ItemParams = Type.Object({ itemId: JellyfinIdParam });
 
 const HlsAssetParams = Type.Object({
@@ -674,7 +675,7 @@ export function registerPlaybackRoutes(
     },
     (request, reply) => reportPlayback(request, reply, config, "progress"),
   );
-  app.post<{ Params: Static<typeof ItemParams>; Body: Static<typeof ReportBody> | undefined }>(
+  app.post<{ Params: Static<typeof ItemParams>; Body: Static<typeof ReportBody> | undefined; Querystring: { viewing?: string } }>(
     "/api/playback/items/:itemId/stop",
     {
       schema: {
@@ -682,6 +683,7 @@ export function registerPlaybackRoutes(
         tags: ["playback"],
         summary: "Report that playback stopped",
         params: ItemParams,
+        querystring: Type.Object({ viewing: Type.Optional(ViewingId) }),
         body: ReportBody,
         response: {
           204: noContent("Recorded in Jellyfin."),
@@ -689,7 +691,7 @@ export function registerPlaybackRoutes(
         },
       },
     },
-    (request, reply) => reportPlayback(request, reply, config, "stop"),
+    (request, reply) => reportPlayback(request, reply, config, "stop", request.query.viewing),
   );
   app.put<{ Params: Static<typeof ItemParams>; Body: Static<typeof PlaybackReport>; Querystring: { viewing: string } }>(
     "/api/playback/items/:itemId/stop",
@@ -700,7 +702,7 @@ export function registerPlaybackRoutes(
         summary: "Confirm a downloaded episode once per viewing and signed-in session",
         params: ItemParams,
         querystring: Type.Object({
-          viewing: Type.String({ pattern: "^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$" }),
+          viewing: ViewingId,
         }),
         body: ref(PlaybackReport),
         response: { 204: noContent("Recorded in Jellyfin."), default: ref(ErrorResponse) },
@@ -820,14 +822,7 @@ async function reportPlayback(
     } else {
       const send = () => client.reportPlaybackStopped(bodies.stop);
       if (viewing) {
-        await completeOnce(config.stateDir, auth.sessionId, viewing, bodies.stop, send, async () => {
-          const item = await client.getItem(itemId, auth.user.id);
-          const data = item.UserData;
-          if (item.Id !== itemId || !data) {
-            throw new ApiError(503, "watch_state_unavailable", "No verified watch state for this episode.");
-          }
-          return JSON.stringify([data.Played, data.PlayCount, data.LastPlayedDate, data.PlaybackPositionTicks]);
-        });
+        await completeOnce(config.stateDir, auth.sessionId, viewing, bodies.stop, send);
       } else {
         await send();
       }
