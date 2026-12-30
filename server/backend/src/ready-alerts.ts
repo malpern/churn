@@ -626,6 +626,11 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
           }
           decisions.delete(receipt);
         }
+        for (const key of keys) {
+          if (told.get(key)?.size === 0) told.delete(key);
+          if (accepted.get(key)?.size === 0) accepted.delete(key);
+        }
+        room = capacity(owners);
         throw error;
       }
       return mine;

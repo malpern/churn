@@ -250,12 +250,23 @@ it.concurrent("replaying the prior arrival cannot consume a fresh grant for the 
   expect(next.claim("ada-phone", keys, ["new"])).toEqual(keys);
 });
 
-it.concurrent("does not acknowledge a grant that could not be persisted", (ctx) => {
-  const { alerts, stateDir, build } = fixture(ctx);
+it.concurrent("does not acknowledge a grant that could not be persisted", async (ctx) => {
+  const { alerts, stateDir, build, state: fixtureState } = fixture(ctx);
   rmSync(stateDir, {recursive:true, force:true});
   expect(() => alerts.claim("ada-phone", ["movie:1"], ["id"])).toThrow();
+  for (let n = 2; n < 12; n++) expect(() => alerts.claim("ada-phone", ["movie:"+n], ["id"])).toThrow();
   mkdirSync(stateDir);
+  const active = fixtureState.signedIn;
+  fixtureState.signedIn = [];
+  await alerts.check();
+  const empty = JSON.parse(readFileSync(path.join(stateDir,"ready-alerts.json"),"utf8"));
+  expect(empty.told).toEqual({});
+  expect(empty.accepted).toEqual({});
+  fixtureState.signedIn = active;
   expect(alerts.claim("ada-phone", ["movie:1"], ["id"])).toEqual(["movie:1"]);
+  const state = JSON.parse(readFileSync(path.join(stateDir,"ready-alerts.json"),"utf8"));
+  expect(Object.keys(state.told)).toEqual(["movie:1"]);
+  expect(Object.keys(state.accepted)).toEqual(["movie:1"]);
   expect(build().claim("ada-phone", ["movie:1"], ["id"])).toEqual(["movie:1"]);
 });
 
