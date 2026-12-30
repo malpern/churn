@@ -99,7 +99,8 @@ it("never delivers before directory durability and rolls back failed preparation
         override async run(job: Parameters<typeof transact>[0]) { return transact(job, sync).result; }
       }(),
     })).rejects.toThrow("unwritable");
-    expect(sync).toHaveBeenCalledTimes(2);
+    expect(sync).toHaveBeenCalledWith(dir);
+    expect(sync).toHaveBeenCalledWith(join(dir,".."));
     expect(send).not.toHaveBeenCalled();
     await completeOnce(dir, "sam", "key", {}, send);
     expect(send).toHaveBeenCalledOnce();
@@ -309,6 +310,52 @@ it("keeps a revoked owner's in-flight delivery until confirmation", async () => 
     },policy);
     await next();
   } finally {
+    await store.close();
+    await rm(dir,{recursive:true,force:true});
+  }
+});
+
+it("fails closed until a nested state's outer directory is durable", async () => {
+  const dir = await mkdtemp(join(tmpdir(),"nested-"));
+  const send = vi.fn(async()=>{});
+  const store = new ReceiptStore();
+  vi.spyOn(store,"run").mockImplementation(async job => transact(job,folder=>{
+    if (folder === dir) throw Error("outer sync");
+  }).result);
+  try {
+    const deliver = () => completeOnce(join(dir,"one","two","three"),"sam","key",{},send,{store,limit:10,expired:()=>false});
+    await expect(deliver()).rejects.toThrow("outer sync");
+    await expect(deliver()).rejects.toThrow("outer sync");
+    expect(send).not.toHaveBeenCalled();
+  } finally {
+    await store.close();
+    await rm(dir,{recursive:true,force:true});
+  }
+});
+
+it.each([8,32])("restores capacity after reaching the %i request limit", async count => {
+  const dir = await mkdtemp(join(tmpdir(),"capacity-"));
+  const store = new ReceiptStore();
+  const policy = {store,limit:100,expired:()=>false};
+  const owner = (i:number) => count === 8 ? "sam" : String(i);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve=>{ release=resolve; });
+  const send = vi.fn(()=>gate);
+  const pending = Array.from({length:count},(_,i)=>completeOnce(dir,owner(i),String(i),{},async()=>{
+    await send();
+    if (!i) throw Error("delivery failed");
+  },policy));
+  const results = Promise.allSettled(pending);
+  try {
+    await expect(completeOnce(dir,owner(count),"extra",{},send,policy)).rejects.toMatchObject({statusCode:503});
+    release();
+    expect((await results).filter(r=>r.status==="rejected")).toHaveLength(1);
+    expect(send).toHaveBeenCalledTimes(count);
+    await completeOnce(dir,owner(count),"extra",{},send,policy);
+    expect(send).toHaveBeenCalledTimes(count+1);
+  } finally {
+    release();
+    await results;
     await store.close();
     await rm(dir,{recursive:true,force:true});
   }

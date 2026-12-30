@@ -58,9 +58,11 @@ function run(db: DatabaseSync, job: Operation, sync: typeof syncDirectory): Outc
     return job.expired ? "full" : "account";
   if (Number(db.prepare("SELECT COUNT(*) AS n FROM receipts").get()?.n) >= job.limit)
     return job.expired ? "full" : "global";
-  for (const dir of [path.dirname(job.stateDir), job.stateDir]) {
-    sync(dir);
-  }
+  // A previous attempt may have created the tree and then failed to
+  // flush it. Recheck the complete chain, including on retry.
+  const dirs = [path.resolve(job.stateDir)];
+  while (path.dirname(dirs[0]!) !== dirs[0]) dirs.unshift(path.dirname(dirs[0]!));
+  for (const dir of dirs) sync(dir);
   db.prepare("INSERT INTO receipts(owner,id,account,fingerprint) VALUES(?,?,?,?)").run(owner,key,account,fingerprint);
   db.exec("COMMIT");
   return "deliver";
