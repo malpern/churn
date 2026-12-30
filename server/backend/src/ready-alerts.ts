@@ -118,6 +118,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
   const reservedDevices = new Map<string, string[]>();
   const reserved = new Map<string, string>();
   const sending = new Set<string>();
+  const observeRegistration = new Set<(owners: Map<string,string>) => void>();
   let saved = "";
   let running: Promise<void> | undefined;
 
@@ -476,6 +477,22 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     reserved.set(delivery, receipt);
     sending.add(delivery);
     for (const recipient of recipients) sending.add(JSON.stringify([recipient.deviceId, key]));
+    let overflow = false;
+    // Retain new sessions until APNs answers, even if they deregister first.
+    function observe(owners: Map<string,string>) {
+      for (const peer of store.list()) {
+        if (owners.get(peer.deviceId) !== owner || destination(peer) !== address ||
+            recipients.some(r => r.deviceId === peer.deviceId)) continue;
+        if (!told.get(key)?.has(peer.deviceId)) {
+          if (!room?.fits([peer.deviceId],owner)) { overflow = true; continue; }
+          extra.push(peer.deviceId);
+          room.use(peer.deviceId,1);
+        }
+        recipients.push({...peer});
+        sending.add(JSON.stringify([peer.deviceId, key]));
+      }
+    }
+    observeRegistration.add(observe);
     try {
       const result = await sender.send({
         environment: record.environment,
@@ -500,6 +517,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         if (arrival) arrival.announced = true;
         if (!accepted.get(key)?.has(receipt)) room?.count(receipt);
         remember(key, receipt);
+        if (overflow) accepted.get(key)!.get(receipt)!.overflow = true;
         for (const recipient of recipients) tell(key, recipient.deviceId, recipient);
         return;
       }
@@ -516,6 +534,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       log.warn(`ready alerts: push to ${tokenTail(record.token)} failed: ${(error as Error).message}`);
     } finally {
       for (const id of extra) if (!told.get(key)?.has(id)) room?.use(id,-1);
+      observeRegistration.delete(observe);
       reservedDevices.delete(delivery);
       reserved.delete(delivery);
       sending.delete(delivery);
@@ -593,7 +612,8 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
   return {
     registered(): void {
       if (!historyAvailable) return;
-      pruneDecisions(now());
+      const owners = pruneDecisions(now());
+      for (const observe of observeRegistration) observe(owners);
       persist();
     },
     /** One look now; resolves when every push has been answered. */

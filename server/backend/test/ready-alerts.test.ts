@@ -690,6 +690,30 @@ it.concurrent("reserves per-session space for a shared destination before sendin
   expect(requests).toHaveLength(1);
 });
 
+for (const early of [true,false]) it.concurrent("links replacements during delivery, removed early "+early, async ctx => {
+  const { state, store, pass, build, requests, alerts } = fixture(ctx);
+  const phone = state.signedIn[0]!;
+  const registration = store.get(phone.deviceId)!;
+  const keys = ["movie:329865"];
+  state.signedIn = [phone];
+  state.downloads = [movie];
+  await pass(MINUTE);
+  state.downloads = [];
+  state.libraries.ada = [inLibrary("Movie",329865,"first")];
+  state.onSend = async () => {
+    state.signedIn.push({...phone,deviceId:"replacement"});
+    store.put({...registration,deviceId:"replacement"});
+    alerts.registered();
+    if (early) store.remove("replacement");
+    return {status:200};
+  };
+  await pass(2*MINUTE);
+  expect(requests).toHaveLength(1);
+  store.remove("replacement");
+  expect(build().claim("replacement",keys,["next"])).toEqual([]);
+  expect(alerts.claim("replacement",keys,["next"])).toEqual([]);
+});
+
 it.concurrent("an in-flight push cannot downgrade a local delivery to the same destination", async ctx => {
   const { state, store, pass, build, requests, alerts } = fixture(ctx);
   const phone = state.signedIn[0]!;
