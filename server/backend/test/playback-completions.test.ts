@@ -376,7 +376,7 @@ it("reads durable sessions once for a multi-page pruning pass",async()=>{
   const store = new ReceiptStore();
   const owners = vi.fn(async()=>undefined);
   vi.spyOn(store,"run").mockImplementation(async job=>{
-    if (!job.page) return "global";
+    if (!job.page) return job.expired ? "full" : "global";
     return job.page.after ? ["z"] : Array.from({length:256},(_,n)=>String(n).padStart(3,"0"));
   });
   try {
@@ -394,4 +394,33 @@ it("rejects a regular file as a state directory",async()=>{
     await writeFile(file,"content");
     expect(()=>ensureStateDirectory(file)).toThrow("not a directory");
   } finally { await rm(dir,{recursive:true,force:true}); }
+});
+
+it("rechecks capacity if another delivery was rejected during pruning", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "churn-released-"));
+  const store = new ReceiptStore();
+  try {
+    const policy = { limit: 1, store, expired: () => false };
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const first = completeOnce(dir, "first", "old", {}, async () => {
+      entered.resolve();
+      await release.promise;
+      throw new UpstreamError("jellyfin", "http", "rejected", 429);
+    }, policy);
+    await Promise.race([entered.promise, first]);
+    const send = vi.fn(async () => {});
+    await completeOnce(dir, "second", "new", {}, send, {
+      ...policy,
+      owners: async () => {
+        release.resolve();
+        await expect(first).rejects.toMatchObject({ status: 429 });
+        return undefined;
+      },
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+  } finally {
+    await store.close();
+    await rm(dir, { recursive: true, force: true });
+  }
 });

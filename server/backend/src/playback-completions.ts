@@ -59,8 +59,8 @@ export class ReceiptStore {
       const owners = await policy.owners?.();
       const active = new Set(Array.from(this.admitted, task => task.owner));
       const expired = candidates.filter(id => !active.has(id) && (owners ? !owners.has(id) : policy.expired(id)));
-      if (expired.length) return await this.run({...job,expired});
-      return "full";
+      // A rejected delivery can release capacity while we read the session snapshot.
+      return await this.run({...job,expired});
     } finally {
       this.pruning = false;
     }

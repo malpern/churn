@@ -7867,12 +7867,17 @@ describe("playback", () => {
       calls++;
       return new Response(null, { status: 204 });
     });
-    const app = await buildAuthedServer(makeConfig());
+    const config = makeConfig();
+    let app = await buildServer(config);
     try {
-      const send = (positionTicks: number, viewing = "d8533440-7e83-4474-995d-3dee132a87ab") =>
-        app.inject({ method, url: "/api/v1/playback/items/item-1/stop?viewing=" + viewing,
+      const cookie = await login(app);
+      const send = (positionTicks: number, viewing = "d8533440-7e83-4474-995d-3dee132a87ab", verb = method) =>
+        app.inject({ method: verb, headers: { cookie }, url: "/api/v1/playback/items/item-1/stop?viewing=" + viewing,
           payload: { positionTicks, playSessionId: "session-1" } });
       expect((await send(500)).statusCode).toBe(204);
+      await app.close();
+      app = await buildServer(config);
+      expect((await send(500, undefined, method === "PUT" ? "POST" : "PUT")).statusCode).toBe(204);
       expect((await send(500)).statusCode).toBe(204);
       expect((await send(600)).statusCode).toBe(409);
       expect((await send(500, "bad")).statusCode).toBe(400);
