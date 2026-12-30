@@ -108,6 +108,7 @@ export interface SessionStore {
   destroyAllForProfile(profileId: string): number;
   /** Paired-device sessions, oldest first. */
   listDevices(): SessionRecord[];
+  sessionOwners(): Map<string, string>;
   /** Revoke a paired device by its device id. */
   destroyDevice(deviceId: string): SessionRecord | undefined;
   /** How long a session stays valid without being used. */
@@ -529,6 +530,11 @@ export function createMemorySessionStore(options: MemorySessionStoreOptions): Se
         scheduleFlush();
       }
       return removed;
+    },
+
+    sessionOwners() {
+      if (removeExpired(now())) scheduleFlush();
+      return new Map([...sessions.values()].map(record => [record.deviceId, record.user.id]));
     },
 
     listDevices() {

@@ -46,7 +46,7 @@ function fixture({ onTestFinished }: { onTestFinished: (cleanup: () => void) => 
       ...(deviceId === "old-app" ? {} : { ready: true }),
     });
   }
-  const build = (decisionLimits?: {device:number; total:number}) => createReadyAlerts({
+  const build = (decisionLimits?: {device:number; account?:number; total:number}) => createReadyAlerts({
     ...(decisionLimits ? {decisionLimits} : {}),
     stateDir, store,
     now: () => state.now,
@@ -282,4 +282,41 @@ it.concurrent("bounds decisions, preserves replays and reclaims capacity without
   expect(next.claim("ada-phone", keys, ["denied"])).toEqual([]);
   state.now += 31 * 24 * 60 * MINUTE;
   expect(next.claim("ada-phone", ["movie:4"], ["fresh"])).toEqual(["movie:4"]);
+});
+
+it.concurrent("isolates accounts and reclaims revoked devices without evicting active replies", (ctx) => {
+  const { build, state } = fixture(ctx);
+  const limits = { device: 2, account: 2, total: 3 };
+  const alerts = build(limits);
+  const keys = ["movie:1"];
+  alerts.claim("ada-phone", keys, ["first"]);
+  alerts.claim("ada-mac", keys, ["second"]);
+  expect(() => alerts.claim("ada-phone", keys, ["third"])).toThrow();
+  expect(alerts.claim("ben-phone", keys, ["other"])).toEqual(keys);
+  state.signedIn = state.signedIn.filter(d => d.deviceId !== "ada-mac");
+  const next = build(limits);
+  expect(next.claim("ada-phone", keys, ["third"])).toEqual([]);
+  expect(next.claim("ada-phone", keys, ["first"])).toEqual(keys);
+  expect(next.claim("ben-phone", keys, ["other"])).toEqual(keys);
+});
+
+it.concurrent("expires same-title claims even without a download sweep", (ctx) => {
+  const { alerts, state } = fixture(ctx);
+  const keys = ["movie:1"];
+  alerts.claim("ada-phone", keys, ["first"]);
+  alerts.claim("ada-mac", keys);
+  state.now += 31 * 86400000;
+  expect(alerts.claim("ada-phone", keys, ["first"])).toEqual(keys);
+  expect(alerts.claim("ada-mac", keys)).toEqual(keys);
+});
+
+it.concurrent("bounds legacy claims and releases their capacity on revocation", (ctx) => {
+  const { build, state } = fixture(ctx);
+  const alerts = build({ device: 1, account: 1, total: 2 });
+  alerts.claim("ada-phone", ["movie:1"]);
+  expect(alerts.claim("ada-phone", ["movie:1"])).toEqual([]);
+  expect(() => alerts.claim("ada-mac", ["movie:2"])).toThrow();
+  expect(alerts.claim("ben-phone", ["movie:2"])).toEqual(["movie:2"]);
+  state.signedIn = state.signedIn.filter(d => d.deviceId !== "ada-phone");
+  expect(alerts.claim("ada-mac", ["movie:2"])).toEqual(["movie:2"]);
 });

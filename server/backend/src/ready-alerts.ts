@@ -51,7 +51,7 @@ interface Pending {
   readyAt: Record<string, number>;
 }
 
-interface Decision { at: number; granted: boolean }
+interface Decision { deviceId: string; at: number; granted: boolean }
 
 interface State {
   pending: Record<string, Pending>;
@@ -68,7 +68,8 @@ export interface ReadyDevice {
 }
 
 export interface ReadyAlertsOptions {
-  decisionLimits?: { device: number; total: number };
+  sessionOwners?: () => Map<string, string>;
+  decisionLimits?: { device: number; account?: number; total: number };
   stateDir: string;
   store: SignInAlertStore;
   sender: ApnsSender;
@@ -118,8 +119,8 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     }
     if (isObject(state.decisions)) {
       for (const [id, value] of Object.entries(state.decisions)) {
-        if (isObject(value) && typeof value.at === "number" && typeof value.granted === "boolean" && now() - value.at <= REMEMBER_MS) {
-          decisions.set(id, { at: value.at, granted: value.granted });
+        if (isObject(value) && typeof value.deviceId === "string" && typeof value.at === "number" && typeof value.granted === "boolean" && now() - value.at <= REMEMBER_MS) {
+          decisions.set(id, { deviceId: value.deviceId, at: value.at, granted: value.granted });
         }
       }
     }
@@ -171,23 +172,41 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     });
   }
 
-  function pruneDecisions(at: number): void {
-    for (const [id, decision] of decisions) if (at - decision.at > REMEMBER_MS) decisions.delete(id);
+  function pruneDecisions(at: number): Map<string, string> {
+    const owners = options.sessionOwners?.() ?? new Map(options.devices().map(d => [d.deviceId, d.userId]));
+    for (const [id, decision] of decisions) {
+      if (at - decision.at > REMEMBER_MS || !owners.has(decision.deviceId)) decisions.delete(id);
+    }
+    for (const [key, devices] of told) {
+      for (const [deviceId, time] of devices) if (!owners.has(deviceId) || at - time > REMEMBER_MS) untell(key, deviceId);
+      if (devices.size === 0) told.delete(key);
+    }
+    return owners;
   }
 
   // Never evict an unexpired receipt. Reject the whole batch before telling
   // anyone so a smaller retry can still obtain the original decision.
-  function checkCapacity(deviceId: string, keys: string[], ids: string[], at: number): void {
-    pruneDecisions(at);
-    const extra = keys.filter((key, i) => !decisions.has(JSON.stringify([deviceId, key, ids[i]]))).length;
-    if (!extra) return;
+  function checkCapacity(deviceId: string, keys: string[], ids: string[] | undefined, owners: Map<string, string>): void {
+    const owner = owners.get(deviceId);
+    if (!owner) throw new ApiError(403, "session_required", "Sign in to claim alerts.");
     const limits = options.decisionLimits ?? { device: 4096, total: 32768 };
-    const prefix = "[" + JSON.stringify(deviceId) + ",";
-    let used = 0;
-    for (const id of decisions.keys()) if (id.startsWith(prefix)) used++;
-    if (used + extra > limits.device || decisions.size + extra > limits.total) {
-      throw new ApiError(429, "ready_claim_limit", "Too many pending alert receipts. Try again later.");
+    function check(existing: Iterable<string>, extra: number): void {
+      if (!extra) return;
+      let used = 0, accountUsed = 0, total = 0;
+      for (const id of existing) {
+        if (id === deviceId) used++;
+        if (owners.get(id) === owner) accountUsed++;
+        total++;
+      }
+      if (used + extra > limits.device || accountUsed + extra > (limits.account ?? 8192) ||
+          total + extra > limits.total) {
+        throw new ApiError(429, "ready_claim_limit", "Too many pending alert receipts. Try again later.");
+      }
     }
+    const fresh = ids ? keys.filter((key, i) => !decisions.has(JSON.stringify([deviceId, key, ids[i]]))) : keys;
+    if (ids) check(Array.from(decisions.values(), d => d.deviceId), fresh.length);
+    const grants = new Set(fresh.filter(key => !told.get(key)?.has(deviceId)));
+    if (grants.size) check([...told.values()].flatMap(map => [...map.keys()]), grants.size);
   }
 
   function noteDownloads(activity: ActivityResponse, at: number): Set<string> {
@@ -215,10 +234,6 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       if (title.leftAt !== undefined && at - title.leftAt > GIVE_UP_MS) pending.delete(key);
     }
     pruneDecisions(at);
-    for (const [key, devices] of told) {
-      for (const [deviceId, time] of devices) if (at - time > REMEMBER_MS) untell(key, deviceId);
-      if (devices.size === 0) told.delete(key);
-    }
     return downloading;
   }
 
@@ -341,7 +356,8 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       const mine: string[] = [];
       const added = new Map<string, string>();
       const at = now();
-      if (claimIds) checkCapacity(deviceId, keys, claimIds, at);
+      const owners = pruneDecisions(at);
+      checkCapacity(deviceId, keys, claimIds, owners);
       for (const [index, key] of keys.entries()) {
         const id = claimIds?.[index];
         const receipt = id && JSON.stringify([deviceId, key, id]);
@@ -354,7 +370,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         }
         const granted = !told.get(key)?.has(deviceId);
         if (receipt) {
-          decisions.set(receipt, { at, granted });
+          decisions.set(receipt, { deviceId, at, granted });
           added.set(receipt, key);
         }
         if (granted) {

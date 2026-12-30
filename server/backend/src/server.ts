@@ -336,6 +336,7 @@ export async function buildServer(
         stateDir: config.stateDir,
         store: signInAlertStore,
         sender: apns.sender,
+        sessionOwners: () => sessionStore.sessionOwners(),
         devices: () => sessionStore.listDevices().map((device) => ({
           deviceId: device.deviceId,
           userId: device.user.id,
