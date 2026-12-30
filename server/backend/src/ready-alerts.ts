@@ -58,7 +58,7 @@ interface Pending {
 interface Decision { deviceId: string; at: number; granted: boolean }
 
 // Numeric entries are local claims or deliveries from before destination tracking.
-type Delivery = number | { at: number; destinations: string[] };
+type Delivery = number | { at: number; destinations: string[]; local?: boolean };
 
 function destination(record: SignInAlertRegistration): string {
   return createHash("sha256").update(JSON.stringify([record.token, record.environment, record.bundleId])).digest("hex");
@@ -141,7 +141,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         else if (isObject(time) && typeof time.at === "number" && Number.isFinite(time.at) &&
             Array.isArray(time.destinations) && time.destinations.length > 0 && time.destinations.length <= MAX_DESTINATIONS &&
             time.destinations.every(d => typeof d === "string" && /^[0-9a-f]{64}$/.test(d))) {
-          times.set(device, { at: time.at, destinations: time.destinations });
+          times.set(device, { at: time.at, destinations: time.destinations, ...(time.local === true ? { local: true } : {}) });
         } else throw new Error("invalid delivery timestamp");
       }
       told.set(key, times);
@@ -238,7 +238,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
   function delivered(key: string, record: SignInAlertRegistration, owner: string): boolean {
     if (accepted.get(key)?.has(addressFor(record, owner))) return true;
     const prior = told.get(key)?.get(record.deviceId);
-    return typeof prior === "number" || (!!prior && (prior.destinations.length >= MAX_DESTINATIONS || prior.destinations.includes(destination(record))));
+    return typeof prior === "number" || (!!prior && (prior.local || prior.destinations.length >= MAX_DESTINATIONS || prior.destinations.includes(destination(record))));
   }
 
   function tell(key: string, deviceId: string, record?: SignInAlertRegistration): void {
@@ -300,7 +300,12 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         const record = store.get(deviceId);
         if (!owner || !record) continue;
         const address = addressFor(record, owner);
-        if (accepted.get(key)?.has(address) || !(room ??= capacity()).hasRoom(address, 1)) continue;
+        if (accepted.get(key)?.has(address)) {
+          devices.set(deviceId, { at: time, destinations: [destination(record)], local: true });
+          continue;
+        }
+        if (!(room ??= capacity()).hasRoom(address, 1)) continue;
+        devices.set(deviceId, { at: time, destinations: [destination(record)], local: true });
         const entries = accepted.get(key) ?? new Map<string, number>();
         room.count(address);
         entries.set(address, time);
@@ -337,7 +342,8 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     if (registration && grants.size && !capacity().hasRoom(addressFor(registration, owner), grants.size)) {
       throw new ApiError(429, "ready_claim_limit", "Too many pending alert receipts. Try again later.");
     }
-    if (grants.size) check([...told.values()].flatMap(map => [...map.keys()]), grants.size);
+    const extra = new Set(fresh.filter(key => !told.get(key)?.has(deviceId))).size;
+    if (extra) check([...told.values()].flatMap(map => [...map.keys()]), extra);
   }
 
   function noteDownloads(activity: ActivityResponse, at: number): Set<string> {
@@ -526,6 +532,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       }
       const mine: string[] = [];
       const added = new Map<string, string>();
+      const linked = new Set<string>();
       checkCapacity(deviceId, keys, claimIds, owners);
       const owner = owners.get(deviceId)!;
       const address = registration && addressFor(registration, owner);
@@ -549,10 +556,20 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
           if (address) remember(key, address);
           mine.push(key);
         }
+        if (registration && address && (granted || !told.get(key)?.has(deviceId))) {
+          const time = accepted.get(key)?.get(address);
+          if (time !== undefined) {
+            const devices = told.get(key) ?? new Map<string, Delivery>();
+            devices.set(deviceId, { at: time, destinations: [destination(registration)], local: true });
+            told.set(key, devices);
+            if (!granted) linked.add(key);
+          }
+        }
       }
       try {
         persist(added.size > 0);
       } catch (error) {
+        for (const key of linked) untell(key, deviceId);
         for (const [receipt, key] of added) {
           if (decisions.get(receipt)?.granted) {
             untell(key, deviceId);

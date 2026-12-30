@@ -540,3 +540,29 @@ it.concurrent("binds a local grant during a registration gap to the returning de
   expect(requests).toHaveLength(0);
   expect(build().claim("second", keys, ["later"])).toEqual([]);
 });
+
+it.concurrent("a local grant binds once even across restart and registration rotation", ctx => {
+  const { store, build } = fixture(ctx);
+  const limits = {device: 10, total: 10, destinations: 2};
+  const alerts = build(limits);
+  const record = store.get("ada-phone")!;
+  const keys = ["movie:12"];
+  expect(alerts.claim(record.deviceId, keys, ["old"])).toEqual(keys);
+  store.put({...record, token: token(10)});
+  const next = build(limits);
+  next.registered();
+  expect(next.claim(record.deviceId, ["movie:13"], ["new"])).toEqual(["movie:13"]);
+  store.put({...record, token: token(10), deviceId:"ada-mac"});
+  expect(build().claim("ada-mac",keys,["other"])).toEqual(keys);
+});
+
+it.concurrent("a denied claim stays delivered when the destination goes away", ctx => {
+  const { store, alerts, build } = fixture(ctx);
+  const keys = ["movie:12"];
+  const record = store.get("ada-phone")!;
+  expect(alerts.claim("ada-phone", keys, ["old"])).toEqual(keys);
+  store.put({...record,deviceId:"ada-mac"});
+  expect(alerts.claim("ada-mac",keys,["first"])).toEqual([]);
+  store.remove("ada-mac");
+  expect(build().claim("ada-mac",keys,["next"])).toEqual([]);
+});
