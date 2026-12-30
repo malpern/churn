@@ -8,7 +8,7 @@ import {
 	DIRECT_IMPORTED_TAG as SENT,
 	DIRECT_IMPORT_FAILED_TAG as FAILED,
 	withGrants, claim, hasImportMarker, markUncertain,
-	canRecoverLegacy, failureReceipt, queueEntries, legacyOutstanding, recordLegacyRetry, snapshot, migrateLegacyImports, validImportPermission, stillAuthorized as authorized, approved, importMetadata, boundTicket,
+	canRecoverLegacy, failureReceipt, queueEntries, legacyOutstanding, recordLegacyRetry, snapshot, validImportPermission, stillAuthorized as authorized, approved, importMetadata, boundTicket,
   isDirectDownloadTorrent,
   parseMediaDownloadTag,
 } from "./direct-grab.js";
@@ -237,7 +237,6 @@ export function createDirectImporter(
 		sources?: [number,string][];
 	}
 	const digest = (value:string) => createHash("sha256").update(value).digest("hex");
-	// Aliases survive path and tag changes.
 	const dir=config.stateDir;
 	const records = path.join(dir,"import-journal");
 	const aliasFile = (id:string) => path.join(records,"alias-"+digest(id));
@@ -414,7 +413,6 @@ export function createDirectImporter(
 		return entry;
 	}
 
-	// Serialize snapshots, scans and operator retries.
 	async function poll(all:Torrent[],inspect=true) {
 		const guard=claim(dir);
 		if(!guard) { if(!inspect) throw Error("Scanner busy"); return; }
@@ -424,7 +422,6 @@ export function createDirectImporter(
 				if(inspect && e instanceof ApiError && e.code==="queue_unavailable") return;
 				throw e;
 			}
-			// Snapshot may predate rollback.
 			const valid=(r:Torrent)=>{
 				try { recordId(r); return true; }
 				catch {
@@ -434,9 +431,8 @@ export function createDirectImporter(
 				}
 			};
 			const rows=queueEntries(all).filter(isDirectDownloadTorrent).filter(valid);
-			if(deps.queue && rows.some(r=>!boundTicket(r) && (tagged(r,SENT)||tagged(r,FAILED)&&!existsSync(failureReceipt(dir,r))) &&
-					!existsSync(journal(r)) && !legacyOutstanding(dir,r,true)))
-				migrateLegacyImports(dir,queueEntries(await deps.queue()).filter(valid));
+			for(const r of rows) if(!boundTicket(r) && (tagged(r,SENT)||tagged(r,FAILED)&&!existsSync(failureReceipt(dir,r))) &&
+				!existsSync(journal(r)) && !existsSync(budget(r)) && !legacyOutstanding(dir,r,true)) markUncertain(dir,r);
 			if(inspect) await scan(rows);
 		} finally { guard.close(); }
 	}
@@ -465,6 +461,7 @@ export function createDirectImporter(
 					continue;
 				}
 				if (entry && (entry.infohash_v1 !== torrent.infohash_v1 || entry.infohash_v2 !== torrent.infohash_v2)) {
+					if(!deps.queue || !authorized(torrent,stripFailure(await deps.queue()),tagged(torrent,SENT)) || !approved(dir,torrent,true)) continue;
 					persist(torrent,entry);
 				}
 				if (entry?.completed) {
@@ -524,7 +521,7 @@ export function createDirectImporter(
         starts += 1;
       }
     }
-		// Persist oldest reviews before network I/O.
+		// Oldest reviews first.
 		due.sort((a,b)=>(a.entry.reviewAt??a.entry.recorded)-(b.entry.reviewAt??b.entry.recorded));
 		for(const {row,entry} of due.slice(0,2)) {
 			const latest=readJournal(row);
@@ -776,7 +773,7 @@ export function createDirectImporter(
 			const rejected = error instanceof UpstreamError && (error.kind === "unauthorized" || (error.kind === "http" &&
 					[400, 401, 403, 404, 405, 413, 415, 422].includes(error.status ?? 0)));
 			if (!rejected) {
-				// Keep the marker on ambiguity. Import history triggers indexing.
+				// Keep markers on ambiguity.
 				await reconcileUncertain(hash, torrent);
 				return true;
 			}
@@ -829,7 +826,6 @@ export function createDirectImporter(
   }
 
 	async function reconcileUncertain(hash: string, original: Torrent): Promise<void> {
-		// Preserve original evidence.
 		const record = readJournal(original);
 		if (record) persist(original,{...record,command:undefined,reviewAt:now()});
 		await retryStatus(hash, original);
@@ -861,14 +857,13 @@ export function createDirectImporter(
 			let rows = await snapshot();
 			const stripped = () => stripFailure(rows);
 			if (authorized(original, stripped(), false)) {
-				// Restore the marker first.
 				await deps.addTags(hash,[SENT]);
 				rows = await snapshot();
 			}
 			if (!authorized(original, stripped())) return;
 			const target = saved.target;
 			const ids = aliases(original);
-			// Servarr can truncate event dates to whole seconds.
+			// Servarr truncates to seconds.
 			const since = Math.floor(saved.recorded / 1000) * 1000;
 			const history = after && importLanded(before, after) && deps.history
 				? await deps.history(target.service,new Date(since).toISOString()).catch(() => []) : [];
@@ -917,7 +912,6 @@ export function createDirectImporter(
 			await deps.addTags(hash, [FAILED]);
 				rows = await snapshot();
 			}
-			// Recheck late successes.
 		} catch { log("direct import: status reconciliation pending for " + hash); }
 	}
 
@@ -952,7 +946,7 @@ export function createDirectImporter(
 		if (["completed", "failed", "aborted", "cancelled", "orphaned"].includes(status)) {
 			const after = await deps.fileIds(running.target).catch(() => undefined);
 			if (!after) return reconcile();
-			// A failed command can still have copied some members of a pack.
+			// Packs can fail partially.
 			if (!after.size || [...after.values(),...running.before.values()].some(id => id !== undefined && id <= 0) || after.size !== running.before.size || [...running.before].some(([id,old]) =>
 					!after.has(id) || after.get(id) !== old)) {
 				await reconcileUncertain(hash,running.original);
@@ -1146,7 +1140,7 @@ export function createDirectImporter(
 		if (!authorized(row,await deps.queue())) throw refuse();
 		keepEvidence(row,saved);
 		saveBudget({original:row,attempts:0,nextTryAt:0,selection});
-		// Keep the journal until both tag removals are confirmed.
+		// Clear the journal last.
 		await deps.removeTags(hash,[SENT]);
 		if (!authorized(row,await deps.queue(),false)) throw refuse();
 		rmSync(journal(row));
