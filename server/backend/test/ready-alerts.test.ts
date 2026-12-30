@@ -741,3 +741,14 @@ it.concurrent("a capped secondary recipient cannot corrupt history on restart", 
   expect(requests).toHaveLength(1);
   expect(build().claim("second",[key],["after"])).toEqual([]);
 });
+
+for (const restart of [true,false]) it.concurrent("a shared local delivery survives deregistration, restart " + restart, ctx => {
+  const { store, build, alerts } = fixture(ctx);
+  const keys = ["movie:1"];
+  store.put({...store.get("ada-phone")!,deviceId:"ada-mac"});
+  const limited = build({device:1,account:1,total:1});
+  expect(() => limited.claim("ada-phone",keys,["early"])).toThrow("Too many");
+  expect(alerts.claim("ada-phone",keys,["first"])).toEqual(keys);
+  store.remove("ada-mac");
+  expect((restart ? build() : alerts).claim("ada-mac",keys,["later"])).toEqual([]);
+});

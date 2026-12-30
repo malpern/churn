@@ -249,9 +249,11 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       use,
       fits(ids: string[], user: string) {
         const limits = options.decisionLimits ?? { device:4096, total:32768 };
+        const extras = new Map<string, number>();
+        for (const id of ids) extras.set(id,(extras.get(id) ?? 0)+1);
         return receipts + ids.length <= limits.total &&
           (users.get(user) ?? 0) + ids.length <= (limits.account ?? 8192) &&
-          ids.every(id => (devices.get(id) ?? 0) < limits.device);
+          [...extras].every(([id,n]) => (devices.get(id) ?? 0) + n <= limits.device);
       },
       hasRoom(address: string, extra: number) {
         const prefix = address.slice(0, 64);
@@ -351,7 +353,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
 
   // Never evict an unexpired receipt. Reject the whole batch before telling
   // anyone so a smaller retry can still obtain the original decision.
-  function checkCapacity(deviceId: string, keys: string[], ids: string[] | undefined, owners: Map<string, string>): void {
+  function checkCapacity(deviceId: string, keys: string[], ids: string[] | undefined, owners: Map<string, string>, peers: string[]): void {
     const owner = owners.get(deviceId);
     if (!owner) throw new ApiError(403, "session_required", "Sign in to claim alerts.");
     const limits = options.decisionLimits ?? { device: 4096, total: 32768 };
@@ -375,10 +377,15 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     if (grants.size && !room?.hasRoom(prefix, grants.size)) {
       throw new ApiError(429, "ready_claim_limit", "Too many pending alert receipts. Try again later.");
     }
-    const extra = new Set(fresh.filter(key => !told.get(key)?.has(deviceId))).size;
-    if (extra) {
-      const existing = [...told.values()].flatMap(map => [...map.keys()]);
-      check(existing.concat(...reservedDevices.values()), extra);
+    const extra: string[] = [];
+    for (const key of new Set(fresh)) {
+      if (!told.get(key)?.has(deviceId)) extra.push(deviceId);
+      if (grants.has(key)) for (const peer of peers) {
+        if (!told.get(key)?.has(peer)) extra.push(peer);
+      }
+    }
+    if (extra.length && !room?.fits(extra,owner)) {
+      throw new ApiError(429, "ready_claim_limit", "Too many pending alert receipts. Try again later.");
     }
   }
 
@@ -578,7 +585,11 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       const mine: string[] = [];
       const added = new Map<string, string>();
       const linked = new Set<string>();
-      checkCapacity(deviceId, keys, claimIds, owners);
+      const peers = registration ? store.list().filter(r => r.deviceId !== deviceId &&
+        owners.get(r.deviceId) === owners.get(deviceId) &&
+        destination(r) === destination(registration)).map(r => r.deviceId) : [];
+      const shared: [string,string][] = [];
+      checkCapacity(deviceId, keys, claimIds, owners, peers);
       const owner = owners.get(deviceId)!;
       const address = registration && addressFor(registration, owner);
       for (const [index, key] of keys.entries()) {
@@ -609,6 +620,12 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
             if (!granted) room?.use(deviceId,1);
             const devices = told.get(key) ?? new Map<string, Delivery>();
             devices.set(deviceId, { ...time, destinations: [destination(registration)] });
+            if (granted) for (const peer of peers) {
+              if (devices.has(peer)) continue;
+              devices.set(peer, { ...time, destinations: [destination(registration)] });
+              room?.use(peer,1);
+              shared.push([key,peer]);
+            }
             told.set(key, devices);
             if (!granted) linked.add(key);
           }
@@ -617,6 +634,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       try {
         persist(added.size > 0);
       } catch (error) {
+        for (const [key,peer] of shared) untell(key,peer);
         for (const key of linked) untell(key, deviceId);
         for (const [receipt, key] of added) {
           if (decisions.get(receipt)?.granted) {
