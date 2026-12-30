@@ -506,11 +506,18 @@ export function createMemorySessionStore(options: MemorySessionStoreOptions): Se
 
     async receiptOwners() {
       if (!stateFile) return undefined;
-      try {
+      // Order this read between flushes. A pairing revoked while an
+      // earlier snapshot is being published must keep its receipts.
+      const owners = new Set(sessions.keys());
+      const read = writeChain.then(async () => {
         const saved = parsePersistedAuthState(JSON.parse(await readFile(stateFile, "utf8")));
         if (!saved) return undefined;
-        return new Set([...sessions.keys(), ...saved.sessions.map(record => record.idHash)]);
-      } catch { return undefined; }
+        for (const record of saved.sessions) owners.add(record.idHash);
+        for (const id of sessions.keys()) owners.add(id);
+        return owners;
+      }).catch(() => undefined);
+      writeChain = read.then(() => {});
+      return read;
     },
 
     getByDevice(deviceId) {

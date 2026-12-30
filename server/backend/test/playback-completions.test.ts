@@ -169,6 +169,10 @@ it("retains playback owners until revocation is durable", async () => {
     await store.flush();
     store.destroy(old);
     const live = pair();
+    const pending = pair();
+    const collecting = store.receiptOwners();
+    store.destroy(pending);
+    expect((await collecting)?.has(hashSessionId(pending))).toBe(true);
     expect(await store.receiptOwners()).toEqual(new Set([old,live].map(hashSessionId)));
     await store.flush();
     expect(await store.receiptOwners()).toEqual(new Set([hashSessionId(live)]));
