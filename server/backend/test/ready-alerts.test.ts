@@ -358,20 +358,24 @@ const malformed = [{ before: { ada: 1 } }, { readyAt: { ada: "now" } }, { leftAt
   .map(fields => JSON.stringify({ pending: { "movie:329865": { title: "Arrival", before: {}, readyAt: {}, ...fields } }, told: {} }));
 for (const bad of [...malformed, "{", '{"pending":{},"told":{},"decisions":{"invalid":5}}', "directory"]) it.concurrent(
   "preserves unavailable alert history " + bad, async (ctx) => {
-    const { build, stateDir, state, requests } = fixture(ctx);
+    const { build, stateDir, state, requests, pass } = fixture(ctx);
     const file = path.join(stateDir, "ready-alerts.json");
     if (bad === "directory") mkdirSync(file);
     else writeFileSync(file, bad);
     const alerts = build();
     state.downloads = [movie];
     await alerts.check();
+    state.downloads = [];
+    state.libraries.ada = [inLibrary("Movie", 329865, "new")];
+    await pass(5 * MINUTE, alerts);
     expect(requests).toHaveLength(0);
     expect(() => alerts.claim("ada-phone", ["movie:1"], ["id"])).toThrow();
     if (bad !== "directory") expect(readFileSync(file, "utf8")).toBe(bad);
   });
 
-it.concurrent("an accepted push to the previous token cannot silence the replacement", async ctx => {
-  const { state, store, pass, requests } = fixture(ctx);
+for (const change of ["token", "bundle", "environment", "preference"]) it.concurrent(
+  "an accepted push follows the destination when changing " + change, async ctx => {
+  const { state, store, pass, requests, alerts } = fixture(ctx);
   state.signedIn = state.signedIn.slice(0, 1);
   state.downloads = [movie];
   await pass(MINUTE);
@@ -384,10 +388,17 @@ it.concurrent("an accepted push to the previous token cannot silence the replace
   state.onSend = () => { started(); return pending; };
   const sweep = pass(90 * SECOND);
   await sending;
-  store.put({ ...store.get("ada-phone")!, token: token(9), registeredAt: state.now });
+  const previous = store.get("ada-phone")!;
+  store.put({ ...previous, registeredAt: state.now,
+    token: change === "token" ? token(9) : previous.token,
+    environment: change === "environment" ? "development" : previous.environment,
+    bundleId: change === "bundle" ? "com.malpern.corrected" : previous.bundleId,
+    vpnOnly: change === "preference" });
   resume({ status: 200 });
   await sweep;
   state.onSend = undefined;
   await pass(2 * MINUTE);
-  expect(requests.map(r => r.token)).toEqual([token(0), token(9)]);
+  expect(requests).toHaveLength(change === "preference" ? 1 : 2);
+  expect(requests.at(-1)).toMatchObject({ token: store.get("ada-phone")!.token, environment: store.get("ada-phone")!.environment });
+  expect(alerts.claim("ada-phone", ["movie:329865"], ["claim"])).toEqual([]);
 });

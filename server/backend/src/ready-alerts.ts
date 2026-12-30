@@ -277,7 +277,10 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         },
       });
       if (result.status >= 200 && result.status < 300) {
-        if (sameRegistration(store.get(record.deviceId), record)) tell(key, record.deviceId);
+        // An unrelated preference change does not move the APNs destination.
+        const current = store.get(record.deviceId);
+        if (current?.ready && current.token === record.token && current.environment === record.environment &&
+            current.bundleId === record.bundleId) tell(key, record.deviceId);
         return;
       }
       if (result.status === 410 || (result.status === 400 && DEAD_TOKEN_REASONS.has(result.reason ?? ""))) {
