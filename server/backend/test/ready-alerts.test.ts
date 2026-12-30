@@ -909,3 +909,14 @@ it.concurrent("tracks successive arrivals for a local-only viewer", async ctx =>
     expect(alerts.claim("ada-phone", keys, [id])).toEqual(keys);
   }
 });
+
+it.concurrent("keeps a local claim while the same download is still listed", async ctx => {
+  const { state, store, alerts, pass } = fixture(ctx);
+  for (const record of store.list()) store.remove(record.deviceId);
+  const keys = ["series:403294"];
+  state.downloads = [show];
+  await pass(MINUTE);
+  expect(alerts.claim("ada-phone",keys,["one"])).toEqual(keys);
+  await pass(MINUTE);
+  expect(alerts.claim("ada-phone",keys,["two"])).toEqual([]);
+});

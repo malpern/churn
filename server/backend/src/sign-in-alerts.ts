@@ -80,9 +80,14 @@ export function createSignInAlertStore(options: { stateDir: string; ownerOf?: (i
       }
       for (const line of journal.split("\n")) {
         if (!line) continue;
-        const id:unknown = JSON.parse(line);
-        if (typeof id !== "string") throw new Error("Invalid alert revocation");
-        records.delete(id);
+        const entry:unknown = JSON.parse(line);
+        if (typeof entry === "string") {
+          if (!records.get(entry)?.generation) records.delete(entry);
+          continue;
+        }
+        if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== "string" ||
+            (entry[1] !== null && typeof entry[1] !== "string")) throw new Error("Invalid alert revocation");
+        if ((records.get(entry[0])?.generation ?? null) === entry[1]) records.delete(entry[0]);
       }
     } catch {
       available = false;
@@ -108,11 +113,12 @@ export function createSignInAlertStore(options: { stateDir: string; ownerOf?: (i
   const address = (r: SignInAlertRegistration) => JSON.stringify([r.token.toLowerCase(), r.environment, r.bundleId]);
   const ownerOf = options.ownerOf;
   if (ownerOf) {
-    // A legacy conflict has no trustworthy winner, even if one session has expired.
+    // Keep only active sessions, withholding ambiguous legacy destinations.
     const owners = new Map<string, string | undefined>();
     for (const record of records.values()) {
       const key = address(record);
       const owner = ownerOf(record.deviceId);
+      if (!owner) { records.delete(record.deviceId); continue; }
       owners.set(key, owners.has(key) && owners.get(key) !== owner ? undefined : owner);
     }
     for (const record of records.values()) {
@@ -139,7 +145,7 @@ export function createSignInAlertStore(options: { stateDir: string; ownerOf?: (i
       if (displaced.length) {
         records = new Map(next);
         try {
-          appendFileSync(revoked, displaced.map(id => JSON.stringify(id) + "\n").join(""), {mode:0o600, flush:true});
+          appendFileSync(revoked, displaced.map(id => JSON.stringify([id, before.get(id)?.generation ?? null]) + "\n").join(""), {mode:0o600, flush:true});
         } catch (error) {
           // The journal may be read-only while atomic replacement still works.
           persist();

@@ -321,6 +321,32 @@ describe("the sign-in alert sender", () => {
     expect(createSignInAlertStore(options).list()).toEqual([record("other", OTHER_TOKEN)]);
   });
 
+  it("keeps the live session when another session of that owner expires", () => {
+    const stateDir = tempDir();
+    const store = createSignInAlertStore({stateDir,ownerOf:()=>"ada"});
+    store.put(record("old"));
+    store.put(record("current"));
+    const next = createSignInAlertStore({stateDir,ownerOf:id=>id==="old"?undefined:"ada"});
+    expect(next.list().map(r=>r.deviceId)).toEqual(["current"]);
+  });
+
+  it("does not revoke a fresh generation when compaction fails", () => {
+    const stateDir = tempDir();
+    const options = {stateDir,ownerOf:(id:string)=>id};
+    const store = createSignInAlertStore(options);
+    store.put({...record("old"), generation:"1"});
+    const journal = path.join(stateDir,"sign-in-alerts.json.revoked");
+    chmodSync(stateDir,0o500);
+    try {
+      expect(() => store.put(record("new"))).toThrow();
+    } finally { chmodSync(stateDir,0o700); }
+    chmodSync(journal,0o400);
+    try {
+      store.put({...record("old"), generation:"2"});
+      expect(createSignInAlertStore(options).get("old")?.generation).toBe("2");
+    } finally { chmodSync(journal,0o600); }
+  });
+
   it("withholds conflicting legacy registrations until a fresh registration", () => {
     const stateDir = tempDir();
     const legacy = createSignInAlertStore({ stateDir });

@@ -577,7 +577,8 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
   async function check(): Promise<void> {
     if (!historyAvailable) return;
     const people = audience(true);
-    if (!people.length && !told.size && !accepted.size && !pending.size) return;
+    if (!people.length && !told.size && !accepted.size && !pending.size &&
+        !options.devices().some(d => d.deviceKind === "phone" || d.deviceKind === "computer")) return;
     let activity: ActivityResponse;
     try {
       activity = await options.activity();
