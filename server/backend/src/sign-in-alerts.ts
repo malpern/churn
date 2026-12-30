@@ -22,6 +22,7 @@ export interface SignInAlertRegistration {
   bundleId: string;
   registeredAt: number;
   generation?: string;
+  ownerId?: string;
   /** Churn Home on Mac handles nearby TV pairing without remote prompts. */
   vpnOnly?: boolean;
   /** It also wants to hear when something is ready to watch (ready-alerts.ts). */
@@ -82,7 +83,7 @@ export function createSignInAlertStore(options: { stateDir: string; ownerOf?: (i
         if (!line) continue;
         const entry:unknown = JSON.parse(line);
         if (typeof entry === "string") {
-          if (!records.get(entry)?.generation) records.delete(entry);
+          records.delete(entry);
           continue;
         }
         if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== "string" ||
@@ -113,16 +114,23 @@ export function createSignInAlertStore(options: { stateDir: string; ownerOf?: (i
   const address = (r: SignInAlertRegistration) => JSON.stringify([r.token.toLowerCase(), r.environment, r.bundleId]);
   const ownerOf = options.ownerOf;
   if (ownerOf) {
-    // Keep only active sessions, withholding ambiguous legacy destinations.
+    // An expired legacy session has no verified owner. Only a recorded
+    // match can disambiguate it from a different account on this phone.
+    const previousCount = records.size;
     const owners = new Map<string, string | undefined>();
     for (const record of records.values()) {
       const key = address(record);
-      const owner = ownerOf(record.deviceId);
-      if (!owner) { records.delete(record.deviceId); continue; }
+      const active = ownerOf(record.deviceId);
+      const owner = record.ownerId ?? active;
+      if (!active || owner !== active) records.delete(record.deviceId);
       owners.set(key, owners.has(key) && owners.get(key) !== owner ? undefined : owner);
     }
     for (const record of records.values()) {
       if (!owners.get(address(record))) records.delete(record.deviceId);
+    }
+    if (available && records.size !== previousCount) {
+      try { persist(); }
+      catch { options.onWarning?.("sign-in alerts: could not save registration cleanup"); }
     }
   }
 
@@ -137,6 +145,7 @@ export function createSignInAlertStore(options: { stateDir: string; ownerOf?: (i
       if (ownerOf) {
         const owner = ownerOf(record.deviceId);
         if (!owner) throw new Error("Expired alert registration");
+        record = { ...record, ownerId: owner, generation: record.generation ?? randomUUID() };
         for (const prior of records.values()) {
           if (address(prior) === address(record) && ownerOf(prior.deviceId) !== owner) next.delete(prior.deviceId);
         }

@@ -920,3 +920,30 @@ it.concurrent("keeps a local claim while the same download is still listed", asy
   await pass(MINUTE);
   expect(alerts.claim("ada-phone",keys,["two"])).toEqual([]);
 });
+
+it.concurrent("persists the first accepted push while the second is still in flight", async ctx => {
+  const { state, pass, build, requests } = fixture(ctx);
+  state.downloads = [movie];
+  await pass(MINUTE);
+  state.downloads = [];
+  state.libraries.ada = [inLibrary("Movie",329865,"new")];
+  let resume!: (result:ApnsResult)=>void;
+  const pending = new Promise<ApnsResult>(resolve => { resume = resolve; });
+  let started!: ()=>void;
+  const sending = new Promise<void>(resolve => { started = resolve; });
+  state.onSend = async () => {
+    if (requests.length === 1) return {status:200};
+    started();
+    return pending;
+  };
+  const sweep = pass(90 * SECOND);
+  try {
+    await sending;
+    await new Promise(resolve => setImmediate(resolve));
+    const recipient = requests[0]!.token === token(0) ? "ada-phone" : "ada-mac";
+    expect(build().claim(recipient,["movie:329865"],["later"])).toEqual([]);
+  } finally {
+    resume({status:200});
+    await sweep;
+  }
+});

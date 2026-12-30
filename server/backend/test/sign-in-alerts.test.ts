@@ -271,7 +271,7 @@ describe("the sign-in alert sender", () => {
       chmodSync(stateDir, 0o700);
     }
     store.put(record("new"));
-    expect(createSignInAlertStore(options).list()).toEqual([record("new")]);
+    expect(createSignInAlertStore(options).list()).toMatchObject([record("new")]);
   });
 
   it("persists removal if the revocation journal cannot be updated", () => {
@@ -318,7 +318,7 @@ describe("the sign-in alert sender", () => {
     expect(store.list()).toEqual([]);
     expect(() => store.put(record("new"))).toThrow("unavailable");
     writeFileSync(journal, "");
-    expect(createSignInAlertStore(options).list()).toEqual([record("other", OTHER_TOKEN)]);
+    expect(createSignInAlertStore(options).list()).toMatchObject([record("other", OTHER_TOKEN)]);
   });
 
   it("keeps the live session when another session of that owner expires", () => {
@@ -347,6 +347,23 @@ describe("the sign-in alert sender", () => {
     } finally { chmodSync(journal,0o600); }
   });
 
+  it("keeps a legacy revocation even when the snapshot has a generation", () => {
+    const stateDir = tempDir();
+    const options = {stateDir,ownerOf:()=>"ada"};
+    createSignInAlertStore(options).put({...record("old"),generation:"g"});
+    writeFileSync(path.join(stateDir,"sign-in-alerts.json.revoked"), JSON.stringify("old")+"\n");
+    expect(createSignInAlertStore(options).list()).toEqual([]);
+  });
+
+  it("never restores the previous account from an ambiguous legacy destination after expiry", () => {
+    const stateDir = tempDir();
+    const legacy = createSignInAlertStore({stateDir});
+    legacy.put(record("old"));
+    legacy.put(record("new"));
+    const next = createSignInAlertStore({stateDir,ownerOf:id=>id==="old"?"ada":undefined});
+    expect(next.list()).toEqual([]);
+  });
+
   it("withholds conflicting legacy registrations until a fresh registration", () => {
     const stateDir = tempDir();
     const legacy = createSignInAlertStore({ stateDir });
@@ -355,8 +372,10 @@ describe("the sign-in alert sender", () => {
     const options = { stateDir, ownerOf: (id: string) => id };
     const store = createSignInAlertStore(options);
     expect(store.list()).toEqual([]);
+    expect(JSON.parse(readFileSync(path.join(stateDir,"sign-in-alerts.json"),"utf8"))).toEqual([]);
+    expect(createSignInAlertStore({stateDir, ownerOf:id=>id==="old"?"ada":undefined}).list()).toEqual([]);
     store.put(record("new"));
-    expect(createSignInAlertStore(options).list()).toEqual([record("new")]);
+    expect(createSignInAlertStore(options).list()).toMatchObject([record("new")]);
   });
 
   it("leave who a phone or computer is for to the app, when it's whoever runs Churn who is asked", async () => {

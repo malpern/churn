@@ -552,6 +552,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         remember(key, receipt, record.deviceId);
         if (overflow) accepted.get(key)!.get(receipt)!.overflow = true;
         for (const recipient of recipients) tell(key, recipient.deviceId, recipient);
+        persist();
         return;
       }
       if (result.status === 410 || (result.status === 400 && DEAD_TOKEN_REASONS.has(result.reason ?? ""))) {
