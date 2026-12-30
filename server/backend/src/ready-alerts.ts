@@ -281,6 +281,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     const prior = devices.get(deviceId);
     if (record && (typeof prior === "number" || prior?.local)) return;
     if (record && typeof prior !== "number") {
+      if (prior && (prior.destinations.length >= MAX_DESTINATIONS || prior.destinations.includes(destination(record)))) return;
       const destinations = [...(prior?.destinations ?? []), destination(record)];
       devices.set(deviceId, { at: now(), destinations });
     } else devices.set(deviceId, now());

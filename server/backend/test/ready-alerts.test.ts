@@ -5,7 +5,7 @@ import { expect, it } from "vitest";
 
 import {createMemorySessionStore} from "../src/auth.js";
 import type { ApnsRequest, ApnsResult } from "../src/apns.js";
-import { createReadyAlerts } from "../src/ready-alerts.js";
+import { createReadyAlerts, READY_CHECK_MS } from "../src/ready-alerts.js";
 import { createSignInAlertStore } from "../src/sign-in-alerts.js";
 import type { ActivityItem, ActivityResponse, LibraryItem } from "../src/types.js";
 
@@ -709,10 +709,35 @@ it.concurrent("expiry on the final recipient read cancels delivery", async ctx =
   await pass(MINUTE);
   state.downloads = [];
   state.libraries.ada = [inLibrary("Movie",329865,"first")];
+  await pass(MINUTE);
+  let reads = 0;
   state.onLibrary = async () => {
-    let reads = 0;
     state.devices = () => ++reads === 1 ? state.signedIn : [];
   };
-  await pass(2*MINUTE);
+  await pass(30*SECOND);
+  expect(reads).toBe(2);
   expect(requests).toHaveLength(0);
+});
+
+it.concurrent("a capped secondary recipient cannot corrupt history on restart", async ctx => {
+  const { state, store, build, pass, requests, stateDir } = fixture(ctx);
+  const phone = state.signedIn[0]!;
+  const registration = store.get(phone.deviceId)!;
+  state.signedIn = [phone];
+  state.downloads = [movie];
+  await pass(MINUTE);
+  const pathToHistory = path.join(stateDir,"ready-alerts.json");
+  const history = JSON.parse(readFileSync(pathToHistory,"utf8"));
+  const key = "movie:329865";
+  const length = Math.ceil(1440*MINUTE / READY_CHECK_MS) + 1;
+  const destinations = Array.from({length}, (_,i) => i.toString(16).padStart(64,"0"));
+  history.told[key] = { [phone.deviceId]: {at:state.now,destinations} };
+  writeFileSync(pathToHistory,JSON.stringify(history));
+  state.signedIn.push({...phone,deviceId:"second"});
+  store.put({...registration,deviceId:"second"});
+  state.downloads = [];
+  state.libraries.ada = [inLibrary("Movie",329865,"first")];
+  await pass(2*MINUTE,build());
+  expect(requests).toHaveLength(1);
+  expect(build().claim("second",[key],["after"])).toEqual([]);
 });
