@@ -432,7 +432,10 @@ export function createDirectImporter(
 			};
 			const rows=queueEntries(all).filter(isDirectDownloadTorrent).filter(valid);
 			for(const r of rows) if(!boundTicket(r) && (tagged(r,SENT)||tagged(r,FAILED)&&!existsSync(failureReceipt(dir,r))) &&
-				!existsSync(journal(r)) && !existsSync(budget(r)) && !legacyOutstanding(dir,r,true)) markUncertain(dir,r);
+				!existsSync(journal(r)) && !legacyOutstanding(dir,r,true)) {
+				if(tagged(r,SENT) && existsSync(budget(r)+".rollback") && deps.queue && authorized(r,await deps.queue(),false)) continue;
+				markUncertain(dir,r);
+			}
 			if(inspect) await scan(rows);
 		} finally { guard.close(); }
 	}
@@ -1025,7 +1028,11 @@ export function createDirectImporter(
 				await deps.removeTags(hash, [SENT]);
 				rows = await deps.queue();
 			}
-			if (authorized(original, rows, false)) rmSync(journal(original), {force:true});
+			if (authorized(original, rows, false)) {
+				const file=budget(original)+".rollback";
+				mkdirSync(path.dirname(file),{recursive:true});
+				renameSync(journal(original),file);
+			}
     } catch {
 			log("direct import: rollback pending until the transfer can be verified");
 		}

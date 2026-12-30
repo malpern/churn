@@ -2,7 +2,7 @@ import {createHash} from "node:crypto";
 import {existsSync,mkdirSync,writeFileSync,unlinkSync} from "node:fs";
 import { UpstreamError } from "../src/errors.js";
 import { importState } from "./import-state.js";
-import { mediaOwnerTag, grabTorrentDirect, withGrants, approved, legacyOutstanding, migrateLegacyImports as migrate, recoverPendingImport as recoverPending, withImportStatus, finishedDirectDownloadMessage } from "../src/direct-grab.js";
+import { mediaOwnerTag, grabTorrentDirect, withGrants, approved, legacyOutstanding, migrateLegacyImports as migrate, recoverPendingImport as recoverPending, withImportStatus, finishedDirectDownloadMessage as message } from "../src/direct-grab.js";
 import { describe, expect, it } from "vitest";
 
 import type { AppConfig } from "../src/config.js";
@@ -15,7 +15,7 @@ import {
   type DirectImportFileIds,
   type DirectImporterDeps,
 } from "../src/direct-import.js";
-import type { QbittorrentTorrent } from "../src/upstream/qbittorrent.js";
+import type { QbittorrentTorrent as Torrent } from "../src/upstream/qbittorrent.js";
 import type { ServarrCommand, ServarrManualImportItem } from "../src/upstream/servarr.js";
 
 const HASH = "a".repeat(40);
@@ -39,7 +39,7 @@ function config(): AppConfig {
   } as unknown as AppConfig;
 }
 
-function torrent(overrides: Partial<QbittorrentTorrent> = {}): QbittorrentTorrent {
+function torrent(overrides: Partial<Torrent> = {}): Torrent {
   return {
     hash: HASH,
     category: overrides.tags?.includes("churn-movie-") ? "churn-movies" : "churn-tv",
@@ -53,10 +53,10 @@ function torrent(overrides: Partial<QbittorrentTorrent> = {}): QbittorrentTorren
   };
 }
 
-function adding(row:QbittorrentTorrent,tags:string[]) {
+function adding(row:Torrent,tags:string[]) {
 	return {...row,tags:row.tags+","+tags.join(",")};
 }
-function removing(row:QbittorrentTorrent,tags:string[]) {
+function removing(row:Torrent,tags:string[]) {
 	return {...row,tags:row.tags!.split(",").filter(t=>!tags.includes(t)).join(",")};
 }
 
@@ -121,7 +121,7 @@ function restart(cfg:AppConfig,fake:ReturnType<typeof fakes>,now:()=>number=()=>
 }
 
 function importer(deps: DirectImporterDeps, clock: { t: number }, log: string[] = []) {
-	let queue: QbittorrentTorrent[] = [];
+	let queue: Torrent[] = [];
 	const run = createDirectImporter(config(), {
 		deps: {queue:async () => queue, ...deps,
 			removeTags: async (hash, tags) => {
@@ -138,7 +138,7 @@ function importer(deps: DirectImporterDeps, clock: { t: number }, log: string[] 
     timeoutMs: 60_000,
     log: (message) => log.push(message),
   });
-	return {poll: async (rows: QbittorrentTorrent[]) => {
+	return {poll: async (rows: Torrent[]) => {
 		queue = rows.map(r => ({...r}));
 		await run.poll(rows);
 	}};
@@ -446,7 +446,7 @@ it("does not collapse a sibling with trailing filename space into a selected fil
 const failureCall="add aaaa "+FAILED, undoCall="remove aaaa "+SENT;
 const V2="e".repeat(64);
 const TV="churn-tv";
-function oneRow(read:()=>QbittorrentTorrent,write:(r:QbittorrentTorrent)=>void):Partial<DirectImporterDeps>{
+function oneRow(read:()=>Torrent,write:(r:Torrent)=>void):Partial<DirectImporterDeps>{
 	return {
 		queue:async()=>[read()],
 		addTags:async(_,tags)=>write(adding(read(),tags)),
@@ -484,7 +484,7 @@ it.each(["ok","rootless","twin","removed","lostRollback"])("checks direct design
 	await createDirectImporter({...config(), stateDir}, { deps:fake.deps, now:() => 0 }).poll([row()]);
 	if (mode === "twin") {
 		const status = withImportStatus(await fake.deps.queue!(),stateDir);
-		expect(finishedDirectDownloadMessage(status[0]!,"Sonarr")).toContain("not verified");
+		expect(message(status[0]!,"Sonarr")).toContain("not verified");
 	}
 	fake.expectStarts(["ok","rootless"].includes(mode) ? 1 : 0);
 	expect(tags.includes(SENT)).toBe(["ok","rootless"].includes(mode));
@@ -1440,7 +1440,7 @@ it.each([true,false])("preserves uncertain dispatch after restart (alias only in
 		...oneRow(()=>row,r=>row=r),
 		start:async () => {sends++; throw new Error("lost");}
 	});
-	const poll = (snapshot:QbittorrentTorrent) => restart(cfg,fake,()=>1000).poll([snapshot]);
+	const poll = (snapshot:Torrent) => restart(cfg,fake,()=>1000).poll([snapshot]);
 	await poll(row);
 	row = torrent({hash:"b".repeat(40),infohash_v2:"b".repeat(64)});
 	await poll(hidden?{...row,infohash_v2:undefined}:row);
@@ -1593,7 +1593,7 @@ it.each([SENT,FAILED])("preserves legacy completion when a marker disappears: %s
 	const fake=fakes(oneRow(()=>row,r=>row=r));
 	const poll=()=>restart(cfg,fake).poll([row]);
 	await poll();
-	expect(finishedDirectDownloadMessage(withImportStatus([row],cfg.stateDir)[0]!,"Sonarr")).toContain("could not confirm");
+	expect(message(withImportStatus([row],cfg.stateDir)[0]!,"Sonarr")).toContain("could not confirm");
 	row=torrent();
 	await poll();
 	fake.expectStarts(0);
@@ -1614,7 +1614,7 @@ it.each(["custom","snapshot","late","v2",SENT,FAILED,"sentMeta","failedMeta"])("
 	const cfg=config();
 	if(late.endsWith("Meta")) migrate(cfg.stateDir,[adding(torrent({state:"metaDL"}),[late==="sentMeta"?SENT:FAILED])]);
 	else if(late!=="snapshot") migrate(cfg.stateDir,late==="late"?[torrent()]:[]);
-	let row:QbittorrentTorrent=adding(torrent(late==="v2"?{infohash_v2:HASH+"e".repeat(24)}:{}),[late===FAILED||late==="failedMeta"?FAILED:SENT]);
+	let row:Torrent=adding(torrent(late==="v2"?{infohash_v2:HASH+"e".repeat(24)}:{}),[late===FAILED||late==="failedMeta"?FAILED:SENT]);
 	const fake=fakes(oneRow(()=>row,r=>row=r));
 	const make=()=>restart(cfg,fake);
 	fake.deps.queue=async()=>[{hash:"c".repeat(40),save_path:1} as never,row];
@@ -1673,7 +1673,7 @@ it.each(["tv",TV])("never imports while in a watched category after %s",async ca
 	fake.expectStarts(0);
 });
 
-it.each([{},torrent({hash:undefined}),torrent({category:""}),torrent({save_path:""}),torrent({tags:undefined})])("waits for complete legacy rows %j",async row=>{
+it.each([{},torrent({hash:undefined}),torrent({category:""}),torrent({save_path:""}),...["tv","movies",TV].map(category=>torrent({category,tags:undefined}))])("waits for complete legacy rows %j",async row=>{
 	const cfg=config();
 	expect(()=>migrate(cfg.stateDir,[row])).toThrow();
 	migrate(cfg.stateDir,[torrent()]);
@@ -1751,12 +1751,13 @@ it("retains uncertain secondary IDs when an alias is damaged",async()=>{
 it.each(["","churn-movie-2"])("flags unusable mapping %s",tag=>{
 	const dir=importState(),row=torrent({category:"churn-tv",tags:"churn-direct,churn-import,"+tag});
 	migrate(dir,[row]);
-	expect(finishedDirectDownloadMessage(withImportStatus([row],dir)[0]!,"Sonarr")).toContain("not verified");
+	expect(message(withImportStatus([row],dir)[0]!,"Sonarr")).toContain("not verified");
 });
 
-it("keeps a fleeting dispatch",async()=>{
+it.each([true,false])("keeps a fleeting dispatch: %s",async failed=>{
 	const cfg=config(), row=torrent(), fake=fakes({queue:async()=>[row]});
 	migrate(cfg.stateDir,[row]);
+	if(failed) await restart(cfg,fakes({queue:fake.deps.queue,preview:async()=>[]})).poll([row]);
 	await restart(cfg,fake).poll([adding(row,[SENT])]);
 	expect(legacyOutstanding(cfg.stateDir,row)).toBe(true);
 });

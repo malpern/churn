@@ -503,7 +503,7 @@ export function migrateLegacyImports(dir:string,rows:Torrent[],initialOnly=false
 		return;
 	}
 	if (!validRoot(root) || !Array.isArray(rows) || queueEntries(rows).length !== rows.length ||
-			rows.some(row=>row.tags==null && (!row.hash||row.category===DIRECT_TV_CATEGORY||row.category===DIRECT_MOVIE_CATEGORY) || isDirectDownloadTorrent(row) && hasImportMarker(row) && !boundTicket(row) && [row.hash,row.category,row.save_path].some(x=>x==null||typeof x==="string"&&!x.trim())))
+			rows.some(row=>row.tags==null && (!row.hash||Object.hasOwn(LEGACY_DIRECT_CATEGORIES,row.category??"")||row.category===DIRECT_TV_CATEGORY||row.category===DIRECT_MOVIE_CATEGORY) || isDirectDownloadTorrent(row) && hasImportMarker(row) && !boundTicket(row) && [row.hash,row.category,row.save_path].some(x=>x==null||typeof x==="string"&&!x.trim())))
 		throw new ApiError(503,"queue_unavailable","Incomplete migration snapshot. Retry when Downloads is available.");
 	const {counts}=queueIndex(rows);
 	const grants = rows.filter(isDirectDownloadTorrent).flatMap(row => {

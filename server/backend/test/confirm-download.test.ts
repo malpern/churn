@@ -1,11 +1,10 @@
 import { importState } from "./import-state.js";
 import Fastify from "fastify";
-import { migrateLegacyImports, directGrabLifetime, withImportStatus, finishedDirectDownloadMessage } from "../src/direct-grab.js";
+import { claim, approved, grabTorrentDirect, recoverPendingImport, migrateLegacyImports, directGrabLifetime, withImportStatus, finishedDirectDownloadMessage } from "../src/direct-grab.js";
 import { UpstreamError } from "../src/errors.js";
 import { awaitsDirectImport } from "../src/direct-import.js";
 import { expect, it } from "vitest";
 import type { AppConfig } from "../src/config.js";
-import { claim, approved, grabTorrentDirect, recoverPendingImport } from "../src/direct-grab.js";
 
 const alternate = "d".repeat(40);
 const hybridId = "a".repeat(64);
@@ -14,9 +13,9 @@ const PRIMARY = "b".repeat(40);
 const OTHER = "c".repeat(40);
 const VERIFIED = "churn-verified-v1";
 const SERIES = "churn-series-1";
-const CATEGORY = "churn-tv";
-const SAVE_PATH = "/data/churn-tv";
-const DOWNLOADING = "downloading";
+const TV = "churn-tv";
+const ROOT = "/data/churn-tv";
+const ACTIVE = "downloading";
 const episodeTags = "churn-direct,churn-import,churn-series-1,churn-user-0123456789abcdef,churn-covers-s28-e1";
 async function confirmed(test: ReturnType<typeof scenario>) {
 	await expect(test.run()).resolves.toMatchObject({alreadyDownloading:false});
@@ -50,10 +49,10 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
 	const config = { stateDir: importState(), requestTimeoutMs: 500, qbittorrent: { url: "http://test", apiKey: "fixture" } } as AppConfig;
 	// A running installation has already recorded its initial complete queue.
 	migrateLegacyImports(config.stateDir, ["b","c","d"].map(c=>({
-		hash:c.repeat(40),category:CATEGORY,save_path:SAVE_PATH,state:DOWNLOADING,
+		hash:c.repeat(40),category:TV,save_path:ROOT,state:ACTIVE,
 		tags:episodeTags
 	})));
-	const existing = {hash:OTHER, state:DOWNLOADING, category:CATEGORY, tags:episodeTags};
+	const existing = {hash:OTHER, state:ACTIVE, category:TV, tags:episodeTags};
 	const client = {
 		getDefaultSavePath: async () => "/data",
 		ensureCategory: async () => {},
@@ -83,41 +82,41 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
 				const rows = [one, {...one, name: 42 as never}];
 				return mode.endsWith("reverse") ? rows.reverse() : rows;
 			}
-			if (mode.startsWith("existing")) return [{hash: PRIMARY, state: DOWNLOADING,
-				category: is("existingWrong") ? "tv" : CATEGORY,
+			if (mode.startsWith("existing")) return [{hash: PRIMARY, state: ACTIVE,
+				category: is("existingWrong") ? "tv" : TV,
 				tags: episodeTags +
 					(is("existingExtra") ? ",churn-series-2" : "")}];
-			if (is("incomplete")) return [{hash: OTHER, state: DOWNLOADING, tags: "churn-direct,churn-series-1"}];
+			if (is("incomplete")) return [{hash: OTHER, state: ACTIVE, tags: "churn-direct,churn-series-1"}];
 			if (mode.startsWith("magnet:conflict")) {
-				const rows = ["a", "b"].map(c => ({hash: c.repeat(40), state: DOWNLOADING}));
+				const rows = ["a", "b"].map(c => ({hash: c.repeat(40), state: ACTIVE}));
 				return mode.endsWith("reverse") ? rows.reverse() : rows;
 			}
-			if (is("magnet:truncated")) return [{hash: OTHER, infohash_v2: "c".repeat(64), state: DOWNLOADING,
-				category: CATEGORY, tags: episodeTags}];
-			if (is("magnet:noImport")) return [{hash: OTHER, category: CATEGORY, state: DOWNLOADING, tags: "churn-direct,churn-series-1"}];
+			if (is("magnet:truncated")) return [{hash: OTHER, infohash_v2: "c".repeat(64), state: ACTIVE,
+				category: TV, tags: episodeTags}];
+			if (is("magnet:noImport")) return [{hash: OTHER, category: TV, state: ACTIVE, tags: "churn-direct,churn-series-1"}];
 			if (is("magnet:badV1","magnet:badV2")) return [{hash: OTHER,
-					infohash_v1: alternate, infohash_v2: hybridId, category: CATEGORY, state: DOWNLOADING, tags: episodeTags}];
+					infohash_v1: alternate, infohash_v2: hybridId, category: TV, state: ACTIVE, tags: episodeTags}];
 			if (mode.startsWith("magnet:split")) {
 				const rows = [{...existing,hash:alternate,infohash_v2:hybridId},
-					{hash: OTHER, state: DOWNLOADING}];
+					{hash: OTHER, state: ACTIVE}];
 				return mode.endsWith("reverse") ? rows.reverse() : rows;
 			}
 			if (is("magnet:btmh")) return [{...existing,hash:alternate,infohash_v2:hybridId}];
 			if (!adds && is("magnet:zeros")) return [{hash: alternate, infohash_v1: "0".repeat(40), state: "missingFiles"}];
-			if (is("magnet:pending")) return [{hash: OTHER, state: DOWNLOADING, tags: "churn-direct,churn-import,churn-unverified"}];
+			if (is("magnet:pending")) return [{hash: OTHER, state: ACTIVE, tags: "churn-direct,churn-import,churn-unverified"}];
 			if (is("magnet:pendingNew")) return [];
-			if (is("magnet:zeros") && adds) return [{hash: PRIMARY, category: CATEGORY, save_path:SAVE_PATH, size: 42, state: DOWNLOADING, tags}];
+			if (is("magnet:zeros") && adds) return [{hash: PRIMARY, category: TV, save_path:ROOT, size: 42, state: ACTIVE, tags}];
 			if (mode.startsWith("magnet:")) return [{hash: OTHER, state: mode.slice(7)}];
 			if (adds && is("latency")) {
 				elapsed += Math.min(timeout, 100);
 				if (timeout < 100) throw new Error("timeout");
 			}
 			if (adds && is("transient") && polls === 1) { throw new Error("temporary"); }
-			if (adds && is("duplicate")) return [{hash: OTHER, state: DOWNLOADING, tags: SERIES}];
-			if (adds && is("race") && polls === 1) return [{hash: OTHER, state: DOWNLOADING}];
+			if (adds && is("duplicate")) return [{hash: OTHER, state: ACTIVE, tags: SERIES}];
+			if (adds && is("race") && polls === 1) return [{hash: OTHER, state: ACTIVE}];
 			if (adds && polls >= confirmAt) {
-				const state = is("error", "missingFiles") ? mode : DOWNLOADING;
-				const entry = { save_path:is("noPath")?undefined:SAVE_PATH, category: is("wrongCategory") || (is("changedCategory") && tags.includes("churn-import")) ? "sonarr" : CATEGORY, size: 42, tags: is("untagged") ? "" : tags, state, hash: PRIMARY, name: "Renamed by provider" };
+				const state = is("error", "missingFiles") ? mode : ACTIVE;
+				const entry = { save_path:is("noPath")?undefined:ROOT, category: is("wrongCategory") || (is("changedCategory") && tags.includes("churn-import")) ? "sonarr" : TV, size: 42, tags: is("untagged") ? "" : tags, state, hash: PRIMARY, name: "Renamed by provider" };
 				if (is("provisional")) return [polls === 1 && !tags.includes("churn-import")
 					? {...entry, state:"metaDL", size:0, content_path:"/data/churn-tv/Temporary"}
 					: {...entry, content_path:"/data/churn-tv/Show.mkv"}];
@@ -151,7 +150,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
 				if (is("noHash")) return [{ tags, state }];
 				if (is("badHash")) return [{ tags, state, hash: "bad" }];
 				if (is("mixed")) return [null as never, entry];
-				if (is("conflict")) return [{ ...entry, state: "error" }, { hash: OTHER, state: DOWNLOADING }];
+				if (is("conflict")) return [{ ...entry, state: "error" }, { hash: OTHER, state: ACTIVE }];
 				return [entry];
 			}
 			return [{ tags: "churn-direct,churn-series-1", name: "South.Park.S28E01.1080p.WEB-DL", hash: "a".repeat(40) }];
@@ -186,7 +185,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
 	const released = () => expect(accounting).toEqual([42,-42]);
 	const quarantined = () => expect(importable()).toBe(false);
 	const settle = () => deferred[0]!();
-	const importable = () => awaitsDirectImport({tags,hash:PRIMARY,category:CATEGORY,progress:1,state:"uploading"});
+	const importable = () => awaitsDirectImport({tags,hash:PRIMARY,category:TV,progress:1,state:"uploading"});
 	return { complete:()=>{completed=true;}, stateDir:config.stateDir, run, released, quarantined, settle, mutations, tags: () => tags, importable, beforeDeletion, accounting, removed, deferred, ticket: () => ticket, counts:(n:number)=>expect([polls,adds]).toEqual([n,1]),added:(n=0)=>expect(adds).toBe(n),get polls(){return polls} };
 }
 
@@ -283,7 +282,7 @@ it.each([0, 1])("never substitutes the advertised hash for a broken submission (
 });
 
 it.each(["noPath","importFailed","lateImported","imported","two","reverse","zeroQueue","noState", "noHash", "badHash"])("requires a healthy identified submission: %s", async mode => {
-	await unconfirmed(attempt(mode));
+	await rejected(mode);
 });
 
 it("requires the ticket despite a hash match", async () => {
@@ -407,7 +406,7 @@ it("rechecks provider identity on restart", async () => {
 	const removed: string[][] = [];
 	const permissions: string[] = [];
 	const client = {
-		getTorrents: async () => [{ hash, save_path:SAVE_PATH, category: CATEGORY, state: DOWNLOADING,
+		getTorrents: async () => [{ hash, save_path:ROOT, category: TV, state: ACTIVE,
 			tags: ["churn-direct", ...permissions, ...(removed.length ? [] : [PENDING]), media, owner].join(",") }],
 		addTags: async (_ids: string[], values: string[]) => { permissions.push(...values); },
 		removeTags: async (ids: string[], tags: string[]) => { removed.push([...ids, ...tags]); },
@@ -439,12 +438,12 @@ it("authorizes late metadata after charging", async () => {
 });
 
 it.each(["silent","changedMedia","different", "badTwin"])("does not authorize ambiguous metadata %s", async mode => {
-	const test = await unconfirmed(attempt(mode));
+	const test = await rejected(mode);
 	test.quarantined();
 });
 
 it.each(["multiple","mixedResult","magnet:pendingNew","lateAlias","vanished","truncated","brief", "briefReverse", "wrongCategory", "changedCategory"])("quarantines %s through reconciliation", async mode => {
-	const test = await unconfirmed(attempt(mode));
+	const test = await rejected(mode);
 	await test.settle();
 	test.quarantined();
 });
@@ -467,7 +466,7 @@ it.each(["normal", "twin", "changed", "alias", "before", "during", "changedSecon
 	const client = {
 		getTorrents: async () => {
 			const adding = tags.some(t => t.startsWith("churn-import-v1-"));
-			const one = {hash, save_path:SAVE_PATH, infohash_v1: mode === "onlyV2" ? undefined : mode === "changedSecondary" && adding ? "f".repeat(40) : mode === "during" && !adding ? hash : "e".repeat(40), state: DOWNLOADING, category: CATEGORY, tags: tags.join(","),
+			const one = {hash, save_path:ROOT, infohash_v1: mode === "onlyV2" ? undefined : mode === "changedSecondary" && adding ? "f".repeat(40) : mode === "during" && !adding ? hash : "e".repeat(40), state: ACTIVE, category: TV, tags: tags.join(","),
 				infohash_v2: adding && mode === "changed" ? undefined : provider};
 			if (mode === "alias") return [one, {...one, hash: OTHER, infohash_v2: undefined, tags: ""}];
 			return adding && mode === "twin" ? [one, {...one, hash: OTHER, infohash_v2: undefined}] : [one];
@@ -496,7 +495,7 @@ it.each(["badListing", "zeroListing", "markerDuringAdd"])("fails closed for %s",
 });
 
 it.each(["unsafe", "lateTwin"])("preserves the last import safeguard for %s", async mode => {
-	const test = await unconfirmed(attempt(mode));
+	const test = await rejected(mode);
 	await test.settle();
 	expect(test.removed).toEqual([]);
 	test.quarantined();
@@ -550,7 +549,7 @@ it.each(["partialPending", "partialTicket"])("finishes a partial transition %s",
 });
 
 it.each(["secondHolder","commitTwin"])("does not grant import when a second holder appears during %s", async mode => {
-	const sample = await unconfirmed(attempt(mode));
+	const sample = await rejected(mode);
 	for (const work of sample.deferred) await work();
 	sample.quarantined();
 });
@@ -559,8 +558,8 @@ it.each([true,false])("pins the original hybrid identity through recovery (resta
 	const sample = restart ? await rejected("blocked") : await confirmed(scenario(1));
 	let tags = sample.tags().split(","), removedOnce = false;
 	const v2 = "d".repeat(64), other = "e".repeat(64);
-	const row = () => ({tags:tags.join(","),hash:PRIMARY,save_path:SAVE_PATH,infohash_v1:PRIMARY,
-		infohash_v2:removedOnce&&!restart?other:v2,state:"uploading",progress:1,category:CATEGORY});
+	const row = () => ({tags:tags.join(","),hash:PRIMARY,save_path:ROOT,infohash_v1:PRIMARY,
+		infohash_v2:removedOnce&&!restart?other:v2,state:"uploading",progress:1,category:TV});
 	const dir = importState();
 	const recover = () => recoverPendingImport({
 		getTorrents: async () => [row()],
@@ -582,7 +581,7 @@ it.each([true,false])("pins the original hybrid identity through recovery (resta
 it.each(["hybrid","hybridRetry"])("pins the second identity disclosed during staging: %s", async mode => {
 	const sample = attempt(mode);
 	await sample.run();
-	const row = {tags:sample.tags(),hash:PRIMARY,infohash_v1:PRIMARY,infohash_v2:"d".repeat(64),state:"uploading",progress:1,category:CATEGORY};
+	const row = {tags:sample.tags(),hash:PRIMARY,infohash_v1:PRIMARY,infohash_v2:"d".repeat(64),state:"uploading",progress:1,category:TV};
 	expect(awaitsDirectImport(row)).toBe(true);
 	expect(awaitsDirectImport({...row, infohash_v2:"e".repeat(64)})).toBe(false);
 });
@@ -591,7 +590,7 @@ it.each([PENDING,VERIFIED])("rejects an imported marker appearing during recover
 	const hash = "a".repeat(40), media = "churn-series-3";
 	let tags = ["churn-direct",PENDING,media];
 	await expect(recoverPendingImport({
-		getTorrents: async () => [{hash,save_path:SAVE_PATH, tags:tags.join(","),state:"uploading",category:CATEGORY}],
+		getTorrents: async () => [{hash,save_path:ROOT, tags:tags.join(","),state:"uploading",category:TV}],
 		addTags: async (_, added) => { tags.push(...added); if (added.includes(when)) tags.push("churn-imported"); },
 		removeTags: async (_, removed) => { tags = tags.filter(t => !removed.includes(t)); if (removed.includes(when)) tags.push("churn-imported"); },
 	}, {hash, media,owner:"-",coverage:"-"}, importState())).rejects.toThrow();
@@ -599,7 +598,7 @@ it.each([PENDING,VERIFIED])("rejects an imported marker appearing during recover
 
 it("reports missing durable approval", async () => {
 	const sample = await confirmed(scenario(1));
-	const row = {hash:PRIMARY,save_path:SAVE_PATH,state:"uploading",category:CATEGORY,progress:1,tags:sample.tags()};
+	const row = {hash:PRIMARY,save_path:ROOT,state:"uploading",category:TV,progress:1,tags:sample.tags()};
 	expect(finishedDirectDownloadMessage(withImportStatus([row],sample.stateDir)[0]!, "Sonarr")).toContain("importing");
 	expect(finishedDirectDownloadMessage(withImportStatus([row],importState())[0]!, "Sonarr")).toContain("not verified");
 	const moved = {...row,save_path:"/elsewhere",content_path:"/elsewhere/test.mkv"};
@@ -615,7 +614,7 @@ it("ignores provisional filenames", async () => {
 it("ignores invalid intermediate paths", async () => {
 	const sample = scenario(1);
 	await sample.run();
-	const row = {hash:PRIMARY,save_path:SAVE_PATH,state:"uploading",category:CATEGORY,progress:1,tags:sample.tags(),content_path:"/data/churn-tv/show.mkv"};
+	const row = {hash:PRIMARY,save_path:ROOT,state:"uploading",category:TV,progress:1,tags:sample.tags(),content_path:"/data/churn-tv/show.mkv"};
 	expect(approved(sample.stateDir,{...row,tags:row.tags+",churn-series-4",content_path:"/data/churn-tv/other.mkv"},true)).toBe(false);
 	expect(approved(sample.stateDir,row,true)).toBe(true);
 });
