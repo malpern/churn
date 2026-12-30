@@ -260,7 +260,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
   }
 
   /** Registered for these, and still signed in as something that may be told. */
-  function audience(): Array<{ record: SignInAlertRegistration; device: ReadyDevice }> {
+  function audience(tracking = false): Array<{ record: SignInAlertRegistration; device: ReadyDevice }> {
     const devices = new Map(options.devices().map((device) => [device.deviceId, device]));
     const records = store.list();
     // Don't send private titles to an address registered by multiple accounts.
@@ -274,7 +274,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       owners.set(address, users);
     }
     return records.flatMap((record) => {
-      if (owners.get(destination(record))?.size !== 1) return [];
+      if (!tracking && owners.get(destination(record))?.size !== 1) return [];
       const device = devices.get(record.deviceId);
       return record.ready && device && (device.deviceKind === "phone" || device.deviceKind === "computer")
         ? [{ record:{...record}, device:{...device} }]
@@ -435,7 +435,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
 
   async function check(): Promise<void> {
     if (!historyAvailable) return;
-    const people = audience();
+    const people = audience(true);
     if (people.length === 0) return;
     let activity: ActivityResponse;
     try {

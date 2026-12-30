@@ -112,6 +112,7 @@ describe("ready alerts", () => {
     const { app, session } = await serverFor(new FakeApns());
     const phone = session("phone-1", "phone");
     expect((await app.inject({ method: "GET", url: "/api/v1/meta" })).json().features).toContain("ready-alerts");
+    expect((await app.inject({ method: "GET", url: "/api/v1/meta" })).json().features).toContain("ready-claim-replay");
     const registered = await app.inject({ method: "POST", url: "/api/v1/sign-in-alerts", headers: phone, payload: { ...body, ready: true } });
     expect(registered.statusCode).toBe(204);
     const claim = (keys: unknown, claimIds?: unknown) =>

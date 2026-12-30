@@ -595,3 +595,18 @@ for (const local of [true, false]) it.concurrent("rotation retains delivery orig
   await pass(MINUTE,build());
   expect(requests).toHaveLength(local ? 1 : 2);
 });
+
+it.concurrent("tracks arrivals while all registrations are ambiguous", async ctx => {
+  const { state, store, pass, requests } = fixture(ctx);
+  state.signedIn = state.signedIn.filter(d => ["ada-phone","ben-phone"].includes(d.deviceId));
+  store.put({...store.get("ada-phone")!, deviceId:"ben-phone"});
+  state.downloads = [movie];
+  await pass(MINUTE);
+  state.downloads = [];
+  state.libraries.ben = [inLibrary("Movie", 329865, "first")];
+  await pass(2 * MINUTE);
+  expect(requests).toHaveLength(0);
+  store.remove("ada-phone");
+  await pass(2 * MINUTE);
+  expect(requests).toHaveLength(1);
+});
