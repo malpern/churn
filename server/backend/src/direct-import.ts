@@ -1,4 +1,4 @@
-import { UpstreamError } from "./errors.js";
+import { ApiError, UpstreamError } from "./errors.js";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -216,8 +216,7 @@ export function createDirectImporter(
 
 
 	// Only pre-dispatch or definitively failed attempts can be undone.
-	// Persist the intent before changing the queue. No credentials or paths
-	// from the download are stored in the journal.
+	// Journal intent before queue changes. Omit paths and credentials.
 	interface Journal {
 		dispatch: string;
 		metadata: string;
@@ -238,7 +237,7 @@ export function createDirectImporter(
 		sources?: [number,string][];
 	}
 	const digest = (value:string) => createHash("sha256").update(value).digest("hex");
-	// Changing a path, tag or optional alias must not hide an outstanding dispatch.
+	// Aliases survive path and tag changes.
 	const dir=config.stateDir;
 	const records = path.join(dir,"import-journal");
 	const aliasFile = (id:string) => path.join(records,"alias-"+digest(id));
@@ -420,8 +419,12 @@ export function createDirectImporter(
 		const guard=claim(dir);
 		if(!guard) { if(!inspect) throw Error("Scanner busy"); return; }
 		try {
-			await snapshot(dir,all,deps.root);
-			// The original list may predate rollback of another scanner's marker.
+			try { await snapshot(dir,all,deps.root); }
+			catch(e) {
+				if(inspect && e instanceof ApiError && e.code==="queue_unavailable") return;
+				throw e;
+			}
+			// Snapshot may predate rollback.
 			const valid=(r:Torrent)=>{
 				try { recordId(r); return true; }
 				catch {
@@ -430,7 +433,7 @@ export function createDirectImporter(
 					return false;
 				}
 			};
-			const rows=queueEntries(all).filter(valid);
+			const rows=queueEntries(all).filter(isDirectDownloadTorrent).filter(valid);
 			if(deps.queue && rows.some(r=>!boundTicket(r) && (tagged(r,SENT)||tagged(r,FAILED)&&!existsSync(failureReceipt(dir,r))) &&
 					!existsSync(journal(r)) && !legacyOutstanding(dir,r,true)))
 				migrateLegacyImports(dir,queueEntries(await deps.queue()).filter(valid));
@@ -521,7 +524,7 @@ export function createDirectImporter(
         starts += 1;
       }
     }
-		// Work on the oldest first, after new imports. Persist before network I/O.
+		// Persist oldest reviews before network I/O.
 		due.sort((a,b)=>(a.entry.reviewAt??a.entry.recorded)-(b.entry.reviewAt??b.entry.recorded));
 		for(const {row,entry} of due.slice(0,2)) {
 			const latest=readJournal(row);
@@ -552,7 +555,7 @@ export function createDirectImporter(
 	}
 	async function clearPrior(row:Torrent,saved:Journal) {
 		if (!saved.target || !saved.before || !deps.history) return false;
-		const history = await deps.history(saved.target.service,new Date(boundary(saved)).toISOString());
+		const history = await deps.history(saved.target.service,new Date(existsSync(repair(row))?boundary(saved):0).toISOString());
 		if (conflicts(row,saved,history)) return false;
 		const files = await deps.fileIds(saved.target);
 		return files.size === saved.before.length && saved.before.every(([id,old]) =>
@@ -561,7 +564,7 @@ export function createDirectImporter(
 	async function clearHistory(row:Torrent,{service,arrId,episodeIds}:DirectImportTarget,allowed:Set<string>) {
 				const prior=evidence(row);
 				for (const old of prior) if (!await clearPrior(row,old)) return false;
-				const history = await deps.history?.(service,new Date(prior.length ? boundary(prior[0]!) : 0).toISOString());
+				const history = await deps.history?.(service,new Date(prior.length&&existsSync(repair(row))?boundary(prior[0]!):0).toISOString());
 				if (!Array.isArray(history) || history.some(h => aliases(row).includes(normalizeInfoHash(h.downloadId)) ||
 						(h.data?.droppedPath && allowed.has(h.data.droppedPath)) ||
 						((!h.downloadId || !h.data?.droppedPath) && (service === "radarr" ? !h.movieId || h.movieId === arrId :
@@ -826,7 +829,7 @@ export function createDirectImporter(
   }
 
 	async function reconcileUncertain(hash: string, original: Torrent): Promise<void> {
-		// Keep the pre-dispatch evidence, including its original timestamp.
+		// Preserve original evidence.
 		const record = readJournal(original);
 		if (record) persist(original,{...record,command:undefined,reviewAt:now()});
 		await retryStatus(hash, original);
@@ -858,7 +861,7 @@ export function createDirectImporter(
 			let rows = await snapshot();
 			const stripped = () => stripFailure(rows);
 			if (authorized(original, stripped(), false)) {
-				// Dispatch was journalled. Restore its protective marker first.
+				// Restore the marker first.
 				await deps.addTags(hash,[SENT]);
 				rows = await snapshot();
 			}
@@ -914,7 +917,7 @@ export function createDirectImporter(
 			await deps.addTags(hash, [FAILED]);
 				rows = await snapshot();
 			}
-			// Keep checking for late success even after the warning is visible.
+			// Recheck late successes.
 		} catch { log("direct import: status reconciliation pending for " + hash); }
 	}
 

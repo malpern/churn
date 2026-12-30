@@ -759,13 +759,13 @@ start:async () => ({})});
 	expect(fake.calls).not.toContain("add aaaa churn-import-failed");
 });
 
-it.each(["lateAlias","lateFile","lateSelection","lateCommand","lateHistory","safe","history","active","changed","otherEpisode","newPreview","newFile"])("manual retry after restart requires independent evidence: %s", async mode => {
+it.each(["early","lateAlias","lateFile","lateSelection","lateCommand","lateHistory","safe","history","active","changed","otherEpisode","newPreview","newFile"])("manual retry after restart requires independent evidence: %s", async mode => {
 	const cfg = config();
 	let row = torrent(), time = 1000, sends = 0;
 	const fake = fakes({
 		...oneRow(()=>row,r=>row=r),
 		start:async () => { sends++; throw new Error("no reply"); },
-		history:async () => mode === "history" ? [{seriesId:3,episodeId:12}] : mode === "otherEpisode" ? [{seriesId:3,episodeId:98}] : [],
+		history:async (_,since) => mode==="early" && Date.parse(since)===0 ? firstImport() : mode === "history" ? [{seriesId:3,episodeId:12}] : mode === "otherEpisode" ? [{seriesId:3,episodeId:98}] : [],
 		commands:async () => mode === "active" ? [{name:"ManualImport",status:"queued"}] : [],
 	});
 	const make = () => restart(cfg,fake,()=>time);
@@ -773,7 +773,7 @@ it.each(["lateAlias","lateFile","lateSelection","lateCommand","lateHistory","saf
 	time += 3 * 3600000;
 	if (mode === "changed") fake.finish(17);
 	const restarted = make();
-	if (!["history","active","changed"].includes(mode)) {
+	if (!["early","history","active","changed"].includes(mode)) {
 		await restarted.authorizeRetry(HASH, SERIES);
 		expect(row.tags).not.toContain(SENT);
 		if(mode.startsWith("late")){
@@ -1669,7 +1669,7 @@ it.each(["tv",TV])("never imports while in a watched category after %s",async ca
 	fake.expectStarts(0);
 });
 
-it.each([{},torrent({tags:undefined})])("waits for complete legacy rows %j",async row=>{
+it.each([{},torrent({hash:undefined}),torrent({category:""}),torrent({save_path:""}),torrent({tags:undefined})])("waits for complete legacy rows %j",async row=>{
 	const cfg=config();
 	expect(()=>migrate(cfg.stateDir,[row])).toThrow();
 	migrate(cfg.stateDir,[torrent()]);
@@ -1710,7 +1710,8 @@ it.each([0,1,2,3])("rejects identity or metadata loss %i",async n=>{
 
 it.each(["save_path","content_path","category"])("isolates invalid %s",field=>{
 	const dir=importState(),bad=torrent({hash:V2,[field]:123});
-	migrate(dir,[bad,torrent({hash:undefined}),torrent()]);
+	expect(()=>migrate(dir,[bad,torrent({hash:undefined}),torrent()])).toThrow();
+	migrate(dir,[bad,torrent()]);
 	expect(approved(dir,bad)).toBe(false);
 	expect(approved(dir,torrent())).toBe(true);
 });

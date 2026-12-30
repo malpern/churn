@@ -398,9 +398,7 @@ export function validImportPermission(row: Torrent, legacy = true): boolean {
 		!!boundTicket(row)?.startsWith("churn-request-") && markers[0] === permission(row, boundTicket(row)!, mask);
 }
 
-// A transfer may retain the commit tag after an interrupted write or
-// failed rollback. Only a verified final snapshot gets a durable receipt.
-// Its name is derived locally, never a path supplied by the client.
+// A commit tag needs a verified, locally named receipt.
 const statEntry=(file:string)=>lstatSync(file,{throwIfNoEntry:false});
 function receipt(dir: string, marker: string): string {
 	return path.join(dir, "verified-imports", createHash("sha256").update(marker).digest("hex"));
@@ -421,8 +419,7 @@ function verifiedLocation(row:Torrent, root:string): Location | undefined {
 	return {root:expected, content:path.posix.resolve(content)};
 }
 
-// Never replace a competing receipt. A late content pin is a separate,
-// equally immutable record bound to the original approval.
+// Publish immutable receipts and separate late content pins.
 function publish(file:string, location:Location|string[]) {
 	const staging = file + "." + randomUUID();
 	mkdirSync(path.dirname(file), {recursive:true});
@@ -505,7 +502,7 @@ export function migrateLegacyImports(dir:string,rows:Torrent[],initialOnly=false
 		return;
 	}
 	if (!Array.isArray(rows) || queueEntries(rows).length !== rows.length ||
-			rows.some(row=>typeof row.tags !== "string"))
+			rows.some(row=>typeof row.tags !== "string" || isDirectDownloadTorrent(row) && hasImportMarker(row) && !boundTicket(row) && [row.hash,row.category,row.save_path].some(x=>x==null||typeof x==="string"&&!x.trim())))
 		throw new ApiError(503,"queue_unavailable","Incomplete migration snapshot. Retry when Downloads is available.");
 	const {counts}=queueIndex(rows);
 	const grants = rows.filter(isDirectDownloadTorrent).flatMap(row => {
