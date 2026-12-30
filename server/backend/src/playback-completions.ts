@@ -17,12 +17,17 @@ export class ReceiptStore {
   private active = 0;
   private counts = new Map<string, number>();
 
-  admit(account: string) {
+  private admitted = new Set<Operation>();
+
+  admit(job: Operation) {
+    const {account} = job;
     const count = this.counts.get(account) ?? 0;
     if (this.closed || count >= 8 || this.active >= 32) throw this.busy();
     this.counts.set(account, count + 1);
+    this.admitted.add(job);
     this.active++;
     return () => {
+      this.admitted.delete(job);
       this.active--;
       const left = this.counts.get(account)! - 1;
       if (left) this.counts.set(account, left);
@@ -47,7 +52,8 @@ export class ReceiptStore {
         const page = await this.run({...job,page:{scope:result,after}});
         if (!Array.isArray(page) || !page.length) break;
         const owners = await policy.owners?.();
-        const expired = page.filter(id => id !== job.owner && (owners ? !owners.has(id) : policy.expired(id)));
+        const active = new Set(Array.from(this.admitted, task => task.owner));
+        const expired = page.filter(id => !active.has(id) && (owners ? !owners.has(id) : policy.expired(id)));
         if (expired.length) return await this.run({...job,expired});
         if (page.length < 256) break;
         after = page[page.length-1]!;
@@ -112,7 +118,7 @@ export async function completeOnce(
     key:digest(viewing.toLowerCase()), fingerprint:digest(JSON.stringify(stop)),
     limit:policy.limit, perSession:policy.perSession ?? 8192, perAccount:policy.perAccount ?? 16384,
   };
-  const release = store.admit(job.account);
+  const release = store.admit(job);
   try {
     const result = await store.claim(job,policy);
     if (result === "confirmed") return;

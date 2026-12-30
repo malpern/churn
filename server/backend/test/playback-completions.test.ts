@@ -288,3 +288,28 @@ it("bounds pruning while session persistence is stalled", async () => {
     await rm(dir,{recursive:true,force:true});
   }
 });
+
+it("initializes storage before the first session flush", async () => {
+  const dir = await mkdtemp(join(tmpdir(),"fresh-"));
+  try {
+    const send = vi.fn(async()=>{});
+    await completeOnce(join(dir,"state"),"session","view",{},send);
+    expect(send).toHaveBeenCalledOnce();
+  } finally { await rm(dir,{recursive:true,force:true}); }
+});
+
+it("keeps a revoked owner's in-flight delivery until confirmation", async () => {
+  const dir = await mkdtemp(join(tmpdir(),"active-"));
+  const store = new ReceiptStore();
+  const policy = {store,limit:1,expired:()=>true};
+  try {
+    const next = () => completeOnce(dir,"new","view",{},async()=>{},policy);
+    await completeOnce(dir,"old","view",{},async()=>{
+      await expect(next()).rejects.toMatchObject({statusCode:507});
+    },policy);
+    await next();
+  } finally {
+    await store.close();
+    await rm(dir,{recursive:true,force:true});
+  }
+});

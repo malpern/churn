@@ -1,6 +1,6 @@
 import { parentPort, workerData } from "node:worker_threads";
 import type { DatabaseSync } from "node:sqlite";
-import { openSync, fsyncSync, closeSync } from "node:fs";
+import { mkdirSync, openSync, fsyncSync, closeSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
@@ -68,6 +68,7 @@ function run(db: DatabaseSync, job: Operation, sync: typeof syncDirectory): Outc
 
 export function transact(job: Operation, sync = syncDirectory) {
   const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+  mkdirSync(job.stateDir,{recursive:true,mode:0o700});
   const db = new DatabaseSync(path.join(job.stateDir,"playback-receipts.sqlite"));
   let result: Outcome;
   try { result = run(db,job,sync); } finally { db.close(); }

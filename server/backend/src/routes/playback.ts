@@ -825,6 +825,11 @@ async function reportPlayback(
     } else {
       const send = () => client.reportPlaybackStopped(bodies.stop);
       if (viewing) {
+        // Admission is synchronous with this recheck. A revoked session
+        // cannot acquire a receipt again after the last active stop leaves.
+        if (!request.server.sessionStore.get(auth.sessionId)) {
+          throw new ApiError(401,"unauthenticated","Sign in again.");
+        }
         await completeOnce(config.stateDir, auth.sessionId, viewing, bodies.stop, send, {
           limit: 32768, account: auth.user.id, store,
           owners: () => request.server.sessionStore.receiptOwners(), expired: () => false,
