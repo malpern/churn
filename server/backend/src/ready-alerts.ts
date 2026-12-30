@@ -117,7 +117,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
   let historyAvailable = true;
   const reservedDevices = new Map<string, string[]>();
   const reserved = new Map<string, string>();
-  const sending = new Map<string,Set<string>>();
+  const sending = new Map<string,{owner:string; key:string; guarded:Set<string>}>();
   const observeRegistration = new Set<(owners: Map<string,string>) => void>();
   let saved = "";
   let running: Promise<void> | undefined;
@@ -480,7 +480,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     reservedDevices.set(delivery,extra);
     reserved.set(delivery, receipt);
     const guarded = new Set(recipients.map(r => JSON.stringify([r.deviceId,key])));
-    sending.set(delivery,guarded);
+    sending.set(delivery,{owner,key,guarded});
     let overflow = false;
     // Retain new sessions until APNs answers, even if they deregister first.
     function observe(owners: Map<string,string>) {
@@ -642,7 +642,9 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       }
       const owners = pruneDecisions(at);
       const registration = store.get(deviceId);
-      if (keys.some((key, i) => ([...sending.values()].some(ids => ids.has(JSON.stringify([deviceId,key]))) ||
+      if (keys.some((key, i) => ([...sending.values()].some(push =>
+          push.guarded.has(JSON.stringify([deviceId,key])) ||
+          (!registration && push.owner === owners.get(deviceId) && push.key === key)) ||
           (registration && sending.has(JSON.stringify(["address", destination(registration), key])))) &&
           !(claimIds && decisions.has(JSON.stringify([deviceId, key, claimIds[i]]))))) {
         throw new ApiError(503, "ready_push_pending", "Alert delivery pending. Try again.");

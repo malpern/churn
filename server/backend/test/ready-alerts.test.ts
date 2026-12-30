@@ -742,7 +742,7 @@ for (const early of [true,false]) it.concurrent("links replacements during deliv
   expect(alerts.claim("replacement",keys,["next"])).toEqual([]);
 });
 
-it.concurrent("an in-flight push cannot downgrade a local delivery to the same destination", async ctx => {
+for (const status of [200,500]) it.concurrent("defers unregistered claims until APNs responds "+status, async ctx => {
   const { state, store, pass, build, requests, alerts } = fixture(ctx);
   const phone = state.signedIn[0]!;
   const registration = store.get(phone.deviceId)!;
@@ -752,22 +752,25 @@ it.concurrent("an in-flight push cannot downgrade a local delivery to the same d
   await pass(MINUTE);
   state.downloads = [];
   state.libraries.ada = [inLibrary("Movie",329865,"first")];
-  let granted: string[] | undefined;
+  let pending = false;
   state.onSend = async () => {
-    granted = alerts.claim("local",keys,["first"]);
+    try { alerts.claim("local",keys,["first"]); }
+    catch (error) { pending = String(error).includes("pending"); }
     store.put({...registration,deviceId:"local"});
     alerts.registered();
-    return {status:200};
+    return {status};
   };
-  await pass(2*MINUTE);
-  expect(granted).toEqual(keys);
+  for (let i=0; i<4 && !requests.length; i++) await pass(30*SECOND);
+  expect(requests).toHaveLength(1);
+  expect(pending).toBe(true);
+  expect(alerts.claim("local",keys,["first"])).toEqual(status === 200 ? [] : keys);
   state.onSend = undefined;
   state.signedIn = [{...phone,deviceId:"replacement"}];
   store.put({...registration,deviceId:"replacement"});
   expect(build().claim("replacement",keys,["next"])).toEqual([]);
   store.put({...registration,deviceId:"replacement",token:token(12)});
   await pass(MINUTE,build());
-  expect(requests).toHaveLength(1);
+  expect(requests).toHaveLength(status === 200 ? 2 : 1);
 });
 
 it.concurrent("binding another grant preserves its newer expiry", ctx => {
