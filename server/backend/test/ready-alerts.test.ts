@@ -46,7 +46,8 @@ function fixture({ onTestFinished }: { onTestFinished: (cleanup: () => void) => 
       ...(deviceId === "old-app" ? {} : { ready: true }),
     });
   }
-  const build = () => createReadyAlerts({
+  const build = (decisionLimits?: {device:number; total:number}) => createReadyAlerts({
+    ...(decisionLimits ? {decisionLimits} : {}),
     stateDir, store,
     now: () => state.now,
     devices: () => state.devices?.() ?? state.signedIn,
@@ -263,4 +264,22 @@ it.concurrent("a lost denial cannot become a grant for a newer download", async 
   const next = build();
   expect(next.claim("ada-phone", keys, ["old"])).toEqual([]);
   expect(next.claim("ada-phone", keys, ["new"])).toEqual(keys);
+});
+
+it.concurrent("bounds decisions, preserves replays and reclaims capacity without a sweep", (ctx) => {
+  const { state, build } = fixture(ctx);
+  const limits = { device: 2, total: 3 };
+  const alerts = build(limits);
+  const keys = ["movie:1"];
+  expect(alerts.claim("ada-phone", keys, ["first"])).toEqual(keys);
+  expect(alerts.claim("ada-phone", keys, ["denied"])).toEqual([]);
+  expect(() => alerts.claim("ada-phone", keys, ["more"])).toThrow();
+  const next = build(limits);
+  expect(() => next.claim("ben-phone", ["movie:2", "movie:3"], ["x", "y"])).toThrow();
+  expect(next.claim("ben-phone", ["movie:2"], ["x"])).toEqual(["movie:2"]);
+  expect(() => next.claim("ada-mac", keys, ["other"])).toThrow();
+  expect(next.claim("ada-phone", keys, ["first"])).toEqual(keys);
+  expect(next.claim("ada-phone", keys, ["denied"])).toEqual([]);
+  state.now += 31 * 24 * 60 * MINUTE;
+  expect(next.claim("ada-phone", ["movie:4"], ["fresh"])).toEqual(["movie:4"]);
 });

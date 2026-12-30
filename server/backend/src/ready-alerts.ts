@@ -3,6 +3,7 @@ import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import type { ApnsSender } from "./apns.js";
+import { ApiError } from "./errors.js";
 import { tokenTail } from "./live-activity-push.js";
 import { summaryKey } from "./live-activity-summary.js";
 import type { SignInAlertRegistration, SignInAlertStore } from "./sign-in-alerts.js";
@@ -67,6 +68,7 @@ export interface ReadyDevice {
 }
 
 export interface ReadyAlertsOptions {
+  decisionLimits?: { device: number; total: number };
   stateDir: string;
   store: SignInAlertStore;
   sender: ApnsSender;
@@ -169,6 +171,25 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     });
   }
 
+  function pruneDecisions(at: number): void {
+    for (const [id, decision] of decisions) if (at - decision.at > REMEMBER_MS) decisions.delete(id);
+  }
+
+  // Never evict an unexpired receipt. Reject the whole batch before telling
+  // anyone so a smaller retry can still obtain the original decision.
+  function checkCapacity(deviceId: string, keys: string[], ids: string[], at: number): void {
+    pruneDecisions(at);
+    const extra = keys.filter((key, i) => !decisions.has(JSON.stringify([deviceId, key, ids[i]]))).length;
+    if (!extra) return;
+    const limits = options.decisionLimits ?? { device: 4096, total: 32768 };
+    const prefix = "[" + JSON.stringify(deviceId) + ",";
+    let used = 0;
+    for (const id of decisions.keys()) if (id.startsWith(prefix)) used++;
+    if (used + extra > limits.device || decisions.size + extra > limits.total) {
+      throw new ApiError(429, "ready_claim_limit", "Too many pending alert receipts. Try again later.");
+    }
+  }
+
   function noteDownloads(activity: ActivityResponse, at: number): Set<string> {
     const downloading = new Set<string>();
     for (const item of activity.items) {
@@ -193,7 +214,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       if (!downloading.has(key)) title.leftAt ??= at;
       if (title.leftAt !== undefined && at - title.leftAt > GIVE_UP_MS) pending.delete(key);
     }
-    for (const [id, decision] of decisions) if (at - decision.at > REMEMBER_MS) decisions.delete(id);
+    pruneDecisions(at);
     for (const [key, devices] of told) {
       for (const [deviceId, time] of devices) if (at - time > REMEMBER_MS) untell(key, deviceId);
       if (devices.size === 0) told.delete(key);
@@ -320,6 +341,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       const mine: string[] = [];
       const added = new Map<string, string>();
       const at = now();
+      if (claimIds) checkCapacity(deviceId, keys, claimIds, at);
       for (const [index, key] of keys.entries()) {
         const id = claimIds?.[index];
         const receipt = id && JSON.stringify([deviceId, key, id]);

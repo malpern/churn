@@ -118,6 +118,9 @@ describe("ready alerts", () => {
       app.inject({ method: "POST", url: "/api/v1/ready-alerts/claim", headers: phone, payload: { keys, claimIds } });
     expect((await claim(["movie:1", "series:2"])).json()).toEqual({ keys: ["movie:1", "series:2"] });
     expect((await claim(["movie:1", "movie:3"])).json()).toEqual({ keys: ["movie:3"] });
+    for (const ids of [["a", "a"], ["a", "b"]]) {
+      expect((await claim(["movie:7", "movie:7"], ids)).statusCode).toBe(400);
+    }
     expect((await claim(["movie:7"], [])).statusCode).toBe(400);
     expect((await claim(["movie:7"], [""])).statusCode).toBe(400);
     for (let n = 0; n < 2; n++) {

@@ -62,7 +62,7 @@ export function registerSignInAlertRoutes(
       throw new ApiError(400, "invalid_keys", "keys must be titles such as movie:438631 or series:371980");
     }
     const ids = (request.body as { claimIds?: unknown }).claimIds;
-    if (ids !== undefined && (!Array.isArray(ids) || ids.length !== keys.length ||
+    if (ids !== undefined && (!Array.isArray(ids) || ids.length !== keys.length || new Set(keys).size !== keys.length ||
         !ids.every((id) => typeof id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(id)))) {
       throw new ApiError(400, "invalid_claim_ids", "Supply one stable claim ID per title.");
     }
