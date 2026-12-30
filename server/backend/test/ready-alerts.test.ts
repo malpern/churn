@@ -369,3 +369,25 @@ for (const bad of [...malformed, "{", '{"pending":{},"told":{},"decisions":{"inv
     expect(() => alerts.claim("ada-phone", ["movie:1"], ["id"])).toThrow();
     if (bad !== "directory") expect(readFileSync(file, "utf8")).toBe(bad);
   });
+
+it.concurrent("an accepted push to the previous token cannot silence the replacement", async ctx => {
+  const { state, store, pass, requests } = fixture(ctx);
+  state.signedIn = state.signedIn.slice(0, 1);
+  state.downloads = [movie];
+  await pass(MINUTE);
+  state.downloads = [];
+  state.libraries.ada = [inLibrary("Movie", 329865, "new")];
+  let resume!: (result: ApnsResult) => void;
+  const pending = new Promise<ApnsResult>(resolve => { resume = resolve; });
+  let started!: () => void;
+  const sending = new Promise<void>(resolve => { started = resolve; });
+  state.onSend = () => { started(); return pending; };
+  const sweep = pass(90 * SECOND);
+  await sending;
+  store.put({ ...store.get("ada-phone")!, token: token(9), registeredAt: state.now });
+  resume({ status: 200 });
+  await sweep;
+  state.onSend = undefined;
+  await pass(2 * MINUTE);
+  expect(requests.map(r => r.token)).toEqual([token(0), token(9)]);
+});

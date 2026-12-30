@@ -277,7 +277,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         },
       });
       if (result.status >= 200 && result.status < 300) {
-        tell(key, record.deviceId);
+        if (sameRegistration(store.get(record.deviceId), record)) tell(key, record.deviceId);
         return;
       }
       if (result.status === 410 || (result.status === 400 && DEAD_TOKEN_REASONS.has(result.reason ?? ""))) {
@@ -376,6 +376,15 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     claim(deviceId: string, keys: string[], claimIds?: string[]): string[] {
       if (!historyAvailable) throw new ApiError(503, "ready_history_unavailable", "Alert history unavailable.");
       const at = now();
+      // A pure retry reads only the requested receipts. A sweep or the next
+      // fresh request still reclaims expired decisions and revoked sessions.
+      if (claimIds) {
+        const replies = keys.map((key, i) => decisions.get(JSON.stringify([deviceId, key, claimIds[i]])));
+        if (replies.every(reply => reply && at - reply.at <= REMEMBER_MS)) {
+          const active = options.sessionOwners?.().has(deviceId) ?? options.devices().some(d => d.deviceId === deviceId);
+          if (active) return keys.filter((_, i) => replies[i]?.granted);
+        }
+      }
       const owners = pruneDecisions(at);
       if (keys.some((key, i) => sending.has(JSON.stringify([deviceId, key])) &&
           !(claimIds && decisions.has(JSON.stringify([deviceId, key, claimIds[i]]))))) {
