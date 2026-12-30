@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { parentPort, workerData } from "node:worker_threads";
 import type { DatabaseSync } from "node:sqlite";
-import { statSync, mkdirSync, rmdirSync, openSync, fsyncSync, closeSync } from "node:fs";
+import { statSync, lstatSync, mkdirSync, rmdirSync, openSync, fsyncSync, closeSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
@@ -75,19 +75,28 @@ export function ensureStateDirectory(directory: string, sync = syncDirectory) {
   const marker = path.join(parent, ".churn-publishing-" + key);
   const existing = statSync(target, { throwIfNoEntry: false });
   if (existing && !existing.isDirectory()) throw Error("State path is not a directory");
+  // Never remove a sibling we did not create. A marker left by a crash
+  // requires another sync, but no ownership inference or cleanup.
+  let created;
   if (existing) {
-    if (!statSync(marker, { throwIfNoEntry: false })) return;
+    if (!lstatSync(marker, { throwIfNoEntry: false })?.isDirectory()) return;
   } else {
     if (parent === target) throw Error("State directory unavailable");
     ensureStateDirectory(parent, sync);
     for (const folder of [marker, target]) {
-      try { mkdirSync(folder, { mode: 0o700 }); }
+      try {
+        mkdirSync(folder, { mode: 0o700 });
+        if (folder === marker) created = lstatSync(marker, { bigint: true });
+      }
       catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST" || !statSync(folder).isDirectory()) throw error;
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST" || !lstatSync(folder).isDirectory()) throw error;
       }
     }
   }
   sync(parent);
+  if (!created) return;
+  const current = lstatSync(marker, { bigint: true, throwIfNoEntry: false });
+  if (!current?.isDirectory() || current.dev !== created.dev || current.ino !== created.ino) return;
   try { rmdirSync(marker); }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;

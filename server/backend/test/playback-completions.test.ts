@@ -258,8 +258,10 @@ it("allows other requests to run while the database is locked", async () => {
     lock.exec("BEGIN IMMEDIATE");
     const send = vi.fn(async () => {});
     const deliver = () => completeOnce(dir, "sam", "viewing", {}, send, policy);
-    const blocked = deliver();
+    let settled = false;
+    const blocked = deliver().finally(() => { settled = true; });
     await new Promise<void>(resolve => setImmediate(resolve));
+    expect(settled).toBe(false);
     await expect(blocked).rejects.toThrow(/locked/);
     expect(send).not.toHaveBeenCalled();
     lock.close();
@@ -460,4 +462,19 @@ it("retries publishing a populated directory before delivering its first stop", 
     await store.close();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+it.each([false, true])("leaves unrelated publication directories intact (populated: %s)", async populated => {
+  const { createHash } = await import("node:crypto");
+  const { mkdir, readdir, writeFile } = await import("node:fs/promises");
+  const dir = await mkdtemp(join(tmpdir(), "churn-marker-"));
+  const state = join(dir, "state");
+  const marker = join(dir, ".churn-publishing-" + createHash("sha256").update("state").digest("hex"));
+  try {
+    await mkdir(state);
+    await mkdir(marker);
+    if (populated) await writeFile(join(marker, "other"), "other");
+    ensureStateDirectory(state);
+    expect(await readdir(marker)).toEqual(populated ? ["other"] : []);
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });
