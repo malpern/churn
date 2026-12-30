@@ -399,6 +399,41 @@ describe("the sign-in alert sender", () => {
     expect(() => createSignInAlertStore(options).put(record("old"))).toThrow("older pairing");
   });
 
+  it("cannot start accepting handoffs without a durable running marker", () => {
+    const stateDir = tempDir();
+    chmodSync(stateDir,0o500);
+    try {
+      expect(() => createSignInAlertStore({stateDir,ownerOf:()=>"ada",guardRestarts:true})).toThrow("restart");
+    } finally { chmodSync(stateDir,0o700); }
+  });
+
+  it("retains preferences on clean shutdown and requires re-registration after a crash", () => {
+    const options = {stateDir:tempDir(),guardRestarts:true,ownerOf:()=>"ada",pairedAt:()=>1};
+    const first = createSignInAlertStore(options);
+    first.put(record("old"));
+    first.close();
+    expect(createSignInAlertStore(options).list()).toMatchObject([record("old")]);
+    const recovered = createSignInAlertStore(options);
+    expect(recovered.list()).toEqual([]);
+    recovered.put(record("old"));
+    expect(recovered.list()).toMatchObject([record("old")]);
+  });
+
+  it("withholds stale alerts after losing both writes during handoff", () => {
+    const stateDir = tempDir();
+    const options = {stateDir,guardRestarts:true,ownerOf:(id:string)=>id,pairedAt:(id:string)=>id==="old"?1:2};
+    const store = createSignInAlertStore(options);
+    store.put(record("old"));
+    const journal = path.join(stateDir,"sign-in-alerts.json.revoked");
+    chmodSync(journal,0o400);
+    chmodSync(stateDir,0o500);
+    try { expect(() => store.put(record("new"))).toThrow(); }
+    finally { chmodSync(stateDir,0o700); chmodSync(journal,0o600); }
+    expect(store.list()).toEqual([]);
+    store.close();
+    expect(createSignInAlertStore(options).list()).toEqual([]);
+  });
+
   it("quarantines live pairing ties across restart", () => {
     const options = {stateDir:tempDir(),ownerOf:(id:string)=>id,pairedAt:(id:string)=>id==="fresh"?2:1};
     const store = createSignInAlertStore(options);

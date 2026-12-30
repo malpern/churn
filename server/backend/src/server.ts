@@ -315,6 +315,7 @@ export async function buildServer(
   })();
   app.decorate("liveActivityPusher", liveActivityPusher);
   const signInAlertStore = createSignInAlertStore({
+    guardRestarts: true,
     ownerOf: id => sessionStore.getByDevice(id)?.user.id,
     pairedAt: id => sessionStore.getByDevice(id)?.createdAt,
     stateDir: config.stateDir,
@@ -389,6 +390,7 @@ export async function buildServer(
     apnsSender?.close();
     libraryScan.stop();
     await sessionStore.close();
+    signInAlertStore.close();
   });
 
   app.setErrorHandler<FastifyError>((error, request, reply) => {

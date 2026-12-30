@@ -26,6 +26,7 @@ function fixture({ onTestFinished }: { onTestFinished: (cleanup: () => void) => 
   const requests: ApnsRequest[] = [];
   const answers: ApnsResult[] = [];
   const state = {
+    syncDirectory: undefined as undefined | (()=>void),
     devices: undefined as undefined | (() => {deviceId:string; userId:string; accessToken:string; deviceKind:string}[]),
     onLibrary: undefined as undefined | (() => Promise<void>),
     now: START,
@@ -49,6 +50,7 @@ function fixture({ onTestFinished }: { onTestFinished: (cleanup: () => void) => 
   }
   const build = (decisionLimits?: {device:number; account?:number; total:number; destinations?:number}) => createReadyAlerts({
     ...(decisionLimits ? {decisionLimits} : {}),
+    ...(state.syncDirectory ? {syncDirectory:state.syncDirectory} : {}),
     stateDir, store,
     now: () => state.now,
     devices: () => state.devices?.() ?? state.signedIn,
@@ -88,6 +90,36 @@ it.concurrent("tells each person's phone and Mac once, when their library has it
     payload: { aps: { alert: { title: "Arrival", body: "Ready to watch." }, "thread-id": "ready" }, churnReady: { key: "movie:329865" } },
   });
   expect(statSync(path.join(stateDir, "ready-alerts.json")).mode & 0o777).toBe(0o600);
+});
+
+it.concurrent("post-rename failure suspends grants until the published decision is reopened", ctx => {
+  const {state,build} = fixture(ctx);
+  state.syncDirectory = () => {throw new Error("I/O");};
+  const alerts = build();
+  const keys = ["movie:2"];
+  expect(() => alerts.claim("ada-phone",keys,["one"])).toThrow("I/O");
+  expect(() => alerts.claim("ada-phone",keys,["two"])).toThrow("unavailable");
+  state.syncDirectory = undefined;
+  const next = build();
+  expect(next.claim("ada-phone",keys,["one"])).toEqual(keys);
+  expect(next.claim("ada-phone",keys,["two"])).toEqual([]);
+});
+
+it.concurrent("a lost APNs reply retains the delivery across a restart", async ctx => {
+  const {state,pass,requests,build,alerts} = fixture(ctx);
+  state.signedIn = [state.signedIn[0]!];
+  state.downloads = [movie];
+  await pass(MINUTE);
+  state.downloads = [];
+  state.libraries.ada = [inLibrary("Movie",329865,"first")];
+  state.onSend = async () => {throw new Error("lost reply");};
+  await pass(3*MINUTE);
+  expect(requests).toHaveLength(1);
+  expect(alerts.claim("ada-phone",["movie:329865"],["one"])).toEqual([]);
+  const restarted = build();
+  await pass(MINUTE,restarted);
+  expect(restarted.claim("ada-phone",["movie:329865"],["two"])).toEqual([]);
+  expect(requests).toHaveLength(1);
 });
 
 it.concurrent("restart treats a dispatched push as delivered when saving the reply failed", async ctx => {

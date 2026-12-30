@@ -82,6 +82,7 @@ export interface ReadyDevice {
 }
 
 export interface ReadyAlertsOptions {
+  syncDirectory?: (directory:string)=>void;
   sessionOwners?: () => Map<string, string>;
   decisionLimits?: { device: number; account?: number; total: number; destinations?: number };
   stateDir: string;
@@ -193,7 +194,10 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
   }
 
   function persist(required = false): void {
-    if (!historyAvailable) return;
+    if (!historyAvailable) {
+      if (required) throw new Error("Alert history unavailable");
+      return;
+    }
     const state: State = {
       pending: Object.fromEntries(pending),
       waiting: Object.fromEntries(waiting),
@@ -227,8 +231,16 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       writeFileSync(temp, next, { mode: 0o600, flag: "wx", flush:true });
       renameSync(temp, file);
       saved = "";
-      const fd = openSync(options.stateDir,"r");
-      try { fsyncSync(fd); } finally { closeSync(fd); }
+      try {
+        if (options.syncDirectory) options.syncDirectory(options.stateDir);
+        else {
+          const fd = openSync(options.stateDir,"r");
+          try { fsyncSync(fd); } finally { closeSync(fd); }
+        }
+      } catch (error) {
+        historyAvailable = false;
+        throw error;
+      }
       saved = next;
     } catch (error) {
       if (required) throw error;
@@ -566,7 +578,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     observeRegistration.add(observe);
     try {
       persist(true);
-      const result = await sender.send({
+      const dispatch = async () => sender.send({
         environment: record.environment,
         token: record.token,
         headers: {
@@ -582,7 +594,11 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
           churnReady: { key },
         },
       });
-      if (result.status >= 200 && result.status < 300) {
+      const result = await dispatch().catch(() => {
+        log.warn("ready alerts: no APNs reply, retaining the delivery reservation");
+        return undefined;
+      });
+      if (!result || (result.status >= 200 && result.status < 300)) {
         // Retain the accepted destination even during a registration gap.
         // Local delivery is suppressed, but another APNs address is eligible.
         const arrival = pending.get(key);
@@ -779,6 +795,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       try {
         persist(added.size > 0);
       } catch (error) {
+        if (!historyAvailable) throw error;
         for (const [key,peer,prior] of shared) {
           if (prior === undefined) untell(key,peer);
           else told.get(key)?.set(peer,prior);

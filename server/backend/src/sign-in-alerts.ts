@@ -57,7 +57,7 @@ function syncDirectory(dir: string): void {
 }
 
 /** One registration per device, persisted 0600 in the state directory. */
-export function createSignInAlertStore(options: { stateDir: string; now?:()=>number; bindingLimits?: {account:number; total:number}; syncDirectory?: typeof syncDirectory; pairedAt?: (id:string) => number | undefined; ownerOf?: (id: string) => string | undefined; onWarning?: (message: string) => void }) {
+export function createSignInAlertStore(options: { stateDir: string; guardRestarts?:boolean; now?:()=>number; bindingLimits?: {account:number; total:number}; syncDirectory?: typeof syncDirectory; pairedAt?: (id:string) => number | undefined; ownerOf?: (id: string) => string | undefined; onWarning?: (message: string) => void }) {
   const file = path.join(options.stateDir, STORE_FILE);
   const revoked = file + ".revoked";
   // The APNs address identifies this installation. Use server-issued
@@ -78,7 +78,23 @@ export function createSignInAlertStore(options: { stateDir: string; now?:()=>num
     return true;
   }
   const legacy = new Set<string>();
+  const running = file + ".running";
   let available = true;
+  let uncertain = false;
+  let interrupted = false;
+  if (options.guardRestarts) {
+    // Establish the barrier while storage is healthy, before any handoff.
+    try {
+      try { writeFileSync(running,"",{flag:"wx",mode:0o600,flush:true}); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        interrupted = true;
+      }
+      syncDirectory(options.stateDir);
+    } catch {
+      throw new Error("sign-in alerts: cannot establish restart protection");
+    }
+  }
   let records = new Map<string, SignInAlertRegistration>();
   try {
     const saved: unknown = JSON.parse(readFileSync(file, "utf8"));
@@ -224,13 +240,29 @@ export function createSignInAlertStore(options: { stateDir: string; now?:()=>num
         catch { records.delete(record.deviceId); }
       }
     }
-    if (available && records.size !== previousCount) {
+    if (!available || interrupted) records.clear();
+    if (available && (interrupted || records.size !== previousCount)) {
       try { persist(); }
-      catch { options.onWarning?.("sign-in alerts: could not save registration cleanup"); }
+      catch {
+        uncertain = true;
+        options.onWarning?.("sign-in alerts: could not save registration cleanup");
+      }
     }
   }
 
   return {
+    close(): void {
+      // Never remove the barrier after a failed transfer. Reopening the
+      // app will register it again. Keep verified pairing order across boots.
+      if (!options.guardRestarts || !available) return;
+      available = false;
+      records.clear();
+      if (uncertain) return;
+      try {
+        rmSync(running);
+        syncDirectory(options.stateDir);
+      } catch { options.onWarning?.("sign-in alerts: clean shutdown marker unavailable"); }
+    },
     get: (deviceId: string) => records.get(deviceId),
     list: () => [...records.values()],
     /** Adds or replaces the device's registration. */
@@ -258,6 +290,7 @@ export function createSignInAlertStore(options: { stateDir: string; now?:()=>num
         try {
           appendFileSync(revoked, (binding ? JSON.stringify(binding)+"\n" : "") + displaced.map(id => JSON.stringify([id, before.get(id)?.generation ?? null]) + "\n").join(""), {mode:0o600, flush:true});
         } catch (error) {
+          uncertain = true;
           // The journal may be read-only while atomic replacement still works.
           persist();
           throw error;
@@ -272,6 +305,7 @@ export function createSignInAlertStore(options: { stateDir: string; now?:()=>num
       try {
         persist();
       } catch (error) {
+        uncertain = true;
         if (available) records = new Map([...before].filter(([id]) => !displaced.includes(id)));
         throw error;
       }
@@ -284,6 +318,7 @@ export function createSignInAlertStore(options: { stateDir: string; now?:()=>num
       try {
         persist();
       } catch (error) {
+        uncertain = true;
         if (available) records.set(deviceId, existing);
         throw error;
       }
