@@ -316,6 +316,7 @@ export async function buildServer(
   app.decorate("liveActivityPusher", liveActivityPusher);
   const signInAlertStore = createSignInAlertStore({
     guardRestarts: true,
+    onRecoveryRequired: message => app.log.error(message),
     oldestPairing: () => sessionStore.listDevices()[0]?.createdAt ?? Infinity,
     ownerOf: id => sessionStore.getByDevice(id)?.user.id,
     pairedAt: id => sessionStore.getByDevice(id)?.createdAt,

@@ -961,7 +961,9 @@ submits the typed value.
 
 ### Recovering push alerts
 
-Clean server restarts preserve device registrations. After a crash, open Churn
+Clean server restarts preserve device registrations. An unclean shutdown
+intentionally pauses **all sign-in, ready and VPN alerts**. The server logs
+an error with the affected device count. After a crash, open Churn
 on each phone or computer to renew alerts. A crash can leave an apparently
 valid snapshot for a previous account when all writes failed during a switch.
 Churn therefore keeps the pairing order but suspends push delivery until

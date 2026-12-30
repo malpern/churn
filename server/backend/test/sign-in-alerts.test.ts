@@ -425,12 +425,16 @@ describe("the sign-in alert sender", () => {
   });
 
   it("retains preferences on clean shutdown and requires re-registration after a crash", () => {
-    const options = {stateDir:tempDir(),guardRestarts:true,ownerOf:()=>"ada",pairedAt:()=>1};
+    const errors: string[] = [];
+    const options = {stateDir:tempDir(),guardRestarts:true,ownerOf:()=>"ada",pairedAt:()=>1,
+      onRecoveryRequired:(message:string)=>errors.push(message)};
     const first = createSignInAlertStore(options);
     first.put(record("old"));
     first.close();
     expect(createSignInAlertStore(options).list()).toMatchObject([record("old")]);
+    expect(errors).toEqual([]);
     const recovered = createSignInAlertStore(options);
+    expect(errors).toEqual([expect.stringContaining("VPN")]);
     expect(recovered.list()).toEqual([]);
     recovered.put(record("old"));
     expect(recovered.list()).toMatchObject([record("old")]);

@@ -58,7 +58,7 @@ function syncDirectory(dir: string): void {
 }
 
 /** One registration per device, persisted 0600 in the state directory. */
-export function createSignInAlertStore(options: { stateDir: string; guardRestarts?:boolean; oldestPairing?:()=>number; now?:()=>number; bindingLimits?: {account:number; total:number}; syncDirectory?: typeof syncDirectory; pairedAt?: (id:string) => number | undefined; ownerOf?: (id: string) => string | undefined; onWarning?: (message: string) => void }) {
+export function createSignInAlertStore(options: { stateDir: string; guardRestarts?:boolean; onRecoveryRequired?:(message:string)=>void; oldestPairing?:()=>number; now?:()=>number; bindingLimits?: {account:number; total:number}; syncDirectory?: typeof syncDirectory; pairedAt?: (id:string) => number | undefined; ownerOf?: (id: string) => string | undefined; onWarning?: (message: string) => void }) {
   const file = path.join(options.stateDir, STORE_FILE);
   const revoked = file + ".revoked";
   // The APNs address identifies this installation. Use server-issued
@@ -254,7 +254,12 @@ export function createSignInAlertStore(options: { stateDir: string; guardRestart
     if (interrupted && records.size) {
       // Both journal and snapshot can fail together, leaving a consistent
       // but stale snapshot. Retain binding history, never trust an old token.
-      options.onWarning?.(`sign-in alerts: unclean shutdown, awaiting fresh registration for ${records.size} devices`);
+      // Product policy: suspend ALL three, including VPN warnings, until
+      // each app reopens. A completely read-only filesystem leaves no
+      // reliable indication of which account or address was switching.
+      (options.onRecoveryRequired ?? options.onWarning)?.(
+        `Unclean shutdown. Sign-in, ready and VPN alerts paused for ${records.size} devices. Reopen Churn on each device to restore alerts.`
+      );
     }
     if (!available || interrupted) records.clear();
     if (available && (interrupted || records.size !== previousCount)) {
