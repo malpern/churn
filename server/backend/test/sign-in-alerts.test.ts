@@ -330,6 +330,20 @@ describe("the sign-in alert sender", () => {
     expect(next.list().map(r=>r.deviceId)).toEqual(["current"]);
   });
 
+  it("retains revocations until the replacement directory entry is durable", () => {
+    const stateDir = tempDir();
+    const options = {stateDir,ownerOf:(id:string)=>id};
+    const file = path.join(stateDir,"sign-in-alerts.json");
+    createSignInAlertStore(options).put(record("old"));
+    const old = readFileSync(file);
+    const interrupted = {...options, syncDirectory: () => { throw new Error("I/O"); }};
+    createSignInAlertStore(interrupted).put(record("new"));
+    expect(readFileSync(file+".revoked","utf8")).toContain('"old"');
+    expect(createSignInAlertStore(options).list()).toMatchObject([record("new")]);
+    writeFileSync(file,old);
+    expect(createSignInAlertStore(options).list()).toEqual([]);
+  });
+
   it("does not revoke a fresh generation when compaction fails", () => {
     const stateDir = tempDir();
     const options = {stateDir,ownerOf:(id:string)=>id};

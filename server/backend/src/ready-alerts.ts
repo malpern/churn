@@ -451,6 +451,9 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     }
     const extra: string[] = [];
     for (const key of new Set(fresh)) {
+      // pruneDecisions already linked eligible peers or marked
+      // overflow. An overflow receipt alone proves a known denial.
+      if (registered && accepted.get(key)?.get(addressFor(registered,owner))?.overflow && !grants.has(key)) continue;
       if (!told.get(key)?.has(deviceId)) extra.push(deviceId);
       if (grants.has(key)) for (const peer of peers) {
         if (!told.get(key)?.has(peer)) extra.push(peer);
@@ -714,7 +717,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         }
         if (registration && address && (granted || !told.get(key)?.has(deviceId))) {
           const time = accepted.get(key)?.get(address);
-          if (time !== undefined) {
+          if (time !== undefined && (granted || !time.overflow)) {
             if (!granted) room?.use(deviceId,1);
             const devices = told.get(key) ?? new Map<string, Delivery>();
             devices.set(deviceId, { ...time, destinations: [destination(registration)] });

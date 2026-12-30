@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { appendFileSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, fsyncSync, openSync, appendFileSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import type { ApnsEnvironment, ApnsSender } from "./apns.js";
@@ -51,8 +51,13 @@ function isRegistration(value: unknown): value is SignInAlertRegistration {
   );
 }
 
+function syncDirectory(dir: string): void {
+  const fd = openSync(dir, "r");
+  try { fsyncSync(fd); } finally { closeSync(fd); }
+}
+
 /** One registration per device, persisted 0600 in the state directory. */
-export function createSignInAlertStore(options: { stateDir: string; ownerOf?: (id: string) => string | undefined; onWarning?: (message: string) => void }) {
+export function createSignInAlertStore(options: { stateDir: string; syncDirectory?: typeof syncDirectory; ownerOf?: (id: string) => string | undefined; onWarning?: (message: string) => void }) {
   const file = path.join(options.stateDir, STORE_FILE);
   const revoked = file + ".revoked";
   let available = true;
@@ -77,7 +82,8 @@ export function createSignInAlertStore(options: { stateDir: string; ownerOf?: (i
         journal = readFileSync(revoked, "utf8");
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-        writeFileSync(revoked, "", {mode:0o600, flag:"wx"});
+        writeFileSync(revoked, "", {mode:0o600, flag:"wx", flush:true});
+        syncDirectory(options.stateDir);
       }
       for (const line of journal.split("\n")) {
         if (!line) continue;
@@ -100,10 +106,15 @@ export function createSignInAlertStore(options: { stateDir: string; ownerOf?: (i
   function persist(): void {
     const temp = `${file}.${randomUUID()}.tmp`;
     try {
-      writeFileSync(temp, JSON.stringify([...records.values()]), { mode: 0o600, flag: "wx" });
+      writeFileSync(temp, JSON.stringify([...records.values()]), { mode: 0o600, flag: "wx", flush:true });
       renameSync(temp, file);
       if (options.ownerOf) {
-        try { writeFileSync(revoked, "", {mode:0o600}); }
+        try {
+          // If the rename is lost on reboot, the journal must still
+          // disqualify the old owner in the previous snapshot.
+          (options.syncDirectory ?? syncDirectory)(options.stateDir);
+          writeFileSync(revoked, "", {mode:0o600});
+        }
         catch { options.onWarning?.("sign-in alerts: could not compact revocations"); }
       }
     } finally {

@@ -621,12 +621,15 @@ it.concurrent("full peer capacity keeps the destination and defers uncertain cla
   store.put({...phone,deviceId:"ada-mac",token:token(13)});
   expect(() => build().claim("ada-mac",keys,["peer"])).toThrow("Too many");
   store.put({...phone, deviceId:"ada-mac"});
+  // Legacy requests need no idempotency slot. A new claim ID still
+  // requires a durable reply, so retry that one after capacity recovers.
+  expect(build({device:10,total:1}).claim("ada-mac",keys)).toEqual([]);
   expect(build().claim("ada-mac",keys,["peer"])).toEqual([]);
 });
 
 it.concurrent("a local grant binds once even across restart and registration rotation", ctx => {
   const { store, build } = fixture(ctx);
-  const limits = {device: 10, total: 10, destinations: 2};
+  const limits = {device: 10, total: 10, destinations: 3};
   const alerts = build(limits);
   const record = store.get("ada-phone")!;
   const keys = ["movie:12"];
@@ -636,7 +639,9 @@ it.concurrent("a local grant binds once even across restart and registration rot
   next.registered();
   expect(next.claim(record.deviceId, ["movie:13"], ["new"])).toEqual(["movie:13"]);
   store.put({...record, token: token(10), deviceId:"ada-mac"});
-  expect(build().claim("ada-mac",keys,["other"])).toEqual(keys);
+  const rotated = build(limits);
+  expect(rotated.claim("ada-mac",keys,["other"])).toEqual(keys);
+  expect(() => rotated.claim("ada-mac",["movie:14"],["fourth"])).toThrow("Too many");
 });
 
 it.concurrent("a denied claim stays delivered when the destination goes away", ctx => {
