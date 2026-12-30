@@ -406,8 +406,9 @@ function receipt(dir: string, marker: string): string {
 interface Location { root:string; content?:string }
 
 const provisional=(row:Torrent)=>row.has_metadata===false || row.state==="metaDL" || row.state==="forcedMetaDL";
+const validRoot=(root:string)=>typeof root==="string" && path.posix.isAbsolute(root) && path.posix.resolve(root)!=="/" && !root.split("/").includes("..");
 function verifiedLocation(row:Torrent, root:string): Location | undefined {
-	if (typeof root!=="string" || !path.posix.isAbsolute(root) || path.posix.resolve(root) === "/" || root.split("/").includes("..")) return;
+	if(!validRoot(root)) return;
 	const expected = path.posix.resolve(root);
 	if (!row.save_path || (typeof row.save_path !== "string" || !path.posix.isAbsolute(row.save_path) ||
 			path.posix.resolve(row.save_path) !== expected || row.save_path.split("/").includes(".."))) return;
@@ -501,7 +502,7 @@ export function migrateLegacyImports(dir:string,rows:Torrent[],initialOnly=false
 		}
 		return;
 	}
-	if (!Array.isArray(rows) || queueEntries(rows).length !== rows.length ||
+	if (!validRoot(root) || !Array.isArray(rows) || queueEntries(rows).length !== rows.length ||
 			rows.some(row=>typeof row.tags !== "string" || isDirectDownloadTorrent(row) && hasImportMarker(row) && !boundTicket(row) && [row.hash,row.category,row.save_path].some(x=>x==null||typeof x==="string"&&!x.trim())))
 		throw new ApiError(503,"queue_unavailable","Incomplete migration snapshot. Retry when Downloads is available.");
 	const {counts}=queueIndex(rows);
@@ -817,7 +818,7 @@ export async function grabTorrentDirect(
 			if (ambiguous) return undefined;
 		}
 		const entries = queueEntries(queue);
-		// The advertised hash is not proof a pending URL fetched that torrent.
+		// A URL needs ticket verification.
 		const candidates = entries.filter(t => holders ? splitTags(t.tags).includes(ticket) :
 			transitionAttempted && transferId(t.hash) === authorizedHash);
 		if (candidates.length !== 1) return undefined;
@@ -863,7 +864,7 @@ export async function grabTorrentDirect(
 
 	const enableImport = async (transfer: Torrent, timeout = 1200) => {
 
-		// Loss of the request tag alone must never grant permission.
+		// Lost tags never grant access.
 		const hash = transferId(transfer.hash);
 		if (!hash || timeout <= 0 || options.signal?.aborted) return false;
 		const lock=claim(config.stateDir,"bind-"+hash);
@@ -931,7 +932,7 @@ export async function grabTorrentDirect(
 			return false;
 		} finally { lock.close(); }
 	};
-	// Activity depends on the tag parser. Resolve it after module initialization.
+	// Avoid a tag-parser import cycle.
 	const {isActiveTorrent} = await import("./qbittorrent-activity.js");
 	const accounted = (t: Torrent) => {
 		if (!options.quota || !ownerTag || bytes <= 0) return true;
@@ -968,7 +969,7 @@ export async function grabTorrentDirect(
       contentLayout: "Original",
       autoTMM: false,
 		}).catch(error => {
-			// A dropped response can still leave a live transfer. Verify by ticket.
+			// Check the ticket on response loss.
 			if (error instanceof ApiError) throw error;
 			if (error instanceof UpstreamError && error.kind === "invalid_response") {
 				added = null;
@@ -1142,7 +1143,7 @@ function magnetTopic(topic: string): string | undefined {
 	if (!/^urn:btih:/i.test(topic)) return undefined;
 	const digest = topic.slice(9);
 	if (!/^[a-z2-7]{32}$/i.test(digest)) return digest.length === 40 ? transferId(digest) : undefined;
-	// A 32-character base32 BTIH represents exactly 20 bytes.
+	// BTIH is 20 bytes.
 	const bits = [...digest.toUpperCase()].map(c =>
 		"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c).toString(2).padStart(5, "0")).join("");
 	return transferId(bits.match(/.{8}/g)?.map(byte => parseInt(byte, 2).toString(16).padStart(2, "0")).join(""));
@@ -1350,7 +1351,7 @@ export async function recoverPendingImport(
 		await client.removeTags([hash], prior.filter(t => t !== replacement));
 		await verify(true);
 	} else if (!prior.includes(replacement)) {
-		// The commit marker remains absent throughout replacement.
+		// Replace without committing.
 		await client.addTags([hash], [replacement]);
 		if (prior.length) await client.removeTags([hash], prior);
 		await verify(true);

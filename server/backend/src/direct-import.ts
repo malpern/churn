@@ -555,16 +555,16 @@ export function createDirectImporter(
 	}
 	async function clearPrior(row:Torrent,saved:Journal) {
 		if (!saved.target || !saved.before || !deps.history) return false;
-		const history = await deps.history(saved.target.service,new Date(existsSync(repair(row))?boundary(saved):0).toISOString());
+		const history = await deps.history(saved.target.service,new Date(saved.definitive||existsSync(repair(row))?boundary(saved):0).toISOString());
 		if (conflicts(row,saved,history)) return false;
 		const files = await deps.fileIds(saved.target);
 		return files.size === saved.before.length && saved.before.every(([id,old]) =>
 			(old === null || saved.definitive) && files.has(id) && files.get(id) === (old ?? undefined));
 	}
-	async function clearHistory(row:Torrent,{service,arrId,episodeIds}:DirectImportTarget,allowed:Set<string>) {
+	async function clearHistory(row:Torrent,{service,arrId,episodeIds}:DirectImportTarget,allowed:Set<string>,key:string) {
 				const prior=evidence(row);
 				for (const old of prior) if (!await clearPrior(row,old)) return false;
-				const history = await deps.history?.(service,new Date(prior.length&&existsSync(repair(row))?boundary(prior[0]!):0).toISOString());
+				const history = await deps.history?.(service,new Date(prior.length&&(existsSync(repair(row))||prior.every(e=>e.definitive&&e.selection===key))?boundary(prior[0]!):0).toISOString());
 				if (!Array.isArray(history) || history.some(h => aliases(row).includes(normalizeInfoHash(h.downloadId)) ||
 						(h.data?.droppedPath && allowed.has(h.data.droppedPath)) ||
 						((!h.downloadId || !h.data?.droppedPath) && (service === "radarr" ? !h.movieId || h.movieId === arrId :
@@ -728,7 +728,7 @@ export function createDirectImporter(
 				return false;
 			}
 			if (state.selection) {
-				if (!await clearHistory(torrent,target,allowed)) {
+				if (!await clearHistory(torrent,target,allowed,state.selection)) {
 					await fail(hash,name,state,"conflicting import evidence","stop");
 					return false;
 				}
@@ -1102,7 +1102,7 @@ export function createDirectImporter(
 				if (!selected.length || !required.length) throw refuse();
 				const selection = selectionKey(allowed,selected);
 				if (required.some(id => !files.has(id)) || !retryable(row,files,selection)) throw refuse();
-				if (!await clearHistory(row,target,allowed)) throw refuse();
+				if (!await clearHistory(row,target,allowed,selection)) throw refuse();
 			return selection;
 		};
 		const saved = readJournal(row);

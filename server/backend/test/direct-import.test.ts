@@ -1369,6 +1369,7 @@ it.each([0,1,2,3,4,5])("limits retries after restart %s",async changed => {
 		command:async () => ({id:77,name:"ManualImport",body:{files:[{path:episodeItem.path!,downloadId:HASH,seriesId:3,episodeIds:[12]}]},queued:new Date(t).toISOString(),status:"failed"})
 	});
 	const preview=fake.deps.preview;
+	if(changed===4) fake.deps.history=async(_,date)=>Date.parse(date) ? [] : firstImport();
 	if(changed===5) fake.deps.preview=async()=>[];
 	if(changed>=4) fake.deps.fileIds=async()=>new Map([[12,55]]);
 	if(changed===1 || changed===2) fake.deps.fileNames=async()=>{
@@ -1656,6 +1657,7 @@ it("skips terminal queue reads",async()=>{
 
 it("retries malformed snapshots",()=>{
 	const cfg=config();
+	for(const root of ["","x","/","/a/../b"]) expect(()=>migrate(cfg.stateDir,[torrent()],false,root)).toThrow();
 	expect(()=>migrate(cfg.stateDir,{} as never)).toThrow();
 	migrate(cfg.stateDir,[torrent(),{hash:"b".repeat(40),tags:"other"}]);
 	expect(approved(cfg.stateDir,torrent())).toBe(true);
