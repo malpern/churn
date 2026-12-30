@@ -279,7 +279,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       if (result.status >= 200 && result.status < 300) {
         // An unrelated preference change does not move the APNs destination.
         const current = store.get(record.deviceId);
-        if (current?.ready && current.token === record.token && current.environment === record.environment &&
+        if (current?.token === record.token && current.environment === record.environment &&
             current.bundleId === record.bundleId) tell(key, record.deviceId);
         return;
       }

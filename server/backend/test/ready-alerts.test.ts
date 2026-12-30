@@ -373,7 +373,7 @@ for (const bad of [...malformed, "{", '{"pending":{},"told":{},"decisions":{"inv
     if (bad !== "directory") expect(readFileSync(file, "utf8")).toBe(bad);
   });
 
-for (const change of ["token", "bundle", "environment", "preference"]) it.concurrent(
+for (const change of ["token", "bundle", "environment", "preference", "disabled"]) it.concurrent(
   "an accepted push follows the destination when changing " + change, async ctx => {
   const { state, store, pass, requests, alerts } = fixture(ctx);
   state.signedIn = state.signedIn.slice(0, 1);
@@ -393,12 +393,13 @@ for (const change of ["token", "bundle", "environment", "preference"]) it.concur
     token: change === "token" ? token(9) : previous.token,
     environment: change === "environment" ? "development" : previous.environment,
     bundleId: change === "bundle" ? "com.malpern.corrected" : previous.bundleId,
-    vpnOnly: change === "preference" });
+    ready: change !== "disabled", vpnOnly: change === "preference" });
   resume({ status: 200 });
   await sweep;
   state.onSend = undefined;
+  if (change === "disabled") store.put({ ...previous, registeredAt: state.now });
   await pass(2 * MINUTE);
-  expect(requests).toHaveLength(change === "preference" ? 1 : 2);
+  expect(requests).toHaveLength(change === "preference" || change === "disabled" ? 1 : 2);
   expect(requests.at(-1)).toMatchObject({ token: store.get("ada-phone")!.token, environment: store.get("ada-phone")!.environment });
   expect(alerts.claim("ada-phone", ["movie:329865"], ["claim"])).toEqual([]);
 });
