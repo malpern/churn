@@ -114,10 +114,16 @@ describe("ready alerts", () => {
     expect((await app.inject({ method: "GET", url: "/api/v1/meta" })).json().features).toContain("ready-alerts");
     const registered = await app.inject({ method: "POST", url: "/api/v1/sign-in-alerts", headers: phone, payload: { ...body, ready: true } });
     expect(registered.statusCode).toBe(204);
-    const claim = (keys: unknown) =>
-      app.inject({ method: "POST", url: "/api/v1/ready-alerts/claim", headers: phone, payload: { keys } });
+    const claim = (keys: unknown, claimIds?: unknown) =>
+      app.inject({ method: "POST", url: "/api/v1/ready-alerts/claim", headers: phone, payload: { keys, claimIds } });
     expect((await claim(["movie:1", "series:2"])).json()).toEqual({ keys: ["movie:1", "series:2"] });
     expect((await claim(["movie:1", "movie:3"])).json()).toEqual({ keys: ["movie:3"] });
+    expect((await claim(["movie:7"], [])).statusCode).toBe(400);
+    expect((await claim(["movie:7"], [""])).statusCode).toBe(400);
+    for (let n = 0; n < 2; n++) {
+      expect((await claim(["movie:7"], ["same"])).json()).toEqual({ keys: ["movie:7"] });
+    }
+    expect((await claim(["movie:7"], ["new"])).json()).toEqual({ keys: [] });
     expect((await claim(["../etc"])).statusCode).toBe(400);
     expect((await claim("movie:1")).statusCode).toBe(400);
     await app.close();

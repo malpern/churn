@@ -50,10 +50,13 @@ interface Pending {
   readyAt: Record<string, number>;
 }
 
+interface Decision { at: number; granted: boolean }
+
 interface State {
   pending: Record<string, Pending>;
   /** Title key, then device id: when that device was told, Unix ms. */
   told: Record<string, Record<string, number>>;
+  decisions?: Record<string, Decision>;
 }
 
 export interface ReadyDevice {
@@ -93,6 +96,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
   const file = path.join(options.stateDir, STORE_FILE);
   const pending = new Map<string, Pending>();
   const told = new Map<string, Map<string, number>>();
+  const decisions = new Map<string, Decision>();
   let saved = "";
   let running: Promise<void> | undefined;
 
@@ -110,15 +114,23 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         told.set(key, new Map(Object.entries(value).filter((entry): entry is [string, number] => typeof entry[1] === "number")));
       }
     }
+    if (isObject(state.decisions)) {
+      for (const [id, value] of Object.entries(state.decisions)) {
+        if (isObject(value) && typeof value.at === "number" && typeof value.granted === "boolean" && now() - value.at <= REMEMBER_MS) {
+          decisions.set(id, { at: value.at, granted: value.granted });
+        }
+      }
+    }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
       log.warn(`ready alerts: ignoring unreadable ${file}: ${(error as Error).message}`);
     }
   }
 
-  function persist(): void {
+  function persist(required = false): void {
     const state: State = {
       pending: Object.fromEntries(pending),
+      decisions: Object.fromEntries(decisions),
       told: Object.fromEntries([...told].map(([key, devices]) => [key, Object.fromEntries(devices)])),
     };
     const next = JSON.stringify(state);
@@ -129,6 +141,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       renameSync(temp, file);
       saved = next;
     } catch (error) {
+      if (required) throw error;
       log.warn(`ready alerts: couldn't save: ${(error as Error).message}`);
     } finally {
       rmSync(temp, { force: true });
@@ -180,8 +193,9 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       if (!downloading.has(key)) title.leftAt ??= at;
       if (title.leftAt !== undefined && at - title.leftAt > GIVE_UP_MS) pending.delete(key);
     }
+    for (const [id, decision] of decisions) if (at - decision.at > REMEMBER_MS) decisions.delete(id);
     for (const [key, devices] of told) {
-      for (const [deviceId, time] of devices) if (at - time > REMEMBER_MS) devices.delete(deviceId);
+      for (const [deviceId, time] of devices) if (at - time > REMEMBER_MS) untell(key, deviceId);
       if (devices.size === 0) told.delete(key);
     }
     return downloading;
@@ -302,10 +316,39 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       return running;
     },
     /** Which of these arrivals this device should announce itself: those it hasn't been told about. */
-    claim(deviceId: string, keys: string[]): string[] {
-      const mine = keys.filter((key) => !told.get(key)?.has(deviceId));
-      for (const key of mine) tell(key, deviceId);
-      persist();
+    claim(deviceId: string, keys: string[], claimIds?: string[]): string[] {
+      const mine: string[] = [];
+      const added = new Map<string, string>();
+      const at = now();
+      for (const [index, key] of keys.entries()) {
+        const id = claimIds?.[index];
+        const receipt = id && JSON.stringify([deviceId, key, id]);
+        // A newer download can reset told. Retrying a lost reply must not
+        // consume that arrival, even when the original answer was empty.
+        const previous = receipt ? decisions.get(receipt) : undefined;
+        if (previous && at - previous.at <= REMEMBER_MS) {
+          if (previous.granted) mine.push(key);
+          continue;
+        }
+        const granted = !told.get(key)?.has(deviceId);
+        if (receipt) {
+          decisions.set(receipt, { at, granted });
+          added.set(receipt, key);
+        }
+        if (granted) {
+          tell(key, deviceId);
+          mine.push(key);
+        }
+      }
+      try {
+        persist(added.size > 0);
+      } catch (error) {
+        for (const [receipt, key] of added) {
+          if (decisions.get(receipt)?.granted) untell(key, deviceId);
+          decisions.delete(receipt);
+        }
+        throw error;
+      }
       return mine;
     },
   };

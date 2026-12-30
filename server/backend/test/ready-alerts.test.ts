@@ -222,3 +222,45 @@ it.concurrent("drops a device expiring during a library read before the next swe
   expect(state.now).toBeGreaterThan(START+4*MINUTE);
   expect(requests).toHaveLength(0);
 });
+
+it.concurrent("replays only the same device's grant after a lost response and restart", (ctx) => {
+  const { alerts, build } = fixture(ctx);
+  const keys = ["movie:1", "movie:2"];
+  const ids = ["a", "b"];
+  expect(alerts.claim("ada-phone", keys, ids)).toEqual(keys);
+  expect(alerts.claim("ada-mac", keys)).toEqual(keys);
+  const restarted = build();
+  expect(restarted.claim("ada-phone", keys, ["a", "c"])).toEqual(["movie:1"]);
+  expect(restarted.claim("ada-phone", ["movie:2"], ["b"])).toEqual(["movie:2"]);
+  expect(restarted.claim("ada-phone", keys)).toEqual([]);
+  expect(restarted.claim("ada-mac", keys, ids)).toEqual([]);
+});
+
+it.concurrent("replaying the prior arrival cannot consume a fresh grant for the same title", async (ctx) => {
+  const { alerts, build, state } = fixture(ctx);
+  const keys = ["movie:329865"];
+  expect(alerts.claim("ada-phone", keys, ["old"])).toEqual(keys);
+  state.downloads = [movie];
+  await alerts.check();
+  const next = build();
+  expect(next.claim("ada-phone", keys, ["old"])).toEqual(keys);
+  expect(next.claim("ada-phone", keys, ["new"])).toEqual(keys);
+});
+
+it.concurrent("does not acknowledge a grant that could not be persisted", (ctx) => {
+  const { alerts, stateDir } = fixture(ctx);
+  rmSync(stateDir, {recursive:true, force:true});
+  expect(() => alerts.claim("ada-phone", ["movie:1"], ["id"])).toThrow();
+});
+
+it.concurrent("a lost denial cannot become a grant for a newer download", async (ctx) => {
+  const { alerts, build, state } = fixture(ctx);
+  const keys = ["movie:329865"];
+  alerts.claim("ada-phone", keys);
+  expect(alerts.claim("ada-phone", keys, ["old"])).toEqual([]);
+  state.downloads = [movie];
+  await alerts.check();
+  const next = build();
+  expect(next.claim("ada-phone", keys, ["old"])).toEqual([]);
+  expect(next.claim("ada-phone", keys, ["new"])).toEqual(keys);
+});
