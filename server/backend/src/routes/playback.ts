@@ -1,3 +1,4 @@
+import { completeOnce, ReceiptStore } from "../playback-completions.js";
 import { parsePlaybackClient } from "../playback-clients.js";
 import { Readable } from "node:stream";
 
@@ -47,6 +48,7 @@ import { errorMessage } from "../upstream/states.js";
 
 type ReportKind = "start" | "progress" | "stop";
 
+const ViewingId = Type.String({ pattern: "^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$" });
 const ItemParams = Type.Object({ itemId: JellyfinIdParam });
 
 const HlsAssetParams = Type.Object({
@@ -146,6 +148,8 @@ export function registerPlaybackRoutes(
   const api = app.withTypeProvider<TypeBoxTypeProvider>();
   const seriesIdsCache = new Map<string, SeriesIds & { fetchedAt: number }>();
   const getSeriesEpisodes = createNextEpisodeLookup();
+  const receipts = new ReceiptStore();
+  app.addHook("onClose", async () => { await receipts.close(); });
   api.get(
     "/api/playback/items/:itemId",
     {
@@ -673,7 +677,7 @@ export function registerPlaybackRoutes(
     },
     (request, reply) => reportPlayback(request, reply, config, "progress"),
   );
-  app.post<{ Params: Static<typeof ItemParams>; Body: Static<typeof ReportBody> | undefined }>(
+  app.post<{ Params: Static<typeof ItemParams>; Body: Static<typeof ReportBody> | undefined; Querystring: { viewing?: string } }>(
     "/api/playback/items/:itemId/stop",
     {
       schema: {
@@ -681,6 +685,7 @@ export function registerPlaybackRoutes(
         tags: ["playback"],
         summary: "Report that playback stopped",
         params: ItemParams,
+        querystring: Type.Object({ viewing: Type.Optional(ViewingId) }),
         body: ReportBody,
         response: {
           204: noContent("Recorded in Jellyfin."),
@@ -688,7 +693,24 @@ export function registerPlaybackRoutes(
         },
       },
     },
-    (request, reply) => reportPlayback(request, reply, config, "stop"),
+    (request, reply) => reportPlayback(request, reply, config, "stop", request.query.viewing, receipts),
+  );
+  app.put<{ Params: Static<typeof ItemParams>; Body: Static<typeof PlaybackReport>; Querystring: { viewing: string } }>(
+    "/api/playback/items/:itemId/stop",
+    {
+      schema: {
+        operationId: "completeViewing",
+        tags: ["playback"],
+        summary: "Confirm a downloaded episode once per viewing and signed-in session",
+        params: ItemParams,
+        querystring: Type.Object({
+          viewing: ViewingId,
+        }),
+        body: ref(PlaybackReport),
+        response: { 204: noContent("Recorded in Jellyfin."), default: ref(ErrorResponse) },
+      },
+    },
+    (request, reply) => reportPlayback(request, reply, config, "stop", request.query.viewing, receipts),
   );
 }
 
@@ -780,6 +802,8 @@ async function reportPlayback(
   reply: FastifyReply,
   config: AppConfig,
   kind: ReportKind,
+  viewing?: string,
+  store?: ReceiptStore,
 ): Promise<unknown> {
   const auth = requireAuth(request);
   const itemId = request.params.itemId;
@@ -799,7 +823,20 @@ async function reportPlayback(
     } else if (kind === "progress") {
       await client.reportPlaybackProgress(bodies.progress);
     } else {
-      await client.reportPlaybackStopped(bodies.stop);
+      const send = () => client.reportPlaybackStopped(bodies.stop);
+      if (viewing) {
+        // Admission is synchronous with this recheck. A revoked session
+        // cannot acquire a receipt again after the last active stop leaves.
+        if (!request.server.sessionStore.get(auth.sessionId)) {
+          throw new ApiError(401,"unauthenticated","Sign in again.");
+        }
+        await completeOnce(config.stateDir, auth.sessionId, viewing, bodies.stop, send, {
+          limit: 32768, account: auth.user.id, store,
+          owners: () => request.server.sessionStore.receiptOwners(), expired: () => false,
+        });
+      } else {
+        await send();
+      }
     }
   } catch (error) {
     throw playbackRouteError(
