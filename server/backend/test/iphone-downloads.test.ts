@@ -13,7 +13,7 @@ async function fixture({onTestFinished}: {onTestFinished:(cleanup:()=>Promise<vo
   let clock = 0;
   const hook:{staged?:()=>Promise<void>}={};
   const start = () => buildServer({
-    host: "127.0.0.1", port: 4000, serverDir, frontendDist: path.join(serverDir, "no-frontend"),
+    host: "127.0.0.1", port: 0, serverDir, frontendDist: path.join(serverDir, "no-frontend"),
     requestTimeoutMs: 500, releaseTimeoutMs: 500, searchTimeoutMs: 500, sessionTtlMs: 3_600_000,
     stateDir: path.join(serverDir, "state"), cookieSecure: "auto",
     services: {

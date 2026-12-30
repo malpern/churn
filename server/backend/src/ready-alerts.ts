@@ -58,6 +58,7 @@ interface Pending {
 interface Decision { deviceId: string; at: number; granted: boolean }
 
 // Numeric entries are local claims or deliveries from before destination tracking.
+type DestinationReceipt = { at: number; local: boolean };
 type Delivery = number | { at: number; destinations: string[]; local?: boolean };
 
 function destination(record: SignInAlertRegistration): string {
@@ -69,7 +70,7 @@ interface State {
   /** Title key, then device id: when that device was told, Unix ms. */
   told: Record<string, Record<string, Delivery>>;
   decisions?: Record<string, Decision>;
-  accepted?: Record<string, Record<string, number>>;
+  accepted?: Record<string, Record<string, DestinationReceipt>>;
 }
 
 export interface ReadyDevice {
@@ -111,7 +112,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
   const file = path.join(options.stateDir, STORE_FILE);
   const pending = new Map<string, Pending>();
   const told = new Map<string, Map<string, Delivery>>();
-  const accepted = new Map<string, Map<string, number>>();
+  const accepted = new Map<string, Map<string, DestinationReceipt>>();
   const decisions = new Map<string, Decision>();
   let historyAvailable = true;
   const reserved = new Map<string, string>();
@@ -150,10 +151,12 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       if (!isObject(state.accepted)) throw new Error("invalid destination history");
       for (const [key, entries] of Object.entries(state.accepted)) {
         if (!isObject(entries)) throw new Error("invalid destination entry");
-        const times = new Map<string, number>();
-        for (const [address, at] of Object.entries(entries)) {
+        const times = new Map<string, DestinationReceipt>();
+        for (const [address, raw] of Object.entries(entries)) {
+          const at = isObject(raw) ? raw.at : raw;
+          const local = isObject(raw) && raw.local === true;
           if (!/^[a-f0-9]{128}$/.test(address) || typeof at !== "number" || !Number.isFinite(at)) throw new Error("invalid destination receipt");
-          if (now() - at <= REMEMBER_MS) times.set(address, at);
+          if (now() - at <= REMEMBER_MS) times.set(address, { at, local });
         }
         if (times.size) accepted.set(key, times);
       }
@@ -205,9 +208,9 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     return createHash("sha256").update(userId).digest("hex") + destination(record);
   }
 
-  function remember(key: string, address: string): void {
-    const entries = accepted.get(key) ?? new Map<string, number>();
-    entries.set(address, now());
+  function remember(key: string, address: string, local = false): void {
+    const entries = accepted.get(key) ?? new Map<string, DestinationReceipt>();
+    entries.set(address, { at: now(), local });
     accepted.set(key, entries);
   }
 
@@ -244,6 +247,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
   function tell(key: string, deviceId: string, record?: SignInAlertRegistration): void {
     const devices = told.get(key) ?? new Map<string, Delivery>();
     const prior = devices.get(deviceId);
+    if (record && (typeof prior === "number" || prior?.local)) return;
     if (record && typeof prior !== "number") {
       const destinations = [...(prior?.destinations ?? []), destination(record)];
       devices.set(deviceId, { at: now(), destinations });
@@ -284,7 +288,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       if (at - decision.at > REMEMBER_MS || !owners.has(decision.deviceId)) decisions.delete(id);
     }
     for (const [key, entries] of accepted) {
-      for (const [address, time] of entries) if (at - time > REMEMBER_MS) entries.delete(address);
+      for (const [address, time] of entries) if (at - time.at > REMEMBER_MS) entries.delete(address);
       if (!entries.size) accepted.delete(key);
     }
     let room: ReturnType<typeof capacity> | undefined;
@@ -306,9 +310,9 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         }
         if (!(room ??= capacity()).hasRoom(address, 1)) continue;
         devices.set(deviceId, { at: time, destinations: [destination(record)], local: true });
-        const entries = accepted.get(key) ?? new Map<string, number>();
+        const entries = accepted.get(key) ?? new Map<string, DestinationReceipt>();
         room.count(address);
-        entries.set(address, time);
+        entries.set(address, { at: time, local: true });
         accepted.set(key, entries);
       }
       if (devices.size === 0) told.delete(key);
@@ -553,14 +557,14 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         }
         if (granted) {
           tell(key, deviceId);
-          if (address) remember(key, address);
+          if (address) remember(key, address, true);
           mine.push(key);
         }
         if (registration && address && (granted || !told.get(key)?.has(deviceId))) {
           const time = accepted.get(key)?.get(address);
           if (time !== undefined) {
             const devices = told.get(key) ?? new Map<string, Delivery>();
-            devices.set(deviceId, { at: time, destinations: [destination(registration)], local: true });
+            devices.set(deviceId, { ...time, destinations: [destination(registration)] });
             told.set(key, devices);
             if (!granted) linked.add(key);
           }

@@ -566,3 +566,32 @@ it.concurrent("a denied claim stays delivered when the destination goes away", c
   store.remove("ada-mac");
   expect(build().claim("ada-mac",keys,["next"])).toEqual([]);
 });
+
+for (const local of [true, false]) it.concurrent("rotation retains delivery origin, local " + local, async ctx => {
+  const { state, store, pass, build, requests, alerts } = fixture(ctx);
+  const phone = state.signedIn[0]!;
+  const registration = store.get(phone.deviceId)!;
+  const keys = ["movie:329865"];
+  state.signedIn = [phone];
+  state.downloads = [movie];
+  await pass(MINUTE);
+  state.downloads = [];
+  state.libraries.ada = [inLibrary("Movie", 329865, "first")];
+  if (local) {
+    expect(alerts.claim(phone.deviceId, keys, ["first"])).toEqual(keys);
+    store.put({...registration, token:token(9)});
+    state.signedIn.push({...phone,deviceId:"second"});
+    store.put({...registration, deviceId:"second", token:token(9)});
+  }
+  await pass(2 * MINUTE);
+  expect(requests).toHaveLength(1);
+  const active = local ? phone : {...phone,deviceId:"replacement"};
+  state.signedIn = [active];
+  if (!local) {
+    store.put({...registration,deviceId:active.deviceId});
+    expect(alerts.claim(active.deviceId,keys,["later"])).toEqual([]);
+  }
+  store.put({...registration,deviceId:active.deviceId,token:token(10)});
+  await pass(MINUTE,build());
+  expect(requests).toHaveLength(local ? 1 : 2);
+});
