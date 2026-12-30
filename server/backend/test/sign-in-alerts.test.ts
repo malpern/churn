@@ -362,6 +362,34 @@ describe("the sign-in alert sender", () => {
     } finally { chmodSync(journal,0o600); }
   });
 
+  it("ignores a delayed previous pairing even after unregister and restart", () => {
+    const options = {stateDir:tempDir(), ownerOf:(id:string)=>id, pairedAt:(id:string)=>id==="old"?1:2};
+    const store = createSignInAlertStore(options);
+    store.put(record("old"));
+    store.put(record("current"));
+    const next = createSignInAlertStore(options);
+    expect(() => next.put(record("old"))).toThrow("older pairing");
+    expect(next.list()).toMatchObject([record("current")]);
+    next.remove("current");
+    expect(() => createSignInAlertStore(options).put(record("old"))).toThrow("older pairing");
+  });
+
+  it("keeps newer ownership over stale journal entries without evicting at capacity", () => {
+    const stateDir = tempDir();
+    const options = {stateDir, ownerOf:(id:string)=>id, pairedAt:(id:string)=>id==="old"?1:2,
+      bindingLimits:{account:1,total:1}};
+    const store = createSignInAlertStore(options);
+    store.put(record("old"));
+    const file = path.join(stateDir,"sign-in-alerts.json");
+    const stale = JSON.parse(readFileSync(file,"utf8")).find((r:{destination?:string})=>r.destination);
+    store.put(record("current"));
+    store.remove("current");
+    writeFileSync(file+".revoked",JSON.stringify(stale)+"\n");
+    const next = createSignInAlertStore(options);
+    expect(() => next.put(record("old"))).toThrow("older pairing");
+    expect(() => next.put(record("current",OTHER_TOKEN))).toThrow("limit");
+  });
+
   it("keeps a legacy revocation even when the snapshot has a generation", () => {
     const stateDir = tempDir();
     const options = {stateDir,ownerOf:()=>"ada"};

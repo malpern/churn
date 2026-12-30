@@ -316,6 +316,7 @@ export async function buildServer(
   app.decorate("liveActivityPusher", liveActivityPusher);
   const signInAlertStore = createSignInAlertStore({
     ownerOf: id => sessionStore.getByDevice(id)?.user.id,
+    pairedAt: id => sessionStore.getByDevice(id)?.createdAt,
     stateDir: config.stateDir,
     onWarning: (message) => app.log.warn(message),
   });

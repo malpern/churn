@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { closeSync, fsyncSync, openSync, appendFileSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
@@ -57,15 +57,32 @@ function syncDirectory(dir: string): void {
 }
 
 /** One registration per device, persisted 0600 in the state directory. */
-export function createSignInAlertStore(options: { stateDir: string; syncDirectory?: typeof syncDirectory; ownerOf?: (id: string) => string | undefined; onWarning?: (message: string) => void }) {
+export function createSignInAlertStore(options: { stateDir: string; bindingLimits?: {account:number; total:number}; syncDirectory?: typeof syncDirectory; pairedAt?: (id:string) => number | undefined; ownerOf?: (id: string) => string | undefined; onWarning?: (message: string) => void }) {
   const file = path.join(options.stateDir, STORE_FILE);
   const revoked = file + ".revoked";
+  // The APNs address identifies this installation. Use server-issued
+  // pairing times, never arrival order. Keep the high water mark after
+  // a token rotates or unregisters so a delayed request cannot reclaim it.
+  type Binding = { destination: string; owner: string; paired: number };
+  const bindings = new Map<string, Binding>();
+  function loadBinding(entry:unknown) {
+    if (!entry || typeof entry !== "object" || !("destination" in entry)) return false;
+    if (typeof entry.destination !== "string" || !("owner" in entry) || typeof entry.owner !== "string" ||
+        !("paired" in entry) || typeof entry.paired !== "number") throw new Error("Invalid alert binding");
+    const current = bindings.get(entry.destination);
+    if (current && current.paired === entry.paired && current.owner !== entry.owner) {
+      throw new Error("Conflicting alert owners");
+    }
+    if (!current || current.paired < entry.paired) bindings.set(entry.destination, entry as Binding);
+    return true;
+  }
   const legacy = new Set<string>();
   let available = true;
   let records = new Map<string, SignInAlertRegistration>();
   try {
     const saved: unknown = JSON.parse(readFileSync(file, "utf8"));
     if (!Array.isArray(saved)) throw new Error("not a list");
+    for (const entry of saved) loadBinding(entry);
     records = new Map(saved.filter(isRegistration).map((record) => [record.deviceId, record]));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
@@ -89,6 +106,7 @@ export function createSignInAlertStore(options: { stateDir: string; syncDirector
       for (const line of journal.split("\n")) {
         if (!line) continue;
         const entry:unknown = JSON.parse(line);
+        if (loadBinding(entry)) continue;
         if (typeof entry === "string") {
           legacy.add(entry);
           records.delete(entry);
@@ -108,7 +126,7 @@ export function createSignInAlertStore(options: { stateDir: string; syncDirector
   function persist(): void {
     const temp = `${file}.${randomUUID()}.tmp`;
     try {
-      writeFileSync(temp, JSON.stringify([...records.values()]), { mode: 0o600, flag: "wx", flush:true });
+      writeFileSync(temp, JSON.stringify([...records.values(), ...bindings.values()]), { mode: 0o600, flag: "wx", flush:true });
       renameSync(temp, file);
       if (options.ownerOf) {
         try {
@@ -134,6 +152,28 @@ export function createSignInAlertStore(options: { stateDir: string; syncDirector
   }
 
   const address = (r: SignInAlertRegistration) => JSON.stringify([r.token.toLowerCase(), r.environment, r.bundleId]);
+  function bind(record: SignInAlertRegistration, owner: string) {
+    if (!options.pairedAt) return;
+    const paired = options.pairedAt(record.deviceId);
+    if (paired === undefined) throw new Error("Expired alert registration");
+    const destination = createHash("sha256").update(address(record)).digest("hex");
+    const last = bindings.get(destination);
+    if (last && paired <= last.paired) {
+      if (last.owner !== owner) throw new Error("Alert registration from older pairing");
+      return last;
+    }
+    // Never evict an older destination to make room. Ownership changes
+    // at an existing address must still displace the previous viewer.
+    if (!last) {
+      const limits = options.bindingLimits ?? {account:1024,total:32768};
+      if (bindings.size >= limits.total || [...bindings.values()].filter(b => b.owner === owner).length >= limits.account) {
+        throw new Error("Alert destination limit reached");
+      }
+    }
+    const binding = {destination,owner,paired};
+    bindings.set(destination,binding);
+    return binding;
+  }
   const ownerOf = options.ownerOf;
   if (ownerOf) {
     // An expired legacy session has no verified owner. Only a recorded
@@ -148,7 +188,12 @@ export function createSignInAlertStore(options: { stateDir: string; syncDirector
       owners.set(key, owners.has(key) && owners.get(key) !== owner ? undefined : owner);
     }
     for (const record of records.values()) {
-      if (!owners.get(address(record))) records.delete(record.deviceId);
+      const owner = owners.get(address(record));
+      if (!owner) records.delete(record.deviceId);
+      else {
+        try { bind(record,owner); }
+        catch { records.delete(record.deviceId); }
+      }
     }
     if (available && records.size !== previousCount) {
       try { persist(); }
@@ -168,9 +213,11 @@ export function createSignInAlertStore(options: { stateDir: string; syncDirector
       }
       const before = records;
       const next = new Map(records);
+      let binding: Binding | undefined;
       if (ownerOf) {
         const owner = ownerOf(record.deviceId);
         if (!owner) throw new Error("Expired alert registration");
+        binding = bind(record, owner);
         record = { ...record, ownerId: owner, generation: record.generation ?? randomUUID() };
         for (const prior of records.values()) {
           if (address(prior) === address(record) && ownerOf(prior.deviceId) !== owner) next.delete(prior.deviceId);
@@ -180,7 +227,7 @@ export function createSignInAlertStore(options: { stateDir: string; syncDirector
       if (displaced.length) {
         records = new Map(next);
         try {
-          appendFileSync(revoked, displaced.map(id => JSON.stringify([id, before.get(id)?.generation ?? null]) + "\n").join(""), {mode:0o600, flush:true});
+          appendFileSync(revoked, (binding ? JSON.stringify(binding)+"\n" : "") + displaced.map(id => JSON.stringify([id, before.get(id)?.generation ?? null]) + "\n").join(""), {mode:0o600, flush:true});
         } catch (error) {
           // The journal may be read-only while atomic replacement still works.
           persist();

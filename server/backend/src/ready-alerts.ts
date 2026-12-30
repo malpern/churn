@@ -689,7 +689,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       const peers = registration ? store.list().filter(r => r.deviceId !== deviceId &&
         owners.get(r.deviceId) === owners.get(deviceId) &&
         destination(r) === destination(registration)).map(r => r.deviceId) : [];
-      const shared: [string,string][] = [];
+      const shared: [string,string,Delivery?][] = [];
       checkCapacity(deviceId, keys, claimIds, owners, peers);
       const owner = owners.get(deviceId)!;
       const address = registration && addressFor(registration, owner);
@@ -722,7 +722,14 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
             const devices = told.get(key) ?? new Map<string, Delivery>();
             devices.set(deviceId, { ...time, destinations: [destination(registration)] });
             if (granted) for (const peer of peers) {
-              if (devices.has(peer)) continue;
+              const prior = devices.get(peer);
+              if (prior !== undefined) {
+                if (typeof prior !== "number" && !prior.local) {
+                  shared.push([key,peer,prior]);
+                  devices.set(peer,{...prior, at, local:true});
+                }
+                continue;
+              }
               devices.set(peer, { ...time, destinations: [destination(registration)] });
               room?.use(peer,1);
               shared.push([key,peer]);
@@ -735,7 +742,10 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       try {
         persist(added.size > 0);
       } catch (error) {
-        for (const [key,peer] of shared) untell(key,peer);
+        for (const [key,peer,prior] of shared) {
+          if (prior === undefined) untell(key,peer);
+          else told.get(key)?.set(peer,prior);
+        }
         for (const key of linked) untell(key, deviceId);
         for (const [receipt, key] of added) {
           if (decisions.get(receipt)?.granted) {

@@ -655,6 +655,26 @@ it.concurrent("a denied claim stays delivered when the destination goes away", c
   expect(build().claim("ada-mac",keys,["next"])).toEqual([]);
 });
 
+it.concurrent("a shared local alert supersedes a peer's earlier push across restart", async ctx => {
+  const {state,store,pass,requests,alerts,build} = fixture(ctx);
+  const phone = state.signedIn[0]!;
+  const original = store.get(phone.deviceId)!;
+  state.signedIn = [phone];
+  state.downloads = [movie];
+  await pass(MINUTE);
+  state.downloads = [];
+  state.libraries.ada = [inLibrary("Movie",329865,"first")];
+  await pass(2*MINUTE);
+  expect(requests).toHaveLength(1);
+  state.signedIn.push({...phone,deviceId:"other"});
+  for (const deviceId of [phone.deviceId,"other"]) store.put({...original,deviceId,token:token(9)});
+  const keys = ["movie:329865"];
+  expect(alerts.claim("other",keys,["new"])).toEqual(keys);
+  store.put({...original,token:token(10)});
+  await pass(MINUTE,build());
+  expect(requests).toHaveLength(1);
+});
+
 for (const local of [true, false]) it.concurrent("rotation retains delivery origin, local " + local, async ctx => {
   const { state, store, pass, build, requests, alerts } = fixture(ctx);
   const phone = state.signedIn[0]!;
