@@ -123,16 +123,20 @@ for (const kind of ["sign-in", "vpn"]) it.concurrent(kind + " rejection preserve
   const { store, state, check } = fixture(ctx);
   for (const device of store.list()) if (device.deviceId !== "phone") store.remove(device.deviceId);
   const replacement = { ...store.get("phone")!, ready: true, bundleId: "com.malpern.corrected" };
-  state.stale = () => store.put(replacement);
+  let sends = 0;
+  state.stale = () => { sends++; store.put(replacement); };
   if (kind === "vpn") {
     state.fail = "kill_switch";
     await check();
   } else {
+    const now = Date.UTC(2026, 11, 20);
     const alerts = createSignInAlertSender({
+      now: () => now,
       store, approver: () => ({ name: "Ada", isAdmin: true }),
       sender: { close: () => {}, send: async () => { state.stale?.(); return { status: 410 }; } },
     });
-    await alerts.deviceWaiting({ code: "ABC123", deviceKind: "tv", deviceName: "TV", expiresAt: Date.UTC(2026, 11, 20) });
+    await alerts.deviceWaiting({ code: "ABC123", deviceKind: "tv", deviceName: "TV", expiresAt: now + 60000 });
   }
+  expect(sends).toBe(1);
   expect(store.get("phone")).toEqual(replacement);
 });

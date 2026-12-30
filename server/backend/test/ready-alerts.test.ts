@@ -189,7 +189,7 @@ for (const change of ["logout","person","session","registration","token","bundle
   if(change==="session") state.signedIn[0]!.accessToken="new";
   if(change==="registration") store.remove("ada-phone");
   const replacement = {
-    token:token(8),bundleId:"com.example.replacement",registeredAt:state.now,environment:"sandbox"
+    token:token(8),bundleId:"com.example.replacement",registeredAt:state.now,environment:"development"
   } as const;
   if(change in replacement) {
     const previous=store.get("ada-phone")!;
@@ -204,6 +204,7 @@ for (const change of ["logout","person","session","registration","token","bundle
     state.onLibrary=undefined;
     await pass(5*MINUTE);
     expect(requests.map(r=>r.token)).toEqual([store.get("ada-phone")!.token]);
+    if(change==="environment") expect(requests[0]?.environment).toBe("development");
   }
 });
 
