@@ -68,6 +68,9 @@ export function registerSignInAlertRoutes(
         !ids.every((id) => typeof id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(id)))) {
       throw new ApiError(400, "invalid_claim_ids", "Supply one stable claim ID per title.");
     }
+    if (auth.kind === "device" && !deps.store.get(auth.deviceId)) {
+      reply.header("churn-registration-required", "true");
+    }
     return { keys: deps.ready.claim(auth.deviceId, keys as string[], ids) };
   });
 

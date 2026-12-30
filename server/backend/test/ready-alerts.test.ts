@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, readFileSync, writeFileSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { readdirSync, chmodSync, mkdirSync, readFileSync, writeFileSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
@@ -484,9 +484,16 @@ for (const bad of [...malformed, "{", '{"pending":{},"told":{},"decisions":{"inv
     state.downloads = [];
     state.libraries.ada = [inLibrary("Movie", 329865, "new")];
     await pass(5 * MINUTE, alerts);
-    expect(requests).toHaveLength(0);
-    expect(() => alerts.claim("ada-phone", ["movie:1"], ["id"])).toThrow();
-    if (bad !== "directory") expect(readFileSync(file, "utf8")).toBe(bad);
+    if (bad === "directory") {
+      expect(requests).toHaveLength(0);
+      expect(() => alerts.claim("ada-phone", ["movie:1"], ["id"])).toThrow();
+    } else {
+      const copy = readdirSync(stateDir).find(name => name.startsWith("ready-alerts.json.corrupt-"));
+      expect(copy).toBeDefined();
+      expect(readFileSync(path.join(stateDir,copy!), "utf8")).toBe(bad);
+      expect(alerts.claim("ada-phone", ["movie:1"], ["id"])).toEqual(["movie:1"]);
+      expect(build().claim("ada-phone", ["movie:1"], ["id"])).toEqual(["movie:1"]);
+    }
   });
 
 for (const change of ["token", "bundle", "environment", "preference", "disabled", "removed", "replaced"]) it.concurrent(

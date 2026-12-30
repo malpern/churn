@@ -88,9 +88,9 @@ function makeConfig(apns: boolean): AppConfig {
   } as unknown as AppConfig;
 }
 
-async function serverFor(apns: FakeApns | undefined) {
+async function serverFor(apns: FakeApns | undefined, config = makeConfig(apns !== undefined)) {
   installJellyfin();
-  const app = await buildServer(makeConfig(apns !== undefined), apns ? { liveActivity: { sender: apns } } : {});
+  const app = await buildServer(config, apns ? { liveActivity: { sender: apns } } : {});
   const user = { id: "user-1", name: "Ada", isAdmin: false };
   const session = (deviceId: string, deviceKind?: "tv" | "phone" | "computer") => ({
     authorization: `Bearer ${
@@ -108,6 +108,23 @@ async function serverFor(apns: FakeApns | undefined) {
 const body = { token: TOKEN, environment: "production", bundleId: "com.malpern.churn" };
 
 describe("ready alerts", () => {
+  it("asks for registration again after an unclean shutdown and stops asking on renewal", async () => {
+    const config = makeConfig(true);
+    const first = await serverFor(new FakeApns(),config);
+    const phone = first.session("phone-1","phone");
+    const post = {method:"POST" as const, url:"/api/v1/sign-in-alerts",headers:phone,payload:body};
+    expect((await first.app.inject(post)).statusCode).toBe(204);
+    await first.app.close();
+    writeFileSync(path.join(config.stateDir,"sign-in-alerts.json.running"),"");
+    const {app} = await serverFor(new FakeApns(),config);
+    try {
+      const claim = () => app.inject({method:"POST",url:"/api/v1/ready-alerts/claim",headers:phone,payload:{keys:[]}});
+      expect((await claim()).headers["churn-registration-required"]).toBe("true");
+      expect((await app.inject(post)).statusCode).toBe(204);
+      expect((await claim()).headers["churn-registration-required"]).toBeUndefined();
+    } finally { await app.close(); }
+  });
+
   it("let a paired app claim what it announces itself", async () => {
     const { app, session } = await serverFor(new FakeApns());
     const phone = session("phone-1", "phone");
@@ -424,14 +441,18 @@ describe("the sign-in alert sender", () => {
     const options = {stateDir,guardRestarts:true,ownerOf:(id:string)=>id,pairedAt:(id:string)=>id==="old"?1:2};
     const store = createSignInAlertStore(options);
     store.put(record("old"));
+    const marker = path.join(stateDir,"sign-in-alerts.json.running");
+    chmodSync(marker,0o400);
     const journal = path.join(stateDir,"sign-in-alerts.json.revoked");
     chmodSync(journal,0o400);
     chmodSync(stateDir,0o500);
     try { expect(() => store.put(record("new"))).toThrow(); }
     finally { chmodSync(stateDir,0o700); chmodSync(journal,0o600); }
+    chmodSync(marker,0o600);
     expect(store.list()).toEqual([]);
     store.close();
-    expect(createSignInAlertStore(options).list()).toEqual([]);
+    const reopened = createSignInAlertStore(options);
+    expect(reopened.list()).toEqual([]);
   });
 
   it("quarantines live pairing ties across restart", () => {
@@ -447,11 +468,24 @@ describe("the sign-in alert sender", () => {
     expect(next.list()).toMatchObject([record("fresh")]);
   });
 
+  it("retains a signed-out destination while an older pairing can still reclaim it", () => {
+    let active = true;
+    const options = {stateDir:tempDir(),ownerOf:(id:string)=>active || id!=="new"?id:undefined,
+      pairedAt:(id:string)=>id==="old"?1:2, oldestPairing:()=>1,
+      now:()=>365*86400000,bindingLimits:{account:1,total:1}};
+    const store = createSignInAlertStore(options);
+    store.put(record("new"));
+    store.remove("new");
+    active = false;
+    expect(() => store.put(record("old",OTHER_TOKEN))).toThrow(expect.objectContaining({statusCode:429}));
+    expect(() => store.put(record("old"))).toThrow("older pairing");
+  });
+
   it("reclaims old inactive bindings without removing a live registration", () => {
     let live = true;
     let at = 1;
     const options = {stateDir:tempDir(),ownerOf:(id:string)=>live || id!=="old"?"ada":undefined,
-      pairedAt:(id:string)=>id==="old"?1:2,now:()=>at,bindingLimits:{account:1,total:1}};
+      pairedAt:(id:string)=>id==="old"?1:2,now:()=>at,oldestPairing:()=>live?1:2,bindingLimits:{account:1,total:1}};
     const store = createSignInAlertStore(options);
     store.put(record("old"));
     store.remove("old");

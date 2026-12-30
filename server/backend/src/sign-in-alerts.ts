@@ -58,7 +58,7 @@ function syncDirectory(dir: string): void {
 }
 
 /** One registration per device, persisted 0600 in the state directory. */
-export function createSignInAlertStore(options: { stateDir: string; guardRestarts?:boolean; now?:()=>number; bindingLimits?: {account:number; total:number}; syncDirectory?: typeof syncDirectory; pairedAt?: (id:string) => number | undefined; ownerOf?: (id: string) => string | undefined; onWarning?: (message: string) => void }) {
+export function createSignInAlertStore(options: { stateDir: string; guardRestarts?:boolean; oldestPairing?:()=>number; now?:()=>number; bindingLimits?: {account:number; total:number}; syncDirectory?: typeof syncDirectory; pairedAt?: (id:string) => number | undefined; ownerOf?: (id: string) => string | undefined; onWarning?: (message: string) => void }) {
   const file = path.join(options.stateDir, STORE_FILE);
   const revoked = file + ".revoked";
   // The APNs address identifies this installation. Use server-issued
@@ -194,7 +194,9 @@ export function createSignInAlertStore(options: { stateDir: string; guardRestart
       const limits = options.bindingLimits ?? {account:1024,total:32768};
       const full = () => bindings.size >= limits.total || [...bindings.values()].filter(b => b.owner === owner).length >= limits.account;
       if (full() && !migration && options.ownerOf) {
-        const cutoff = (options.now ?? Date.now)() - 90*86400000;
+        // No older session may still be able to reclaim a retired address.
+        const cutoff = Math.min((options.now ?? Date.now)() - 90*86400000,
+          options.oldestPairing?.() ?? -Infinity);
         const active = new Set([...records.values()].map(destinationOf));
         for (const [key,b] of bindings) {
           if (b.device && b.paired < cutoff && !active.has(key) && !options.ownerOf(b.device)) bindings.delete(key);

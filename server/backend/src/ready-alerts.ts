@@ -125,8 +125,10 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
   let saved = "";
   let running: Promise<void> | undefined;
 
+  let readHistory = false;
   try {
     saved = readFileSync(file, "utf8");
+    readHistory = true;
     const state: unknown = JSON.parse(saved);
     if (!isObject(state) || !isObject(state.pending) || !isObject(state.told)) throw new Error("not a record");
     for (const [key, value] of Object.entries(state.pending)) {
@@ -188,8 +190,21 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-      historyAvailable = false;
-      log.warn(`ready alerts: preserving unreadable ${file}: ${(error as Error).message}`);
+      pending.clear();
+      told.clear();
+      accepted.clear();
+      waiting.clear();
+      decisions.clear();
+      saved = "";
+      try {
+        if (!readHistory) throw error;
+        const quarantine = file + ".corrupt-" + randomUUID();
+        renameSync(file, quarantine);
+        log.warn(`ready alerts: moved damaged history to ${quarantine}. Starting fresh. Some alerts may repeat.`);
+      } catch {
+        historyAvailable = false;
+        log.warn(`ready alerts: unable to read or quarantine ${file}. Check storage and restart.`);
+      }
     }
   }
 
