@@ -822,7 +822,14 @@ async function reportPlayback(
     } else {
       const send = () => client.reportPlaybackStopped(bodies.stop);
       if (viewing) {
-        await completeOnce(config.stateDir, auth.sessionId, viewing, bodies.stop, send);
+        let owners: ReadonlySet<string> | null | undefined;
+        await completeOnce(config.stateDir, auth.sessionId, viewing, bodies.stop, send, {
+          limit: 32768,
+          expired(hash) {
+            if (owners === undefined) owners = request.server.sessionStore.receiptOwners() ?? null;
+            return owners !== null && !owners.has(hash);
+          },
+        });
       } else {
         await send();
       }

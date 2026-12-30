@@ -103,6 +103,8 @@ export interface SessionStore {
   get(cookieValue: string): SessionRecord | undefined;
   /** The session of the device with this id, if it is still signed in. */
   getByDevice(deviceId: string): SessionRecord | undefined;
+  /** Only for pruning when the bounded playback receipt store is full. */
+  receiptOwners(): ReadonlySet<string> | undefined;
   destroy(cookieValue: string): SessionRecord | undefined;
   destroyAllForUser(userId: string): number;
   destroyAllForProfile(profileId: string): number;
@@ -500,6 +502,15 @@ export function createMemorySessionStore(options: MemorySessionStoreOptions): Se
         scheduleFlush();
       }
       return record;
+    },
+
+    receiptOwners() {
+      if (!stateFile) return undefined;
+      try {
+        const saved = parsePersistedAuthState(JSON.parse(readFileSync(stateFile, "utf8")));
+        if (!saved) return undefined;
+        return new Set([...sessions.keys(), ...saved.sessions.map(record => record.idHash)]);
+      } catch { return undefined; }
     },
 
     getByDevice(deviceId) {

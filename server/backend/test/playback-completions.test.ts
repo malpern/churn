@@ -1,4 +1,4 @@
-import { mkdtemp, rm, readdir, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it, expect, vi } from "vitest";
@@ -59,7 +59,7 @@ it("never repeats an ambiguous delivery even when watch state is unchanged", asy
   }
 });
 
-it("an open delivery cannot be stolen after five minutes", async () => {
+it("an open delivery cannot be stolen by a competing retry", async () => {
   const dir = await mkdtemp(join(tmpdir(), "churn-viewing-"));
   let release!: () => void;
   const wait = new Promise<void>(resolve => { release = resolve; });
@@ -78,15 +78,36 @@ it("an open delivery cannot be stolen after five minutes", async () => {
 });
 
 
-it.each(["", "0partial"])("ignores interrupted private preparation files (%s)", async (contents) => {
+it("never delivers before directory durability and rolls back failed preparation", async () => {
   const dir = await mkdtemp(join(tmpdir(), "churn-viewing-"));
   try {
     const send = vi.fn(async () => {});
-    await completeOnce(dir, "sam", "initial", {}, send);
-    const [folder] = await readdir(join(dir, "playback-completions"));
-    await writeFile(join(dir, "playback-completions", folder!, ".prepare-abandoned"), contents);
-    await completeOnce(dir, "sam", "retry", {}, send);
-    await completeOnce(dir, "sam", "retry", {}, send);
+    const sync = vi.fn((folder: string) => {
+      if (folder === dir) throw new Error("unwritable");
+    });
+    await expect(completeOnce(dir, "sam", "key", {}, send, {
+      limit: 10, expired: () => false, sync,
+    })).rejects.toThrow("unwritable");
+    expect(sync).toHaveBeenCalledTimes(2);
+    expect(send).not.toHaveBeenCalled();
+    await completeOnce(dir, "sam", "key", {}, send);
+    expect(send).toHaveBeenCalledOnce();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it("enforces a global quota without displacing a live session", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "churn-quota-"));
+  try {
+    const send = vi.fn(async () => {});
+    const policy = { limit: 1, expired: (_hash: string) => false };
+    const finish = (id: string) => completeOnce(dir, id, "same", {}, send, policy);
+    await finish("first");
+    await expect(finish("second")).rejects.toMatchObject({ statusCode: 507 });
+    await finish("first");
+    policy.expired = () => true;
+    await finish("second");
     expect(send).toHaveBeenCalledTimes(2);
   } finally {
     await rm(dir, { recursive: true, force: true });

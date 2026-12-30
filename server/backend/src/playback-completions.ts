@@ -1,6 +1,8 @@
-import { createHash, randomUUID } from "node:crypto";
-import { link, mkdir, open, readFile, readdir, unlink } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { closeSync, fsyncSync, openSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
+import type { DatabaseSync } from "node:sqlite";
 
 import { ApiError, UpstreamError } from "./errors.js";
 
@@ -8,76 +10,77 @@ function digest(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
-// The playback service has no conditional stop or receipt lookup. A timeout
-// can mean success, even when the visible playback position hasn't changed.
-// Keep the claim until a definitive reply. Never steal it on a timer.
+function syncDirectory(dir: string) {
+  const fd = openSync(dir, "r");
+  try { fsyncSync(fd); } finally { closeSync(fd); }
+}
+
+interface Retention {
+  limit: number;
+  expired: (sessionHash: string) => boolean;
+  sync?: (directory: string) => void;
+}
+
+// One database in the server's existing state directory. Claim and quota
+// checks are one transaction, never held across an upstream request.
 export async function completeOnce(
   stateDir: string,
   session: string,
   viewing: string,
   stop: object,
   deliver: () => Promise<void>,
+  policy: Retention = { limit: 32768, expired: () => false },
 ): Promise<void> {
-  const dir = path.join(stateDir, "playback-completions", digest(session));
-  const file = path.join(dir, digest(viewing.toLowerCase()));
+  const owner = digest(session);
+  const key = digest(viewing.toLowerCase());
   const fingerprint = digest(JSON.stringify(stop));
-  const uncertain = () => new ApiError(409, "viewing_uncertain", "Playback confirmation is unavailable.");
-  await mkdir(dir, { recursive: true, mode: 0o700 });
-
-  async function recorded(): Promise<boolean> {
-    let value: string;
-    try {
-      value = await readFile(file, "utf8");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
-      throw error;
-    }
-    if (value.slice(1) !== fingerprint) {
-      throw new ApiError(409, "viewing_conflict", "This viewing has different playback data.");
-    }
-    if (value !== "1" + fingerprint) throw uncertain();
-    return true;
-  }
-
-  if (await recorded()) return;
-  if ((await readdir(dir)).length >= 32768) {
-    throw new ApiError(507, "completion_limit", "Playback receipt storage is full.");
-  }
-  // A crash during preparation can leave only a private temporary file,
-  // never an empty published claim. link() is exclusive across processes.
-  const temp = path.join(dir, ".prepare-" + randomUUID());
-  const handle = await open(temp, "wx", 0o600);
+  const { DatabaseSync: Database } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+  const db: DatabaseSync = new Database(path.join(stateDir, "playback-receipts.sqlite"));
   try {
-    await handle.writeFile("0" + fingerprint);
-    await handle.sync();
-    try {
-      await link(temp, file);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      if (await recorded()) return;
-      throw uncertain();
+    db.exec(`PRAGMA busy_timeout=1000; PRAGMA synchronous=EXTRA;
+      CREATE TABLE IF NOT EXISTS receipts(
+        owner TEXT, id TEXT, fingerprint TEXT, confirmed INTEGER DEFAULT 0,
+        PRIMARY KEY(owner,id)) WITHOUT ROWID;
+      BEGIN IMMEDIATE`);
+    const existing = db.prepare("SELECT fingerprint,confirmed FROM receipts WHERE owner=? AND id=?").get(owner, key);
+    if (existing) {
+      if (existing.fingerprint !== fingerprint) {
+        throw new ApiError(409, "viewing_conflict", "This viewing has different playback data.");
+      }
+      if (existing.confirmed !== 1) {
+        // Even unchanged watch history cannot disprove a successful stop.
+        throw new ApiError(409, "viewing_uncertain", "Playback confirmation is unavailable.");
+      }
+      return;
     }
-    try {
-      const directory = await open(dir, "r");
-      try { await directory.sync(); } finally { await directory.close(); }
-    } catch (error) {
-      await unlink(file);
-      throw error;
+    const full = () => Number(db.prepare("SELECT COUNT(*) AS n FROM receipts").get()?.n) >= policy.limit;
+    if (full()) {
+      const remove = db.prepare("DELETE FROM receipts WHERE owner=?");
+      for (const row of db.prepare("SELECT DISTINCT owner FROM receipts").all()) {
+        if (typeof row.owner === "string" && row.owner !== owner && policy.expired(row.owner)) {
+          remove.run(row.owner);
+        }
+      }
+      if (full()) throw new ApiError(507, "completion_limit", "Playback receipt storage is full.");
     }
+    (policy.sync ?? syncDirectory)(path.dirname(stateDir));
+    (policy.sync ?? syncDirectory)(stateDir);
+    db.prepare("INSERT INTO receipts(owner,id,fingerprint) VALUES(?,?,?)").run(owner, key, fingerprint);
+    db.exec("COMMIT");
     try {
       await deliver();
     } catch (error) {
+      // Only explicit rejection permits another attempt. Never time out an
+      // active claim or retry an ambiguous stop over a later viewing.
       if (error instanceof UpstreamError && (error.kind === "unauthorized" ||
           (error.status && error.status >= 400 && error.status < 500 && error.status !== 408))) {
-        await unlink(file);
+        db.prepare("DELETE FROM receipts WHERE owner=? AND id=?").run(owner, key);
       }
       throw error;
     }
-    const result = await handle.write("1", 0);
-    if (result.bytesWritten !== 1) throw uncertain();
-    await handle.sync();
+    const result = db.prepare("UPDATE receipts SET confirmed=1 WHERE owner=? AND id=?").run(owner, key);
+    if (result.changes !== 1) throw new ApiError(409, "viewing_uncertain", "Playback confirmation is unavailable.");
   } finally {
-    await handle.close();
-    await unlink(temp);
+    db.close();
   }
 }
