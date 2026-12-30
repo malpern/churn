@@ -552,6 +552,35 @@ it.concurrent("binds a local grant during a registration gap to the returning de
   expect(build().claim("second", keys, ["later"])).toEqual([]);
 });
 
+it.concurrent("a returning registration covers a peer that later unregisters", ctx => {
+  const { store, alerts, build } = fixture(ctx);
+  const keys = ["movie:12"];
+  const phone = store.get("ada-phone")!;
+  store.remove(phone.deviceId);
+  expect(alerts.claim(phone.deviceId, keys, ["first"])).toEqual(keys);
+  store.put({...phone, deviceId:"ada-mac"});
+  store.put(phone);
+  alerts.registered();
+  store.remove("ada-mac");
+  expect(build().claim("ada-mac",keys,["peer"])).toEqual([]);
+});
+
+it.concurrent("full peer capacity keeps the destination and defers uncertain claims", ctx => {
+  const { store, build } = fixture(ctx);
+  const alerts = build({device:10,total:1});
+  const keys = ["movie:12"];
+  const phone = store.get("ada-phone")!;
+  store.remove(phone.deviceId);
+  expect(alerts.claim(phone.deviceId, keys, ["first"])).toEqual(keys);
+  store.put({...phone, deviceId:"ada-mac"});
+  store.put(phone);
+  alerts.registered();
+  store.remove("ada-mac");
+  expect(() => build().claim("ada-mac",keys,["peer"])).toThrow("Too many");
+  store.put({...phone, deviceId:"ada-mac"});
+  expect(build().claim("ada-mac",keys,["peer"])).toEqual([]);
+});
+
 it.concurrent("a local grant binds once even across restart and registration rotation", ctx => {
   const { store, build } = fixture(ctx);
   const limits = {device: 10, total: 10, destinations: 2};

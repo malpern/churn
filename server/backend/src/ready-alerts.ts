@@ -58,7 +58,7 @@ interface Pending {
 interface Decision { deviceId: string; at: number; granted: boolean }
 
 // Numeric entries are local claims or deliveries from before destination tracking.
-type DestinationReceipt = { at: number; local: boolean };
+type DestinationReceipt = { at: number; local: boolean; overflow?: boolean };
 type Delivery = number | { at: number; destinations: string[]; local?: boolean };
 
 function destination(record: SignInAlertRegistration): string {
@@ -157,7 +157,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
           const at = isObject(raw) ? raw.at : raw;
           const local = isObject(raw) && raw.local === true;
           if (!/^[a-f0-9]{128}$/.test(address) || typeof at !== "number" || !Number.isFinite(at)) throw new Error("invalid destination receipt");
-          if (now() - at <= REMEMBER_MS) times.set(address, { at, local });
+          if (now() - at <= REMEMBER_MS) times.set(address, { at, local, ...(isObject(raw) && raw.overflow === true ? {overflow:true} : {}) });
         }
         if (times.size) accepted.set(key, times);
       }
@@ -331,6 +331,19 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       const title = pending.get(key);
       if (title && devices.size > 0) title.announced = true;
       for (const [deviceId, time] of devices) if (!owners.has(deviceId) || at - (typeof time === "number" ? time : time.at) > REMEMBER_MS) untell(key, deviceId);
+      if (devices.size === 0) told.delete(key);
+    }
+    const available = capacity(owners);
+    const peers = new Map<string,string[]>();
+    for (const registration of store.list()) {
+      const owner = owners.get(registration.deviceId);
+      if (!owner) continue;
+      const address = addressFor(registration, owner);
+      const ids = peers.get(address) ?? [];
+      ids.push(registration.deviceId);
+      peers.set(address, ids);
+    }
+    for (const [key, devices] of told) {
       // Numeric receipts predate destination tracking or were issued while
       // the phone had no registration. Preserve the original expiry.
       for (const [deviceId, time] of devices) {
@@ -339,13 +352,20 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         const record = store.get(deviceId);
         if (!owner || !record) continue;
         const address = addressFor(record, owner);
+        const additional = (peers.get(address) ?? []).filter(id => !devices.has(id));
+        const overflow = additional.length > 0 && !available.fits(additional, owner);
+        for (const peer of overflow ? [] : additional) {
+          devices.set(peer, { at: time, destinations: [destination(record)], local: true });
+          available.use(peer, 1);
+        }
         // Binding replaces the slot already reserved by the numeric receipt.
         devices.set(deviceId, { at: time, destinations: [destination(record)], local: true });
         const entries = accepted.get(key) ?? new Map<string, DestinationReceipt>();
-        entries.set(address, { at: Math.max(time, entries.get(address)?.at ?? time), local: true });
+        const previous = entries.get(address);
+        entries.set(address, { at: Math.max(time, previous?.at ?? time), local: true,
+          ...(overflow || previous?.overflow ? {overflow:true} : {}) });
         accepted.set(key, entries);
       }
-      if (devices.size === 0) told.delete(key);
     }
     room = capacity(owners);
     return owners;
@@ -374,6 +394,15 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     if (ids) check(Array.from(decisions.values(), d => d.deviceId), fresh.length);
     const grants = new Set(fresh.filter(key => !alreadyTold(key, deviceId, owner)));
     const prefix = createHash("sha256").update(owner).digest("hex");
+    // At saturation we can remember the destination but not every session
+    // sharing it. Ask unregistered claimants to retry after registering.
+    if (!store.get(deviceId)) for (const key of grants) {
+      for (const [address, receipt] of accepted.get(key) ?? []) {
+        if (receipt.overflow && address.startsWith(prefix)) {
+          throw new ApiError(429, "ready_claim_limit", "Too many pending alert receipts. Try again later.");
+        }
+      }
+    }
     if (grants.size && !room?.hasRoom(prefix, grants.size)) {
       throw new ApiError(429, "ready_claim_limit", "Too many pending alert receipts. Try again later.");
     }
