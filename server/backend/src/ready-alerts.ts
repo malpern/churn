@@ -58,7 +58,7 @@ interface Pending {
 interface Decision { deviceId: string; at: number; granted: boolean }
 
 // Numeric entries are local claims or deliveries from before destination tracking.
-type DestinationReceipt = { at: number; local: boolean; overflow?: boolean };
+type DestinationReceipt = { at: number; local: boolean; kind?: string; overflow?: boolean };
 type Delivery = number | { at: number; destinations: string[]; local?: boolean };
 
 function destination(record: SignInAlertRegistration): string {
@@ -158,7 +158,9 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
           const at = isObject(raw) ? raw.at : raw;
           const local = isObject(raw) && raw.local === true;
           if (!/^[a-f0-9]{128}$/.test(address) || typeof at !== "number" || !Number.isFinite(at)) throw new Error("invalid destination receipt");
-          if (now() - at <= REMEMBER_MS) times.set(address, { at, local, ...(isObject(raw) && raw.overflow === true ? {overflow:true} : {}) });
+          if (now() - at <= REMEMBER_MS) times.set(address, { at, local,
+            ...(isObject(raw) && typeof raw.kind === "string" ? {kind:raw.kind} : {}),
+            ...(isObject(raw) && raw.overflow === true ? {overflow:true} : {}) });
         }
         if (times.size) accepted.set(key, times);
       }
@@ -210,9 +212,10 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     return createHash("sha256").update(userId).digest("hex") + destination(record);
   }
 
-  function remember(key: string, address: string, local = false): void {
+  function remember(key: string, address: string, deviceId: string, local = false): void {
     const entries = accepted.get(key) ?? new Map<string, DestinationReceipt>();
-    if (!entries.get(address)?.local) entries.set(address, { at: now(), local });
+    const kind = options.devices().find(d => d.deviceId === deviceId)?.deviceKind;
+    if (!entries.get(address)?.local) entries.set(address, { at: now(), local, ...(kind ? {kind} : {}) });
     accepted.set(key, entries);
   }
 
@@ -335,6 +338,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       if (devices.size === 0) told.delete(key);
     }
     const available = capacity(owners);
+    let kinds: Map<string,string | undefined> | undefined;
     const peers = new Map<string,string[]>();
     for (const registration of store.list()) {
       const owner = owners.get(registration.deviceId);
@@ -357,7 +361,9 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         devices.set(deviceId, { at: time, destinations: [destination(record)], local: true });
         const entries = accepted.get(key) ?? new Map<string, DestinationReceipt>();
         const previous = entries.get(address);
-        entries.set(address, { at: Math.max(time, previous?.at ?? time), local: true,
+        kinds ??= new Map(options.devices().map(d => [d.deviceId,d.deviceKind]));
+        const kind = kinds.get(deviceId) ?? previous?.kind;
+        entries.set(address, { at: Math.max(time, previous?.at ?? time), local: true, ...(kind ? {kind} : {}),
           ...(previous?.overflow ? {overflow:true} : {}) });
         accepted.set(key, entries);
       }
@@ -411,6 +417,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     // At saturation we can remember the destination but not every session
     // sharing it. A rotated token cannot disprove an earlier association.
     const registered = store.get(deviceId);
+    const kind = registered ? undefined : options.devices().find(d => d.deviceId === deviceId)?.deviceKind;
     for (const key of grants) {
       const entries = accepted.get(key);
       if (!entries) continue;
@@ -418,7 +425,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       if (prior.some(([,receipt]) => receipt.overflow)) {
         throw new ApiError(429, "ready_claim_limit", "Too many pending alert receipts. Try again later.");
       }
-      if (!registered && prior.length) {
+      if (!registered && prior.some(([,r]) => !kind || !r.kind || r.kind === kind)) {
         throw new ApiError(503, "ready_push_pending", "Alert registration pending. Try again.");
       }
     }
@@ -525,7 +532,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         const arrival = pending.get(key);
         if (arrival) arrival.announced = true;
         if (!accepted.get(key)?.has(receipt)) room?.count(receipt);
-        remember(key, receipt);
+        remember(key, receipt, record.deviceId);
         if (overflow) accepted.get(key)!.get(receipt)!.overflow = true;
         for (const recipient of recipients) tell(key, recipient.deviceId, recipient);
         return;
@@ -553,7 +560,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
   async function check(): Promise<void> {
     if (!historyAvailable) return;
     const people = audience(true);
-    if (people.length === 0) return;
+    if (!people.length && !told.size && !accepted.size) return;
     let activity: ActivityResponse;
     try {
       activity = await options.activity();
@@ -683,7 +690,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
           room?.count(address ?? createHash("sha256").update(owner).digest("hex"));
           room?.use(deviceId,1);
           tell(key, deviceId);
-          if (address) remember(key, address, true);
+          if (address) remember(key, address, deviceId, true);
           mine.push(key);
         }
         if (registration && address && (granted || !told.get(key)?.has(deviceId))) {

@@ -104,6 +104,42 @@ it.concurrent("leaves a title to an app that announces it itself", async (ctx) =
   expect(alerts.claim("ada-mac", ["movie:329865", "movie:1"])).toEqual(["movie:1"]);
 });
 
+for (const local of [true,false]) it.concurrent("a phone delivery never blocks a local-only Mac, local "+local, async ctx => {
+  const { store, state, alerts, build, pass } = fixture(ctx);
+  store.remove("ada-mac");
+  const keys = ["movie:329865"];
+  state.downloads = [movie];
+  await pass(MINUTE);
+  state.downloads = [];
+  state.libraries.ada = [inLibrary("Movie",329865,"first")];
+  if (local) expect(alerts.claim("ada-phone",keys,["phone"])).toEqual(keys);
+  await pass(2*MINUTE);
+  const batch = [...keys, "movie:12"];
+  expect(build().claim("ada-mac",batch,["one","two"])).toEqual(batch);
+});
+
+it.concurrent("separates two arrivals even with no push audience between them", async ctx => {
+  const { state, store, alerts, pass, build } = fixture(ctx);
+  const phone = state.signedIn[0]!;
+  const registration = store.get(phone.deviceId)!;
+  const keys = ["series:403294"];
+  state.signedIn = [phone];
+  state.downloads = [show];
+  await pass(MINUTE);
+  state.downloads = [];
+  await pass(MINUTE);
+  expect(alerts.claim(phone.deviceId,keys,["one"])).toEqual(keys);
+  state.signedIn = [];
+  store.remove(phone.deviceId);
+  state.downloads = [show];
+  await pass(MINUTE);
+  state.downloads = [];
+  await pass(MINUTE);
+  state.signedIn = [{...phone,deviceId:"next"}];
+  store.put({...registration,deviceId:"next"});
+  expect(build().claim("next",keys,["two"])).toEqual(keys);
+});
+
 it.concurrent("sends one notice for a batch of episodes, and another for a later batch", async (ctx) => {
   const { state, requests, pass } = fixture(ctx);
   state.signedIn = state.signedIn.slice(0, 1);
