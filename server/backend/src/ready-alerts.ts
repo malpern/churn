@@ -383,6 +383,12 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       const ids = peers.get(address);
       if (!ids) continue;
       const devices = told.get(key) ?? new Map<string, Delivery>();
+      if (receipt.local) for (const id of ids) {
+        const prior = devices.get(id);
+        if (prior && typeof prior !== "number" && !prior.local) {
+          devices.set(id,{...prior,at:Math.max(prior.at,receipt.at),local:true});
+        }
+      }
       const additional = ids.filter(id => !devices.has(id));
       if (!additional.length) continue;
       const owner = owners.get(additional[0]!)!;

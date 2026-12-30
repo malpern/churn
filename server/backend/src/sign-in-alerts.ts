@@ -152,15 +152,19 @@ export function createSignInAlertStore(options: { stateDir: string; bindingLimit
   }
 
   const address = (r: SignInAlertRegistration) => JSON.stringify([r.token.toLowerCase(), r.environment, r.bundleId]);
-  function bind(record: SignInAlertRegistration, owner: string) {
+  function bind(record: SignInAlertRegistration, owner: string, migration = false) {
     if (!options.pairedAt) return;
     const paired = options.pairedAt(record.deviceId);
     if (paired === undefined) throw new Error("Expired alert registration");
     const destination = createHash("sha256").update(address(record)).digest("hex");
     const last = bindings.get(destination);
     if (last && paired <= last.paired) {
+      if (migration && paired === last.paired && last.owner !== owner) {
+        // Tied legacy sessions have no trustworthy winner. Require a fresh pairing.
+        bindings.set(destination,{destination,owner:"",paired});
+      }
       if (last.owner !== owner) throw new Error("Alert registration from older pairing");
-      return last;
+      return;
     }
     // Never evict an older destination to make room. Ownership changes
     // at an existing address must still displace the previous viewer.
@@ -185,6 +189,11 @@ export function createSignInAlertStore(options: { stateDir: string; bindingLimit
       const active = ownerOf(record.deviceId);
       const owner = record.ownerId ?? active;
       if (!active || owner !== active) records.delete(record.deviceId);
+      else {
+        // Preserve ordering even if the cleanup below quarantines all senders.
+        try { bind(record,active,true); }
+        catch { records.delete(record.deviceId); }
+      }
       owners.set(key, owners.has(key) && owners.get(key) !== owner ? undefined : owner);
     }
     for (const record of records.values()) {
@@ -224,7 +233,7 @@ export function createSignInAlertStore(options: { stateDir: string; bindingLimit
         }
       }
       const displaced = [...before.keys()].filter(id => !next.has(id));
-      if (displaced.length) {
+      if (binding || displaced.length) {
         records = new Map(next);
         try {
           appendFileSync(revoked, (binding ? JSON.stringify(binding)+"\n" : "") + displaced.map(id => JSON.stringify([id, before.get(id)?.generation ?? null]) + "\n").join(""), {mode:0o600, flush:true});

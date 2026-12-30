@@ -374,6 +374,31 @@ describe("the sign-in alert sender", () => {
     expect(() => createSignInAlertStore(options).put(record("old"))).toThrow("older pairing");
   });
 
+  it("retains pairing order when legacy owners conflict", () => {
+    const stateDir = tempDir();
+    const legacy = createSignInAlertStore({stateDir});
+    legacy.put(record("current"));
+    legacy.put(record("old"));
+    const options = {stateDir,ownerOf:(id:string)=>id,pairedAt:(id:string)=>id==="old"?1:2};
+    expect(createSignInAlertStore(options).list()).toEqual([]);
+    const next = createSignInAlertStore(options);
+    expect(() => next.put(record("old"))).toThrow("older pairing");
+    next.put(record("current"));
+    expect(next.list()).toMatchObject([record("current")]);
+  });
+
+  it("journals a new owner even after the old owner unregistered", () => {
+    const stateDir = tempDir();
+    const options = {stateDir,ownerOf:(id:string)=>id,pairedAt:(id:string)=>id==="old"?1:2};
+    const store = createSignInAlertStore(options);
+    store.put(record("old"));
+    store.remove("old");
+    chmodSync(stateDir,0o500);
+    try { expect(() => store.put(record("current"))).toThrow(); }
+    finally { chmodSync(stateDir,0o700); }
+    expect(() => createSignInAlertStore(options).put(record("old"))).toThrow("older pairing");
+  });
+
   it("keeps newer ownership over stale journal entries without evicting at capacity", () => {
     const stateDir = tempDir();
     const options = {stateDir, ownerOf:(id:string)=>id, pairedAt:(id:string)=>id==="old"?1:2,

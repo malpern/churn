@@ -655,7 +655,7 @@ it.concurrent("a denied claim stays delivered when the destination goes away", c
   expect(build().claim("ada-mac",keys,["next"])).toEqual([]);
 });
 
-it.concurrent("a shared local alert supersedes a peer's earlier push across restart", async ctx => {
+for (const late of [true,false]) it.concurrent("shared local alert supersedes earlier push, late peer "+late, async ctx => {
   const {state,store,pass,requests,alerts,build} = fixture(ctx);
   const phone = state.signedIn[0]!;
   const original = store.get(phone.deviceId)!;
@@ -667,9 +667,13 @@ it.concurrent("a shared local alert supersedes a peer's earlier push across rest
   await pass(2*MINUTE);
   expect(requests).toHaveLength(1);
   state.signedIn.push({...phone,deviceId:"other"});
-  for (const deviceId of [phone.deviceId,"other"]) store.put({...original,deviceId,token:token(9)});
+  for (const deviceId of late ? ["other"] : [phone.deviceId,"other"]) store.put({...original,deviceId,token:token(9)});
   const keys = ["movie:329865"];
   expect(alerts.claim("other",keys,["new"])).toEqual(keys);
+  if (late) {
+    store.put({...original,token:token(9)});
+    alerts.registered();
+  }
   store.put({...original,token:token(10)});
   await pass(MINUTE,build());
   expect(requests).toHaveLength(1);
