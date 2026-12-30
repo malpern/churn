@@ -36,6 +36,10 @@ it("distinguishes explicit rejection from a lost upstream response", async () =>
     await expect(finish("timeout")).rejects.toMatchObject({ kind: "unreachable" });
     await expect(finish("timeout")).rejects.toMatchObject({ code: "viewing_uncertain" });
     expect(send).toHaveBeenCalledTimes(3);
+    send.mockRejectedValueOnce(new UpstreamError("jellyfin", "http", "proxy lost response", 499));
+    await expect(finish("proxy")).rejects.toMatchObject({ status: 499 });
+    await expect(finish("proxy")).rejects.toMatchObject({ code: "viewing_uncertain" });
+    expect(send).toHaveBeenCalledTimes(4);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

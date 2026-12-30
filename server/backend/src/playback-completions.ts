@@ -101,7 +101,7 @@ export async function completeOnce(
   } catch (error) {
     // Never release a claim on an ambiguous result.
     if (error instanceof UpstreamError && (error.kind === "unauthorized" ||
-        (error.status && error.status >= 400 && error.status < 500 && error.status !== 408))) {
+        (error.kind === "http" && error.status === 429))) {
       settle("DELETE FROM receipts WHERE owner=? AND id=? AND fingerprint=? AND confirmed=0");
     }
     throw error;
