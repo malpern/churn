@@ -656,3 +656,31 @@ it.concurrent("reserves per-session space for a shared destination before sendin
   await pass(MINUTE,alerts);
   expect(requests).toHaveLength(1);
 });
+
+it.concurrent("an in-flight push cannot downgrade a local delivery to the same destination", async ctx => {
+  const { state, store, pass, build, requests, alerts } = fixture(ctx);
+  const phone = state.signedIn[0]!;
+  const registration = store.get(phone.deviceId)!;
+  const keys = ["movie:329865"];
+  state.signedIn = [phone, {...phone,deviceId:"local"}];
+  state.downloads = [movie];
+  await pass(MINUTE);
+  state.downloads = [];
+  state.libraries.ada = [inLibrary("Movie",329865,"first")];
+  let granted: string[] | undefined;
+  state.onSend = async () => {
+    granted = alerts.claim("local",keys,["first"]);
+    store.put({...registration,deviceId:"local"});
+    alerts.registered();
+    return {status:200};
+  };
+  await pass(2*MINUTE);
+  expect(granted).toEqual(keys);
+  state.onSend = undefined;
+  state.signedIn = [{...phone,deviceId:"replacement"}];
+  store.put({...registration,deviceId:"replacement"});
+  expect(build().claim("replacement",keys,["next"])).toEqual([]);
+  store.put({...registration,deviceId:"replacement",token:token(12)});
+  await pass(MINUTE,build());
+  expect(requests).toHaveLength(1);
+});

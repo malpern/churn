@@ -211,7 +211,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
 
   function remember(key: string, address: string, local = false): void {
     const entries = accepted.get(key) ?? new Map<string, DestinationReceipt>();
-    entries.set(address, { at: now(), local });
+    if (!entries.get(address)?.local) entries.set(address, { at: now(), local });
     accepted.set(key, entries);
   }
 
@@ -450,7 +450,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         // Local delivery is suppressed, but another APNs address is eligible.
         const arrival = pending.get(key);
         if (arrival) arrival.announced = true;
-        room?.count(receipt);
+        if (!accepted.get(key)?.has(receipt)) room?.count(receipt);
         remember(key, receipt);
         for (const recipient of recipients) tell(key, recipient.deviceId, recipient);
         return;
