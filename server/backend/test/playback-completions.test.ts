@@ -170,6 +170,26 @@ it("holds no database handles during concurrent upstream stops", async () => {
 import { createMemorySessionStore, hashSessionId } from "../src/auth.js";
 import { writeFile } from "node:fs/promises";
 
+it.each([1,2])("retains receipts if storage sync %i fails", async step => {
+  const stateDir = await mkdtemp(join(tmpdir(),"churn-durability-"));
+  const paths: string[] = [];
+  const store = createMemorySessionStore({stateDir, ttlMs:60000, sweepIntervalMs:0,
+    syncReceiptState: async (file:string) => {
+      paths.push(file);
+      if (paths.length === step) throw Error("disk unavailable");
+    },
+  });
+  try {
+    store.create({id:"1", name:"Sam", isAdmin:false},"token");
+    await store.flush();
+    expect(await store.receiptOwners()).toBeUndefined();
+    expect(paths).toEqual([join(stateDir,"auth-state.json"),stateDir].slice(0,step));
+  } finally {
+    await store.close();
+    await rm(stateDir,{recursive:true,force:true});
+  }
+});
+
 it("retains playback owners until revocation is durable", async () => {
   const stateDir = await mkdtemp(join(tmpdir(), "churn-owners-"));
   const store = createMemorySessionStore({ stateDir, ttlMs: 60000, sweepIntervalMs: 0, flushDebounceMs: 60000 });

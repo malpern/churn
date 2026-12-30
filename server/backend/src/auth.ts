@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import type { FastifyRequest } from "fastify";
@@ -134,7 +134,13 @@ export interface SessionStore {
   close(): Promise<void>;
 }
 
+async function syncReceiptState(file: string) {
+  const handle = await open(file, "r");
+  try { await handle.sync(); } finally { await handle.close(); }
+}
+
 interface MemorySessionStoreOptions {
+  syncReceiptState?: typeof syncReceiptState;
   ttlMs: number;
   /** Persist profiles and sessions under this directory. */
   stateDir?: string;
@@ -512,6 +518,11 @@ export function createMemorySessionStore(options: MemorySessionStoreOptions): Se
       const read = writeChain.then(async () => {
         const saved = parsePersistedAuthState(JSON.parse(await readFile(stateFile, "utf8")));
         if (!saved) return undefined;
+        // Make the snapshot and its rename durable before forgetting a
+        // receipt. On any sync failure we retain every session's history.
+        const sync = options.syncReceiptState ?? syncReceiptState;
+        await sync(stateFile);
+        await sync(path.dirname(stateFile));
         for (const record of saved.sessions) owners.add(record.idHash);
         for (const id of sessions.keys()) owners.add(id);
         return owners;
