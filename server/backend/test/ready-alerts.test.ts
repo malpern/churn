@@ -684,3 +684,35 @@ it.concurrent("an in-flight push cannot downgrade a local delivery to the same d
   await pass(MINUTE,build());
   expect(requests).toHaveLength(1);
 });
+
+it.concurrent("binding another grant preserves its newer expiry", ctx => {
+  const { state, store, build, alerts } = fixture(ctx);
+  const phone = state.signedIn[0]!;
+  const record = store.get(phone.deviceId)!;
+  const keys = ["movie:3"];
+  expect(alerts.claim(phone.deviceId,keys,["first"])).toEqual(keys);
+  state.now += 29*86400000;
+  state.signedIn = [{...phone,deviceId:"second"}];
+  expect(alerts.claim("second",keys,["late"])).toEqual(keys);
+  store.put({...record,deviceId:"second"});
+  alerts.registered();
+  state.now += 2*86400000;
+  state.signedIn = [{...phone,deviceId:"third"}];
+  store.put({...record,deviceId:"third"});
+  expect(build().claim("third",keys,["next"])).toEqual([]);
+});
+
+it.concurrent("expiry on the final recipient read cancels delivery", async ctx => {
+  const { state, requests, pass } = fixture(ctx);
+  state.signedIn = state.signedIn.slice(0,1);
+  state.downloads = [movie];
+  await pass(MINUTE);
+  state.downloads = [];
+  state.libraries.ada = [inLibrary("Movie",329865,"first")];
+  state.onLibrary = async () => {
+    let reads = 0;
+    state.devices = () => ++reads === 1 ? state.signedIn : [];
+  };
+  await pass(2*MINUTE);
+  expect(requests).toHaveLength(0);
+});

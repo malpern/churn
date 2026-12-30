@@ -336,14 +336,10 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         const record = store.get(deviceId);
         if (!owner || !record) continue;
         const address = addressFor(record, owner);
-        if (accepted.get(key)?.has(address)) {
-          devices.set(deviceId, { at: time, destinations: [destination(record)], local: true });
-          continue;
-        }
         // Binding replaces the slot already reserved by the numeric receipt.
         devices.set(deviceId, { at: time, destinations: [destination(record)], local: true });
         const entries = accepted.get(key) ?? new Map<string, DestinationReceipt>();
-        entries.set(address, { at: time, local: true });
+        entries.set(address, { at: Math.max(time, entries.get(address)?.at ?? time), local: true });
         accepted.set(key, entries);
       }
       if (devices.size === 0) told.delete(key);
@@ -420,7 +416,9 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     const delivery = JSON.stringify(["address", address, key]);
     const receipt = addressFor(record, owner);
     if (sending.has(delivery) || delivered(key, record, owner) || !room?.hasRoom(receipt, 1)) return;
-    const recipients = audience().filter(entry => destination(entry.record) === address).map(entry => entry.record);
+    const recipients = audience().filter(entry => entry.device.userId === owner &&
+      destination(entry.record) === address).map(entry => entry.record);
+    if (!recipients.some(r => r.deviceId === record.deviceId && sameRegistration(r,record))) return;
     const extra = recipients.map(r => r.deviceId).filter(id => !told.get(key)?.has(id));
     if (!room.fits(extra,owner)) return;
     for (const id of extra) room.use(id,1);
