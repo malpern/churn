@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
@@ -88,6 +88,27 @@ it.concurrent("tells each person's phone and Mac once, when their library has it
     payload: { aps: { alert: { title: "Arrival", body: "Ready to watch." }, "thread-id": "ready" }, churnReady: { key: "movie:329865" } },
   });
   expect(statSync(path.join(stateDir, "ready-alerts.json")).mode & 0o777).toBe(0o600);
+});
+
+it.concurrent("restart treats a dispatched push as delivered when saving the reply failed", async ctx => {
+  const {state,pass,requests,build,stateDir} = fixture(ctx);
+  state.signedIn = [state.signedIn[0]!];
+  state.downloads = [movie];
+  await pass(MINUTE);
+  state.downloads = [];
+  state.libraries.ada = [inLibrary("Movie",329865,"first")];
+  state.onSend = async () => {
+    chmodSync(stateDir,0o500);
+    return {status:200};
+  };
+  try { await pass(2*MINUTE); }
+  finally { chmodSync(stateDir,0o700); }
+  state.onSend = undefined;
+  expect(requests).toHaveLength(1);
+  const restarted = build();
+  await pass(2*MINUTE,restarted);
+  expect(requests).toHaveLength(1);
+  expect(restarted.claim("ada-phone",["movie:329865"],["retry"])).toEqual([]);
 });
 
 it.concurrent("leaves a title to an app that announces it itself", async (ctx) => {

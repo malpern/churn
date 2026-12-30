@@ -399,6 +399,19 @@ describe("the sign-in alert sender", () => {
     expect(() => createSignInAlertStore(options).put(record("old"))).toThrow("older pairing");
   });
 
+  it("quarantines live pairing ties across restart", () => {
+    const options = {stateDir:tempDir(),ownerOf:(id:string)=>id,pairedAt:(id:string)=>id==="fresh"?2:1};
+    const store = createSignInAlertStore(options);
+    store.put(record("old"));
+    expect(() => store.put(record("new"))).toThrow("older pairing");
+    expect(store.list()).toEqual([]);
+    const next = createSignInAlertStore(options);
+    expect(next.list()).toEqual([]);
+    expect(() => next.put(record("old"))).toThrow("older pairing");
+    next.put(record("fresh"));
+    expect(next.list()).toMatchObject([record("fresh")]);
+  });
+
   it("keeps newer ownership over stale journal entries without evicting at capacity", () => {
     const stateDir = tempDir();
     const options = {stateDir, ownerOf:(id:string)=>id, pairedAt:(id:string)=>id==="old"?1:2,
@@ -432,11 +445,11 @@ describe("the sign-in alert sender", () => {
     expect(createSignInAlertStore(options).get("old")).toMatchObject(record("old"));
   });
 
-  it("never restores the previous account from an ambiguous legacy destination after expiry", () => {
+  it.each([{}, {ownerId:"bob"}])("rejects an expired conflicting legacy owner %j", extra => {
     const stateDir = tempDir();
     const legacy = createSignInAlertStore({stateDir});
     legacy.put(record("old"));
-    legacy.put(record("new"));
+    legacy.put({...record("new"),...extra});
     const options = {stateDir,ownerOf:(id:string)=>id==="new"?undefined:"ada",pairedAt:(id:string)=>id==="old"?1:4,now:()=>3};
     const next = createSignInAlertStore(options);
     expect(next.list()).toEqual([]);

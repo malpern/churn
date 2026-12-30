@@ -71,7 +71,8 @@ export function createSignInAlertStore(options: { stateDir: string; now?:()=>num
         !("paired" in entry) || typeof entry.paired !== "number") throw new Error("Invalid alert binding");
     const current = bindings.get(entry.destination);
     if (current && current.paired === entry.paired && current.owner !== entry.owner) {
-      throw new Error("Conflicting alert owners");
+      bindings.set(entry.destination,{destination:entry.destination,owner:"",paired:entry.paired});
+      return true;
     }
     if (!current || current.paired < entry.paired) bindings.set(entry.destination, entry as Binding);
     return true;
@@ -161,9 +162,11 @@ export function createSignInAlertStore(options: { stateDir: string; now?:()=>num
     const last = bindings.get(destination);
     if (last && paired <= last.paired) {
       const conflict = last.owner !== owner || (last.device && last.device !== record.deviceId);
-      if (migration && paired === last.paired && conflict) {
+      if (paired === last.paired && conflict) {
         // Tied legacy sessions have no trustworthy winner. Require a fresh pairing.
-        bindings.set(destination,{destination,owner:"",paired});
+        const quarantine = {destination,owner:"",paired};
+        bindings.set(destination,quarantine);
+        if (!migration) return quarantine;
       }
       if (paired < last.paired || conflict) throw new Error("Alert registration from older pairing");
       return;
@@ -186,15 +189,16 @@ export function createSignInAlertStore(options: { stateDir: string; now?:()=>num
     // match can disambiguate it from a different account on this phone.
     const previousCount = records.size;
     const owners = new Map<string, string | undefined>();
+    const expired = new Map<string,string>();
+    const proven = new Map(bindings);
     for (const record of records.values()) {
       const key = address(record);
       const active = ownerOf(record.deviceId);
       const owner = record.ownerId ?? active;
       if (!active || owner !== active) {
-        if (!owner && options.pairedAt) {
-          const destination = destinationOf(record);
-          const paired = Math.max((options.now ?? Date.now)(), bindings.get(destination)?.paired ?? 0);
-          bindings.set(destination,{destination,owner:"",paired});
+        const destination = destinationOf(record);
+        if (options.pairedAt && (!owner || proven.get(destination)?.device !== record.deviceId)) {
+          expired.set(key,destination);
         }
         records.delete(record.deviceId);
       }
@@ -204,6 +208,13 @@ export function createSignInAlertStore(options: { stateDir: string; now?:()=>num
         catch { records.delete(record.deviceId); }
       }
       owners.set(key, owners.has(key) && owners.get(key) !== owner ? undefined : owner);
+    }
+    for (const [key,destination] of expired) {
+      // An expired legacy record has no trusted pairing time. Even a
+      // stored user ID does not prove which conflicting account came last.
+      if (owners.get(key) && bindings.get(destination)?.owner === owners.get(key)) continue;
+      const paired = Math.max((options.now ?? Date.now)(), bindings.get(destination)?.paired ?? 0);
+      bindings.set(destination,{destination,owner:"",paired});
     }
     for (const record of records.values()) {
       const owner = owners.get(address(record));
@@ -251,6 +262,10 @@ export function createSignInAlertStore(options: { stateDir: string; now?:()=>num
           persist();
           throw error;
         }
+      }
+      if (binding?.owner === "") {
+        persist();
+        throw new Error("Alert registration from older pairing");
       }
       next.set(record.deviceId, record);
       records = next;

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { openSync, fsyncSync, closeSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import type { ApnsSender } from "./apns.js";
@@ -58,7 +58,7 @@ interface Pending {
 interface Decision { deviceId: string; at: number; granted: boolean }
 
 // Numeric entries are local claims or deliveries from before destination tracking.
-type DestinationReceipt = { at: number; local: boolean; kind?: string; overflow?: true | string[] };
+type DestinationReceipt = { dispatching?: boolean; at: number; local: boolean; kind?: string; overflow?: true | string[] };
 type Delivery = number | { at: number; destinations: string[]; local?: boolean };
 
 function destination(record: SignInAlertRegistration): string {
@@ -119,7 +119,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
   let historyAvailable = true;
   const reservedDevices = new Map<string, string[]>();
   const reserved = new Map<string, string>();
-  const sending = new Map<string,{owner:string; key:string; guarded:Set<string>}>();
+  const sending = new Map<string,{at:number; recipients: SignInAlertRegistration[]; overflow:Set<string>; owner:string; key:string; guarded:Set<string>}>();
   const observeRegistration = new Set<(owners: Map<string,string>) => void>();
   let saved = "";
   let running: Promise<void> | undefined;
@@ -201,12 +201,34 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       accepted: Object.fromEntries([...accepted].map(([key, entries]) => [key, Object.fromEntries(entries)])),
       told: Object.fromEntries([...told].map(([key, devices]) => [key, Object.fromEntries(devices)])),
     };
+    // Disk-only reservations. A restart cannot distinguish a lost APNs
+    // reply from an accepted push. Recover these as delivered. While
+    // alive, defer claims and clear the reservation on an explicit refusal.
+    for (const [delivery,push] of sending) {
+      const address = reserved.get(delivery)!;
+      const {key,at,recipients,overflow} = push;
+      const entries = state.accepted![key] ??= {};
+      if (entries[address]) continue;
+      const kind = options.devices().find(d=>d.deviceId===recipients[0]?.deviceId)?.deviceKind;
+      entries[address] = {at, local:false, dispatching:true, ...(kind ? {kind} : {}),
+        ...(overflow.size ? {overflow:overflow.size>64 ? true : [...overflow]} : {})};
+      const devices = state.told[key] ??= {};
+      for (const {deviceId} of recipients) {
+        const prior = devices[deviceId];
+        if (typeof prior === "number" || prior?.local) continue;
+        const destinations = [...new Set([...(prior?.destinations ?? []),address.slice(64)])];
+        devices[deviceId] = {at,destinations:destinations.slice(-MAX_DESTINATIONS)};
+      }
+    }
     const next = JSON.stringify(state);
     if (next === saved) return;
     const temp = `${file}.${randomUUID()}.tmp`;
     try {
-      writeFileSync(temp, next, { mode: 0o600, flag: "wx" });
+      writeFileSync(temp, next, { mode: 0o600, flag: "wx", flush:true });
       renameSync(temp, file);
+      saved = "";
+      const fd = openSync(options.stateDir,"r");
+      try { fsyncSync(fd); } finally { closeSync(fd); }
       saved = next;
     } catch (error) {
       if (required) throw error;
@@ -525,8 +547,8 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     reservedDevices.set(delivery,extra);
     reserved.set(delivery, receipt);
     const guarded = new Set(recipients.map(r => JSON.stringify([r.deviceId,key])));
-    sending.set(delivery,{owner,key,guarded});
     const overflow = new Set<string>();
+    sending.set(delivery,{owner,key,guarded,at:now(),recipients,overflow});
     // Retain new sessions until APNs answers, even if they deregister first.
     function observe(owners: Map<string,string>) {
       for (const peer of store.list()) {
@@ -543,6 +565,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     }
     observeRegistration.add(observe);
     try {
+      persist(true);
       const result = await sender.send({
         environment: record.environment,
         token: record.token,
@@ -588,6 +611,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       reservedDevices.delete(delivery);
       reserved.delete(delivery);
       sending.delete(delivery);
+      persist();
     }
   }
 
