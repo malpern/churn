@@ -610,3 +610,20 @@ it.concurrent("tracks arrivals while all registrations are ambiguous", async ctx
   await pass(2 * MINUTE);
   expect(requests).toHaveLength(1);
 });
+
+it.concurrent("an unregistered claimant reserves its destination across restart", ctx => {
+  const { state, store, build } = fixture(ctx);
+  const limits = {device:10,total:10,destinations:1};
+  const phone = state.signedIn[0]!;
+  const record = store.get(phone.deviceId)!;
+  store.remove(phone.deviceId);
+  const keys = ["movie:1"];
+  expect(build(limits).claim(phone.deviceId,keys,["first"])).toEqual(keys);
+  const alerts = build(limits);
+  expect(() => alerts.claim("ada-mac",["movie:2"],["other"])).toThrow("Too many");
+  store.put(record);
+  alerts.registered();
+  state.signedIn = [{...phone,deviceId:"new"}];
+  store.put({...record,deviceId:"new"});
+  expect(build(limits).claim("new",keys,["last"])).toEqual([]);
+});

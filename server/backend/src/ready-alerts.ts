@@ -214,7 +214,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     accepted.set(key, entries);
   }
 
-  function capacity() {
+  function capacity(owners: Map<string, string>) {
     let total = 0;
     const accounts = new Map<string, number>();
     function count(address: string) {
@@ -223,15 +223,28 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       accounts.set(account, (accounts.get(account) ?? 0) + 1);
     }
     for (const entries of accepted.values()) for (const id of entries.keys()) count(id);
-    for (const id of reserved.values()) count(id);
+    const prefixes = new Map<string,string>();
+    for (const devices of told.values()) for (const [device, receipt] of devices) {
+      if (typeof receipt !== "number") continue;
+      const owner = owners.get(device);
+      if (!owner) continue;
+      const prefix = prefixes.get(owner) ?? createHash("sha256").update(owner).digest("hex");
+      prefixes.set(owner, prefix);
+      count(prefix);
+    }
     return {
       count,
       hasRoom(address: string, extra: number) {
-        return total + extra <= (options.decisionLimits?.destinations ?? 65536) &&
-          (accounts.get(address.slice(0, 64)) ?? 0) + extra <= 16384;
+        const prefix = address.slice(0, 64);
+        let inFlight = 0;
+        for (const id of reserved.values()) if (id.startsWith(prefix)) inFlight++;
+        return total + reserved.size + extra <= (options.decisionLimits?.destinations ?? 65536) &&
+          (accounts.get(address.slice(0, 64)) ?? 0) + inFlight + extra <= 16384;
       },
     };
   }
+
+  let room: ReturnType<typeof capacity> | undefined;
 
   function alreadyTold(key: string, deviceId: string, owner: string): boolean {
     const record = store.get(deviceId);
@@ -291,7 +304,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       for (const [address, time] of entries) if (at - time.at > REMEMBER_MS) entries.delete(address);
       if (!entries.size) accepted.delete(key);
     }
-    let room: ReturnType<typeof capacity> | undefined;
+    room = undefined;
     for (const [key, devices] of told) {
       const title = pending.get(key);
       if (title && devices.size > 0) title.announced = true;
@@ -308,15 +321,15 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
           devices.set(deviceId, { at: time, destinations: [destination(record)], local: true });
           continue;
         }
-        if (!(room ??= capacity()).hasRoom(address, 1)) continue;
+        // Binding replaces the slot already reserved by the numeric receipt.
         devices.set(deviceId, { at: time, destinations: [destination(record)], local: true });
         const entries = accepted.get(key) ?? new Map<string, DestinationReceipt>();
-        room.count(address);
         entries.set(address, { at: time, local: true });
         accepted.set(key, entries);
       }
       if (devices.size === 0) told.delete(key);
     }
+    room = capacity(owners);
     return owners;
   }
 
@@ -342,8 +355,8 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     const fresh = ids ? keys.filter((key, i) => !decisions.has(JSON.stringify([deviceId, key, ids[i]]))) : keys;
     if (ids) check(Array.from(decisions.values(), d => d.deviceId), fresh.length);
     const grants = new Set(fresh.filter(key => !alreadyTold(key, deviceId, owner)));
-    const registration = store.get(deviceId);
-    if (registration && grants.size && !capacity().hasRoom(addressFor(registration, owner), grants.size)) {
+    const prefix = createHash("sha256").update(owner).digest("hex");
+    if (grants.size && !room?.hasRoom(prefix, grants.size)) {
       throw new ApiError(429, "ready_claim_limit", "Too many pending alert receipts. Try again later.");
     }
     const extra = new Set(fresh.filter(key => !told.get(key)?.has(deviceId))).size;
@@ -384,7 +397,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     const address = destination(record);
     const delivery = JSON.stringify(["address", address, key]);
     const receipt = addressFor(record, owner);
-    if (sending.has(delivery) || delivered(key, record, owner) || !capacity().hasRoom(receipt, 1)) return;
+    if (sending.has(delivery) || delivered(key, record, owner) || !room?.hasRoom(receipt, 1)) return;
     const recipients = audience().filter(entry => destination(entry.record) === address).map(entry => entry.record);
     reserved.set(delivery, receipt);
     sending.add(delivery);
@@ -411,6 +424,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         // Local delivery is suppressed, but another APNs address is eligible.
         const arrival = pending.get(key);
         if (arrival) arrival.announced = true;
+        room?.count(receipt);
         remember(key, receipt);
         for (const recipient of recipients) tell(key, recipient.deviceId, recipient);
         return;
@@ -556,6 +570,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
           added.set(receipt, key);
         }
         if (granted) {
+          room?.count(address ?? createHash("sha256").update(owner).digest("hex"));
           tell(key, deviceId);
           if (address) remember(key, address, true);
           mine.push(key);
