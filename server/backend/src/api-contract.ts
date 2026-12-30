@@ -59,7 +59,11 @@ const routes: Record<string, Route> = {
   "POST /api/live-activity": { id: "registerLiveActivity", body: push },
   "DELETE /api/live-activity": { id: "removeLiveActivity" },
   "POST /api/sign-in-alerts": { id: "registerSignInAlerts", body: Type.Object({ ...push.properties, ready: Type.Optional(Type.Boolean()) }) },
-  "POST /api/ready-alerts/claim": { id: "claimReadyTitles", body: claim, result: claim },
+  "POST /api/ready-alerts/claim": { id: "claimReadyTitles", body: Type.Object({
+    keys: Type.Array(Type.String(), { maxItems: 200, description: "Use distinct title keys when supplying claimIds." }),
+    claimIds: Type.Optional(Type.Array(Type.String({ pattern: "^[A-Za-z0-9_-]{1,64}$" }),
+      { maxItems: 200, description: "One fresh ID per arrival in keys order. Reuse it only for retries of that arrival. Both arrays must have equal length." })),
+  }), result: claim },
   "DELETE /api/sign-in-alerts": { id: "removeSignInAlerts" },
   "GET /api/recommendations/movies": { id: "recommendedMovies", result: ref(models.RecommendationsResponse) },
   "GET /api/recommendations/similar/:tmdbId": { id: "similarMovies", result: ref(models.RecommendationsResponse) },
@@ -84,6 +88,15 @@ const routes: Record<string, Route> = {
   }) },
   "DELETE /api/your-ratings/:kind/:tmdbId": { id: "clearYourRating", result: ref(models.YourRatingsResponse) },
   "POST /api/your-ratings/:kind/:tmdbId/asked": { id: "rememberAsked", result: ref(models.YourRatingsResponse), body: Type.Object(ratedTitle) },
+  "GET /api/iphone-downloads": { id: "downloadPhones", result: Type.Object({
+    phones: Type.Array(Type.Object({ id: Type.String(), name: Type.String() })),
+  }) },
+  "POST /api/iphone-downloads": { id: "queueMovies", body: Type.Object({
+    phoneId: Type.String(), itemIds: Type.Array(Type.String({ pattern: "^[a-zA-Z0-9_-]{1,128}$" }), { minItems: 1, maxItems: 50 }),
+  }) },
+  "POST /api/iphone-downloads/inbox": { id: "phoneMovieInbox", body: Type.Object({
+    received: Type.Array(Type.String({ pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" }), { maxItems: 50 }),
+  }), result: Type.Object({ phoneId: Type.String(), requests: Type.Array(Type.Object({ id: Type.String(), itemId: Type.String() })) }) },
   "GET /api/watch-later": { id: "listWatchLater", result: ref(models.WatchLaterResponse) },
   "PUT /api/watch-later/:kind/:id": { id: "saveForLater", result: ref(models.WatchLaterResponse), body: Type.Object({
     title: Type.String(), year: Type.Optional(Type.Integer()), overview: Type.Optional(Type.String()),

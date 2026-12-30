@@ -30,7 +30,17 @@ export interface ApnsResult {
   reason?: string;
 }
 
-/** Sends one push. Rejects only when APNs couldn't be reached at all. */
+/** Only failures known to precede dispatch can be retried without duplicating a push. */
+export class ApnsNotSent extends Error {}
+export function notDispatched(error:unknown): boolean {
+  if (error instanceof ApnsNotSent) return true;
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  if ((error as NodeJS.ErrnoException | null)?.syscall === "connect" &&
+      (code === "ETIMEDOUT" || code === "ECONNRESET")) return true;
+  return !!code && ["ECONNREFUSED","ENOTFOUND","EAI_AGAIN","ENETUNREACH","EHOSTUNREACH",
+    "CERT_HAS_EXPIRED","UNABLE_TO_VERIFY_LEAF_SIGNATURE","ERR_TLS_CERT_ALTNAME_INVALID"].includes(code);
+}
+
 export interface ApnsSender {
   send(request: ApnsRequest): Promise<ApnsResult>;
   close(): void;
@@ -107,8 +117,12 @@ export function createHttp2ApnsSender(
     send(request) {
       return new Promise<ApnsResult>((resolve, reject) => {
         let stream: http2.ClientHttp2Stream;
+        let connection: http2.ClientHttp2Session;
+        let payload: string;
         try {
-          stream = session(hosts[request.environment]).request({
+          payload = JSON.stringify(request.payload);
+          connection = session(hosts[request.environment]);
+          stream = connection.request({
             ":method": "POST",
             ":path": `/3/device/${request.token}`,
             authorization: `bearer ${signer.token()}`,
@@ -116,15 +130,28 @@ export function createHttp2ApnsSender(
             ...request.headers,
           });
         } catch (error) {
-          reject(error);
+          reject(new ApnsNotSent("Could not create APNs request", {cause:error}));
           return;
         }
         let status = 0;
         let body = "";
         stream.setEncoding("utf8");
-        stream.setTimeout(timeoutMs, () => {
+        // end() can queue data before TLS connects. Only finish (or a
+        // response from Apple) means the payload may have left this host.
+        let written = false;
+        stream.once("finish", () => { written = true; });
+        function failed(error: Error) {
+          reject(!written && !status ? new ApnsNotSent("APNs request not sent", {cause:error}) : error);
+        }
+        // An absolute deadline also covers a session that never connects.
+        const deadline = setTimeout(() => {
+          failed(new Error("APNs request timed out"));
           stream.close(http2.constants.NGHTTP2_CANCEL);
-          reject(new Error("APNs request timed out"));
+          if (connection.connecting) connection.destroy();
+        }, timeoutMs);
+        stream.once("close", () => {
+          clearTimeout(deadline);
+          failed(new Error("APNs stream closed without a reply"));
         });
         stream.on("response", (headers) => {
           status = Number(headers[":status"] ?? 0);
@@ -132,8 +159,9 @@ export function createHttp2ApnsSender(
         stream.on("data", (chunk: string) => {
           body += chunk;
         });
-        stream.on("error", reject);
+        stream.on("error", failed);
         stream.on("end", () => {
+          if (!status) return failed(new Error("APNs response missing status"));
           let reason: string | undefined;
           if (body) {
             try {
@@ -145,7 +173,11 @@ export function createHttp2ApnsSender(
           }
           resolve(reason === undefined ? { status } : { status, reason });
         });
-        stream.end(JSON.stringify(request.payload));
+        try { stream.end(payload); }
+        catch (error) {
+          failed(error as Error);
+          stream.destroy();
+        }
       });
     },
     close() {

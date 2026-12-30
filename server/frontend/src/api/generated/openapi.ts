@@ -1218,6 +1218,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/iphone-downloads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["downloadPhones"];
+        put?: never;
+        post: operations["queueMovies"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/iphone-downloads/inbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["phoneMovieInbox"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/watch-later": {
         parameters: {
             query?: never;
@@ -3625,6 +3657,8 @@ export interface components {
         ShowDownload: {
             /** @enum {string} */
             status: "queued" | "downloading" | "importing" | "warning";
+            /** @description The download client reports an error or missing files. */
+            failed?: boolean;
             progress: number;
             timeLeft?: string;
             estimatedCompletionTime?: string;
@@ -6448,6 +6482,115 @@ export interface operations {
             };
         };
     };
+    downloadPhones: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        phones: {
+                            id: string;
+                            name: string;
+                        }[];
+                    };
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    queueMovies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    phoneId: string;
+                    itemIds: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    phoneMovieInbox: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    received: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Default Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        phoneId: string;
+                        requests: {
+                            id: string;
+                            itemId: string;
+                        }[];
+                    };
+                };
+            };
+            /** @description The request failed. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     listWatchLater: {
         parameters: {
             query?: never;
@@ -8844,7 +8987,10 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    /** @description Use distinct title keys when supplying claimIds. */
                     keys: string[];
+                    /** @description One fresh ID per arrival in keys order. Reuse it only for retries of that arrival. Both arrays must have equal length. */
+                    claimIds?: string[];
                 };
             };
         };

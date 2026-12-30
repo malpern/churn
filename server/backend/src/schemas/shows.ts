@@ -13,6 +13,7 @@ export const ShowDownload = model(
   "ShowDownload",
   Type.Object({
     status: ActivityStatus,
+    failed: Type.Optional(Type.Boolean({ description: "The download client reports an error or missing files." })),
     progress: Type.Number(),
     timeLeft: Type.Optional(Type.String()),
     estimatedCompletionTime: Type.Optional(Type.String()),

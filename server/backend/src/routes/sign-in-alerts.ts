@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 
 import { requireAuth } from "../auth.js";
@@ -43,10 +44,11 @@ export function registerSignInAlertRoutes(
       throw new ApiError(400, "invalid_bundle_id", "bundleId must be the app's bundle identifier");
     }
     deps.store.put({
-      deviceId: auth.deviceId, token, environment, bundleId, registeredAt: now(),
+      deviceId: auth.deviceId, token, environment, bundleId, registeredAt: now(), generation: randomUUID(),
       ...(auth.deviceKind === "computer" && bundleId === "com.malpern.churn" ? { vpnOnly: true } : {}),
       ...(record.ready === true ? { ready: true } : {}),
     });
+    deps.ready?.registered();
     return reply.code(204).send();
   });
 
@@ -61,7 +63,15 @@ export function registerSignInAlertRoutes(
     if (!Array.isArray(keys) || keys.length > MAX_CLAIMS || !keys.every((key) => typeof key === "string" && KEY_PATTERN.test(key))) {
       throw new ApiError(400, "invalid_keys", "keys must be titles such as movie:438631 or series:371980");
     }
-    return { keys: deps.ready.claim(auth.deviceId, keys as string[]) };
+    const ids = (request.body as { claimIds?: unknown }).claimIds;
+    if (ids !== undefined && (!Array.isArray(ids) || ids.length !== keys.length || new Set(keys).size !== keys.length ||
+        !ids.every((id) => typeof id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(id)))) {
+      throw new ApiError(400, "invalid_claim_ids", "Supply one stable claim ID per title.");
+    }
+    if (auth.kind === "device" && !deps.store.get(auth.deviceId)) {
+      reply.header("churn-registration-required", "true");
+    }
+    return { keys: deps.ready.claim(auth.deviceId, keys as string[], ids) };
   });
 
   app.delete("/api/sign-in-alerts", async (request, reply) => {
