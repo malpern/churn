@@ -13,6 +13,40 @@ export class ReceiptStore {
   private worker?: Worker;
   private pending: {resolve: (value: Outcome) => void; reject: (error: Error) => void}[] = [];
   private closed = false;
+  private pruning = false;
+  private active = 0;
+  private counts = new Map<string, number>();
+
+  admit(account: string) {
+    const count = this.counts.get(account) ?? 0;
+    if (this.closed || count >= 8 || this.active >= 32) throw this.busy();
+    this.counts.set(account, count + 1);
+    this.active++;
+    return () => {
+      this.active--;
+      const left = this.counts.get(account)! - 1;
+      if (left) this.counts.set(account, left);
+      else this.counts.delete(account);
+    };
+  }
+
+  private busy() {
+    return new ApiError(503,"receipts_busy","Playback receipts are busy.");
+  }
+
+  async claim(job: Operation, policy: Retention) {
+    const result = await this.run(job);
+    if (!Array.isArray(result)) return result;
+    if (this.pruning) throw this.busy();
+    this.pruning = true;
+    try {
+      const owners = await policy.owners?.();
+      const expired = result.filter(id => owners ? !owners.has(id) : policy.expired(id));
+      return await this.run({...job,expired});
+    } finally {
+      this.pruning = false;
+    }
+  }
 
   close() {
     this.closed = true;
@@ -20,9 +54,7 @@ export class ReceiptStore {
   }
 
   run(job: Operation): Promise<Outcome> {
-    if (this.closed || (job.action === "claim" && this.pending.length >= 64)) {
-      throw new ApiError(503,"receipts_busy","Playback receipts are busy.");
-    }
+    if (this.closed) throw this.busy();
     if (!this.worker) {
       const source = import.meta.url.endsWith(".ts") ? "./playback-database.ts" : "./playback-database.js";
       const worker = this.worker = new Worker(new URL(source, import.meta.url), {workerData: "receipts"});
@@ -70,13 +102,9 @@ export async function completeOnce(
     key:digest(viewing.toLowerCase()), fingerprint:digest(JSON.stringify(stop)),
     limit:policy.limit, perSession:policy.perSession ?? 8192, perAccount:policy.perAccount ?? 16384,
   };
+  const release = store.admit(job.account);
   try {
-    let result = await store.run(job);
-    if (Array.isArray(result)) {
-      const owners = await policy.owners?.();
-      const expired = result.filter(id => owners ? !owners.has(id) : policy.expired(id));
-      result = await store.run({...job,expired});
-    }
+    const result = await store.claim(job,policy);
     if (result === "confirmed") return;
     if (result === "full") throw new ApiError(507,"completion_limit","Playback receipt storage is full.");
     if (result === "conflict") throw new ApiError(409,"viewing_conflict","This viewing has different playback data.");
@@ -93,6 +121,7 @@ export async function completeOnce(
       throw new ApiError(409,"viewing_uncertain","Playback confirmation is unavailable.");
     }
   } finally {
+    release();
     if (!policy.store) await store.close();
   }
 }

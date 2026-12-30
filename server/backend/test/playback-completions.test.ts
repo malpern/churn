@@ -16,6 +16,9 @@ it("keeps concurrent retries separate by pairing and rejects a changed payload",
       completeOnce(dir, session, "viewing", { position }, send);
     const results = await Promise.allSettled([finish("sam"), finish("sam")]);
     expect(results.some(result => result.status === "fulfilled")).toBe(true);
+    for (const result of results) if (result.status === "rejected") {
+      expect(result.reason).toMatchObject({statusCode:409,code:"viewing_uncertain"});
+    }
     await finish("sam");
     expect(send).toHaveBeenCalledTimes(1);
     await expect(finish("sam", 7)).rejects.toMatchObject({ statusCode: 409 });
@@ -227,6 +230,31 @@ it("allows other requests to run while the database is locked", async () => {
   } finally {
     clearImmediate(timer);
     if (lock.isOpen) lock.close();
+    await rm(dir,{recursive:true,force:true});
+  }
+});
+
+it("bounds pruning while session persistence is stalled", async () => {
+  const dir = await mkdtemp(join(tmpdir(),"churn-blocked-"));
+  const store = new ReceiptStore();
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  const owners = vi.fn(async () => { await wait; return undefined; });
+  const policy = { store, owners, expired: () => false, limit: 1 };
+  const finish = (id:string) => completeOnce(dir,id,id,{},async()=>{},policy);
+  await finish("first");
+  const first = finish("waiting").catch(e => e.statusCode);
+  try {
+    await vi.waitFor(() => expect(owners).toHaveBeenCalledOnce());
+    const next = finish("next").catch(e => e.statusCode);
+    await vi.waitFor(() => expect(owners.mock.calls.length).toBe(1));
+    const result = await Promise.race([next, new Promise(resolve=>setTimeout(resolve,200))]);
+    expect(result).toBe(503);
+    expect(owners).toHaveBeenCalledOnce();
+  } finally {
+    release();
+    await first;
+    await store.close();
     await rm(dir,{recursive:true,force:true});
   }
 });
