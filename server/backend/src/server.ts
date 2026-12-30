@@ -1,3 +1,4 @@
+import { ensureStateDirectory } from "./playback-database.js";
 import { createVpnAlerts } from "./vpn-alerts.js";
 import { createReadyAlerts, READY_CHECK_MS } from "./ready-alerts.js";
 import { createJellyfinClient, mapJellyfinItem } from "./upstream/jellyfin.js";
@@ -171,7 +172,7 @@ export async function buildServer(
       return payload;
     });
   }
-  mkdirSync(config.stateDir, { recursive: true });
+  ensureStateDirectory(config.stateDir);
   const passkeyStore = createPasskeyStore(config.stateDir);
   const passkeyOriginStore = createPasskeyOriginStore(config.stateDir, config.passkeyOrigin);
   const sessionStore = createMemorySessionStore({
