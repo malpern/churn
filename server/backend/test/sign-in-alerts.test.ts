@@ -108,25 +108,25 @@ async function serverFor(apns: FakeApns | undefined, config = makeConfig(apns !=
 const body = { token: TOKEN, environment: "production", bundleId: "com.malpern.churn" };
 
 describe("ready alerts", () => {
-  it("asks for registration again after an unclean shutdown and stops asking on renewal", async () => {
+  it.each(["phone", "computer"] as const)("asks a %s for registration again after an unclean shutdown and stops asking on renewal", async (kind) => {
     const config = makeConfig(true);
     const first = await serverFor(new FakeApns(),config);
-    const phone = first.session("phone-1","phone");
-    const post = {method:"POST" as const, url:"/api/v1/sign-in-alerts",headers:phone,payload:body};
+    const device = first.session(kind + "-1", kind);
+    const post = {method:"POST" as const, url:"/api/v1/sign-in-alerts",headers:device,payload:body};
     expect((await first.app.inject(post)).statusCode).toBe(204);
     await first.app.close();
     writeFileSync(path.join(config.stateDir,"sign-in-alerts.json.running"),"");
     const {app} = await serverFor(new FakeApns(),config);
     try {
-      const claim = () => app.inject({method:"POST",url:"/api/v1/ready-alerts/claim",headers:phone,payload:{keys:[]}});
+      const claim = () => app.inject({method:"POST",url:"/api/v1/ready-alerts/claim",headers:device,payload:{keys:[]}});
       const hint = async (url:string,headers:Record<string,string>) =>
         (await app.inject({method:"GET",url,headers})).headers["churn-registration-required"];
       expect(await hint("/api/v1/meta",{})).toBeUndefined();
-      expect(await hint("/api/v1/meta",phone)).toBe("true");
-      expect(await hint("/api/v1/auth/session",phone)).toBe("true");
+      expect(await hint("/api/v1/meta",device)).toBe("true");
+      expect(await hint("/api/v1/auth/session",device)).toBe("true");
       expect((await claim()).headers["churn-registration-required"]).toBe("true");
       expect((await app.inject(post)).statusCode).toBe(204);
-      expect(await hint("/api/v1/meta",phone)).toBeUndefined();
+      expect(await hint("/api/v1/meta",device)).toBeUndefined();
       expect((await claim()).headers["churn-registration-required"]).toBeUndefined();
     } finally { await app.close(); }
   });
