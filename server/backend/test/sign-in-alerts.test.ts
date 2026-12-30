@@ -119,8 +119,14 @@ describe("ready alerts", () => {
     const {app} = await serverFor(new FakeApns(),config);
     try {
       const claim = () => app.inject({method:"POST",url:"/api/v1/ready-alerts/claim",headers:phone,payload:{keys:[]}});
+      const hint = async (url:string,headers:Record<string,string>) =>
+        (await app.inject({method:"GET",url,headers})).headers["churn-registration-required"];
+      expect(await hint("/api/v1/meta",{})).toBeUndefined();
+      expect(await hint("/api/v1/meta",phone)).toBe("true");
+      expect(await hint("/api/v1/auth/session",phone)).toBe("true");
       expect((await claim()).headers["churn-registration-required"]).toBe("true");
       expect((await app.inject(post)).statusCode).toBe(204);
+      expect(await hint("/api/v1/meta",phone)).toBeUndefined();
       expect((await claim()).headers["churn-registration-required"]).toBeUndefined();
     } finally { await app.close(); }
   });

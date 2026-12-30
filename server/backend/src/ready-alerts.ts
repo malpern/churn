@@ -208,8 +208,28 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     }
   }
 
+  // After a successful rename the published receipts remain in memory.
+  // Never roll them back or grant another claim until the rename is durable.
+  let needsSync = false;
+  function syncHistory(): void {
+    if (options.syncDirectory) options.syncDirectory(options.stateDir);
+    else {
+      const fd = openSync(options.stateDir,"r");
+      try { fsyncSync(fd); } finally { closeSync(fd); }
+    }
+    needsSync = false;
+  }
+  function available(): boolean {
+    if (!historyAvailable) return false;
+    if (needsSync) {
+      try { syncHistory(); }
+      catch { return false; }
+    }
+    return true;
+  }
+
   function persist(required = false): void {
-    if (!historyAvailable) {
+    if (!available()) {
       if (required) throw new Error("Alert history unavailable");
       return;
     }
@@ -246,16 +266,8 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       writeFileSync(temp, next, { mode: 0o600, flag: "wx", flush:true });
       renameSync(temp, file);
       saved = "";
-      try {
-        if (options.syncDirectory) options.syncDirectory(options.stateDir);
-        else {
-          const fd = openSync(options.stateDir,"r");
-          try { fsyncSync(fd); } finally { closeSync(fd); }
-        }
-      } catch (error) {
-        historyAvailable = false;
-        throw error;
-      }
+      needsSync = true;
+      syncHistory();
       saved = next;
     } catch (error) {
       if (required) throw error;
@@ -648,7 +660,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
   }
 
   async function check(): Promise<void> {
-    if (!historyAvailable) return;
+    if (!available()) return;
     const people = audience(true);
     if (!people.length && !told.size && !accepted.size && !pending.size &&
         !options.devices().some(d => d.deviceKind === "phone" || d.deviceKind === "computer")) return;
@@ -717,7 +729,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
 
   return {
     registered(): void {
-      if (!historyAvailable) return;
+      if (!available()) return;
       const owners = pruneDecisions(now());
       for (const observe of observeRegistration) observe(owners);
       persist();
@@ -732,7 +744,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     },
     /** Which of these arrivals this device should announce itself: those it hasn't been told about. */
     claim(deviceId: string, keys: string[], claimIds?: string[]): string[] {
-      if (!historyAvailable) throw new ApiError(503, "ready_history_unavailable", "Alert history unavailable.");
+      if (!available()) throw new ApiError(503, "ready_history_unavailable", "Alert history unavailable.");
       const at = now();
       // A pure retry reads only the requested receipts. A sweep or the next
       // fresh request still reclaims expired decisions and revoked sessions.
@@ -811,7 +823,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       try {
         persist(added.size > 0);
       } catch (error) {
-        if (!historyAvailable) throw error;
+        if (!historyAvailable || needsSync) throw error;
         for (const [key,peer,prior] of shared) {
           if (prior === undefined) untell(key,peer);
           else told.get(key)?.set(peer,prior);

@@ -967,7 +967,7 @@ an error with the affected device count. After a crash, open Churn
 on each phone or computer to renew alerts. A crash can leave an apparently
 valid snapshot for a previous account when all writes failed during a switch.
 Churn therefore keeps the pairing order but suspends push delivery until
-devices register again. A ready claim from an unregistered device returns
+devices register again. Authenticated metadata, session and ready claim requests from an unregistered phone or computer return
 the `Churn-Registration-Required: true` response header. The app can renew
 through the normal sign-in alert registration endpoint.
 

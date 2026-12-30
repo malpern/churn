@@ -496,6 +496,15 @@ export async function buildServer(
       });
     }
 
+    // The Mac can be VPN-only and never make a ready claim. Include the
+    // renewal hint on startup checks, only for an authenticated device.
+    if (signInAlerts && request.method === "GET" &&
+        (pathname === "/api/meta" || pathname === "/api/auth/session")) {
+      const credential = sessionCredential(request);
+      const device = credential && sessionStore.get(credential.value);
+      if (device?.kind === "device" && (device.deviceKind === "computer" || device.deviceKind === "phone") &&
+          !signInAlertStore.get(device.deviceId)) reply.header("churn-registration-required","true");
+    }
     if (isPublicApi(request.method, pathname)) {
       return;
     }

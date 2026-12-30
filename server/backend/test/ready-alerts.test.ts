@@ -92,13 +92,17 @@ it.concurrent("tells each person's phone and Mac once, when their library has it
   expect(statSync(path.join(stateDir, "ready-alerts.json")).mode & 0o777).toBe(0o600);
 });
 
-it.concurrent("post-rename failure suspends grants until the published decision is reopened", ctx => {
+it.concurrent("post-rename failure suspends grants until the directory sync succeeds", ctx => {
   const {state,build} = fixture(ctx);
-  state.syncDirectory = () => {throw new Error("I/O");};
+  let failing = true;
+  state.syncDirectory = () => {if (failing) throw new Error("I/O");};
   const alerts = build();
   const keys = ["movie:2"];
   expect(() => alerts.claim("ada-phone",keys,["one"])).toThrow("I/O");
   expect(() => alerts.claim("ada-phone",keys,["two"])).toThrow("unavailable");
+  failing = false;
+  expect(alerts.claim("ada-phone",keys,["one"])).toEqual(keys);
+  expect(alerts.claim("ada-phone",keys,["two"])).toEqual([]);
   state.syncDirectory = undefined;
   const next = build();
   expect(next.claim("ada-phone",keys,["one"])).toEqual(keys);
