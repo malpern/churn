@@ -1,4 +1,5 @@
-import {unlinkSync} from "node:fs";
+import {createHash} from "node:crypto";
+import {mkdirSync,writeFileSync,unlinkSync} from "node:fs";
 import { UpstreamError } from "../src/errors.js";
 import { importState } from "./import-state.js";
 import { mediaOwnerTag, grabTorrentDirect, withGrants, approved, legacyOutstanding, migrateLegacyImports as migrate, recoverPendingImport as recoverPending, withImportStatus, finishedDirectDownloadMessage } from "../src/direct-grab.js";
@@ -1717,4 +1718,14 @@ it("rejects grants inside the library",()=>{
 	const d=importState(),r=torrent({save_path:"/library",content_path:"/library/"+VIDEO});
 	migrate(d,[r]);
 	expect(approved(d,r)).toBe(false);
+});
+
+it("isolates broken journal aliases during migration",async()=>{
+	const cfg=config(), dir=cfg.stateDir+"/import-journal";
+	const hash="b".repeat(40), rows=[adding(torrent({hash,content_path:"/data/churn-tv/other.mkv"}),[SENT]),torrent()];
+	mkdirSync(dir);
+	writeFileSync(dir+"/alias-"+createHash("sha256").update(hash).digest("hex"),"broken");
+	const fake=fakes({queue:async()=>rows,addTags:async(_,tags)=>{rows[1]=adding(rows[1]!,tags);}});
+	await restart(cfg,fake,()=>0).poll(rows);
+	fake.expectStarts(1);
 });

@@ -5,7 +5,7 @@ import { UpstreamError } from "../src/errors.js";
 import { awaitsDirectImport } from "../src/direct-import.js";
 import { expect, it } from "vitest";
 import type { AppConfig } from "../src/config.js";
-import { approved, grabTorrentDirect, recoverPendingImport } from "../src/direct-grab.js";
+import { claim, approved, grabTorrentDirect, recoverPendingImport } from "../src/direct-grab.js";
 
 const alternate = "d".repeat(40);
 const hybridId = "a".repeat(64);
@@ -39,7 +39,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
 	const controller = new AbortController();
 	let completed = false;
 	let elapsed = 0;
-	let polls = 0;
+	let polls = 0, lastPoll = -1;
 	let verifying = false;
 	let adds = 0;
 	let tags = "";
@@ -75,7 +75,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
 		deleteRequestTag: async (tag: string) => { beforeDeletion.push([...accounting]); removed.push(tag); tags = tags.split(",").filter(t => t !== tag).join(","); if (is("cleanup")) throw new Error("cleanup"); },
 		getTorrents: async (timeout = 500) => {
 			if (is("shutdown") && verifying) controller.abort();
-			if (adds && !verifying) polls++;
+			if (adds && !verifying && (elapsed!==lastPoll || tags.includes("churn-verified-v1"))) { lastPoll=elapsed; polls++; }
 			verifying = false;
 			if (is("malformed") && polls >= 8) return {} as never;
 			if (mode.startsWith("malformedMatch")) {
@@ -415,7 +415,12 @@ it("rechecks provider identity on restart", async () => {
 	const expected = { hash, media, owner, coverage: "-" };
 	await expect(recoverPendingImport(client, { ...expected, hash: PRIMARY }, importState())).rejects.toThrow();
 	expect(removed).toEqual([]);
-	await recoverPendingImport(client, expected, importState());
+	const dir=importState(), lock=claim(dir,"bind-"+hash)!;
+	try {
+		await expect(recoverPendingImport(client,expected,dir)).rejects.toThrow();
+		expect([...removed,...permissions]).toEqual([]);
+	} finally { lock.close(); }
+	await recoverPendingImport(client, expected, dir);
 	expect(removed).toEqual([[hash, PENDING]]);
 });
 

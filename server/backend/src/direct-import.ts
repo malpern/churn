@@ -245,8 +245,7 @@ export function createDirectImporter(
 	const aliases = (row:Torrent) => [...new Set([row.hash,row.infohash_v1,row.infohash_v2]
 		.map(normalizeInfoHash).filter(id => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(id) && !/^0+$/.test(id)))];
 
-	// Publish the alias index before publishing the journal and before any
-	// dispatch. Orphaned links have no effect without an outstanding record.
+	// Publish aliases first. Ignore orphan links without a journal.
 	function recordId(row:Torrent) {
 		const found = new Set<string>();
 		for (const id of aliases(row)) {
@@ -262,8 +261,7 @@ export function createDirectImporter(
 	const journal = (row: Torrent) => path.join(records,recordId(row));
 	const metadata = (row:Torrent) => transferKey({...row,infohash_v1:undefined,infohash_v2:undefined});
 
-	// Rollback can clear the preparation journal. The retry budget for
-	// this exact request survives that transition and a process restart.
+	// Retry budgets survive preparation rollback and restart.
 	const repair = (row:Torrent) => path.join(records,"repair-" + recordId(row));
 	async function formerFiles(t:DirectImportTarget, switched=true) {
 		const files=await deps.fileIds(t).catch(e=>{
@@ -347,9 +345,7 @@ export function createDirectImporter(
 		return dispatch;
 	}
 
-	// A new, independently approved request for the same transfer inherits
-	// outstanding evidence, never a fresh dispatch. Only an unsent preparation
-	// may be discarded. A timeout still needs the operator's history check.
+	// Re-grabs inherit prior dispatches. Only unsent preparations can be discarded.
 	async function restoreJournal(row: Torrent): Promise<Journal | undefined> {
 		if (!existsSync(journal(row))) {
 			if (!existsSync(repair(row))) return;
@@ -357,8 +353,7 @@ export function createDirectImporter(
 			if (!deps.queue || !authorized(row,await deps.queue(),false)) {
 				throw new Error("repair authorization unavailable");
 			}
-			// Re-evaluate the prior target on every attempt, including a new
-			// request after a failed preview. No dispatch has happened yet.
+			// Recheck the old target even after preview failure.
 			const prior = readRecord(repair(row));
 			if (!prior.completed || !prior.target) throw new Error("invalid repair record");
 			renameSync(repair(row),journal(row));
@@ -397,17 +392,14 @@ export function createDirectImporter(
 					throw new Error("old target still present");
 				}
 				if (!files || wanted.some(id => files.get(id) === undefined) || entry.target.service === "sonarr") {
-					// The next preview must independently identify the verified new
-					// target before it can send a command.
+					// Require the next preview to confirm the new target.
 					if (!authorized(row,await deps.queue(),false)) throw new Error("transfer changed");
-					// Preserve the previous completion through preview failures and
-					// restarts. Replacement commands may only fill absent files.
+					// Keep completions across restarts. Fill missing files only.
 					renameSync(journal(row),repair(row));
 					return;
 				}
 			}
-			// Keep tracking the exact dispatched target, even if the replacement
-			// refers to another title. A completion must then pass a new preview.
+			// Track the original dispatch. Preview replacements independently.
 			persist(row,{...entry,ticket,metadata:metadata(row),previewReplacement:!entry.completed && (!sameTarget || entry.target.service === "sonarr")});
 		}
 		return readJournal(row);
@@ -430,10 +422,14 @@ export function createDirectImporter(
 		try {
 			await snapshot(dir,all,deps.root);
 			// The original list may predate rollback of another scanner's marker.
-			const rows=queueEntries(all);
+			const valid=(r:Torrent)=>{
+				try { recordId(r); return true; }
+				catch { log("direct import: invalid journal for "+r.hash); return false; }
+			};
+			const rows=queueEntries(all).filter(valid);
 			if(deps.queue && rows.some(r=>!boundTicket(r) && (tagged(r,SENT)||tagged(r,FAILED)&&!existsSync(failureReceipt(dir,r))) &&
 					!existsSync(journal(r)) && !legacyOutstanding(dir,r,true)))
-				migrateLegacyImports(dir,await deps.queue());
+				migrateLegacyImports(dir,queueEntries(await deps.queue()).filter(valid));
 			if(inspect) await scan(rows);
 		} finally { guard.close(); }
 	}
@@ -455,8 +451,7 @@ export function createDirectImporter(
 			try {
 				state = retryState(torrent);
 				const entry = await restoreJournal(torrent);
-				// Re-grabbing the same hash must not forget an unknown legacy
-				// dispatch. Require the checked retry path to bind a new selection.
+				// Require checked retry for an unknown legacy dispatch.
 				if (!entry && !state.selection && unresolved(torrent)) {
 					if(!splitTags(torrent.tags).some(t=>t===SENT||t===FAILED))
 						await giveUp(hash,torrent,torrent.name ?? hash,"check pre-upgrade import history before retry");
@@ -688,8 +683,7 @@ export function createDirectImporter(
 			const verified = await deps.queue();
 			if (!authorized(torrent,verified,false)) return false;
 			const verifiedRow = {...findRow(verified,hash)!};
-			// An alias first seen during preview may resolve to another
-			// outstanding dispatch. Never overwrite it with a new preparation.
+			// A newly disclosed alias may already have an outstanding dispatch.
 			if (retryState(verifiedRow).selection !== state.selection || existsSync(journal(verifiedRow)) || repair(verifiedRow) !== repair(torrent)) return false;
 			if (!state.selection && unresolved(verifiedRow)) return false;
 			torrent = verifiedRow;
@@ -775,8 +769,7 @@ export function createDirectImporter(
 			const rejected = error instanceof UpstreamError && (error.kind === "unauthorized" || (error.kind === "http" &&
 					[400, 401, 403, 404, 405, 413, 415, 422].includes(error.status ?? 0)));
 			if (!rejected) {
-				// A lost response can hide an accepted command. Keep the marker.
-				// Normal import history will trigger indexing if it succeeded.
+				// Keep the marker on ambiguity. Import history triggers indexing.
 				await reconcileUncertain(hash, torrent);
 				return true;
 			}
@@ -1038,8 +1031,7 @@ export function createDirectImporter(
 		}
 	}
 
-	// Operator only, while the regular scanner is stopped. Require a fresh
-	// independent history check and no live manual import before retrying.
+	// Stop the scanner and check history and active imports first.
 	async function authorizeRetry(hash:string, media:string) {
 		const guard = claim(dir);
 		if (!guard) throw new Error("Scanner busy. No retry authorized.");
@@ -1062,8 +1054,7 @@ export function createDirectImporter(
 				!tagged(row,media) || (!lost && !late && !approved(dir,row))) throw refuse();
 		const link = parseMediaDownloadTag(row.tags);
 		if (!link || media !== "churn-" + link.kind + "-" + link.arrId) throw refuse();
-		// A different target cannot inherit an earlier completion. Recheck it
-		// independently, keeping the original journal for the next preview.
+		// Keep the old journal while verifying the replacement.
 		if (existsSync(journal(row)) && boundTicket(row)) {
 			const prior = readRecord(journal(row));
 			const old = prior.target;
@@ -1086,9 +1077,7 @@ export function createDirectImporter(
 			if (!root || !content || !path.posix.isAbsolute(root) || path.posix.resolve(root) === "/" ||
 					!path.posix.isAbsolute(content) || content.split("/").includes("..") ||
 					(content !== root && !content.startsWith(path.posix.resolve(root)+"/"))) throw refuse();
-				// A legacy timeout may have imported files despite the failure tag.
-				// Independently preview the current selection and require all of its
-				// targets to be known, absent, and free of matching import history.
+				// After a timeout verify each preview target is absent and has no import history.
 				const service = link.kind === "movie" ? "radarr" : "sonarr";
 				const names = await selectedNames(hash);
 				const allowed = new Set(names.map(name => path.posix.join(root,name)));
@@ -1151,8 +1140,7 @@ export function createDirectImporter(
 		if (!authorized(row,await deps.queue())) throw refuse();
 		keepEvidence(row,saved);
 		saveBudget({original:row,attempts:0,nextTryAt:0,selection});
-		// The dispatch journal remains authoritative until both tag removals
-		// are confirmed. Any interruption before unlink restores the warning.
+		// Keep the journal until both tag removals are confirmed.
 		await deps.removeTags(hash,[SENT]);
 		if (!authorized(row,await deps.queue(),false)) throw refuse();
 		rmSync(journal(row));

@@ -14,8 +14,7 @@ import {
 } from "./upstream/qbittorrent.js";
 import { errorMessage } from "./upstream/states.js";
 
-// OS-backed lock is released on process death. The separate journal
-// survives that crash and determines what the next scanner may do.
+// Death releases the lock but preserves the dispatch journal.
 export function claim(dir:string,name="import-scan") {
 	mkdirSync(dir,{recursive:true});
 	const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
@@ -333,15 +332,13 @@ export function queueEntries(value: unknown): Torrent[] {
 			field == null || typeof field === "string"));
 }
 
-// Count ticket holders before decoding any optional fields. A malformed
-// sibling must not make an ambiguous submission appear unique.
+// Count even malformed ticket holders before decoding.
 function ticketCount(queue: unknown, ticket: string): number {
 	if (!Array.isArray(queue)) return 0;
 	return queue.filter(t => typeof t?.tags === "string" && splitTags(t.tags).includes(ticket)).length;
 }
 
-// qBittorrent's primary handle can be a truncated v2 digest. Only the
-// algorithm-specific fields can disprove a different-version listing.
+// Only explicit aliases disprove a match with a truncated v2 handle.
 function aliasConflict(row: Torrent, listing?: string): boolean {
 	if (!listing) return false;
 	const explicit = transferId(listing.length === 40 ? row.infohash_v1 : row.infohash_v2);
@@ -359,11 +356,8 @@ function rawMatches(queue: unknown, hashes: string[]): unknown[] {
 		typeof value === "string" && hashes.includes(transferId(value) ?? "")));
 }
 
-// For new transfers the import permission itself commits to the fields
-// checked at staging. Recompute it at dispatch, including after a restart.
-// Pin both algorithms, even when the client initially reports only its
-// primary identity. A matching explicit alias is equivalent. A truncated
-// v2 handle must never stand in for a missing v1 identity.
+// Recompute the staging permission at dispatch, even after restart.
+// Pin both algorithms. Never treat a truncated v2 handle as v1.
 const permissionPrefix = "churn-import-v1-";
 const commitTag = "churn-verified-v1";
 export function boundTicket(row: Torrent): string | undefined {
@@ -375,8 +369,7 @@ function permission(row: Torrent, ticket: string, pinned?: number): string {
 	const v2 = transferId(row.infohash_v2) ?? (primary?.length === 64 ? primary : null);
 	const v1 = transferId(row.infohash_v1) ?? (!v2 && primary?.length === 40 ? primary : null);
 	const metadata = splitTags(row.tags).filter(t => /^churn-(movie|series|user|covers)-/.test(t)).sort();
-	// A newly disclosed hybrid alias is harmless if the original algorithm
-	// still explicitly identifies this transfer. Pin all known identities.
+	// Allow new aliases only while the original identity still matches.
 	const mask = pinned ?? ((v1 ? 1 : 0) | (v2 ? 2 : 0));
 	const fields = [ticket, primary, row.category, mask & 1 ? v1 : null, mask & 2 ? v2 : null, metadata];
 	return permissionPrefix + mask + "-" + ticket.slice("churn-request-".length) + "-" + createHash("sha256").update(JSON.stringify(fields)).digest("hex");
@@ -388,8 +381,7 @@ export function validImportPermission(row: Torrent, legacy = true): boolean {
 	if([row.save_path,row.content_path].some(v=>v!=null && typeof v!=="string")) return false;
 	const tags = splitTags(row.tags);
 	const targets = tags.filter(t=>/^churn-(movie|series)-/.test(t));
-	// A legacy unbound magnet can still be linked by an explicit grab.
-	// Dispatch and operator recovery both require the actual media tag.
+	// A legacy magnet needs a media tag for dispatch or recovery.
 	if (targets.length > 1 || targets.some(t=>!MEDIA_TAG_PATTERN.test(t))) return false;
 	for (const [prefix, pattern] of [["churn-user-",OWNER_TAG_PATTERN],["churn-covers-",COVERAGE_TAG_PATTERN]] as const) {
 		const values=tags.filter(t=>t.startsWith(prefix));
@@ -458,8 +450,7 @@ function approve(dir:string, marker:string, location:Location,row:Torrent) {
 	publish(receipt(dir,marker),location);
 }
 
-// Snapshot pre-upgrade imports once, before the first new grab or scan.
-// Subsequent changes to authority tags or location cannot create a legacy grant.
+// Only the first complete queue can grant legacy permissions.
 const legacyFile = (dir:string) => path.join(dir,"verified-imports","legacy-v1.json");
 function readGrants(dir:string) {
 	const data=JSON.parse(readFileSync(legacyFile(dir),"utf8"));
@@ -599,8 +590,7 @@ export function approved(dir:string, row:Torrent, pin = false, operator=false): 
 			if (granted(legacyKey(row))) return true;
 			const recovered=receipt(dir,"recovered-"+legacyKey(row));
 			if (statEntry(recovered)) return JSON.parse(readFileSync(recovered,"utf8"))[0]===legacyKey(row) && recovery(dir,row,pin);
-			// Metadata may finish after migration. Pin the first verified path
-			// under the original save directory, just as for a new magnet.
+			// Pin late metadata under the original save directory.
 			const pending = legacyKey({...row,content_path:undefined});
 			if (!granted(pending) || !row.save_path) return false;
 			const location = verifiedLocation(row,row.save_path);
@@ -631,8 +621,7 @@ export function approved(dir:string, row:Torrent, pin = false, operator=false): 
 	} catch { return false; }
 }
 
-// The original scan may be filtered, or the preview may have taken
-// several seconds. Compare legacy and versioned transfers alike.
+// Recheck even legacy rows after a slow or filtered scan.
 export function importMetadata(entry: Torrent): string {
 	return splitTags(entry.tags).filter(t => /^churn-(movie|series|user|covers)-/.test(t) ||
 		t.startsWith(permissionPrefix) || [DIRECT_DOWNLOAD_TAG, DIRECT_IMPORT_TAG, commitTag].includes(t)).sort().join(",");
@@ -729,8 +718,7 @@ export async function grabTorrentDirect(
 				validImportPermission(entry);
     };
 		const missing = /^magnet:/i.test(url) ? missingTags(torrent, mediaTag, ownerTag, coversTag) : [];
-		// A legacy import can be in flight even after its marker disappears.
-		// Never change a bound title's owner or coverage from a second grab.
+		// Missing markers cannot authorize changing ownership or coverage.
 		if (missing.length && ((hasOwnerTag(torrent.tags) && (!ownerTag || !splitTags(torrent.tags).includes(ownerTag))) || parseMediaDownloadTag(torrent.tags) ||
 				splitTags(torrent.tags).some(t => t.startsWith(permissionPrefix) || t === SENT))) throw refuse();
 		const known=approved(config.stateDir,torrent);
@@ -805,8 +793,7 @@ export async function grabTorrentDirect(
 			return undefined;
 		}
 		if (holders === 0 && !transitionAttempted) return undefined;
-		// Pin every usable identity before optional fields can hide an
-		// ambiguous row. Recheck aliases kept from prior snapshots as well.
+		// Check all known aliases before excluding malformed rows.
 		if (Array.isArray(queue)) {
 			const raw = queue.find(t => holders
 				? typeof t?.tags === "string" && splitTags(t.tags).includes(ticket)
@@ -870,19 +857,25 @@ export async function grabTorrentDirect(
 
 	const enableImport = async (transfer: Torrent, timeout = 1200) => {
 
-		// Only remove the staging marker from the verified transfer. Deleting
-		// the correlation tag alone must never authorize a failed submission.
+		// Loss of the request tag alone must never grant permission.
 		const hash = transferId(transfer.hash);
 		if (!hash || timeout <= 0 || options.signal?.aborted) return false;
+		const lock=claim(config.stateDir,"bind-"+hash);
+		if(!lock) return false;
 		try {
 			const clock = options.monotonic ?? (() => performance.now());
 			const end = clock() + Math.min(timeout, 1200, config.requestTimeoutMs);
-			const tags = splitTags(transfer.tags);
 			const budget = () => {
 				const left = Math.floor(end - clock());
 				if (left <= 0 || options.signal?.aborted) throw new Error("Confirmation deadline reached");
 				return left;
 			};
+			const fresh=identify(await client.getTorrents(budget()));
+			if(!fresh || transferId(fresh.hash)!==hash) return false;
+			transfer=fresh;
+			const tags=splitTags(transfer.tags);
+			const published=()=>statEntry(receipt(config.stateDir,permission(transfer,ticket)));
+			if(published()) return false;
 			let latest = transfer;
 			const verify = async (staged: boolean, committed = false) => {
 				const current = identify(await client.getTorrents(budget()));
@@ -905,11 +898,9 @@ export async function grabTorrentDirect(
 				await client.removeTags([hash], [PENDING, ticket].filter(tag => tags.includes(tag)), timeLeft);
 				if (!await verify(false)) return false;
 			}
-			// The binding alone never authorizes import. Commit only after
-			// checking the entire queue following removal of the staging tags.
+			// Recheck the queue after unstaging before committing.
 			if (!tags.includes(commitTag)) {
-				// A hybrid can reveal a second algorithm while staging. Persist
-				// the stronger binding before enabling dispatch.
+				// Bind any newly disclosed hybrid alias before dispatch.
 				const full = permission(latest, ticket);
 				const previous = splitTags(latest.tags).filter(t => t.startsWith(permissionPrefix));
 				if (!previous.includes(full) || previous.length > 1) {
@@ -923,7 +914,7 @@ export async function grabTorrentDirect(
 					committed = await verify(false, true) && splitTags(latest.tags).includes(permission(latest, ticket));
 					if (!committed) return false;
 				} finally {
-					if (!committed) await client.removeTags([hash], [commitTag], 500).catch(() => {});
+					if (!committed && !published()) await client.removeTags([hash], [commitTag], 500).catch(() => {});
 				}
 			}
 			if (!validImportPermission(latest) || !splitTags(latest.tags).includes(permission(latest, ticket))) return false;
@@ -932,7 +923,7 @@ export async function grabTorrentDirect(
 			return true;
 		} catch {
 			return false;
-		}
+		} finally { lock.close(); }
 	};
 	// Activity depends on the tag parser. Resolve it after module initialization.
 	const {isActiveTorrent} = await import("./qbittorrent-activity.js");
@@ -958,9 +949,7 @@ export async function grabTorrentDirect(
     // qBittorrent creates a missing category on add as well; creating it
     // first just makes that explicit, so a failure here must not stop the grab.
     await client.ensureCategory(category).catch(() => undefined);
-		// HTTP add accepts the URL before qBittorrent fetches it. The fetch
-		// can fail even after "Ok." or a pending response. Correlate by tag,
-		// since providers can rename a release or omit its info hash.
+		// HTTP acceptance precedes fetching. Correlate by tag even without a hash.
 		const result = await client.addTorrent({
       url,
       savePath,
@@ -989,8 +978,7 @@ export async function grabTorrentDirect(
 			if (result && result.failed > 0 && !result.added && !result.pending) {
 				throw new UpstreamError("qbittorrent", "http", "qBittorrent rejected that torrent");
 			}
-			// Undefined means the legacy or pending response supplied no ID.
-			// Null means the response supplied contradictory or invalid IDs.
+			// Undefined means absent, null means invalid or contradictory.
 			if (result && (result.added + result.pending !== 1 || result.failed !== 0)) {
 				added = null;
 			} else if (result && result.torrentIds.length > 0) {
@@ -1027,8 +1015,7 @@ export async function grabTorrentDirect(
 		}
   } catch (error) {
 		if (error instanceof ApiError && error.code === "download_unconfirmed") throw error;
-		// Never turn a rejected URL into success based on another user's
-		// concurrent transfer. A magnet, unlike a URL, specifies its content.
+		// Only magnets identify content after a rejected add.
 		if (!magnet || !(error instanceof UpstreamError) || error.kind !== "http") throw directGrabError(error);
     // qBittorrent reports a duplicate add as a failure. Re-check after the
     // failed add so a double click still behaves like the first click.
@@ -1038,8 +1025,7 @@ export async function grabTorrentDirect(
   } finally {
 		const cleanup = async () => {
 			releaseStorage();
-			// Once authorization begins the ticket itself is also a safety gate.
-			// Never strip it from an uncertain transfer as a housekeeping action.
+			// Keep tickets on uncertain transfers.
 			if (!enabled || ambiguous || options.signal?.aborted) return;
 			const raw = await client.getTorrents(Math.min(1200, config.requestTimeoutMs)).catch(() => undefined);
 			if (!Array.isArray(raw) || ticketCount(raw, ticket) !== 0) return;
@@ -1048,9 +1034,7 @@ export async function grabTorrentDirect(
 			});
 		};
 		if (needsReconciliation) {
-			// Keep the reservation while the provider may still finish. Never
-			// resubmit the URL. Expire after 67 seconds of waits plus bounded
-			// queue reads so a failed provider cannot reserve space indefinitely.
+			// Reserve for 67s plus bounded reads. Never resubmit a pending URL.
 			const reconcile = async () => {
 				try {
 					const pause = options.pause ?? (async (ms: number) => {
@@ -1064,8 +1048,7 @@ export async function grabTorrentDirect(
 						await pause(delay);
 						if (options.signal?.aborted) return;
 						const queue = await client.getTorrents(Math.min(1200, config.requestTimeoutMs)).catch(() => []);
-						// Accounting is independent of the grab result. Even a
-						// conflicting ID can already count against this user's quota.
+						// Even conflicting IDs may count against quota.
 						if (options.signal?.aborted) return;
 						const exact = !enabled && identify(queue);
 						if (charged(queue)) releaseStorage();
@@ -1279,6 +1262,10 @@ export async function recoverPendingImport(
 	const refused = () => new Error("Cannot verify this pending import. No authorization granted.");
 	if (!id || !media || !MEDIA_TAG_PATTERN.test(expected.media) || (expected.owner !== "-" && !OWNER_TAG_PATTERN.test(expected.owner)) ||
 			(expected.coverage !== "-" && !COVERAGE_TAG_PATTERN.test(expected.coverage))) throw refused();
+	const primary=transferId(queueEntries(rawMatches(await client.getTorrents(),[id]))[0]?.hash);
+	const lock=primary && claim(stateDir,"bind-"+primary);
+	if(!lock) throw refused();
+	try {
 	const raw = await client.getTorrents();
 	await snapshot(stateDir,raw,client.getDefaultSavePath);
 	const queue = queueEntries(raw);
@@ -1295,29 +1282,26 @@ export async function recoverPendingImport(
 	const hash = transferId(one.hash);
 	const tags = splitTags(one.tags);
 	const tickets = tags.filter(tag => tag.startsWith("churn-request-"));
-	if (!hash || rawMatches(raw, identities(one)).length !== 1 || tickets.length > 1 ||
+	if (!hash || hash!==primary || rawMatches(raw, identities(one)).length !== 1 || tickets.length > 1 ||
 			(tickets.length && ticketCount(raw, tickets[0]!) !== 1)) throw refused();
 	const original = boundTicket(one);
 	if (original && (tickets.length ? tickets[0] !== original : ticketCount(raw, original))) throw refused();
 	const binding = original ?? tickets[0] ?? "churn-request-" + randomUUID();
 	const replacement = permission(one, binding);
 	const prior = tags.filter(t => t.startsWith(permissionPrefix));
-	// A crash between adding the expanded binding and removing the old
-	// one can leave exactly these two verified records for the same ticket.
+	// Interrupted expansion can leave two bindings on one ticket.
 	const resumable = prior.length === 2 && prior.includes(replacement) && new Set(prior).size === 2 &&
 		prior.every(marker => [1, 2, 3].some(mask => marker === permission(one, binding, mask)));
 	const required = [DIRECT_DOWNLOAD_TAG, expected.media, ...tickets];
 	if (tags.includes(PENDING)) required.push(PENDING);
 	else if (!tickets.length && !resumable && !validImportPermission(one, false)) {
-		// Operator verified a legacy transfer omitted from the startup snapshot.
-		// Keep the original snapshot immutable. Never rebind an approved transfer.
+		// Bind only omitted transfers. Preserve all startup grants.
 		if (prior.length || !validImportPermission(one) || approved(stateDir,one) ||
 				legacyOutstanding(stateDir,one) || !location.content ||
 				identities(one).some(id=>legacyGrants(stateDir).has("granted:"+id))) throw refused();
 		required.push(DIRECT_IMPORT_TAG);
 	}
-	// Recovery may create a missing receipt, never authorize a move or
-	// overwrite an existing receipt, even if that receipt cannot be read.
+	// Never move a transfer or replace even an unreadable receipt.
 	for (const marker of new Set([...prior,replacement])) {
 		if (statEntry(receipt(stateDir,marker)) || statEntry(receipt(stateDir,marker)+".content")) throw refused();
 	}
@@ -1382,4 +1366,5 @@ export async function recoverPendingImport(
 	} catch {
 		throw new Error("Import authorization may have changed. Check Downloads before retrying.");
 	}
+	} finally { lock.close(); }
 }
