@@ -480,7 +480,7 @@ it.concurrent("one APNs destination receives a title once across simultaneous an
   expect(next.claim("third", ["movie:329865"])).toEqual([]);
 });
 
-for (const local of [true,false]) it.concurrent("replacement destination remembers an arrival for 30 days, local " + local, async ctx => {
+for (const removed of [true,false]) for (const local of [true,false]) it.concurrent("replacement remembers arrival, removed " + removed + ", local " + local, async ctx => {
   const { state, store, pass, build, requests, alerts } = fixture(ctx);
   const phone = state.signedIn[0]!;
   const registration = store.get(phone.deviceId)!;
@@ -497,6 +497,10 @@ for (const local of [true,false]) it.concurrent("replacement destination remembe
   state.now += 2 * 86400000;
   state.signedIn = [{ ...phone, deviceId: "replacement" }];
   store.put({ ...registration, deviceId: "replacement", registeredAt: state.now });
+  if (removed) {
+    alerts.registered();
+    store.remove("replacement");
+  }
   await alerts.check();
   expect(build().claim("replacement", keys, ["later"])).toEqual([]);
 });

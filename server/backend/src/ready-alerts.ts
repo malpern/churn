@@ -352,20 +352,33 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         const record = store.get(deviceId);
         if (!owner || !record) continue;
         const address = addressFor(record, owner);
-        const additional = (peers.get(address) ?? []).filter(id => !devices.has(id));
-        const overflow = additional.length > 0 && !available.fits(additional, owner);
-        for (const peer of overflow ? [] : additional) {
-          devices.set(peer, { at: time, destinations: [destination(record)], local: true });
-          available.use(peer, 1);
-        }
         // Binding replaces the slot already reserved by the numeric receipt.
         devices.set(deviceId, { at: time, destinations: [destination(record)], local: true });
         const entries = accepted.get(key) ?? new Map<string, DestinationReceipt>();
         const previous = entries.get(address);
         entries.set(address, { at: Math.max(time, previous?.at ?? time), local: true,
-          ...(overflow || previous?.overflow ? {overflow:true} : {}) });
+          ...(previous?.overflow ? {overflow:true} : {}) });
         accepted.set(key, entries);
       }
+    }
+    // A session can register after the phone was notified. Remember the
+    // association while we still know the address, even if it never claims.
+    for (const [key, entries] of accepted) for (const [address, receipt] of entries) {
+      const ids = peers.get(address);
+      if (!ids) continue;
+      const devices = told.get(key) ?? new Map<string, Delivery>();
+      const additional = ids.filter(id => !devices.has(id));
+      if (!additional.length) continue;
+      const owner = owners.get(additional[0]!)!;
+      if (!available.fits(additional, owner)) {
+        receipt.overflow = true;
+        continue;
+      }
+      for (const peer of additional) {
+        devices.set(peer, { at: receipt.at, destinations: [address.slice(64)], local: receipt.local });
+        available.use(peer, 1);
+      }
+      told.set(key, devices);
     }
     room = capacity(owners);
     return owners;
