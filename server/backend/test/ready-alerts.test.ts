@@ -105,6 +105,22 @@ it.concurrent("post-rename failure suspends grants until the published decision 
   expect(next.claim("ada-phone",keys,["two"])).toEqual([]);
 });
 
+it.concurrent("retries a refused connection without claiming delivery", async ctx => {
+  const {state,pass,requests,build} = fixture(ctx);
+  state.signedIn = [state.signedIn[0]!];
+  state.downloads = [movie];
+  await pass(MINUTE);
+  state.downloads = [];
+  state.libraries.ada = [inLibrary("Movie",329865,"first")];
+  state.onSend = async () => {
+    state.onSend = undefined;
+    throw Object.assign(new Error("refused"),{code:"ECONNREFUSED"});
+  };
+  await pass(90*SECOND);
+  await pass(2*MINUTE,build());
+  expect(requests).toHaveLength(2);
+});
+
 it.concurrent("a lost APNs reply retains the delivery across a restart", async ctx => {
   const {state,pass,requests,build,alerts} = fixture(ctx);
   state.signedIn = [state.signedIn[0]!];

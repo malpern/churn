@@ -447,6 +447,21 @@ describe("the sign-in alert sender", () => {
     expect(next.list()).toMatchObject([record("fresh")]);
   });
 
+  it("reclaims old inactive bindings without removing a live registration", () => {
+    let live = true;
+    let at = 1;
+    const options = {stateDir:tempDir(),ownerOf:(id:string)=>live || id!=="old"?"ada":undefined,
+      pairedAt:(id:string)=>id==="old"?1:2,now:()=>at,bindingLimits:{account:1,total:1}};
+    const store = createSignInAlertStore(options);
+    store.put(record("old"));
+    store.remove("old");
+    expect(() => store.put(record("new",OTHER_TOKEN))).toThrow(expect.objectContaining({statusCode:429}));
+    live = false;
+    at += 365*86400000;
+    store.put(record("new",OTHER_TOKEN));
+    expect(createSignInAlertStore(options).list()).toMatchObject([record("new",OTHER_TOKEN)]);
+  });
+
   it("keeps newer ownership over stale journal entries without evicting at capacity", () => {
     const stateDir = tempDir();
     const options = {stateDir, ownerOf:(id:string)=>id, pairedAt:(id:string)=>id==="old"?1:2,

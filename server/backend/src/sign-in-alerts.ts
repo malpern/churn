@@ -4,6 +4,7 @@ import path from "node:path";
 
 import type { ApnsEnvironment, ApnsSender } from "./apns.js";
 import { tokenTail } from "./live-activity-push.js";
+import { ApiError } from "./errors.js";
 import type { DeviceKind } from "./types.js";
 
 /**
@@ -184,15 +185,23 @@ export function createSignInAlertStore(options: { stateDir: string; guardRestart
         bindings.set(destination,quarantine);
         if (!migration) return quarantine;
       }
-      if (paired < last.paired || conflict) throw new Error("Alert registration from older pairing");
+      if (paired < last.paired || conflict) throw new ApiError(409,"older_pairing","Alert registration from older pairing");
       return;
     }
-    // Never evict an older destination to make room. Ownership changes
+    // Never evict a live destination to make room. Ownership changes
     // at an existing address must still displace the previous viewer.
     if (!last) {
       const limits = options.bindingLimits ?? {account:1024,total:32768};
-      if (bindings.size >= limits.total || [...bindings.values()].filter(b => b.owner === owner).length >= limits.account) {
-        throw new Error("Alert destination limit reached");
+      const full = () => bindings.size >= limits.total || [...bindings.values()].filter(b => b.owner === owner).length >= limits.account;
+      if (full() && !migration && options.ownerOf) {
+        const cutoff = (options.now ?? Date.now)() - 90*86400000;
+        const active = new Set([...records.values()].map(destinationOf));
+        for (const [key,b] of bindings) {
+          if (b.device && b.paired < cutoff && !active.has(key) && !options.ownerOf(b.device)) bindings.delete(key);
+        }
+      }
+      if (full()) {
+        throw new ApiError(429,"alert_limit","Alert destination limit reached");
       }
     }
     const binding = {destination,owner,paired,device:record.deviceId};
@@ -239,6 +248,11 @@ export function createSignInAlertStore(options: { stateDir: string; guardRestart
         try { bind(record,owner); }
         catch { records.delete(record.deviceId); }
       }
+    }
+    if (interrupted && records.size) {
+      // Both journal and snapshot can fail together, leaving a consistent
+      // but stale snapshot. Retain binding history, never trust an old token.
+      options.onWarning?.(`sign-in alerts: unclean shutdown, awaiting fresh registration for ${records.size} devices`);
     }
     if (!available || interrupted) records.clear();
     if (available && (interrupted || records.size !== previousCount)) {
@@ -298,7 +312,7 @@ export function createSignInAlertStore(options: { stateDir: string; guardRestart
       }
       if (binding?.owner === "") {
         persist();
-        throw new Error("Alert registration from older pairing");
+        throw new ApiError(409,"older_pairing","Alert registration from older pairing");
       }
       next.set(record.deviceId, record);
       records = next;

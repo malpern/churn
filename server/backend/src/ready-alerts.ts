@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { openSync, fsyncSync, closeSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import type { ApnsSender } from "./apns.js";
+import { notDispatched, type ApnsSender } from "./apns.js";
 import { ApiError } from "./errors.js";
 import { tokenTail } from "./live-activity-push.js";
 import { summaryKey } from "./live-activity-summary.js";
@@ -594,11 +594,12 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
           churnReady: { key },
         },
       });
-      const result = await dispatch().catch(() => {
+      const result = await dispatch().catch(error => {
+        if (notDispatched(error)) throw error;
         log.warn("ready alerts: no APNs reply, retaining the delivery reservation");
         return undefined;
       });
-      if (!result || (result.status >= 200 && result.status < 300)) {
+      if (!result || result.status === 0 || (result.status >= 200 && result.status < 300)) {
         // Retain the accepted destination even during a registration gap.
         // Local delivery is suppressed, but another APNs address is eligible.
         const arrival = pending.get(key);

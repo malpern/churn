@@ -30,7 +30,15 @@ export interface ApnsResult {
   reason?: string;
 }
 
-/** Sends one push. Rejects only when APNs couldn't be reached at all. */
+/** Only failures known to precede dispatch can be retried without duplicating a push. */
+export class ApnsNotSent extends Error {}
+export function notDispatched(error:unknown): boolean {
+  if (error instanceof ApnsNotSent) return true;
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return !!code && ["ECONNREFUSED","ENOTFOUND","EAI_AGAIN","ENETUNREACH","EHOSTUNREACH",
+    "CERT_HAS_EXPIRED","UNABLE_TO_VERIFY_LEAF_SIGNATURE","ERR_TLS_CERT_ALTNAME_INVALID"].includes(code);
+}
+
 export interface ApnsSender {
   send(request: ApnsRequest): Promise<ApnsResult>;
   close(): void;
@@ -116,7 +124,7 @@ export function createHttp2ApnsSender(
             ...request.headers,
           });
         } catch (error) {
-          reject(error);
+          reject(new ApnsNotSent("Could not create APNs request", {cause:error}));
           return;
         }
         let status = 0;
@@ -132,7 +140,8 @@ export function createHttp2ApnsSender(
         stream.on("data", (chunk: string) => {
           body += chunk;
         });
-        stream.on("error", reject);
+        stream.on("error", error => reject(notDispatched(error)
+          ? new ApnsNotSent("APNs connection failed", {cause:error}) : error));
         stream.on("end", () => {
           let reason: string | undefined;
           if (body) {
