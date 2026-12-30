@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
@@ -53,10 +53,17 @@ interface Pending {
 
 interface Decision { deviceId: string; at: number; granted: boolean }
 
+// Numeric entries are local claims or deliveries from before destination tracking.
+type Delivery = number | { at: number; destinations: string[] };
+
+function destination(record: SignInAlertRegistration): string {
+  return createHash("sha256").update(JSON.stringify([record.token, record.environment, record.bundleId])).digest("hex");
+}
+
 interface State {
   pending: Record<string, Pending>;
   /** Title key, then device id: when that device was told, Unix ms. */
-  told: Record<string, Record<string, number>>;
+  told: Record<string, Record<string, Delivery>>;
   decisions?: Record<string, Decision>;
 }
 
@@ -98,7 +105,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
   const log = options.log ?? { info: () => {}, warn: () => {} };
   const file = path.join(options.stateDir, STORE_FILE);
   const pending = new Map<string, Pending>();
-  const told = new Map<string, Map<string, number>>();
+  const told = new Map<string, Map<string, Delivery>>();
   const decisions = new Map<string, Decision>();
   let historyAvailable = true;
   const sending = new Set<string>();
@@ -120,10 +127,14 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     }
     for (const [key, value] of Object.entries(state.told)) {
       if (!isObject(value)) throw new Error("invalid delivery record");
-      const times = new Map<string, number>();
+      const times = new Map<string, Delivery>();
       for (const [device, time] of Object.entries(value)) {
-        if (typeof time !== "number" || !Number.isFinite(time)) throw new Error("invalid delivery timestamp");
-        times.set(device, time);
+        if (typeof time === "number" && Number.isFinite(time)) times.set(device, time);
+        else if (isObject(time) && typeof time.at === "number" && Number.isFinite(time.at) &&
+            Array.isArray(time.destinations) && time.destinations.length > 0 && time.destinations.length <= 8 &&
+            time.destinations.every(d => typeof d === "string" && /^[0-9a-f]{64}$/.test(d))) {
+          times.set(device, { at: time.at, destinations: time.destinations });
+        } else throw new Error("invalid delivery timestamp");
       }
       told.set(key, times);
     }
@@ -169,9 +180,18 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     }
   }
 
-  function tell(key: string, deviceId: string): void {
-    const devices = told.get(key) ?? new Map<string, number>();
-    devices.set(deviceId, now());
+  function delivered(key: string, record: SignInAlertRegistration): boolean {
+    const prior = told.get(key)?.get(record.deviceId);
+    return typeof prior === "number" || !!prior?.destinations.includes(destination(record));
+  }
+
+  function tell(key: string, deviceId: string, record?: SignInAlertRegistration): void {
+    const devices = told.get(key) ?? new Map<string, Delivery>();
+    const prior = devices.get(deviceId);
+    if (record && typeof prior !== "number") {
+      const destinations = [...(prior?.destinations ?? []), destination(record)].slice(-8);
+      devices.set(deviceId, { at: now(), destinations });
+    } else devices.set(deviceId, now());
     told.set(key, devices);
   }
 
@@ -196,7 +216,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       if (at - decision.at > REMEMBER_MS || !owners.has(decision.deviceId)) decisions.delete(id);
     }
     for (const [key, devices] of told) {
-      for (const [deviceId, time] of devices) if (!owners.has(deviceId) || at - time > REMEMBER_MS) untell(key, deviceId);
+      for (const [deviceId, time] of devices) if (!owners.has(deviceId) || at - (typeof time === "number" ? time : time.at) > REMEMBER_MS) untell(key, deviceId);
       if (devices.size === 0) told.delete(key);
     }
     return owners;
@@ -277,10 +297,9 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         },
       });
       if (result.status >= 200 && result.status < 300) {
-        // An unrelated preference change does not move the APNs destination.
-        const current = store.get(record.deviceId);
-        if (current?.token === record.token && current.environment === record.environment &&
-            current.bundleId === record.bundleId) tell(key, record.deviceId);
+        // Retain the accepted destination even during a registration gap.
+        // Local delivery is suppressed, but another APNs address is eligible.
+        tell(key, record.deviceId, record);
         return;
       }
       if (result.status === 410 || (result.status === 400 && DEAD_TOKEN_REASONS.has(result.reason ?? ""))) {
@@ -343,7 +362,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         }
         continue;
       }
-      const waiting = people.filter(({ record }) => !told.get(key)?.has(record.deviceId));
+      const waiting = people.filter(({ record }) => !delivered(key, record));
       const often = at - (title.leftAt ?? at) < OFTEN_MS;
       if (waiting.length === 0 || (!often && at - (title.lastLook ?? 0) < SELDOM_MS)) continue;
       title.lastLook = at;
@@ -356,7 +375,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         // A cancelled extra episode, or one still being imported.
         if (before !== null && (library.get(key) ?? "") <= before) return;
         const readyAt = title.readyAt[device.userId] ??= at;
-        if (at - readyAt < CLAIM_MS || told.get(key)?.has(record.deviceId)) return;
+        if (at - readyAt < CLAIM_MS || delivered(key, record)) return;
         // The library read can outlive the session or the push registration.
         const current = audience().find(entry=>entry.device.deviceId === device.deviceId);
         if (!current || current.device.userId !== device.userId || current.device.deviceKind !== device.deviceKind ||

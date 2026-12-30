@@ -8948,7 +8948,9 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    /** @description Use distinct title keys when supplying claimIds. */
                     keys: string[];
+                    /** @description One stable ID per distinct title, in keys order. Both arrays must have equal length. */
                     claimIds?: string[];
                 };
             };

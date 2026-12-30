@@ -59,7 +59,11 @@ const routes: Record<string, Route> = {
   "POST /api/live-activity": { id: "registerLiveActivity", body: push },
   "DELETE /api/live-activity": { id: "removeLiveActivity" },
   "POST /api/sign-in-alerts": { id: "registerSignInAlerts", body: Type.Object({ ...push.properties, ready: Type.Optional(Type.Boolean()) }) },
-  "POST /api/ready-alerts/claim": { id: "claimReadyTitles", body: Type.Object({ ...claim.properties, claimIds: Type.Optional(Type.Array(Type.String({ pattern: "^[A-Za-z0-9_-]{1,64}$" }))) }), result: claim },
+  "POST /api/ready-alerts/claim": { id: "claimReadyTitles", body: Type.Object({
+    keys: Type.Array(Type.String(), { maxItems: 200, description: "Use distinct title keys when supplying claimIds." }),
+    claimIds: Type.Optional(Type.Array(Type.String({ pattern: "^[A-Za-z0-9_-]{1,64}$" }),
+      { maxItems: 200, description: "One stable ID per distinct title, in keys order. Both arrays must have equal length." })),
+  }), result: claim },
   "DELETE /api/sign-in-alerts": { id: "removeSignInAlerts" },
   "GET /api/recommendations/movies": { id: "recommendedMovies", result: ref(models.RecommendationsResponse) },
   "GET /api/recommendations/similar/:tmdbId": { id: "similarMovies", result: ref(models.RecommendationsResponse) },

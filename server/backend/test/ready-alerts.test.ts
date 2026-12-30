@@ -373,9 +373,9 @@ for (const bad of [...malformed, "{", '{"pending":{},"told":{},"decisions":{"inv
     if (bad !== "directory") expect(readFileSync(file, "utf8")).toBe(bad);
   });
 
-for (const change of ["token", "bundle", "environment", "preference", "disabled"]) it.concurrent(
+for (const change of ["token", "bundle", "environment", "preference", "disabled", "removed", "replaced"]) it.concurrent(
   "an accepted push follows the destination when changing " + change, async ctx => {
-  const { state, store, pass, requests, alerts } = fixture(ctx);
+  const { state, store, pass, requests, alerts, build } = fixture(ctx);
   state.signedIn = state.signedIn.slice(0, 1);
   state.downloads = [movie];
   await pass(MINUTE);
@@ -394,12 +394,19 @@ for (const change of ["token", "bundle", "environment", "preference", "disabled"
     environment: change === "environment" ? "development" : previous.environment,
     bundleId: change === "bundle" ? "com.malpern.corrected" : previous.bundleId,
     ready: change !== "disabled", vpnOnly: change === "preference" });
+  const gap = change === "removed" || change === "replaced";
+  if (gap) store.remove("ada-phone");
   resume({ status: 200 });
   await sweep;
   state.onSend = undefined;
+  const restarted = build();
+  if (gap) {
+    expect(restarted.claim("ada-phone", ["movie:329865"], ["gap"])).toEqual([]);
+    store.put({ ...previous, token: change === "removed" ? previous.token : token(7), registeredAt: state.now });
+  }
   if (change === "disabled") store.put({ ...previous, registeredAt: state.now });
-  await pass(2 * MINUTE);
-  expect(requests).toHaveLength(change === "preference" || change === "disabled" ? 1 : 2);
+  await pass(2 * MINUTE, restarted);
+  expect(requests).toHaveLength(["preference", "disabled", "removed"].includes(change) ? 1 : 2);
   expect(requests.at(-1)).toMatchObject({ token: store.get("ada-phone")!.token, environment: store.get("ada-phone")!.environment });
-  expect(alerts.claim("ada-phone", ["movie:329865"], ["claim"])).toEqual([]);
+  expect(restarted.claim("ada-phone", ["movie:329865"], ["claim"])).toEqual([]);
 });

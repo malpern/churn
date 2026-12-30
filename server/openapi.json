@@ -12920,14 +12920,18 @@
                     "type": "array",
                     "items": {
                       "type": "string"
-                    }
+                    },
+                    "maxItems": 200,
+                    "description": "Use distinct title keys when supplying claimIds."
                   },
                   "claimIds": {
                     "type": "array",
                     "items": {
                       "type": "string",
                       "pattern": "^[A-Za-z0-9_-]{1,64}$"
-                    }
+                    },
+                    "maxItems": 200,
+                    "description": "One stable ID per distinct title, in keys order. Both arrays must have equal length."
                   }
                 }
               }
