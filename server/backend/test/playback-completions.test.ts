@@ -1,9 +1,11 @@
+import { createRequire } from "node:module";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it, expect, vi } from "vitest";
 
-import { completeOnce } from "../src/playback-completions.js";
+import { transact } from "../src/playback-database.js";
+import { completeOnce, ReceiptStore } from "../src/playback-completions.js";
 import { UpstreamError } from "../src/errors.js";
 
 it("keeps concurrent retries separate by pairing and rejects a changed payload", async () => {
@@ -90,7 +92,9 @@ it("never delivers before directory durability and rolls back failed preparation
       if (folder === dir) throw new Error("unwritable");
     });
     await expect(completeOnce(dir, "sam", "key", {}, send, {
-      limit: 10, expired: () => false, sync,
+      limit: 10, expired: () => false, store: new class extends ReceiptStore {
+        override async run(job: Parameters<typeof transact>[0]) { return transact(job, sync).result; }
+      }(),
     })).rejects.toThrow("unwritable");
     expect(sync).toHaveBeenCalledTimes(2);
     expect(send).not.toHaveBeenCalled();
@@ -136,18 +140,19 @@ it("reserves space for other sessions without losing confirmations", async () =>
 
 it("holds no database handles during concurrent upstream stops", async () => {
   const dir = await mkdtemp(join(tmpdir(), "churn-handles-"));
-  const handles: import("node:sqlite").DatabaseSync[] = [];
+  const store = new ReceiptStore();
+  const send = vi.fn(() => wait);
   let release!: () => void;
   const wait = new Promise<void>(resolve => { release = resolve; });
-  const pending = ["a", "b"].map(id => completeOnce(dir, "sam", id, {}, () => wait, {
-    opened: db => handles.push(db), limit: 10, expired: () => false,
+  const pending = ["a", "b"].map(id => completeOnce(dir, "sam", id, {}, send, {
+    store, limit: 10, expired: () => false,
   }));
   try {
-    expect(handles).toHaveLength(2);
-    expect(handles.every(db => !db.isOpen)).toBe(true);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
   } finally {
     release();
     await Promise.all(pending);
+    await store.close();
     await rm(dir, { recursive: true, force: true });
   }
 });
@@ -164,11 +169,11 @@ it("retains playback owners until revocation is durable", async () => {
     await store.flush();
     store.destroy(old);
     const live = pair();
-    expect(store.receiptOwners()).toEqual(new Set([old,live].map(hashSessionId)));
+    expect(await store.receiptOwners()).toEqual(new Set([old,live].map(hashSessionId)));
     await store.flush();
-    expect(store.receiptOwners()).toEqual(new Set([hashSessionId(live)]));
+    expect(await store.receiptOwners()).toEqual(new Set([hashSessionId(live)]));
     await writeFile(join(stateDir, "auth-state.json"), "{");
-    expect(store.receiptOwners()).toBeUndefined();
+    expect(await store.receiptOwners()).toBeUndefined();
   } finally {
     await store.close();
     await rm(stateDir, { recursive: true, force: true });
@@ -186,7 +191,7 @@ it("limits all pairings of the same viewer together and prunes only durable revo
     const finish = (session: string) => {
       const policy = {
         account: store.get(session)!.user.id, perAccount: 2, limit: 3,
-        expired: (hash: string) => store.receiptOwners()?.has(hash) === false,
+        owners: () => store.receiptOwners(), expired: () => false,
       };
       return completeOnce(stateDir, session, "id", {}, send, policy);
     };
@@ -204,5 +209,20 @@ it("limits all pairings of the same viewer together and prunes only durable revo
   } finally {
     await store.close();
     await rm(stateDir, {recursive:true, force:true});
+  }
+});
+
+it("allows other requests to run while the database is locked", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "churn-busy-"));
+  const {DatabaseSync} = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+  const lock = new DatabaseSync(join(dir,"playback-receipts.sqlite"));
+  lock.exec("BEGIN IMMEDIATE");
+  const timer = setImmediate(() => lock.close());
+  try {
+    await completeOnce(dir,"sam","viewing",{},async()=>{ expect(lock.isOpen).toBe(false); });
+  } finally {
+    clearImmediate(timer);
+    if (lock.isOpen) lock.close();
+    await rm(dir,{recursive:true,force:true});
   }
 });

@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { mkdir, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import type { FastifyRequest } from "fastify";
@@ -104,7 +104,7 @@ export interface SessionStore {
   /** The session of the device with this id, if it is still signed in. */
   getByDevice(deviceId: string): SessionRecord | undefined;
   /** Only for pruning when the bounded playback receipt store is full. */
-  receiptOwners(): ReadonlySet<string> | undefined;
+  receiptOwners(): Promise<ReadonlySet<string> | undefined>;
   destroy(cookieValue: string): SessionRecord | undefined;
   destroyAllForUser(userId: string): number;
   destroyAllForProfile(profileId: string): number;
@@ -504,10 +504,10 @@ export function createMemorySessionStore(options: MemorySessionStoreOptions): Se
       return record;
     },
 
-    receiptOwners() {
+    async receiptOwners() {
       if (!stateFile) return undefined;
       try {
-        const saved = parsePersistedAuthState(JSON.parse(readFileSync(stateFile, "utf8")));
+        const saved = parsePersistedAuthState(JSON.parse(await readFile(stateFile, "utf8")));
         if (!saved) return undefined;
         return new Set([...sessions.keys(), ...saved.sessions.map(record => record.idHash)]);
       } catch { return undefined; }

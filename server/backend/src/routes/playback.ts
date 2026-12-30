@@ -1,4 +1,4 @@
-import { completeOnce } from "../playback-completions.js";
+import { completeOnce, ReceiptStore } from "../playback-completions.js";
 import { parsePlaybackClient } from "../playback-clients.js";
 import { Readable } from "node:stream";
 
@@ -148,6 +148,8 @@ export function registerPlaybackRoutes(
   const api = app.withTypeProvider<TypeBoxTypeProvider>();
   const seriesIdsCache = new Map<string, SeriesIds & { fetchedAt: number }>();
   const getSeriesEpisodes = createNextEpisodeLookup();
+  const receipts = new ReceiptStore();
+  app.addHook("onClose", async () => { await receipts.close(); });
   api.get(
     "/api/playback/items/:itemId",
     {
@@ -691,7 +693,7 @@ export function registerPlaybackRoutes(
         },
       },
     },
-    (request, reply) => reportPlayback(request, reply, config, "stop", request.query.viewing),
+    (request, reply) => reportPlayback(request, reply, config, "stop", request.query.viewing, receipts),
   );
   app.put<{ Params: Static<typeof ItemParams>; Body: Static<typeof PlaybackReport>; Querystring: { viewing: string } }>(
     "/api/playback/items/:itemId/stop",
@@ -708,7 +710,7 @@ export function registerPlaybackRoutes(
         response: { 204: noContent("Recorded in Jellyfin."), default: ref(ErrorResponse) },
       },
     },
-    (request, reply) => reportPlayback(request, reply, config, "stop", request.query.viewing),
+    (request, reply) => reportPlayback(request, reply, config, "stop", request.query.viewing, receipts),
   );
 }
 
@@ -801,6 +803,7 @@ async function reportPlayback(
   config: AppConfig,
   kind: ReportKind,
   viewing?: string,
+  store?: ReceiptStore,
 ): Promise<unknown> {
   const auth = requireAuth(request);
   const itemId = request.params.itemId;
@@ -822,14 +825,9 @@ async function reportPlayback(
     } else {
       const send = () => client.reportPlaybackStopped(bodies.stop);
       if (viewing) {
-        let owners: ReadonlySet<string> | null | undefined;
         await completeOnce(config.stateDir, auth.sessionId, viewing, bodies.stop, send, {
-          limit: 32768,
-          account: auth.user.id,
-          expired(hash) {
-            if (owners === undefined) owners = request.server.sessionStore.receiptOwners() ?? null;
-            return owners !== null && !owners.has(hash);
-          },
+          limit: 32768, account: auth.user.id, store,
+          owners: () => request.server.sessionStore.receiptOwners(), expired: () => false,
         });
       } else {
         await send();
