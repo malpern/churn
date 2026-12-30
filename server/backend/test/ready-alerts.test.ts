@@ -468,3 +468,37 @@ it.concurrent("one APNs destination receives a title once across simultaneous an
   expect(requests).toHaveLength(1);
   expect(next.claim("third", ["movie:329865"])).toEqual([]);
 });
+
+for (const local of [true,false]) it.concurrent("replacement destination remembers an arrival for 30 days, local " + local, async ctx => {
+  const { state, store, pass, build, requests, alerts } = fixture(ctx);
+  const phone = state.signedIn[0]!;
+  const registration = store.get(phone.deviceId)!;
+  state.signedIn = [phone, { ...phone, deviceId: "second" }];
+  store.put({ ...registration, deviceId: "second" });
+  state.downloads = [movie];
+  await pass(MINUTE);
+  state.downloads = [];
+  state.libraries.ada = [inLibrary("Movie", 329865, "first")];
+  const keys = ["movie:329865"];
+  if (local) expect(alerts.claim(phone.deviceId, keys, ["first"])).toEqual(keys);
+  await pass(2 * MINUTE);
+  expect(requests).toHaveLength(local ? 0 : 1);
+  state.now += 2 * 86400000;
+  state.signedIn = [{ ...phone, deviceId: "replacement" }];
+  store.put({ ...registration, deviceId: "replacement", registeredAt: state.now });
+  await alerts.check();
+  expect(build().claim("replacement", keys, ["later"])).toEqual([]);
+});
+
+it.concurrent("an active registration for another account never receives the prior account's library alerts", async ctx => {
+  const { state, store, pass, requests, alerts } = fixture(ctx);
+  state.signedIn = state.signedIn.filter(d => d.deviceKind === "phone" && d.deviceId !== "old-app");
+  store.put({ ...store.get("ada-phone")!, deviceId: "ben-phone", registeredAt: state.now + 1 });
+  state.downloads = [movie];
+  await pass(MINUTE);
+  state.downloads = [];
+  state.libraries.ada = [inLibrary("Movie", 329865, "first")];
+  await pass(2 * MINUTE);
+  expect(requests).toHaveLength(0);
+  expect(alerts.claim("ben-phone", ["movie:329865"])).toEqual(["movie:329865"]);
+});

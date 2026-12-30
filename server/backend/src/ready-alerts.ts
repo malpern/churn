@@ -45,7 +45,6 @@ const MAX_DESTINATIONS = Math.ceil(GIVE_UP_MS / READY_CHECK_MS) + 1;
 
 interface Pending {
   announced?: boolean;
-  accepted?: string[];
   title: string;
   /** When it left the downloads, Unix ms; unset while downloading. */
   leftAt?: number;
@@ -70,6 +69,7 @@ interface State {
   /** Title key, then device id: when that device was told, Unix ms. */
   told: Record<string, Record<string, Delivery>>;
   decisions?: Record<string, Decision>;
+  accepted?: Record<string, Record<string, number>>;
 }
 
 export interface ReadyDevice {
@@ -111,6 +111,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
   const file = path.join(options.stateDir, STORE_FILE);
   const pending = new Map<string, Pending>();
   const told = new Map<string, Map<string, Delivery>>();
+  const accepted = new Map<string, Map<string, number>>();
   const decisions = new Map<string, Decision>();
   let historyAvailable = true;
   const sending = new Set<string>();
@@ -125,8 +126,6 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       if (isObject(value) && typeof value.title === "string" && isObject(value.before) && isObject(value.readyAt) &&
           Object.values(value.before).every(entry => entry === null || typeof entry === "string") &&
           Object.values(value.readyAt).every(Number.isFinite) &&
-          (value.accepted === undefined || (Array.isArray(value.accepted) &&
-            value.accepted.every(d => typeof d === "string" && /^[0-9a-f]{64}$/.test(d)))) &&
           (value.announced === undefined || typeof value.announced === "boolean") &&
           (value.leftAt === undefined || Number.isFinite(value.leftAt)) &&
           (value.lastLook === undefined || Number.isFinite(value.lastLook))) {
@@ -145,6 +144,18 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         } else throw new Error("invalid delivery timestamp");
       }
       told.set(key, times);
+    }
+    if (state.accepted !== undefined) {
+      if (!isObject(state.accepted)) throw new Error("invalid destination history");
+      for (const [key, entries] of Object.entries(state.accepted)) {
+        if (!isObject(entries)) throw new Error("invalid destination entry");
+        const times = new Map<string, number>();
+        for (const [address, at] of Object.entries(entries)) {
+          if (!/^[a-f0-9]{128}$/.test(address) || typeof at !== "number" || !Number.isFinite(at)) throw new Error("invalid destination receipt");
+          if (now() - at <= REMEMBER_MS) times.set(address, at);
+        }
+        if (times.size) accepted.set(key, times);
+      }
     }
     if (state.decisions !== undefined) {
       if (!isObject(state.decisions)) throw new Error("invalid claim history");
@@ -171,6 +182,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     const state: State = {
       pending: Object.fromEntries(pending),
       decisions: Object.fromEntries(decisions),
+      accepted: Object.fromEntries([...accepted].map(([key, entries]) => [key, Object.fromEntries(entries)])),
       told: Object.fromEntries([...told].map(([key, devices]) => [key, Object.fromEntries(devices)])),
     };
     const next = JSON.stringify(state);
@@ -188,13 +200,33 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     }
   }
 
-  function alreadyTold(key: string, deviceId: string): boolean {
-    const record = store.get(deviceId);
-    return !!told.get(key)?.has(deviceId) || !!(record && pending.get(key)?.accepted?.includes(destination(record)));
+  function addressFor(record: SignInAlertRegistration, userId: string): string {
+    return createHash("sha256").update(userId).digest("hex") + destination(record);
   }
 
-  function delivered(key: string, record: SignInAlertRegistration): boolean {
-    if (pending.get(key)?.accepted?.includes(destination(record))) return true;
+  function remember(key: string, address: string): void {
+    const entries = accepted.get(key) ?? new Map<string, number>();
+    entries.set(address, now());
+    accepted.set(key, entries);
+  }
+
+  function hasRoom(address: string, count: number): boolean {
+    let total = 0, account = 0;
+    const prefix = address.slice(0, 64);
+    for (const entries of accepted.values()) {
+      total += entries.size;
+      for (const id of entries.keys()) if (id.startsWith(prefix)) account++;
+    }
+    return total + count <= 65536 && account + count <= 16384;
+  }
+
+  function alreadyTold(key: string, deviceId: string, owner: string): boolean {
+    const record = store.get(deviceId);
+    return !!told.get(key)?.has(deviceId) || !!(record && accepted.get(key)?.has(addressFor(record, owner)));
+  }
+
+  function delivered(key: string, record: SignInAlertRegistration, owner: string): boolean {
+    if (accepted.get(key)?.has(addressFor(record, owner))) return true;
     const prior = told.get(key)?.get(record.deviceId);
     return typeof prior === "number" || (!!prior && (prior.destinations.length >= MAX_DESTINATIONS || prior.destinations.includes(destination(record))));
   }
@@ -216,7 +248,19 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
   /** Registered for these, and still signed in as something that may be told. */
   function audience(): Array<{ record: SignInAlertRegistration; device: ReadyDevice }> {
     const devices = new Map(options.devices().map((device) => [device.deviceId, device]));
-    return store.list().flatMap((record) => {
+    const records = store.list();
+    // Don't send private titles to an address registered by multiple accounts.
+    const owners = new Map<string, Set<string>>();
+    for (const record of records) {
+      const user = devices.get(record.deviceId)?.userId;
+      if (!user) continue;
+      const address = destination(record);
+      const users = owners.get(address) ?? new Set<string>();
+      users.add(user);
+      owners.set(address, users);
+    }
+    return records.flatMap((record) => {
+      if (owners.get(destination(record))?.size !== 1) return [];
       const device = devices.get(record.deviceId);
       return record.ready && device && (device.deviceKind === "phone" || device.deviceKind === "computer")
         ? [{ record:{...record}, device:{...device} }]
@@ -228,6 +272,10 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     const owners = options.sessionOwners?.() ?? new Map(options.devices().map(d => [d.deviceId, d.userId]));
     for (const [id, decision] of decisions) {
       if (at - decision.at > REMEMBER_MS || !owners.has(decision.deviceId)) decisions.delete(id);
+    }
+    for (const [key, entries] of accepted) {
+      for (const [address, time] of entries) if (at - time > REMEMBER_MS) entries.delete(address);
+      if (!entries.size) accepted.delete(key);
     }
     for (const [key, devices] of told) {
       const title = pending.get(key);
@@ -259,7 +307,11 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     }
     const fresh = ids ? keys.filter((key, i) => !decisions.has(JSON.stringify([deviceId, key, ids[i]]))) : keys;
     if (ids) check(Array.from(decisions.values(), d => d.deviceId), fresh.length);
-    const grants = new Set(fresh.filter(key => !alreadyTold(key, deviceId)));
+    const grants = new Set(fresh.filter(key => !alreadyTold(key, deviceId, owner)));
+    const registration = store.get(deviceId);
+    if (registration && grants.size && !hasRoom(addressFor(registration, owner), grants.size)) {
+      throw new ApiError(429, "ready_claim_limit", "Too many pending alert receipts. Try again later.");
+    }
     if (grants.size) check([...told.values()].flatMap(map => [...map.keys()]), grants.size);
   }
 
@@ -276,6 +328,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       if (!known || again) {
         pending.set(key, { title: item.title, before: {}, readyAt: {} });
         told.delete(key);
+        accepted.delete(key);
       } else {
         delete known.leftAt;
         delete known.lastLook;
@@ -291,11 +344,12 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     return downloading;
   }
 
-  async function send(key: string, title: string, record: SignInAlertRegistration): Promise<void> {
+  async function send(key: string, title: string, record: SignInAlertRegistration, owner: string): Promise<void> {
     // A concurrent claim must never persist an unconfirmed push as delivered.
     const address = destination(record);
     const delivery = JSON.stringify(["address", address, key]);
-    if (sending.has(delivery) || delivered(key, record)) return;
+    const receipt = addressFor(record, owner);
+    if (sending.has(delivery) || delivered(key, record, owner) || !hasRoom(receipt, 1)) return;
     const recipients = audience().filter(entry => destination(entry.record) === address).map(entry => entry.record);
     sending.add(delivery);
     for (const recipient of recipients) sending.add(JSON.stringify([recipient.deviceId, key]));
@@ -320,10 +374,8 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         // Retain the accepted destination even during a registration gap.
         // Local delivery is suppressed, but another APNs address is eligible.
         const arrival = pending.get(key);
-        if (arrival) {
-          arrival.announced = true;
-          (arrival.accepted ??= []).push(address);
-        }
+        if (arrival) arrival.announced = true;
+        remember(key, receipt);
         for (const recipient of recipients) tell(key, recipient.deviceId, recipient);
         return;
       }
@@ -388,7 +440,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         }
         continue;
       }
-      const waiting = people.filter(({ record }) => !delivered(key, record));
+      const waiting = people.filter(({ record, device }) => !delivered(key, record, device.userId));
       const often = at - (title.leftAt ?? at) < OFTEN_MS;
       if (waiting.length === 0 || (!often && at - (title.lastLook ?? 0) < SELDOM_MS)) continue;
       title.lastLook = at;
@@ -401,12 +453,12 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         // A cancelled extra episode, or one still being imported.
         if (before !== null && (library.get(key) ?? "") <= before) return;
         const readyAt = title.readyAt[device.userId] ??= at;
-        if (at - readyAt < CLAIM_MS || delivered(key, record)) return;
+        if (at - readyAt < CLAIM_MS || delivered(key, record, device.userId)) return;
         // The library read can outlive the session or the push registration.
         const current = audience().find(entry=>entry.device.deviceId === device.deviceId);
         if (!current || current.device.userId !== device.userId || current.device.deviceKind !== device.deviceKind ||
             current.device.accessToken !== device.accessToken || !sameRegistration(current.record, record)) return;
-        await send(key, title.title, record);
+        await send(key, title.title, record, device.userId);
       }));
     }
   }
@@ -443,6 +495,8 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       const mine: string[] = [];
       const added = new Map<string, string>();
       checkCapacity(deviceId, keys, claimIds, owners);
+      const owner = owners.get(deviceId)!;
+      const address = registration && addressFor(registration, owner);
       for (const [index, key] of keys.entries()) {
         const id = claimIds?.[index];
         const receipt = id && JSON.stringify([deviceId, key, id]);
@@ -453,13 +507,14 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
           if (previous.granted) mine.push(key);
           continue;
         }
-        const granted = !alreadyTold(key, deviceId);
+        const granted = !alreadyTold(key, deviceId, owner);
         if (receipt) {
           decisions.set(receipt, { deviceId, at, granted });
           added.set(receipt, key);
         }
         if (granted) {
           tell(key, deviceId);
+          if (address) remember(key, address);
           mine.push(key);
         }
       }
@@ -467,7 +522,10 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         persist(added.size > 0);
       } catch (error) {
         for (const [receipt, key] of added) {
-          if (decisions.get(receipt)?.granted) untell(key, deviceId);
+          if (decisions.get(receipt)?.granted) {
+            untell(key, deviceId);
+            if (address) accepted.get(key)?.delete(address);
+          }
           decisions.delete(receipt);
         }
         throw error;
