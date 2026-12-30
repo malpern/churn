@@ -7,7 +7,7 @@ import {
 	DIRECT_PENDING_TAG as PENDING,
 	DIRECT_IMPORTED_TAG as SENT,
 	DIRECT_IMPORT_FAILED_TAG as FAILED,
-	withGrants, claim, hasImportMarker,
+	withGrants, claim, hasImportMarker, markUncertain,
 	canRecoverLegacy, failureReceipt, queueEntries, legacyOutstanding, recordLegacyRetry, snapshot, migrateLegacyImports, validImportPermission, stillAuthorized as authorized, approved, importMetadata, boundTicket,
   isDirectDownloadTorrent,
   parseMediaDownloadTag,
@@ -197,7 +197,7 @@ export function importLanded(
     return false;
   }
   for (const [id, fileId] of after) {
-    if (!before.has(id) || fileId === undefined || fileId === before.get(id)) {
+    if (!before.has(id) || fileId === undefined || fileId <= 0 || before.get(id) === -1 || fileId === before.get(id)) {
       return false;
     }
   }
@@ -424,7 +424,11 @@ export function createDirectImporter(
 			// The original list may predate rollback of another scanner's marker.
 			const valid=(r:Torrent)=>{
 				try { recordId(r); return true; }
-				catch { log("direct import: invalid journal for "+r.hash); return false; }
+				catch {
+					if(isImportedDirectDownload(r) && (tagged(r,SENT)||tagged(r,FAILED))) markUncertain(dir,r);
+					log("direct import: invalid journal for "+r.hash);
+					return false;
+				}
 			};
 			const rows=queueEntries(all).filter(valid);
 			if(deps.queue && rows.some(r=>!boundTicket(r) && (tagged(r,SENT)||tagged(r,FAILED)&&!existsSync(failureReceipt(dir,r))) &&
@@ -863,8 +867,7 @@ export function createDirectImporter(
 			const ids = aliases(original);
 			// Servarr can truncate event dates to whole seconds.
 			const since = Math.floor(saved.recorded / 1000) * 1000;
-			const history = after && (importLanded(before, after) || (after.size === before.size && before.size > 0 &&
-				[...before].every(([id,old]) => after.get(id) !== undefined && (after.get(id) === -1 || after.get(id) !== old)))) && deps.history
+			const history = after && importLanded(before, after) && deps.history
 				? await deps.history(target.service,new Date(since).toISOString()).catch(() => []) : [];
 			const landed = history.filter(h => h.eventType === "downloadFolderImported" &&
 				Date.parse(h.date ?? "") >= since && (!h.downloadId || ids.includes(normalizeInfoHash(h.downloadId))) &&

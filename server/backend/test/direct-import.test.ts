@@ -1444,9 +1444,9 @@ it.each([true,false])("preserves uncertain dispatch after restart (alias only in
 	expect(sends).toBe(1);
 });
 
-it("protects unknown file IDs",async () => {
-	const fake = fakes({fileIds:async () => new Map([[12,-1]]),command:async () => ({id:77,status:"completed"})});
-	const run = importer(fake.deps,{t:1000});
+it.each([false,true])("protects unknown file IDs %s",async history => {
+	const fake = fakes({history:history?firstImport:async()=>[],fileIds:async () => new Map([[12,-1]]),command:async () => ({id:77,status:"completed"})});
+	const run = importer(fake.deps,{t:0});
 	await run.poll([torrent()]);
 	await run.poll([torrent({tags:torrent().tags+",churn-imported"})]);
 	expect(fake.calls).not.toContain("remove aaaa churn-imported");
@@ -1728,4 +1728,22 @@ it("isolates broken journal aliases during migration",async()=>{
 	const fake=fakes({queue:async()=>rows,addTags:async(_,tags)=>{rows[1]=adding(rows[1]!,tags);}});
 	await restart(cfg,fake,()=>0).poll(rows);
 	fake.expectStarts(1);
+});
+
+it("retains uncertain secondary IDs when an alias is damaged",async()=>{
+	const cfg=config(), dir=cfg.stateDir+"/import-journal", alias="c".repeat(64);
+	migrate(cfg.stateDir,[]);
+	const rows=[adding(torrent({infohash_v2:alias}),[SENT])];
+	mkdirSync(dir);
+	writeFileSync(dir+"/alias-"+createHash("sha256").update(HASH).digest("hex"),"bad");
+	const fake=fakes({queue:async()=>rows});
+	await restart(cfg,fake,()=>0).poll(rows);
+	fake.expectStarts(0);
+	expect(legacyOutstanding(cfg.stateDir,torrent({hash:alias}))).toBe(true);
+});
+
+it.each(["","churn-movie-2"])("flags unusable mapping %s",tag=>{
+	const dir=importState(),row=torrent({category:"churn-tv",tags:"churn-direct,churn-import,"+tag});
+	migrate(dir,[row]);
+	expect(finishedDirectDownloadMessage(withImportStatus([row],dir)[0]!,"Sonarr")).toContain("not verified");
 });

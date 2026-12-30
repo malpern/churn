@@ -224,13 +224,17 @@ function queueIndex(torrents:Torrent[]){
 	}
 	return {counts,tickets};
 }
+function mapped(row:Torrent,category=row.category) {
+	const media=parseMediaDownloadTag(row.tags);
+	return media && directDownloadCategory(media.kind)===category;
+}
 export function withImportStatus(torrents: Torrent[], dir: string): Torrent[] {
 	const {counts,tickets}=queueIndex(torrents);
 	return withGrants(()=>queueEntries(torrents).map(row => {
 		const ticket = boundTicket(row);
 		if (!ticket && !hasImportMarker(row)) return row;
 		const ids = identities(row);
-		const verified = (!ticket || !tickets.has(ticket)) && ids.length > 0 && ids.every(id => counts.get(id) === 1) && approved(dir,row);
+		const verified = !!mapped(row) && (!ticket || !tickets.has(ticket)) && ids.length > 0 && ids.every(id => counts.get(id) === 1) && approved(dir,row);
 		return {...row,[receiptPresent]:verified && uncertain(dir,row) ? "check" as const : verified};
 	}));
 }
@@ -496,10 +500,7 @@ export function migrateLegacyImports(dir:string,rows:Torrent[],initialOnly=false
 			if(!splitTags(row.tags).includes(SENT) && statEntry(failureReceipt(dir,row))) continue;
 			const digest=createHash("sha256").update(transferId(row.hash) ?? "").digest("hex");
 			if(statEntry(path.join(dir,"import-journal",digest))) continue;
-			for(const id of identities(row)) {
-				const name=receipt(dir,"prior-"+id);
-				if(!statEntry(name)) publish(name,[id]);
-			}
+			markUncertain(dir,row);
 		}
 		return;
 	}
@@ -517,10 +518,18 @@ export function migrateLegacyImports(dir:string,rows:Torrent[],initialOnly=false
 			 tags.some(t=>t===PENDING || t.startsWith("churn-request-"))) return pending;
 		const known = (["infohash_v1","infohash_v2"] as const).flatMap(field=>
 			transferId(row[field]) ? [field+":"+transferId(row.hash)+":"+transferId(row[field])] : []);
-		return [...known,...identities(row).map(id=>"granted:"+id),prefix+legacyKey(row),...pending];
+		const grants=mapped(row,cat) ? identities(row).map(id=>"granted:"+id) : [];
+		return [...known,...grants,prefix+legacyKey(row),...pending];
 	});
 	try { publish(file,grants); }
 	catch(error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+}
+
+export function markUncertain(dir:string,row:Torrent) {
+	for(const id of identities(row)) {
+		const name=receipt(dir,"prior-"+id);
+		if(!statEntry(name)) publish(name,[id]);
+	}
 }
 
 export function legacyOutstanding(dir:string,row:Torrent,all=false) {
