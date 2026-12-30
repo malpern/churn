@@ -105,7 +105,7 @@ it.concurrent("post-rename failure suspends grants until the published decision 
   expect(next.claim("ada-phone",keys,["two"])).toEqual([]);
 });
 
-it.concurrent("retries a refused connection without claiming delivery", async ctx => {
+for (const code of ["ECONNREFUSED","ETIMEDOUT","ECONNRESET"]) it.concurrent("retries failed connect "+code+" without claiming delivery", async ctx => {
   const {state,pass,requests,build} = fixture(ctx);
   state.signedIn = [state.signedIn[0]!];
   state.downloads = [movie];
@@ -114,7 +114,7 @@ it.concurrent("retries a refused connection without claiming delivery", async ct
   state.libraries.ada = [inLibrary("Movie",329865,"first")];
   state.onSend = async () => {
     state.onSend = undefined;
-    throw Object.assign(new Error("refused"),{code:"ECONNREFUSED"});
+    throw Object.assign(new Error("connection failed"),{code,syscall:"connect"});
   };
   await pass(90*SECOND);
   await pass(2*MINUTE,build());
