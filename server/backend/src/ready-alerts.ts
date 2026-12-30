@@ -117,7 +117,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
   let historyAvailable = true;
   const reservedDevices = new Map<string, string[]>();
   const reserved = new Map<string, string>();
-  const sending = new Set<string>();
+  const sending = new Map<string,Set<string>>();
   const observeRegistration = new Set<(owners: Map<string,string>) => void>();
   let saved = "";
   let running: Promise<void> | undefined;
@@ -467,29 +467,33 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     const delivery = JSON.stringify(["address", address, key]);
     const receipt = addressFor(record, owner);
     if (sending.has(delivery) || delivered(key, record, owner) || !room?.hasRoom(receipt, 1)) return;
-    const recipients = audience().filter(entry => entry.device.userId === owner &&
-      destination(entry.record) === address).map(entry => entry.record);
+    if (!audience().some(r => r.device.userId === owner && r.record.deviceId === record.deviceId &&
+        sameRegistration(r.record,record))) return;
+    // Only an opted-in session initiates a push, but every session on that
+    // phone can claim locally after unregistering.
+    const owners = options.sessionOwners?.() ?? new Map(options.devices().map(d => [d.deviceId,d.userId]));
+    const recipients = store.list().filter(r => owners.get(r.deviceId) === owner && destination(r) === address);
     if (!recipients.some(r => r.deviceId === record.deviceId && sameRegistration(r,record))) return;
     const extra = recipients.map(r => r.deviceId).filter(id => !told.get(key)?.has(id));
     if (!room.fits(extra,owner)) return;
     for (const id of extra) room.use(id,1);
     reservedDevices.set(delivery,extra);
     reserved.set(delivery, receipt);
-    sending.add(delivery);
-    for (const recipient of recipients) sending.add(JSON.stringify([recipient.deviceId, key]));
+    const guarded = new Set(recipients.map(r => JSON.stringify([r.deviceId,key])));
+    sending.set(delivery,guarded);
     let overflow = false;
     // Retain new sessions until APNs answers, even if they deregister first.
     function observe(owners: Map<string,string>) {
       for (const peer of store.list()) {
         if (owners.get(peer.deviceId) !== owner || destination(peer) !== address ||
             recipients.some(r => r.deviceId === peer.deviceId)) continue;
+        guarded.add(JSON.stringify([peer.deviceId,key]));
         if (!told.get(key)?.has(peer.deviceId)) {
           if (!room?.fits([peer.deviceId],owner)) { overflow = true; continue; }
           extra.push(peer.deviceId);
           room.use(peer.deviceId,1);
         }
         recipients.push({...peer});
-        sending.add(JSON.stringify([peer.deviceId, key]));
       }
     }
     observeRegistration.add(observe);
@@ -538,7 +542,6 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       reservedDevices.delete(delivery);
       reserved.delete(delivery);
       sending.delete(delivery);
-      for (const recipient of recipients) sending.delete(JSON.stringify([recipient.deviceId, key]));
     }
   }
 
@@ -639,7 +642,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       }
       const owners = pruneDecisions(at);
       const registration = store.get(deviceId);
-      if (keys.some((key, i) => (sending.has(JSON.stringify([deviceId, key])) ||
+      if (keys.some((key, i) => ([...sending.values()].some(ids => ids.has(JSON.stringify([deviceId,key]))) ||
           (registration && sending.has(JSON.stringify(["address", destination(registration), key])))) &&
           !(claimIds && decisions.has(JSON.stringify([deviceId, key, claimIds[i]]))))) {
         throw new ApiError(503, "ready_push_pending", "Alert delivery pending. Try again.");

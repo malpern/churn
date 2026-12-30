@@ -690,6 +690,34 @@ it.concurrent("reserves per-session space for a shared destination before sendin
   expect(requests).toHaveLength(1);
 });
 
+for (const joining of [true,false]) it.concurrent("guards unregistered peers until APNs answers, joining "+joining, async ctx => {
+  const { state, store, pass, build, requests } = fixture(ctx);
+  const limits = {device:10,total:joining ? 1 : 2};
+  const alerts = build(limits);
+  const phone = state.signedIn[0]!;
+  const registration = store.get(phone.deviceId)!;
+  const keys = ["movie:329865"];
+  state.signedIn = [phone,{...phone,deviceId:"peer"}];
+  const register = () => store.put({...registration,deviceId:"peer",ready:false});
+  if (!joining) register();
+  state.downloads = [movie];
+  await pass(MINUTE,alerts);
+  state.downloads = [];
+  state.libraries.ada = [inLibrary("Movie",329865,"first")];
+  let blocked = false;
+  state.onSend = async () => {
+    if (joining) { register(); alerts.registered(); }
+    store.remove("peer");
+    limits.total = 10;
+    try { alerts.claim("peer",keys,["peer"]); }
+    catch (error) { blocked = String(error).includes("pending"); }
+    return {status:200};
+  };
+  await pass(2*MINUTE,alerts);
+  expect(requests).toHaveLength(1);
+  expect(blocked).toBe(true);
+});
+
 for (const early of [true,false]) it.concurrent("links replacements during delivery, removed early "+early, async ctx => {
   const { state, store, pass, build, requests, alerts } = fixture(ctx);
   const phone = state.signedIn[0]!;
