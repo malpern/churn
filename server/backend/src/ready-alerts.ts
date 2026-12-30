@@ -409,12 +409,17 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     const grants = new Set(fresh.filter(key => !alreadyTold(key, deviceId, owner)));
     const prefix = createHash("sha256").update(owner).digest("hex");
     // At saturation we can remember the destination but not every session
-    // sharing it. Ask unregistered claimants to retry after registering.
-    if (!store.get(deviceId)) for (const key of grants) {
-      for (const [address, receipt] of accepted.get(key) ?? []) {
-        if (receipt.overflow && address.startsWith(prefix)) {
-          throw new ApiError(429, "ready_claim_limit", "Too many pending alert receipts. Try again later.");
-        }
+    // sharing it. A rotated token cannot disprove an earlier association.
+    const registered = store.get(deviceId);
+    for (const key of grants) {
+      const entries = accepted.get(key);
+      if (!entries) continue;
+      const prior = [...entries].filter(([address]) => address.startsWith(prefix));
+      if (prior.some(([,receipt]) => receipt.overflow)) {
+        throw new ApiError(429, "ready_claim_limit", "Too many pending alert receipts. Try again later.");
+      }
+      if (!registered && prior.length) {
+        throw new ApiError(503, "ready_push_pending", "Alert registration pending. Try again.");
       }
     }
     if (grants.size && !room?.hasRoom(prefix, grants.size)) {

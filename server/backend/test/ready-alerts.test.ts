@@ -496,6 +496,7 @@ for (const removed of [true,false]) for (const local of [true,false]) it.concurr
   expect(requests).toHaveLength(local ? 0 : 1);
   state.now += 2 * 86400000;
   state.signedIn = [{ ...phone, deviceId: "replacement" }];
+  expect(() => build().claim("replacement",keys,["later"])).toThrow("pending");
   store.put({ ...registration, deviceId: "replacement", registeredAt: state.now });
   if (removed) {
     alerts.registered();
@@ -580,6 +581,8 @@ it.concurrent("full peer capacity keeps the destination and defers uncertain cla
   store.put(phone);
   alerts.registered();
   store.remove("ada-mac");
+  expect(() => build().claim("ada-mac",keys,["peer"])).toThrow("Too many");
+  store.put({...phone,deviceId:"ada-mac",token:token(13)});
   expect(() => build().claim("ada-mac",keys,["peer"])).toThrow("Too many");
   store.put({...phone, deviceId:"ada-mac"});
   expect(build().claim("ada-mac",keys,["peer"])).toEqual([]);
@@ -778,11 +781,14 @@ it.concurrent("binding another grant preserves its newer expiry", ctx => {
   const phone = state.signedIn[0]!;
   const record = store.get(phone.deviceId)!;
   const keys = ["movie:3"];
+  store.remove(phone.deviceId);
   expect(alerts.claim(phone.deviceId,keys,["first"])).toEqual(keys);
   state.now += 29*86400000;
-  state.signedIn = [{...phone,deviceId:"second"}];
-  expect(alerts.claim("second",keys,["late"])).toEqual(keys);
+  state.signedIn = [phone,{...phone,deviceId:"second"}];
   store.put({...record,deviceId:"second"});
+  expect(alerts.claim("second",keys,["late"])).toEqual(keys);
+  // Binding the older numeric receipt last must not shorten the newer one.
+  store.put(record);
   alerts.registered();
   state.now += 2*86400000;
   state.signedIn = [{...phone,deviceId:"third"}];
