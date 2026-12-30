@@ -15,9 +15,10 @@ export interface Operation {
   perAccount: number;
   perSession: number;
   expired?: string[];
+  page?: { scope: "account" | "global"; after: string };
 }
 
-export type Outcome = "deliver" | "confirmed" | "conflict" | "uncertain" | "full" | string[];
+export type Outcome = "deliver" | "confirmed" | "conflict" | "uncertain" | "full" | "account" | "global" | string[];
 
 function syncDirectory(dir: string) {
   const fd = openSync(dir,"r");
@@ -27,6 +28,12 @@ function syncDirectory(dir: string) {
 function run(db: DatabaseSync, job: Operation, sync: typeof syncDirectory): Outcome {
   const { owner, account, key, fingerprint, action } = job;
   db.exec("PRAGMA busy_timeout=1000; PRAGMA synchronous=EXTRA");
+  if (job.page) {
+    const rows = job.page.scope === "account"
+      ? db.prepare("SELECT DISTINCT owner FROM receipts WHERE account=? AND owner>? ORDER BY owner LIMIT 256").all(account,job.page.after)
+      : db.prepare("SELECT DISTINCT owner FROM receipts WHERE owner>? ORDER BY owner LIMIT 256").all(job.page.after);
+    return rows.map(row => String(row.owner));
+  }
   if (action !== "claim") {
     const sql = action === "release" ? "DELETE FROM receipts" : "UPDATE receipts SET confirmed=1";
     const result = db.prepare(sql + " WHERE owner=? AND id=? AND fingerprint=? AND confirmed=0").run(owner,key,fingerprint);
@@ -47,11 +54,10 @@ function run(db: DatabaseSync, job: Operation, sync: typeof syncDirectory): Outc
     const remove = db.prepare("DELETE FROM receipts WHERE owner=?");
     for (const id of job.expired) if (id !== owner) remove.run(id);
   }
-  if (Number(db.prepare("SELECT COUNT(*) AS n FROM receipts").get()?.n) >= job.limit ||
-      Number(db.prepare("SELECT COUNT(*) AS n FROM receipts WHERE account=?").get(account)?.n) >= job.perAccount) {
-    if (job.expired) return "full";
-    return db.prepare("SELECT DISTINCT owner FROM receipts").all().map(row => String(row.owner));
-  }
+  if (Number(db.prepare("SELECT COUNT(*) AS n FROM receipts WHERE account=?").get(account)?.n) >= job.perAccount)
+    return job.expired ? "full" : "account";
+  if (Number(db.prepare("SELECT COUNT(*) AS n FROM receipts").get()?.n) >= job.limit)
+    return job.expired ? "full" : "global";
   for (const dir of [path.dirname(job.stateDir), job.stateDir]) {
     sync(dir);
   }

@@ -144,6 +144,12 @@ it("reserves space for other sessions without losing confirmations", async () =>
 it("holds no database handles during concurrent upstream stops", async () => {
   const dir = await mkdtemp(join(tmpdir(), "churn-handles-"));
   const store = new ReceiptStore();
+  const closed: boolean[] = [];
+  vi.spyOn(store,"run").mockImplementation(async job => {
+    const transaction = transact(job);
+    closed.push(transaction.closed);
+    return transaction.result;
+  });
   const send = vi.fn(() => wait);
   let release!: () => void;
   const wait = new Promise<void>(resolve => { release = resolve; });
@@ -152,6 +158,7 @@ it("holds no database handles during concurrent upstream stops", async () => {
   }));
   try {
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(closed).toEqual([true,true]);
   } finally {
     release();
     await Promise.all(pending);
@@ -243,17 +250,20 @@ it("bounds pruning while session persistence is stalled", async () => {
   const policy = { store, owners, expired: () => false, limit: 1 };
   const finish = (id:string) => completeOnce(dir,id,id,{},async()=>{},policy);
   await finish("first");
+  const run = vi.spyOn(store,"run");
   const first = finish("waiting").catch(e => e.statusCode);
+  let next: Promise<unknown> | undefined;
   try {
     await vi.waitFor(() => expect(owners).toHaveBeenCalledOnce());
-    const next = finish("next").catch(e => e.statusCode);
-    await vi.waitFor(() => expect(owners.mock.calls.length).toBe(1));
-    const result = await Promise.race([next, new Promise(resolve=>setTimeout(resolve,200))]);
-    expect(result).toBe(503);
+    run.mockClear();
+    next = finish("next").catch(e => e.statusCode);
+    expect(await next).toBe(503);
+    expect(run).toHaveBeenCalledOnce();
+    expect(Array.isArray(await run.mock.results[0]!.value)).toBe(false);
     expect(owners).toHaveBeenCalledOnce();
   } finally {
     release();
-    await first;
+    await Promise.all([first,next]);
     await store.close();
     await rm(dir,{recursive:true,force:true});
   }

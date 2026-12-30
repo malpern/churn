@@ -36,13 +36,23 @@ export class ReceiptStore {
 
   async claim(job: Operation, policy: Retention) {
     const result = await this.run(job);
-    if (!Array.isArray(result)) return result;
+    if (result !== "account" && result !== "global") return result;
     if (this.pruning) throw this.busy();
     this.pruning = true;
     try {
-      const owners = await policy.owners?.();
-      const expired = result.filter(id => owners ? !owners.has(id) : policy.expired(id));
-      return await this.run({...job,expired});
+      let after = "";
+      // Read the durable session snapshot after each page so a newly
+      // created session can never be pruned against an older snapshot.
+      for (let scanned = 0; scanned < job.limit; scanned += 256) {
+        const page = await this.run({...job,page:{scope:result,after}});
+        if (!Array.isArray(page) || !page.length) break;
+        const owners = await policy.owners?.();
+        const expired = page.filter(id => id !== job.owner && (owners ? !owners.has(id) : policy.expired(id)));
+        if (expired.length) return await this.run({...job,expired});
+        if (page.length < 256) break;
+        after = page[page.length-1]!;
+      }
+      return "full";
     } finally {
       this.pruning = false;
     }
