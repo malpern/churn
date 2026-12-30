@@ -17,6 +17,7 @@ function syncDirectory(dir: string) {
 
 interface Retention {
   limit: number;
+  perSession?: number;
   expired: (sessionHash: string) => boolean;
   sync?: (directory: string) => void;
 }
@@ -52,6 +53,10 @@ export async function completeOnce(
         throw new ApiError(409, "viewing_uncertain", "Playback confirmation is unavailable.");
       }
       return;
+    }
+    const used = db.prepare("SELECT COUNT(*) AS n FROM receipts WHERE owner=?").get(owner);
+    if (Number(used?.n) >= (policy.perSession ?? 8192)) {
+      throw new ApiError(507, "completion_limit", "Playback receipt storage for this session is full.");
     }
     const full = () => Number(db.prepare("SELECT COUNT(*) AS n FROM receipts").get()?.n) >= policy.limit;
     if (full()) {

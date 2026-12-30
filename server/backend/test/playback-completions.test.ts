@@ -113,3 +113,19 @@ it("enforces a global quota without displacing a live session", async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+it("reserves space for other sessions without losing confirmations", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "churn-reserved-"));
+  try {
+    const send = vi.fn(async () => {});
+    const policy = { limit: 4, perSession: 1, expired: () => false };
+    const finish = (owner: string, key: string) => completeOnce(dir, owner, key, {}, send, policy);
+    await finish("sam", "a");
+    await expect(finish("sam", "b")).rejects.toMatchObject({ statusCode: 507 });
+    await finish("sam", "a");
+    await finish("lee", "a");
+    expect(send).toHaveBeenCalledTimes(2);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
