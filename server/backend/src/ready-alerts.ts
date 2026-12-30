@@ -6,7 +6,7 @@ import type { ApnsSender } from "./apns.js";
 import { ApiError } from "./errors.js";
 import { tokenTail } from "./live-activity-push.js";
 import { summaryKey } from "./live-activity-summary.js";
-import type { SignInAlertRegistration, SignInAlertStore } from "./sign-in-alerts.js";
+import { sameRegistration, type SignInAlertRegistration, type SignInAlertStore } from "./sign-in-alerts.js";
 import type { ActivityResponse, LibraryItem } from "./types.js";
 
 declare module "fastify" {
@@ -110,7 +110,11 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     const state: unknown = JSON.parse(saved);
     if (!isObject(state) || !isObject(state.pending) || !isObject(state.told)) throw new Error("not a record");
     for (const [key, value] of Object.entries(state.pending)) {
-      if (isObject(value) && typeof value.title === "string" && isObject(value.before) && isObject(value.readyAt)) {
+      if (isObject(value) && typeof value.title === "string" && isObject(value.before) && isObject(value.readyAt) &&
+          Object.values(value.before).every(entry => entry === null || typeof entry === "string") &&
+          Object.values(value.readyAt).every(Number.isFinite) &&
+          (value.leftAt === undefined || Number.isFinite(value.leftAt)) &&
+          (value.lastLook === undefined || Number.isFinite(value.lastLook))) {
         pending.set(key, value as unknown as Pending);
       } else throw new Error("invalid pending title");
     }
@@ -278,7 +282,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       }
       if (result.status === 410 || (result.status === 400 && DEAD_TOKEN_REASONS.has(result.reason ?? ""))) {
         log.info(`ready alerts: token ${tokenTail(record.token)} is gone (${result.reason ?? result.status}); forgetting it`);
-        if (store.get(record.deviceId)?.token === record.token) store.remove(record.deviceId);
+        if (sameRegistration(store.get(record.deviceId), record)) store.remove(record.deviceId);
         return;
       }
       if (result.status === 403 && (result.reason === "ExpiredProviderToken" || result.reason === "InvalidProviderToken")) {
@@ -353,9 +357,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         // The library read can outlive the session or the push registration.
         const current = audience().find(entry=>entry.device.deviceId === device.deviceId);
         if (!current || current.device.userId !== device.userId || current.device.deviceKind !== device.deviceKind ||
-            current.device.accessToken !== device.accessToken || current.record.token !== record.token ||
-            current.record.environment !== record.environment || current.record.bundleId !== record.bundleId ||
-            current.record.registeredAt !== record.registeredAt) return;
+            current.device.accessToken !== device.accessToken || !sameRegistration(current.record, record)) return;
         await send(key, title.title, record);
       }));
     }

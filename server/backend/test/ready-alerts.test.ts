@@ -326,7 +326,8 @@ it.concurrent("bounds legacy claims and releases their capacity on revocation", 
 });
 
 it.concurrent("defers a claim until the push is answered and grants after rejection", async ctx => {
-  const { state, pass, alerts, build } = fixture(ctx);
+  const { state, pass, alerts, build, store } = fixture(ctx);
+  state.signedIn = state.signedIn.filter(device => device.deviceId !== "ada-mac");
   state.downloads = [movie];
   await pass(MINUTE);
   state.downloads = [];
@@ -338,26 +339,32 @@ it.concurrent("defers a claim until the push is answered and grants after reject
   state.onSend = () => { started(); return pending; };
   const sweep = pass(90 * SECOND);
   await sending;
+  const replacement = { ...store.get("ada-phone")!, bundleId: "com.malpern.corrected", registeredAt: state.now };
+  store.put(replacement);
   const keys = ["movie:329865"];
   try {
     expect(() => alerts.claim("ada-phone", keys, ["id"])).toThrow();
     alerts.claim("ben-phone", ["movie:4"], ["different"]);
   } finally {
-    resume({ status: 503 });
+    resume({ status: 400, reason: "DeviceTokenNotForTopic" });
     await sweep;
   }
+  expect(store.get("ada-phone")).toEqual(replacement);
   expect(build().claim("ada-phone", keys, ["id"])).toEqual(keys);
 });
 
-for (const bad of ["{", '{"pending":{},"told":{},"decisions":{"invalid":5}}', "directory"]) it.concurrent(
+const malformed = [{ before: { ada: 1 } }, { readyAt: { ada: "now" } }, { leftAt: null }, { lastLook: "bad" }]
+  .map(fields => JSON.stringify({ pending: { "movie:329865": { title: "Arrival", before: {}, readyAt: {}, ...fields } }, told: {} }));
+for (const bad of [...malformed, "{", '{"pending":{},"told":{},"decisions":{"invalid":5}}', "directory"]) it.concurrent(
   "preserves unavailable alert history " + bad, async (ctx) => {
-    const { build, stateDir, state } = fixture(ctx);
+    const { build, stateDir, state, requests } = fixture(ctx);
     const file = path.join(stateDir, "ready-alerts.json");
     if (bad === "directory") mkdirSync(file);
     else writeFileSync(file, bad);
     const alerts = build();
     state.downloads = [movie];
     await alerts.check();
+    expect(requests).toHaveLength(0);
     expect(() => alerts.claim("ada-phone", ["movie:1"], ["id"])).toThrow();
     if (bad !== "directory") expect(readFileSync(file, "utf8")).toBe(bad);
   });

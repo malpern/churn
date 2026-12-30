@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { ApnsSender } from "./apns.js";
-import type { SignInAlertStore } from "./sign-in-alerts.js";
+import { sameRegistration, type SignInAlertStore } from "./sign-in-alerts.js";
 import type { VpnStatusResponse } from "./types.js";
 
 type Reading = Pick<VpnStatusResponse, "secure" | "checks" | "checkedAt">;
@@ -102,7 +102,7 @@ export function createVpnAlerts(options: Options) {
             dirty = true;
           } else {
             if (result.status === 403) options.resetSigner();
-            if (result.status === 410 && options.store.get(record.deviceId)?.token === record.token) {
+            if (result.status === 410 && sameRegistration(options.store.get(record.deviceId), record)) {
               options.store.remove(record.deviceId);
             }
             options.log("VPN alerts: APNs rejected a push (" + result.status + ")");

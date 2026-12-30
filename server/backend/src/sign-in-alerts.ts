@@ -27,6 +27,12 @@ export interface SignInAlertRegistration {
   ready?: boolean;
 }
 
+export function sameRegistration(current: SignInAlertRegistration | undefined, sent: SignInAlertRegistration): boolean {
+  return current?.token === sent.token && current.environment === sent.environment &&
+    current.bundleId === sent.bundleId && current.registeredAt === sent.registeredAt &&
+    current.ready === sent.ready && current.vpnOnly === sent.vpnOnly;
+}
+
 const STORE_FILE = "sign-in-alerts.json";
 /** Reasons APNs gives for a token that will never work again. */
 const DEAD_TOKEN_REASONS = new Set(["BadDeviceToken", "DeviceTokenNotForTopic", "ExpiredToken", "Unregistered"]);
@@ -189,7 +195,7 @@ export function createSignInAlertSender(options: SignInAlertSenderOptions) {
             if (result.status >= 200 && result.status < 300) return;
             if (result.status === 410 || (result.status === 400 && DEAD_TOKEN_REASONS.has(result.reason ?? ""))) {
               log.info(`sign-in alerts: token ${tokenTail(record.token)} is gone (${result.reason ?? result.status}); forgetting it`);
-              if (store.get(record.deviceId)?.token === record.token) store.remove(record.deviceId);
+              if (sameRegistration(store.get(record.deviceId), record)) store.remove(record.deviceId);
               return;
             }
             if (result.status === 403 && (result.reason === "ExpiredProviderToken" || result.reason === "InvalidProviderToken")) {

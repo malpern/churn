@@ -14,7 +14,7 @@ function fixture({ onTestFinished }: { onTestFinished: (cleanup: () => void) => 
   const ids: VpnCheckId[] = ["tunnel_exit","kill_switch","dns","ipv6","firewall_exception"];
   const requests: ApnsRequest[] = [];
   const now = Date.UTC(2026, 11, 20);
-  const state = { fail: "" as VpnCheckId | "" | "offline", age: 0, reject: "" };
+  const state = { fail: "" as VpnCheckId | "" | "offline", age: 0, reject: "", stale: undefined as undefined | (() => void) };
   for (const [index,deviceId] of ["phone","computer","tv","revoked","duplicate"].entries()) {
     store.put({deviceId, vpnOnly:deviceId === "computer", registeredAt: now, bundleId:"com.malpern.churn", environment:"production",
       token: (index === 4 ? "00" : "0" + index).repeat(32)});
@@ -29,6 +29,7 @@ function fixture({ onTestFinished }: { onTestFinished: (cleanup: () => void) => 
     },
     sender: { close: () => {}, send: async (request) => {
       requests.push(request);
+      if (state.stale) { state.stale(); return {status:410}; }
       return {status:request.token === state.reject ? 503 : 200};
     }},
   });
@@ -116,4 +117,22 @@ it.concurrent("the Mac VPN registration does not add a TV pairing prompt", async
   await alerts.deviceWaiting({code:"123", deviceName:"Test", deviceKind:"tv", expiresAt:5000});
   expect(sent).toEqual(["00".repeat(32)]);
   expect(store.get("computer")).toBeDefined();
+});
+
+for (const kind of ["sign-in", "vpn"]) it.concurrent(kind + " rejection preserves the replacement ready registration", async ctx => {
+  const { store, state, check } = fixture(ctx);
+  for (const device of store.list()) if (device.deviceId !== "phone") store.remove(device.deviceId);
+  const replacement = { ...store.get("phone")!, ready: true, bundleId: "com.malpern.corrected" };
+  state.stale = () => store.put(replacement);
+  if (kind === "vpn") {
+    state.fail = "kill_switch";
+    await check();
+  } else {
+    const alerts = createSignInAlertSender({
+      store, approver: () => ({ name: "Ada", isAdmin: true }),
+      sender: { close: () => {}, send: async () => { state.stale?.(); return { status: 410 }; } },
+    });
+    await alerts.deviceWaiting({ code: "ABC123", deviceKind: "tv", deviceName: "TV", expiresAt: Date.UTC(2026, 11, 20) });
+  }
+  expect(store.get("phone")).toEqual(replacement);
 });
