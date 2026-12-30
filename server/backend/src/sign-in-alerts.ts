@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import type { ApnsEnvironment, ApnsSender } from "./apns.js";
@@ -21,6 +21,7 @@ export interface SignInAlertRegistration {
   environment: ApnsEnvironment;
   bundleId: string;
   registeredAt: number;
+  generation?: string;
   /** Churn Home on Mac handles nearby TV pairing without remote prompts. */
   vpnOnly?: boolean;
   /** It also wants to hear when something is ready to watch (ready-alerts.ts). */
@@ -28,7 +29,7 @@ export interface SignInAlertRegistration {
 }
 
 export function sameRegistration(current: SignInAlertRegistration | undefined, sent: SignInAlertRegistration): boolean {
-  return current?.token === sent.token && current.environment === sent.environment &&
+  return current?.token === sent.token && current.generation === sent.generation && current.environment === sent.environment &&
     current.bundleId === sent.bundleId && current.registeredAt === sent.registeredAt &&
     current.ready === sent.ready && current.vpnOnly === sent.vpnOnly;
 }
@@ -50,8 +51,9 @@ function isRegistration(value: unknown): value is SignInAlertRegistration {
 }
 
 /** One registration per device, persisted 0600 in the state directory. */
-export function createSignInAlertStore(options: { stateDir: string; onWarning?: (message: string) => void }) {
+export function createSignInAlertStore(options: { stateDir: string; ownerOf?: (id: string) => string | undefined; onWarning?: (message: string) => void }) {
   const file = path.join(options.stateDir, STORE_FILE);
+  const revoked = file + ".revoked";
   let records = new Map<string, SignInAlertRegistration>();
   try {
     const saved: unknown = JSON.parse(readFileSync(file, "utf8"));
@@ -63,13 +65,46 @@ export function createSignInAlertStore(options: { stateDir: string; onWarning?: 
     }
   }
 
+  // A journal exists before any handoff. Appending can still work when
+  // storage will no longer allow the replacement file to be created.
+  if (options.ownerOf) {
+    try {
+      appendFileSync(revoked, "", {mode:0o600});
+      for (const line of readFileSync(revoked, "utf8").split("\n")) {
+        if (line) records.delete(JSON.parse(line));
+      }
+    } catch {
+      records.clear();
+      options.onWarning?.("sign-in alerts: unable to verify registration revocations");
+    }
+  }
+
   function persist(): void {
     const temp = `${file}.${randomUUID()}.tmp`;
     try {
       writeFileSync(temp, JSON.stringify([...records.values()]), { mode: 0o600, flag: "wx" });
       renameSync(temp, file);
+      if (options.ownerOf) {
+        try { writeFileSync(revoked, "", {mode:0o600}); }
+        catch { options.onWarning?.("sign-in alerts: could not compact revocations"); }
+      }
     } finally {
       rmSync(temp, { force: true });
+    }
+  }
+
+  const address = (r: SignInAlertRegistration) => JSON.stringify([r.token.toLowerCase(), r.environment, r.bundleId]);
+  const ownerOf = options.ownerOf;
+  if (ownerOf) {
+    // A legacy conflict has no trustworthy winner, even if one session has expired.
+    const owners = new Map<string, string | undefined>();
+    for (const record of records.values()) {
+      const key = address(record);
+      const owner = ownerOf(record.deviceId);
+      owners.set(key, owners.has(key) && owners.get(key) !== owner ? undefined : owner);
+    }
+    for (const record of records.values()) {
+      if (!owners.get(address(record))) records.delete(record.deviceId);
     }
   }
 
@@ -78,23 +113,32 @@ export function createSignInAlertStore(options: { stateDir: string; onWarning?: 
     list: () => [...records.values()],
     /** Adds or replaces the device's registration. */
     put(record: SignInAlertRegistration): void {
-      const existing = records.get(record.deviceId);
-      if (
-        existing?.token === record.token &&
-        existing.environment === record.environment &&
-        existing.bundleId === record.bundleId &&
-        existing.vpnOnly === record.vpnOnly &&
-        existing.ready === record.ready
-      ) {
-        return;
+      const before = records;
+      const next = new Map(records);
+      if (ownerOf) {
+        const owner = ownerOf(record.deviceId);
+        if (!owner) throw new Error("Expired alert registration");
+        for (const prior of records.values()) {
+          if (address(prior) === address(record) && ownerOf(prior.deviceId) !== owner) next.delete(prior.deviceId);
+        }
       }
-      records.set(record.deviceId, record);
+      const displaced = [...before.keys()].filter(id => !next.has(id));
+      if (displaced.length) {
+        records = new Map(next);
+        try {
+          appendFileSync(revoked, displaced.map(id => JSON.stringify(id) + "\n").join(""), {mode:0o600, flush:true});
+        } catch (error) {
+          // The journal may be read-only while atomic replacement still works.
+          persist();
+          throw error;
+        }
+      }
+      next.set(record.deviceId, record);
+      records = next;
       try {
         persist();
       } catch (error) {
-        // Memory and disk agree: the phone is told it failed, and nothing is sent to it.
-        if (existing) records.set(record.deviceId, existing);
-        else records.delete(record.deviceId);
+        records = new Map([...before].filter(([id]) => !displaced.includes(id)));
         throw error;
       }
     },
@@ -119,7 +163,7 @@ export interface SignInAlertSenderOptions {
   store: SignInAlertStore;
   sender: ApnsSender;
   /** Whose device this is, if it is still signed in and may approve; others are skipped and forgotten. */
-  approver: (deviceId: string) => { name: string; isAdmin: boolean } | undefined;
+  approver: (deviceId: string) => { id?: string; name: string; isAdmin: boolean } | undefined;
   /** Called when APNs rejects the provider token, so it is signed again. */
   onProviderTokenRejected?: () => void;
   log?: { info: (message: string) => void; warn: (message: string) => void };
@@ -189,7 +233,7 @@ export function createSignInAlertSender(options: SignInAlertSenderOptions) {
                   // The app's Sign In and Don't Allow buttons, which need the phone unlocked.
                   ...(chooses ? {} : { category: "CHURN_SIGN_IN" }),
                 },
-                churnSignIn: { code: pairing.code, deviceName: pairing.deviceName },
+                churnSignIn: { userId: approver.id, code: pairing.code, deviceName: pairing.deviceName },
               },
             });
             if (result.status >= 200 && result.status < 300) return;

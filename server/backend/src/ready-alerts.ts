@@ -69,6 +69,7 @@ interface State {
   pending: Record<string, Pending>;
   /** Title key, then device id: when that device was told, Unix ms. */
   told: Record<string, Record<string, Delivery>>;
+  waiting?: Record<string, number>;
   decisions?: Record<string, Decision>;
   accepted?: Record<string, Record<string, DestinationReceipt>>;
 }
@@ -113,6 +114,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
   const pending = new Map<string, Pending>();
   const told = new Map<string, Map<string, Delivery>>();
   const accepted = new Map<string, Map<string, DestinationReceipt>>();
+  const waiting = new Map<string, number>();
   const decisions = new Map<string, Decision>();
   let historyAvailable = true;
   const reservedDevices = new Map<string, string[]>();
@@ -165,6 +167,11 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         if (times.size) accepted.set(key, times);
       }
     }
+    if (isObject(state.waiting)) {
+      for (const [id, at] of Object.entries(state.waiting)) {
+        if (typeof at === "number" && Number.isFinite(at) && at <= now()) waiting.set(id, at);
+      }
+    }
     if (state.decisions !== undefined) {
       if (!isObject(state.decisions)) throw new Error("invalid claim history");
       for (const [id, value] of Object.entries(state.decisions)) {
@@ -189,6 +196,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     if (!historyAvailable) return;
     const state: State = {
       pending: Object.fromEntries(pending),
+      waiting: Object.fromEntries(waiting),
       decisions: Object.fromEntries(decisions),
       accepted: Object.fromEntries([...accepted].map(([key, entries]) => [key, Object.fromEntries(entries)])),
       told: Object.fromEntries([...told].map(([key, devices]) => [key, Object.fromEntries(devices)])),
@@ -323,6 +331,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
 
   function pruneDecisions(at: number): Map<string, string> {
     const owners = options.sessionOwners?.() ?? new Map(options.devices().map(d => [d.deviceId, d.userId]));
+    for (const id of waiting.keys()) if (!owners.has(id) || store.get(id)) waiting.delete(id);
     for (const [id, decision] of decisions) {
       if (at - decision.at > REMEMBER_MS || !owners.has(decision.deviceId)) decisions.delete(id);
     }
@@ -426,7 +435,15 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         throw new ApiError(429, "ready_claim_limit", "Too many pending alert receipts. Try again later.");
       }
       if (!registered && prior.some(([,r]) => !kind || !r.kind || r.kind === kind)) {
-        throw new ApiError(503, "ready_push_pending", "Alert registration pending. Try again.");
+        // Give this session two minutes to register. Local-only devices
+        // must eventually be able to announce, even across a restart.
+        if (!waiting.has(deviceId)) {
+          waiting.set(deviceId, now());
+          persist();
+        }
+        if (now() - waiting.get(deviceId)! < 120_000) {
+          throw new ApiError(503, "ready_push_pending", "Alert registration pending. Try again.");
+        }
       }
     }
     if (grants.size && !room?.hasRoom(prefix, grants.size)) {

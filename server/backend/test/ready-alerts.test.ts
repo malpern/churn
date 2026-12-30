@@ -882,3 +882,17 @@ for (const restart of [true,false]) it.concurrent("a shared local delivery survi
   store.remove("ada-mac");
   expect((restart ? build() : alerts).claim("ada-mac",keys,["later"])).toEqual([]);
 });
+
+it.concurrent("a local-only phone can announce after two minutes even across restart", ctx => {
+  const { state, store, build, alerts } = fixture(ctx);
+  const keys = ["movie:329865"];
+  expect(alerts.claim("ada-phone", keys, ["first"])).toEqual(keys);
+  store.remove("old-app");
+  const claim = () => build().claim("old-app", keys, ["second"]);
+  expect(claim).toThrow("pending");
+  state.now += 119999;
+  expect(claim).toThrow("pending");
+  state.now++;
+  expect(claim()).toEqual(keys);
+  expect(claim()).toEqual(keys);
+});

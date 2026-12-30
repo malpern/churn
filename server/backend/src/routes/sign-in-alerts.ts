@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 
 import { requireAuth } from "../auth.js";
@@ -43,7 +44,7 @@ export function registerSignInAlertRoutes(
       throw new ApiError(400, "invalid_bundle_id", "bundleId must be the app's bundle identifier");
     }
     deps.store.put({
-      deviceId: auth.deviceId, token, environment, bundleId, registeredAt: now(),
+      deviceId: auth.deviceId, token, environment, bundleId, registeredAt: now(), generation: randomUUID(),
       ...(auth.deviceKind === "computer" && bundleId === "com.malpern.churn" ? { vpnOnly: true } : {}),
       ...(record.ready === true ? { ready: true } : {}),
     });

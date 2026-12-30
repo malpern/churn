@@ -167,7 +167,7 @@ describe("sign-in alerts", () => {
     });
     expect(push.payload).toMatchObject({
       aps: { alert: { title: "Sign in Living Room TV?" }, "thread-id": "churn-sign-in", category: "CHURN_SIGN_IN" },
-      churnSignIn: { code, deviceName: "Living Room TV" },
+      churnSignIn: { code, deviceName: "Living Room TV", userId:"user-1" },
     });
 
     // A phone or computer signing itself in with a passkey alerts nobody.
@@ -244,6 +244,62 @@ describe("the sign-in alert sender", () => {
     environment: "production" as const,
     bundleId: "com.malpern.churn",
     registeredAt: 1,
+  });
+
+  it("never restores a previous account after the new owner unregisters", () => {
+    const options = { stateDir: tempDir(), ownerOf: (id: string) => id === "new" ? "bob" : "ada" };
+    const store = createSignInAlertStore(options);
+    store.put(record("old"));
+    store.put(record("other", OTHER_TOKEN));
+    store.put(record("new"));
+    expect(store.list().map(r => r.deviceId)).toEqual(["other", "new"]);
+    store.remove("new");
+    expect(createSignInAlertStore(options).list().map(r => r.deviceId)).toEqual(["other"]);
+  });
+
+  it("blocks an old owner even when the new registration cannot be saved", () => {
+    const stateDir = tempDir();
+    const options = {stateDir, ownerOf: (id:string) => id};
+    const store = createSignInAlertStore(options);
+    store.put(record("old"));
+    chmodSync(stateDir, 0o500);
+    try {
+      expect(() => store.put(record("new"))).toThrow();
+      expect(store.list()).toEqual([]);
+      expect(createSignInAlertStore(options).list()).toEqual([]);
+    } finally {
+      chmodSync(stateDir, 0o700);
+    }
+    store.put(record("new"));
+    expect(createSignInAlertStore(options).list()).toEqual([record("new")]);
+  });
+
+  it("persists removal if the revocation journal cannot be updated", () => {
+    const stateDir = tempDir();
+    const options = {stateDir, ownerOf: (id:string) => id};
+    const store = createSignInAlertStore(options);
+    store.put(record("old"));
+    const journal = path.join(stateDir,"sign-in-alerts.json.revoked");
+    chmodSync(journal, 0o400);
+    try {
+      expect(() => store.put(record("new"))).toThrow();
+      expect(store.list()).toEqual([]);
+    } finally {
+      chmodSync(journal, 0o600);
+    }
+    expect(createSignInAlertStore(options).list()).toEqual([]);
+  });
+
+  it("withholds conflicting legacy registrations until a fresh registration", () => {
+    const stateDir = tempDir();
+    const legacy = createSignInAlertStore({ stateDir });
+    legacy.put(record("old"));
+    legacy.put(record("new"));
+    const options = { stateDir, ownerOf: (id: string) => id };
+    const store = createSignInAlertStore(options);
+    expect(store.list()).toEqual([]);
+    store.put(record("new"));
+    expect(createSignInAlertStore(options).list()).toEqual([record("new")]);
   });
 
   it("leave who a phone or computer is for to the app, when it's whoever runs Churn who is asked", async () => {
