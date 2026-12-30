@@ -81,7 +81,7 @@ export interface ReadyDevice {
 
 export interface ReadyAlertsOptions {
   sessionOwners?: () => Map<string, string>;
-  decisionLimits?: { device: number; account?: number; total: number };
+  decisionLimits?: { device: number; account?: number; total: number; destinations?: number };
   stateDir: string;
   store: SignInAlertStore;
   sender: ApnsSender;
@@ -114,6 +114,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
   const accepted = new Map<string, Map<string, number>>();
   const decisions = new Map<string, Decision>();
   let historyAvailable = true;
+  const reserved = new Map<string, string>();
   const sending = new Set<string>();
   let saved = "";
   let running: Promise<void> | undefined;
@@ -210,14 +211,23 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     accepted.set(key, entries);
   }
 
-  function hasRoom(address: string, count: number): boolean {
-    let total = 0, account = 0;
-    const prefix = address.slice(0, 64);
-    for (const entries of accepted.values()) {
-      total += entries.size;
-      for (const id of entries.keys()) if (id.startsWith(prefix)) account++;
+  function capacity() {
+    let total = 0;
+    const accounts = new Map<string, number>();
+    function count(address: string) {
+      const account = address.slice(0, 64);
+      total++;
+      accounts.set(account, (accounts.get(account) ?? 0) + 1);
     }
-    return total + count <= 65536 && account + count <= 16384;
+    for (const entries of accepted.values()) for (const id of entries.keys()) count(id);
+    for (const id of reserved.values()) count(id);
+    return {
+      count,
+      hasRoom(address: string, extra: number) {
+        return total + extra <= (options.decisionLimits?.destinations ?? 65536) &&
+          (accounts.get(address.slice(0, 64)) ?? 0) + extra <= 16384;
+      },
+    };
   }
 
   function alreadyTold(key: string, deviceId: string, owner: string): boolean {
@@ -277,10 +287,25 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       for (const [address, time] of entries) if (at - time > REMEMBER_MS) entries.delete(address);
       if (!entries.size) accepted.delete(key);
     }
+    let room: ReturnType<typeof capacity> | undefined;
     for (const [key, devices] of told) {
       const title = pending.get(key);
       if (title && devices.size > 0) title.announced = true;
       for (const [deviceId, time] of devices) if (!owners.has(deviceId) || at - (typeof time === "number" ? time : time.at) > REMEMBER_MS) untell(key, deviceId);
+      // Numeric receipts predate destination tracking or were issued while
+      // the phone had no registration. Preserve the original expiry.
+      for (const [deviceId, time] of devices) {
+        if (typeof time !== "number") continue;
+        const owner = owners.get(deviceId);
+        const record = store.get(deviceId);
+        if (!owner || !record) continue;
+        const address = addressFor(record, owner);
+        if (accepted.get(key)?.has(address) || !(room ??= capacity()).hasRoom(address, 1)) continue;
+        const entries = accepted.get(key) ?? new Map<string, number>();
+        room.count(address);
+        entries.set(address, time);
+        accepted.set(key, entries);
+      }
       if (devices.size === 0) told.delete(key);
     }
     return owners;
@@ -309,7 +334,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     if (ids) check(Array.from(decisions.values(), d => d.deviceId), fresh.length);
     const grants = new Set(fresh.filter(key => !alreadyTold(key, deviceId, owner)));
     const registration = store.get(deviceId);
-    if (registration && grants.size && !hasRoom(addressFor(registration, owner), grants.size)) {
+    if (registration && grants.size && !capacity().hasRoom(addressFor(registration, owner), grants.size)) {
       throw new ApiError(429, "ready_claim_limit", "Too many pending alert receipts. Try again later.");
     }
     if (grants.size) check([...told.values()].flatMap(map => [...map.keys()]), grants.size);
@@ -349,8 +374,9 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     const address = destination(record);
     const delivery = JSON.stringify(["address", address, key]);
     const receipt = addressFor(record, owner);
-    if (sending.has(delivery) || delivered(key, record, owner) || !hasRoom(receipt, 1)) return;
+    if (sending.has(delivery) || delivered(key, record, owner) || !capacity().hasRoom(receipt, 1)) return;
     const recipients = audience().filter(entry => destination(entry.record) === address).map(entry => entry.record);
+    reserved.set(delivery, receipt);
     sending.add(delivery);
     for (const recipient of recipients) sending.add(JSON.stringify([recipient.deviceId, key]));
     try {
@@ -391,6 +417,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     } catch (error) {
       log.warn(`ready alerts: push to ${tokenTail(record.token)} failed: ${(error as Error).message}`);
     } finally {
+      reserved.delete(delivery);
       sending.delete(delivery);
       for (const recipient of recipients) sending.delete(JSON.stringify([recipient.deviceId, key]));
     }
@@ -464,6 +491,11 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
   }
 
   return {
+    registered(): void {
+      if (!historyAvailable) return;
+      pruneDecisions(now());
+      persist();
+    },
     /** One look now; resolves when every push has been answered. */
     check(): Promise<void> {
       running ??= check().finally(() => {

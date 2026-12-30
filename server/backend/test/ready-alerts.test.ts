@@ -47,7 +47,7 @@ function fixture({ onTestFinished }: { onTestFinished: (cleanup: () => void) => 
       ...(deviceId === "old-app" ? {} : { ready: true }),
     });
   }
-  const build = (decisionLimits?: {device:number; account?:number; total:number}) => createReadyAlerts({
+  const build = (decisionLimits?: {device:number; account?:number; total:number; destinations?:number}) => createReadyAlerts({
     ...(decisionLimits ? {decisionLimits} : {}),
     stateDir, store,
     now: () => state.now,
@@ -501,4 +501,42 @@ it.concurrent("an active registration for another account never receives the pri
   await pass(2 * MINUTE);
   expect(requests).toHaveLength(0);
   expect(alerts.claim("ben-phone", ["movie:329865"])).toEqual(["movie:329865"]);
+});
+
+it.concurrent("reserves the final destination while a push is in flight", async ctx => {
+  const { state, pass, build, requests } = fixture(ctx);
+  const alerts = build({ device: 20, total: 20, destinations: 1 });
+  state.downloads = [movie];
+  await pass(MINUTE, alerts);
+  state.downloads = [];
+  state.libraries.ada = [inLibrary("Movie", 329865, "first")];
+  let blocked = false;
+  state.onSend = async () => {
+    try { alerts.claim("ben-phone", ["movie:99"], ["another"]); }
+    catch (error) { blocked = String(error).includes("Too many"); }
+    return { status: 200 };
+  };
+  await pass(2 * MINUTE, alerts);
+  expect(requests).toHaveLength(1);
+  expect(blocked).toBe(true);
+});
+
+it.concurrent("binds a local grant during a registration gap to the returning destination", async ctx => {
+  const { state, store, build, pass, alerts, requests } = fixture(ctx);
+  const phone = state.signedIn[0]!;
+  const registration = store.get(phone.deviceId)!;
+  state.signedIn = [phone];
+  state.downloads = [movie];
+  await pass(MINUTE);
+  state.downloads = [];
+  store.remove(phone.deviceId);
+  const keys = ["movie:329865"];
+  expect(alerts.claim(phone.deviceId, keys, ["first"])).toEqual(keys);
+  store.put(registration);
+  state.signedIn.push({ ...phone, deviceId: "second" });
+  store.put({ ...registration, deviceId: "second" });
+  state.libraries.ada = [inLibrary("Movie", 329865, "first")];
+  await pass(2 * MINUTE, build());
+  expect(requests).toHaveLength(0);
+  expect(build().claim("second", keys, ["later"])).toEqual([]);
 });

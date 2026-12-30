@@ -47,6 +47,7 @@ export function registerSignInAlertRoutes(
       ...(auth.deviceKind === "computer" && bundleId === "com.malpern.churn" ? { vpnOnly: true } : {}),
       ...(record.ready === true ? { ready: true } : {}),
     });
+    deps.ready?.registered();
     return reply.code(204).send();
   });
 
