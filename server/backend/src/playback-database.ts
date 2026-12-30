@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { parentPort, workerData } from "node:worker_threads";
 import type { DatabaseSync } from "node:sqlite";
 import { statSync, mkdirSync, rmdirSync, openSync, fsyncSync, closeSync } from "node:fs";
@@ -64,27 +65,32 @@ function run(db: DatabaseSync, job: Operation, sync: typeof syncDirectory): Outc
   return "deliver";
 }
 
-// Existing storage is the durability boundary. Publish one new child at
-// a time, before allowing either authentication or playback to use it.
+// Publish a marker before mkdir so another initializer cannot accept a
+// populated but unpublished directory after a failed parent sync. Established
+// storage only needs traversal permission on its parent.
 export function ensureStateDirectory(directory: string, sync = syncDirectory) {
   const target = path.resolve(directory);
-  const existing = statSync(target,{throwIfNoEntry:false});
-  if (existing?.isDirectory()) return;
-  if (existing) throw Error("State path is not a directory");
   const parent = path.dirname(target);
-  if (parent === target) throw Error("State directory unavailable");
-  ensureStateDirectory(parent,sync);
-  try { mkdirSync(target,{mode:0o700}); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST" || !statSync(target).isDirectory()) throw error;
-    sync(parent);
-    return;
+  const key = createHash("sha256").update(path.basename(target)).digest("hex");
+  const marker = path.join(parent, ".churn-publishing-" + key);
+  const existing = statSync(target, { throwIfNoEntry: false });
+  if (existing && !existing.isDirectory()) throw Error("State path is not a directory");
+  if (existing) {
+    if (!statSync(marker, { throwIfNoEntry: false })) return;
+  } else {
+    if (parent === target) throw Error("State directory unavailable");
+    ensureStateDirectory(parent, sync);
+    for (const folder of [marker, target]) {
+      try { mkdirSync(folder, { mode: 0o700 }); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST" || !statSync(folder).isDirectory()) throw error;
+      }
+    }
   }
-  try { sync(parent); }
+  sync(parent);
+  try { rmdirSync(marker); }
   catch (error) {
-    // Only undo an empty directory created by this call.
-    try { rmdirSync(target); } catch { /* another writer owns it */ }
-    throw error;
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
 }
 

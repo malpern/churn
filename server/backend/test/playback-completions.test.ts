@@ -250,14 +250,24 @@ it("limits all pairings of the same viewer together and prunes only durable revo
 it("allows other requests to run while the database is locked", async () => {
   const dir = await mkdtemp(join(tmpdir(), "churn-busy-"));
   const {DatabaseSync} = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
-  const lock = new DatabaseSync(join(dir,"playback-receipts.sqlite"));
-  lock.exec("BEGIN IMMEDIATE");
-  const timer = setImmediate(() => lock.close());
+  const store = new ReceiptStore();
+  const policy = { store, limit: 10, expired: () => false };
+  const lock = new DatabaseSync(join(dir, "playback-receipts.sqlite"));
   try {
-    await completeOnce(dir,"sam","viewing",{},async()=>{ expect(lock.isOpen).toBe(false); });
+    await completeOnce(dir, "sam", "warm", {}, async () => {}, policy);
+    lock.exec("BEGIN IMMEDIATE");
+    const send = vi.fn(async () => {});
+    const deliver = () => completeOnce(dir, "sam", "viewing", {}, send, policy);
+    const blocked = deliver();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    await expect(blocked).rejects.toThrow(/locked/);
+    expect(send).not.toHaveBeenCalled();
+    lock.close();
+    await deliver();
+    expect(send).toHaveBeenCalledOnce();
   } finally {
-    clearImmediate(timer);
     if (lock.isOpen) lock.close();
+    await store.close();
     await rm(dir,{recursive:true,force:true});
   }
 });
@@ -419,6 +429,33 @@ it("rechecks capacity if another delivery was rejected during pruning", async ()
       },
     });
     expect(send).toHaveBeenCalledTimes(1);
+  } finally {
+    await store.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it("retries publishing a populated directory before delivering its first stop", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "churn-publication-"));
+  const stateDir = join(dir, "state");
+  const { existsSync, writeFileSync } = await import("node:fs");
+  const store = new ReceiptStore();
+  const send = vi.fn(async () => {});
+  let blocked = true;
+  vi.spyOn(store, "run").mockImplementation(async job => transact(job, parent => {
+    if (parent === dir && existsSync(stateDir) && blocked) {
+      writeFileSync(join(stateDir, "another-writer"), "data");
+      throw Error("publication failed");
+    }
+  }).result);
+  const deliver = () => completeOnce(stateDir, "sam", "key", {}, send, { store, limit: 10, expired: () => false });
+  try {
+    await expect(deliver()).rejects.toThrow("publication failed");
+    await expect(deliver()).rejects.toThrow("publication failed");
+    expect(send).not.toHaveBeenCalled();
+    blocked = false;
+    await deliver();
+    expect(send).toHaveBeenCalledOnce();
   } finally {
     await store.close();
     await rm(dir, { recursive: true, force: true });
