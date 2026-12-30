@@ -1,6 +1,6 @@
 import { parentPort, workerData } from "node:worker_threads";
 import type { DatabaseSync } from "node:sqlite";
-import { mkdirSync, openSync, fsyncSync, closeSync } from "node:fs";
+import { existsSync, mkdirSync, rmdirSync, openSync, fsyncSync, closeSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
@@ -58,19 +58,37 @@ function run(db: DatabaseSync, job: Operation, sync: typeof syncDirectory): Outc
     return job.expired ? "full" : "account";
   if (Number(db.prepare("SELECT COUNT(*) AS n FROM receipts").get()?.n) >= job.limit)
     return job.expired ? "full" : "global";
-  // A previous attempt may have created the tree and then failed to
-  // flush it. Recheck the complete chain, including on retry.
-  const dirs = [path.resolve(job.stateDir)];
-  while (path.dirname(dirs[0]!) !== dirs[0]) dirs.unshift(path.dirname(dirs[0]!));
-  for (const dir of dirs) sync(dir);
+  sync(job.stateDir);
   db.prepare("INSERT INTO receipts(owner,id,account,fingerprint) VALUES(?,?,?,?)").run(owner,key,account,fingerprint);
   db.exec("COMMIT");
   return "deliver";
 }
 
+// Existing storage is the durability boundary. Publish one new child at
+// a time, before allowing either authentication or playback to use it.
+export function ensureStateDirectory(directory: string, sync = syncDirectory) {
+  const target = path.resolve(directory);
+  if (existsSync(target)) return;
+  const parent = path.dirname(target);
+  if (parent === target) throw Error("State directory unavailable");
+  ensureStateDirectory(parent,sync);
+  try { mkdirSync(target,{mode:0o700}); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    sync(parent);
+    return;
+  }
+  try { sync(parent); }
+  catch (error) {
+    // Only undo an empty directory created by this call.
+    try { rmdirSync(target); } catch { /* another writer owns it */ }
+    throw error;
+  }
+}
+
 export function transact(job: Operation, sync = syncDirectory) {
   const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
-  mkdirSync(job.stateDir,{recursive:true,mode:0o700});
+  ensureStateDirectory(job.stateDir,sync);
   const db = new DatabaseSync(path.join(job.stateDir,"playback-receipts.sqlite"));
   let result: Outcome;
   try { result = run(db,job,sync); } finally { db.close(); }

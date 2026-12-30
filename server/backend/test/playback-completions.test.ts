@@ -100,7 +100,7 @@ it("never delivers before directory durability and rolls back failed preparation
       }(),
     })).rejects.toThrow("unwritable");
     expect(sync).toHaveBeenCalledWith(dir);
-    expect(sync).toHaveBeenCalledWith(join(dir,".."));
+    expect(sync).toHaveBeenCalledTimes(1);
     expect(send).not.toHaveBeenCalled();
     await completeOnce(dir, "sam", "key", {}, send);
     expect(send).toHaveBeenCalledOnce();
@@ -359,4 +359,15 @@ it.each([8,32])("restores capacity after reaching the %i request limit", async c
     await store.close();
     await rm(dir,{recursive:true,force:true});
   }
+});
+
+it("does not require read access above an existing state directory", async () => {
+  const dir = await mkdtemp(join(tmpdir(),"boundary-"));
+  try {
+    const result = transact({stateDir:dir,owner:"owner",account:"account",action:"claim",
+      fingerprint:"stop",key:"key",limit:1,perSession:1,perAccount:1},folder=>{
+      if (folder !== dir) throw Error("ancestor is traversal-only");
+    });
+    expect(result.result).toBe("deliver");
+  } finally { await rm(dir,{recursive:true,force:true}); }
 });
