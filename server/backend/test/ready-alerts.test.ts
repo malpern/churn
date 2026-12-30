@@ -896,3 +896,16 @@ it.concurrent("a local-only phone can announce after two minutes even across res
   expect(claim()).toEqual(keys);
   expect(claim()).toEqual(keys);
 });
+
+it.concurrent("tracks successive arrivals for a local-only viewer", async ctx => {
+  const { state, store, alerts, pass } = fixture(ctx);
+  for (const record of store.list()) store.remove(record.deviceId);
+  const keys = ["series:403294"];
+  for (const id of ["one","two","three"]) {
+    state.downloads = [show];
+    await pass(MINUTE);
+    state.downloads = [];
+    await pass(MINUTE);
+    expect(alerts.claim("ada-phone", keys, [id])).toEqual(keys);
+  }
+});

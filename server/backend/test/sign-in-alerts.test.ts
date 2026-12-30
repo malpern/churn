@@ -1,5 +1,5 @@
 import { generateKeyPairSync } from "node:crypto";
-import { chmodSync, mkdtempSync, readFileSync, statSync } from "node:fs";
+import { writeFileSync, chmodSync, mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -288,6 +288,37 @@ describe("the sign-in alert sender", () => {
       chmodSync(journal, 0o600);
     }
     expect(createSignInAlertStore(options).list()).toEqual([]);
+  });
+
+  it("keeps unrelated registrations when a readable journal is read-only", () => {
+    const stateDir = tempDir();
+    const options = {stateDir, ownerOf: (id:string) => id};
+    const store = createSignInAlertStore(options);
+    store.put(record("old"));
+    store.put(record("other", OTHER_TOKEN));
+    const journal = path.join(stateDir,"sign-in-alerts.json.revoked");
+    chmodSync(journal, 0o400);
+    try {
+      const restarted = createSignInAlertStore(options);
+      expect(restarted.list()).toHaveLength(2);
+      restarted.put({...record("other",OTHER_TOKEN),ready:true});
+      expect(createSignInAlertStore(options).list()).toHaveLength(2);
+    } finally {
+      chmodSync(journal, 0o600);
+    }
+  });
+
+  it("never overwrites unrelated registrations if revocations cannot be verified", () => {
+    const stateDir = tempDir();
+    const options = {stateDir, ownerOf: (id:string) => id};
+    createSignInAlertStore(options).put(record("other", OTHER_TOKEN));
+    const journal = path.join(stateDir,"sign-in-alerts.json.revoked");
+    writeFileSync(journal, "{");
+    const store = createSignInAlertStore(options);
+    expect(store.list()).toEqual([]);
+    expect(() => store.put(record("new"))).toThrow("unavailable");
+    writeFileSync(journal, "");
+    expect(createSignInAlertStore(options).list()).toEqual([record("other", OTHER_TOKEN)]);
   });
 
   it("withholds conflicting legacy registrations until a fresh registration", () => {

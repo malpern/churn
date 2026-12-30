@@ -54,6 +54,7 @@ function isRegistration(value: unknown): value is SignInAlertRegistration {
 export function createSignInAlertStore(options: { stateDir: string; ownerOf?: (id: string) => string | undefined; onWarning?: (message: string) => void }) {
   const file = path.join(options.stateDir, STORE_FILE);
   const revoked = file + ".revoked";
+  let available = true;
   let records = new Map<string, SignInAlertRegistration>();
   try {
     const saved: unknown = JSON.parse(readFileSync(file, "utf8"));
@@ -61,6 +62,7 @@ export function createSignInAlertStore(options: { stateDir: string; ownerOf?: (i
     records = new Map(saved.filter(isRegistration).map((record) => [record.deviceId, record]));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      available = false;
       options.onWarning?.(`sign-in alerts: ignoring unreadable ${file}: ${(error as Error).message}`);
     }
   }
@@ -69,11 +71,21 @@ export function createSignInAlertStore(options: { stateDir: string; ownerOf?: (i
   // storage will no longer allow the replacement file to be created.
   if (options.ownerOf) {
     try {
-      appendFileSync(revoked, "", {mode:0o600});
-      for (const line of readFileSync(revoked, "utf8").split("\n")) {
-        if (line) records.delete(JSON.parse(line));
+      let journal = "";
+      try {
+        journal = readFileSync(revoked, "utf8");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        writeFileSync(revoked, "", {mode:0o600, flag:"wx"});
+      }
+      for (const line of journal.split("\n")) {
+        if (!line) continue;
+        const id:unknown = JSON.parse(line);
+        if (typeof id !== "string") throw new Error("Invalid alert revocation");
+        records.delete(id);
       }
     } catch {
+      available = false;
       records.clear();
       options.onWarning?.("sign-in alerts: unable to verify registration revocations");
     }
@@ -113,6 +125,7 @@ export function createSignInAlertStore(options: { stateDir: string; ownerOf?: (i
     list: () => [...records.values()],
     /** Adds or replaces the device's registration. */
     put(record: SignInAlertRegistration): void {
+      if (!available) throw new Error("Alert registrations unavailable");
       const before = records;
       const next = new Map(records);
       if (ownerOf) {
