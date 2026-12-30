@@ -825,6 +825,7 @@ async function reportPlayback(
         let owners: ReadonlySet<string> | null | undefined;
         await completeOnce(config.stateDir, auth.sessionId, viewing, bodies.stop, send, {
           limit: 32768,
+          account: auth.user.id,
           expired(hash) {
             if (owners === undefined) owners = request.server.sessionStore.receiptOwners() ?? null;
             return owners !== null && !owners.has(hash);

@@ -18,6 +18,8 @@ function syncDirectory(dir: string) {
 interface Retention {
   limit: number;
   perSession?: number;
+  account?: string;
+  perAccount?: number;
   opened?: (db: DatabaseSync) => void;
   expired: (sessionHash: string) => boolean;
   sync?: (directory: string) => void;
@@ -34,6 +36,7 @@ export async function completeOnce(
   policy: Retention = { limit: 32768, expired: () => false },
 ): Promise<void> {
   const owner = digest(session);
+  const account = digest(policy.account ?? session);
   const key = digest(viewing.toLowerCase());
   const fingerprint = digest(JSON.stringify(stop));
   const { DatabaseSync: Database } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
@@ -52,8 +55,9 @@ export async function completeOnce(
   try {
     db.exec(`
       CREATE TABLE IF NOT EXISTS receipts(
-        owner TEXT, id TEXT, fingerprint TEXT, confirmed INTEGER DEFAULT 0,
+        owner TEXT, id TEXT, account TEXT NOT NULL, fingerprint TEXT, confirmed INTEGER DEFAULT 0,
         PRIMARY KEY(owner,id)) WITHOUT ROWID;
+      CREATE INDEX IF NOT EXISTS by_account ON receipts(account);
       BEGIN IMMEDIATE`);
     const existing = db.prepare("SELECT fingerprint,confirmed FROM receipts WHERE owner=? AND id=?").get(owner, key);
     if (existing) {
@@ -70,7 +74,8 @@ export async function completeOnce(
     if (Number(used?.n) >= (policy.perSession ?? 8192)) {
       throw new ApiError(507, "completion_limit", "Playback receipt storage for this session is full.");
     }
-    const full = () => Number(db.prepare("SELECT COUNT(*) AS n FROM receipts").get()?.n) >= policy.limit;
+    const full = () => Number(db.prepare("SELECT COUNT(*) AS n FROM receipts").get()?.n) >= policy.limit ||
+      Number(db.prepare("SELECT COUNT(*) AS n FROM receipts WHERE account=?").get(account)?.n) >= (policy.perAccount ?? 16384);
     if (full()) {
       const remove = db.prepare("DELETE FROM receipts WHERE owner=?");
       for (const row of db.prepare("SELECT DISTINCT owner FROM receipts").all()) {
@@ -82,7 +87,7 @@ export async function completeOnce(
     }
     (policy.sync ?? syncDirectory)(path.dirname(stateDir));
     (policy.sync ?? syncDirectory)(stateDir);
-    db.prepare("INSERT INTO receipts(owner,id,fingerprint) VALUES(?,?,?)").run(owner, key, fingerprint);
+    db.prepare("INSERT INTO receipts(owner,id,account,fingerprint) VALUES(?,?,?,?)").run(owner, key, account, fingerprint);
     db.exec("COMMIT");
   } finally {
     db.close();

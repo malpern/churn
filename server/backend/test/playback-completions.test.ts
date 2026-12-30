@@ -174,3 +174,35 @@ it("retains playback owners until revocation is durable", async () => {
     await rm(stateDir, { recursive: true, force: true });
   }
 });
+
+it("limits all pairings of the same viewer together and prunes only durable revocations", async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), "churn-pairings-"));
+  const store = createMemorySessionStore({stateDir, ttlMs: 60000, sweepIntervalMs: 0, flushDebounceMs: 60000});
+  try {
+    const pair = (id: string) => store.create({id, name:id, isAdmin:false}, "token").cookieValue;
+    const first = pair("sam"), second = pair("sam"), third = pair("sam"), lee = pair("lee");
+    await store.flush();
+    const send = vi.fn(async () => {});
+    const finish = (session: string) => {
+      const policy = {
+        account: store.get(session)!.user.id, perAccount: 2, limit: 3,
+        expired: (hash: string) => store.receiptOwners()?.has(hash) === false,
+      };
+      return completeOnce(stateDir, session, "id", {}, send, policy);
+    };
+    await finish(first);
+    await finish(second);
+    await expect(finish(third)).rejects.toMatchObject({ statusCode: 507 });
+    await finish(lee);
+    store.destroy(second);
+    await expect(finish(third)).rejects.toMatchObject({ statusCode: 507 });
+    await store.flush();
+    await finish(third);
+    await finish(first);
+    await finish(lee);
+    expect(send).toHaveBeenCalledTimes(4);
+  } finally {
+    await store.close();
+    await rm(stateDir, {recursive:true, force:true});
+  }
+});
