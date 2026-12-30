@@ -8950,7 +8950,7 @@ export interface operations {
                 "application/json": {
                     /** @description Use distinct title keys when supplying claimIds. */
                     keys: string[];
-                    /** @description One stable ID per distinct title, in keys order. Both arrays must have equal length. */
+                    /** @description One fresh ID per arrival in keys order. Reuse it only for retries of that arrival. Both arrays must have equal length. */
                     claimIds?: string[];
                 };
             };

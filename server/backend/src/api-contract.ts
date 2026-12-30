@@ -62,7 +62,7 @@ const routes: Record<string, Route> = {
   "POST /api/ready-alerts/claim": { id: "claimReadyTitles", body: Type.Object({
     keys: Type.Array(Type.String(), { maxItems: 200, description: "Use distinct title keys when supplying claimIds." }),
     claimIds: Type.Optional(Type.Array(Type.String({ pattern: "^[A-Za-z0-9_-]{1,64}$" }),
-      { maxItems: 200, description: "One stable ID per distinct title, in keys order. Both arrays must have equal length." })),
+      { maxItems: 200, description: "One fresh ID per arrival in keys order. Reuse it only for retries of that arrival. Both arrays must have equal length." })),
   }), result: claim },
   "DELETE /api/sign-in-alerts": { id: "removeSignInAlerts" },
   "GET /api/recommendations/movies": { id: "recommendedMovies", result: ref(models.RecommendationsResponse) },

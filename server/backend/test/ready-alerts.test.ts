@@ -410,3 +410,40 @@ for (const change of ["token", "bundle", "environment", "preference", "disabled"
   expect(requests.at(-1)).toMatchObject({ token: store.get("ada-phone")!.token, environment: store.get("ada-phone")!.environment });
   expect(restarted.claim("ada-phone", ["movie:329865"], ["claim"])).toEqual([]);
 });
+
+it.concurrent("a cancelled second download cannot reuse a revoked recipient's arrival", async ctx => {
+  const { state, alerts, pass, build, requests } = fixture(ctx);
+  const [phone, mac] = state.signedIn;
+  state.signedIn = [phone!];
+  state.downloads = [movie];
+  await pass(MINUTE);
+  state.downloads = [];
+  state.libraries.ada = [inLibrary("Movie", 329865, "first")];
+  await pass(2 * MINUTE);
+  expect(requests).toHaveLength(1);
+  state.signedIn = [mac!];
+  alerts.claim("ada-mac", ["movie:42"]);
+  const next = build();
+  state.downloads = [movie];
+  await pass(MINUTE, next);
+  state.downloads = [];
+  await pass(3 * MINUTE, next);
+  expect(requests).toHaveLength(1);
+});
+
+it.concurrent("cycling destinations cannot repeat an accepted push after restart", async ctx => {
+  const { state, store, pass, build, requests } = fixture(ctx);
+  state.signedIn = state.signedIn.slice(0, 1);
+  state.downloads = [movie];
+  await pass(MINUTE);
+  state.downloads = [];
+  state.libraries.ada = [inLibrary("Movie", 329865, "first")];
+  const original = store.get("ada-phone")!;
+  for (let index = 0; index < 9; index++) {
+    store.put({ ...original, token: token(index), registeredAt: state.now });
+    await pass(2 * MINUTE);
+  }
+  store.put(original);
+  await pass(2 * MINUTE, build());
+  expect(requests.filter(r => r.token === original.token)).toHaveLength(1);
+});

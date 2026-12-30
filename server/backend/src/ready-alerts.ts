@@ -40,7 +40,11 @@ const REMEMBER_MS = 30 * 24 * 60 * 60_000;
 const EXPIRES_MS = 12 * 60 * 60_000;
 const DEAD_TOKEN_REASONS = new Set(["BadDeviceToken", "DeviceTokenNotForTopic", "ExpiredToken", "Unregistered"]);
 
+// One accepted push per check for at most the pending window.
+const MAX_DESTINATIONS = Math.ceil(GIVE_UP_MS / READY_CHECK_MS) + 1;
+
 interface Pending {
+  announced?: boolean;
   title: string;
   /** When it left the downloads, Unix ms; unset while downloading. */
   leftAt?: number;
@@ -120,6 +124,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       if (isObject(value) && typeof value.title === "string" && isObject(value.before) && isObject(value.readyAt) &&
           Object.values(value.before).every(entry => entry === null || typeof entry === "string") &&
           Object.values(value.readyAt).every(Number.isFinite) &&
+          (value.announced === undefined || typeof value.announced === "boolean") &&
           (value.leftAt === undefined || Number.isFinite(value.leftAt)) &&
           (value.lastLook === undefined || Number.isFinite(value.lastLook))) {
         pending.set(key, value as unknown as Pending);
@@ -131,7 +136,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       for (const [device, time] of Object.entries(value)) {
         if (typeof time === "number" && Number.isFinite(time)) times.set(device, time);
         else if (isObject(time) && typeof time.at === "number" && Number.isFinite(time.at) &&
-            Array.isArray(time.destinations) && time.destinations.length > 0 && time.destinations.length <= 8 &&
+            Array.isArray(time.destinations) && time.destinations.length > 0 && time.destinations.length <= MAX_DESTINATIONS &&
             time.destinations.every(d => typeof d === "string" && /^[0-9a-f]{64}$/.test(d))) {
           times.set(device, { at: time.at, destinations: time.destinations });
         } else throw new Error("invalid delivery timestamp");
@@ -182,14 +187,14 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
 
   function delivered(key: string, record: SignInAlertRegistration): boolean {
     const prior = told.get(key)?.get(record.deviceId);
-    return typeof prior === "number" || !!prior?.destinations.includes(destination(record));
+    return typeof prior === "number" || (!!prior && (prior.destinations.length >= MAX_DESTINATIONS || prior.destinations.includes(destination(record))));
   }
 
   function tell(key: string, deviceId: string, record?: SignInAlertRegistration): void {
     const devices = told.get(key) ?? new Map<string, Delivery>();
     const prior = devices.get(deviceId);
     if (record && typeof prior !== "number") {
-      const destinations = [...(prior?.destinations ?? []), destination(record)].slice(-8);
+      const destinations = [...(prior?.destinations ?? []), destination(record)];
       devices.set(deviceId, { at: now(), destinations });
     } else devices.set(deviceId, now());
     told.set(key, devices);
@@ -216,6 +221,8 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       if (at - decision.at > REMEMBER_MS || !owners.has(decision.deviceId)) decisions.delete(id);
     }
     for (const [key, devices] of told) {
+      const title = pending.get(key);
+      if (title && devices.size > 0) title.announced = true;
       for (const [deviceId, time] of devices) if (!owners.has(deviceId) || at - (typeof time === "number" ? time : time.at) > REMEMBER_MS) untell(key, deviceId);
       if (devices.size === 0) told.delete(key);
     }
@@ -256,7 +263,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       downloading.add(key);
       const known = pending.get(key);
       // More of a title someone has already heard about is news again.
-      const again = known?.leftAt !== undefined && (told.get(key)?.size ?? 0) > 0;
+      const again = known?.leftAt !== undefined && (known.announced || (told.get(key)?.size ?? 0) > 0);
       if (!known || again) {
         pending.set(key, { title: item.title, before: {}, readyAt: {} });
         told.delete(key);
