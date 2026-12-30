@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it, expect, vi } from "vitest";
 
-import { transact } from "../src/playback-database.js";
+import { transact, ensureStateDirectory } from "../src/playback-database.js";
 import { completeOnce, ReceiptStore } from "../src/playback-completions.js";
 import { UpstreamError } from "../src/errors.js";
 
@@ -369,5 +369,29 @@ it("does not require read access above an existing state directory", async () =>
       if (folder !== dir) throw Error("ancestor is traversal-only");
     });
     expect(result.result).toBe("deliver");
+  } finally { await rm(dir,{recursive:true,force:true}); }
+});
+
+it("reads durable sessions once for a multi-page pruning pass",async()=>{
+  const store = new ReceiptStore();
+  const owners = vi.fn(async()=>undefined);
+  vi.spyOn(store,"run").mockImplementation(async job=>{
+    if (!job.page) return "global";
+    return job.page.after ? ["z"] : Array.from({length:256},(_,n)=>String(n).padStart(3,"0"));
+  });
+  try {
+    await expect(completeOnce("unused","session","view",{},async()=>{},
+      {store,limit:512,expired:()=>false,owners})).rejects.toMatchObject({statusCode:507});
+    expect(owners).toHaveBeenCalledOnce();
+  } finally { await store.close(); }
+});
+
+
+it("rejects a regular file as a state directory",async()=>{
+  const dir = await mkdtemp(join(tmpdir(),"state-file-"));
+  try {
+    const file = join(dir,"file");
+    await writeFile(file,"content");
+    expect(()=>ensureStateDirectory(file)).toThrow("not a directory");
   } finally { await rm(dir,{recursive:true,force:true}); }
 });

@@ -1,6 +1,6 @@
 import { parentPort, workerData } from "node:worker_threads";
 import type { DatabaseSync } from "node:sqlite";
-import { existsSync, mkdirSync, rmdirSync, openSync, fsyncSync, closeSync } from "node:fs";
+import { statSync, mkdirSync, rmdirSync, openSync, fsyncSync, closeSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
@@ -68,13 +68,15 @@ function run(db: DatabaseSync, job: Operation, sync: typeof syncDirectory): Outc
 // a time, before allowing either authentication or playback to use it.
 export function ensureStateDirectory(directory: string, sync = syncDirectory) {
   const target = path.resolve(directory);
-  if (existsSync(target)) return;
+  const existing = statSync(target,{throwIfNoEntry:false});
+  if (existing?.isDirectory()) return;
+  if (existing) throw Error("State path is not a directory");
   const parent = path.dirname(target);
   if (parent === target) throw Error("State directory unavailable");
   ensureStateDirectory(parent,sync);
   try { mkdirSync(target,{mode:0o700}); }
   catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST" || !statSync(target).isDirectory()) throw error;
     sync(parent);
     return;
   }

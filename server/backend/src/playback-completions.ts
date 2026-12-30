@@ -46,18 +46,20 @@ export class ReceiptStore {
     this.pruning = true;
     try {
       let after = "";
-      // Read the durable session snapshot after each page so a newly
-      // created session can never be pruned against an older snapshot.
+      // Collect only under the pruning guard. Take a single durable
+      // session snapshot after the last page, never before it.
+      const candidates: string[] = [];
       for (let scanned = 0; scanned < job.limit; scanned += 256) {
         const page = await this.run({...job,page:{scope:result,after}});
         if (!Array.isArray(page) || !page.length) break;
-        const owners = await policy.owners?.();
-        const active = new Set(Array.from(this.admitted, task => task.owner));
-        const expired = page.filter(id => !active.has(id) && (owners ? !owners.has(id) : policy.expired(id)));
-        if (expired.length) return await this.run({...job,expired});
+        candidates.push(...page);
         if (page.length < 256) break;
         after = page[page.length-1]!;
       }
+      const owners = await policy.owners?.();
+      const active = new Set(Array.from(this.admitted, task => task.owner));
+      const expired = candidates.filter(id => !active.has(id) && (owners ? !owners.has(id) : policy.expired(id)));
+      if (expired.length) return await this.run({...job,expired});
       return "full";
     } finally {
       this.pruning = false;
