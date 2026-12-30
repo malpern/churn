@@ -100,6 +100,8 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
   const pending = new Map<string, Pending>();
   const told = new Map<string, Map<string, number>>();
   const decisions = new Map<string, Decision>();
+  let historyAvailable = true;
+  const sending = new Set<string>();
   let saved = "";
   let running: Promise<void> | undefined;
 
@@ -110,27 +112,39 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     for (const [key, value] of Object.entries(state.pending)) {
       if (isObject(value) && typeof value.title === "string" && isObject(value.before) && isObject(value.readyAt)) {
         pending.set(key, value as unknown as Pending);
-      }
+      } else throw new Error("invalid pending title");
     }
     for (const [key, value] of Object.entries(state.told)) {
-      if (isObject(value)) {
-        told.set(key, new Map(Object.entries(value).filter((entry): entry is [string, number] => typeof entry[1] === "number")));
+      if (!isObject(value)) throw new Error("invalid delivery record");
+      const times = new Map<string, number>();
+      for (const [device, time] of Object.entries(value)) {
+        if (typeof time !== "number" || !Number.isFinite(time)) throw new Error("invalid delivery timestamp");
+        times.set(device, time);
       }
+      told.set(key, times);
     }
-    if (isObject(state.decisions)) {
+    if (state.decisions !== undefined) {
+      if (!isObject(state.decisions)) throw new Error("invalid claim history");
       for (const [id, value] of Object.entries(state.decisions)) {
-        if (isObject(value) && typeof value.deviceId === "string" && typeof value.at === "number" && typeof value.granted === "boolean" && now() - value.at <= REMEMBER_MS) {
-          decisions.set(id, { deviceId: value.deviceId, at: value.at, granted: value.granted });
+        const parts: unknown = JSON.parse(id);
+        if (!isObject(value) || typeof value.deviceId !== "string" || typeof value.at !== "number" ||
+            !Number.isFinite(value.at) || typeof value.granted !== "boolean" ||
+            !Array.isArray(parts) || parts.length !== 3 || parts[0] !== value.deviceId ||
+            !parts.every(part => typeof part === "string") || JSON.stringify(parts) !== id) {
+          throw new Error("invalid claim decision");
         }
+        if (now() - value.at <= REMEMBER_MS) decisions.set(id, { deviceId: value.deviceId, at: value.at, granted: value.granted });
       }
     }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-      log.warn(`ready alerts: ignoring unreadable ${file}: ${(error as Error).message}`);
+      historyAvailable = false;
+      log.warn(`ready alerts: preserving unreadable ${file}: ${(error as Error).message}`);
     }
   }
 
   function persist(required = false): void {
+    if (!historyAvailable) return;
     const state: State = {
       pending: Object.fromEntries(pending),
       decisions: Object.fromEntries(decisions),
@@ -238,8 +252,9 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
   }
 
   async function send(key: string, title: string, record: SignInAlertRegistration): Promise<void> {
-    // Before the push, so an app claiming it meanwhile stays quiet.
-    tell(key, record.deviceId);
+    // A concurrent claim must never persist an unconfirmed push as delivered.
+    const delivery = JSON.stringify([record.deviceId, key]);
+    sending.add(delivery);
     try {
       const result = await sender.send({
         environment: record.environment,
@@ -257,8 +272,10 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
           churnReady: { key },
         },
       });
-      if (result.status >= 200 && result.status < 300) return;
-      untell(key, record.deviceId);
+      if (result.status >= 200 && result.status < 300) {
+        tell(key, record.deviceId);
+        return;
+      }
       if (result.status === 410 || (result.status === 400 && DEAD_TOKEN_REASONS.has(result.reason ?? ""))) {
         log.info(`ready alerts: token ${tokenTail(record.token)} is gone (${result.reason ?? result.status}); forgetting it`);
         if (store.get(record.deviceId)?.token === record.token) store.remove(record.deviceId);
@@ -269,12 +286,14 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       }
       log.warn(`ready alerts: APNs refused ${tokenTail(record.token)}: ${result.status} ${result.reason ?? ""}`);
     } catch (error) {
-      untell(key, record.deviceId);
       log.warn(`ready alerts: push to ${tokenTail(record.token)} failed: ${(error as Error).message}`);
+    } finally {
+      sending.delete(delivery);
     }
   }
 
   async function check(): Promise<void> {
+    if (!historyAvailable) return;
     const people = audience();
     if (people.length === 0) return;
     let activity: ActivityResponse;
@@ -353,10 +372,15 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     },
     /** Which of these arrivals this device should announce itself: those it hasn't been told about. */
     claim(deviceId: string, keys: string[], claimIds?: string[]): string[] {
-      const mine: string[] = [];
-      const added = new Map<string, string>();
+      if (!historyAvailable) throw new ApiError(503, "ready_history_unavailable", "Alert history unavailable.");
       const at = now();
       const owners = pruneDecisions(at);
+      if (keys.some((key, i) => sending.has(JSON.stringify([deviceId, key])) &&
+          !(claimIds && decisions.has(JSON.stringify([deviceId, key, claimIds[i]]))))) {
+        throw new ApiError(503, "ready_push_pending", "Alert delivery pending. Try again.");
+      }
+      const mine: string[] = [];
+      const added = new Map<string, string>();
       checkCapacity(deviceId, keys, claimIds, owners);
       for (const [index, key] of keys.entries()) {
         const id = claimIds?.[index];

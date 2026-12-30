@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
@@ -29,6 +29,7 @@ function fixture({ onTestFinished }: { onTestFinished: (cleanup: () => void) => 
     devices: undefined as undefined | (() => {deviceId:string; userId:string; accessToken:string; deviceKind:string}[]),
     onLibrary: undefined as undefined | (() => Promise<void>),
     now: START,
+    onSend: undefined as undefined | (() => Promise<ApnsResult>),
     downloads: [] as Partial<ActivityItem>[],
     activityOk: true,
     libraries: { ada: [], ben: [] } as Record<string, LibraryItem[] | "down">,
@@ -61,7 +62,7 @@ function fixture({ onTestFinished }: { onTestFinished: (cleanup: () => void) => 
       if (items === "down") throw new Error("down");
       return items;
     },
-    sender: { close: () => {}, send: async (request) => { requests.push(request); return answers.shift() ?? { status: 200 }; } },
+    sender: { close: () => {}, send: async (request) => { requests.push(request); return state.onSend?.() ?? answers.shift() ?? { status: 200 }; } },
   });
   const alerts = build();
   /** Looks every 30 seconds for this long, as the server does. */
@@ -249,9 +250,12 @@ it.concurrent("replaying the prior arrival cannot consume a fresh grant for the 
 });
 
 it.concurrent("does not acknowledge a grant that could not be persisted", (ctx) => {
-  const { alerts, stateDir } = fixture(ctx);
+  const { alerts, stateDir, build } = fixture(ctx);
   rmSync(stateDir, {recursive:true, force:true});
   expect(() => alerts.claim("ada-phone", ["movie:1"], ["id"])).toThrow();
+  mkdirSync(stateDir);
+  expect(alerts.claim("ada-phone", ["movie:1"], ["id"])).toEqual(["movie:1"]);
+  expect(build().claim("ada-phone", ["movie:1"], ["id"])).toEqual(["movie:1"]);
 });
 
 it.concurrent("a lost denial cannot become a grant for a newer download", async (ctx) => {
@@ -320,3 +324,40 @@ it.concurrent("bounds legacy claims and releases their capacity on revocation", 
   state.signedIn = state.signedIn.filter(d => d.deviceId !== "ada-phone");
   expect(alerts.claim("ada-mac", ["movie:2"])).toEqual(["movie:2"]);
 });
+
+it.concurrent("defers a claim until the push is answered and grants after rejection", async ctx => {
+  const { state, pass, alerts, build } = fixture(ctx);
+  state.downloads = [movie];
+  await pass(MINUTE);
+  state.downloads = [];
+  state.libraries.ada = [inLibrary("Movie", 329865, "new")];
+  let resume!: (result: ApnsResult) => void;
+  const pending = new Promise<ApnsResult>(resolve => { resume = resolve; });
+  let started!: () => void;
+  const sending = new Promise<void>(resolve => { started = resolve; });
+  state.onSend = () => { started(); return pending; };
+  const sweep = pass(90 * SECOND);
+  await sending;
+  const keys = ["movie:329865"];
+  try {
+    expect(() => alerts.claim("ada-phone", keys, ["id"])).toThrow();
+    alerts.claim("ben-phone", ["movie:4"], ["different"]);
+  } finally {
+    resume({ status: 503 });
+    await sweep;
+  }
+  expect(build().claim("ada-phone", keys, ["id"])).toEqual(keys);
+});
+
+for (const bad of ["{", '{"pending":{},"told":{},"decisions":{"invalid":5}}', "directory"]) it.concurrent(
+  "preserves unavailable alert history " + bad, async (ctx) => {
+    const { build, stateDir, state } = fixture(ctx);
+    const file = path.join(stateDir, "ready-alerts.json");
+    if (bad === "directory") mkdirSync(file);
+    else writeFileSync(file, bad);
+    const alerts = build();
+    state.downloads = [movie];
+    await alerts.check();
+    expect(() => alerts.claim("ada-phone", ["movie:1"], ["id"])).toThrow();
+    if (bad !== "directory") expect(readFileSync(file, "utf8")).toBe(bad);
+  });
