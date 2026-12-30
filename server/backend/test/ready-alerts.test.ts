@@ -627,3 +627,21 @@ it.concurrent("an unregistered claimant reserves its destination across restart"
   store.put({...record,deviceId:"new"});
   expect(build(limits).claim("new",keys,["last"])).toEqual([]);
 });
+
+it.concurrent("reserves per-session space for a shared destination before sending", async ctx => {
+  const { state, store, pass, build, requests } = fixture(ctx);
+  const phone = state.signedIn[0]!;
+  const registration = store.get(phone.deviceId)!;
+  state.signedIn = [phone, {...phone,deviceId:"second"}];
+  store.put({...registration,deviceId:"second"});
+  const alerts = build({device:1,account:1,total:1});
+  state.downloads = [movie];
+  await pass(MINUTE,alerts);
+  state.downloads = [];
+  state.libraries.ada = [inLibrary("Movie",329865,"first")];
+  await pass(2*MINUTE,alerts);
+  expect(requests).toHaveLength(0);
+  state.signedIn = [phone];
+  await pass(MINUTE,alerts);
+  expect(requests).toHaveLength(1);
+});

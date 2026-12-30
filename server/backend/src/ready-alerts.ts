@@ -115,6 +115,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
   const accepted = new Map<string, Map<string, DestinationReceipt>>();
   const decisions = new Map<string, Decision>();
   let historyAvailable = true;
+  const reservedDevices = new Map<string, string[]>();
   const reserved = new Map<string, string>();
   const sending = new Set<string>();
   let saved = "";
@@ -222,6 +223,17 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       total++;
       accounts.set(account, (accounts.get(account) ?? 0) + 1);
     }
+    const devices = new Map<string,number>();
+    const users = new Map<string,number>();
+    let receipts = 0;
+    function use(device: string, delta: number) {
+      const user = owners.get(device);
+      if (user) users.set(user, (users.get(user) ?? 0) + delta);
+      devices.set(device, (devices.get(device) ?? 0) + delta);
+      receipts += delta;
+    }
+    for (const records of told.values()) for (const id of records.keys()) use(id,1);
+    for (const batch of reservedDevices.values()) for (const id of batch) use(id,1);
     for (const entries of accepted.values()) for (const id of entries.keys()) count(id);
     const prefixes = new Map<string,string>();
     for (const devices of told.values()) for (const [device, receipt] of devices) {
@@ -234,6 +246,13 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     }
     return {
       count,
+      use,
+      fits(ids: string[], user: string) {
+        const limits = options.decisionLimits ?? { device:4096, total:32768 };
+        return receipts + ids.length <= limits.total &&
+          (users.get(user) ?? 0) + ids.length <= (limits.account ?? 8192) &&
+          ids.every(id => (devices.get(id) ?? 0) < limits.device);
+      },
       hasRoom(address: string, extra: number) {
         const prefix = address.slice(0, 64);
         let inFlight = 0;
@@ -360,7 +379,10 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       throw new ApiError(429, "ready_claim_limit", "Too many pending alert receipts. Try again later.");
     }
     const extra = new Set(fresh.filter(key => !told.get(key)?.has(deviceId))).size;
-    if (extra) check([...told.values()].flatMap(map => [...map.keys()]), extra);
+    if (extra) {
+      const existing = [...told.values()].flatMap(map => [...map.keys()]);
+      check(existing.concat(...reservedDevices.values()), extra);
+    }
   }
 
   function noteDownloads(activity: ActivityResponse, at: number): Set<string> {
@@ -399,6 +421,10 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     const receipt = addressFor(record, owner);
     if (sending.has(delivery) || delivered(key, record, owner) || !room?.hasRoom(receipt, 1)) return;
     const recipients = audience().filter(entry => destination(entry.record) === address).map(entry => entry.record);
+    const extra = recipients.map(r => r.deviceId).filter(id => !told.get(key)?.has(id));
+    if (!room.fits(extra,owner)) return;
+    for (const id of extra) room.use(id,1);
+    reservedDevices.set(delivery,extra);
     reserved.set(delivery, receipt);
     sending.add(delivery);
     for (const recipient of recipients) sending.add(JSON.stringify([recipient.deviceId, key]));
@@ -441,6 +467,8 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     } catch (error) {
       log.warn(`ready alerts: push to ${tokenTail(record.token)} failed: ${(error as Error).message}`);
     } finally {
+      for (const id of extra) if (!told.get(key)?.has(id)) room?.use(id,-1);
+      reservedDevices.delete(delivery);
       reserved.delete(delivery);
       sending.delete(delivery);
       for (const recipient of recipients) sending.delete(JSON.stringify([recipient.deviceId, key]));
@@ -571,6 +599,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         }
         if (granted) {
           room?.count(address ?? createHash("sha256").update(owner).digest("hex"));
+          room?.use(deviceId,1);
           tell(key, deviceId);
           if (address) remember(key, address, true);
           mine.push(key);
@@ -578,6 +607,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         if (registration && address && (granted || !told.get(key)?.has(deviceId))) {
           const time = accepted.get(key)?.get(address);
           if (time !== undefined) {
+            if (!granted) room?.use(deviceId,1);
             const devices = told.get(key) ?? new Map<string, Delivery>();
             devices.set(deviceId, { ...time, destinations: [destination(registration)] });
             told.set(key, devices);
