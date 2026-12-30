@@ -58,7 +58,7 @@ interface Pending {
 interface Decision { deviceId: string; at: number; granted: boolean }
 
 // Numeric entries are local claims or deliveries from before destination tracking.
-type DestinationReceipt = { at: number; local: boolean; kind?: string; overflow?: boolean };
+type DestinationReceipt = { at: number; local: boolean; kind?: string; overflow?: true | string[] };
 type Delivery = number | { at: number; destinations: string[]; local?: boolean };
 
 function destination(record: SignInAlertRegistration): string {
@@ -162,7 +162,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
           if (!/^[a-f0-9]{128}$/.test(address) || typeof at !== "number" || !Number.isFinite(at)) throw new Error("invalid destination receipt");
           if (now() - at <= REMEMBER_MS) times.set(address, { at, local,
             ...(isObject(raw) && typeof raw.kind === "string" ? {kind:raw.kind} : {}),
-            ...(isObject(raw) && raw.overflow === true ? {overflow:true} : {}) });
+            ...(isObject(raw) && (raw.overflow === true || (Array.isArray(raw.overflow) && raw.overflow.every(id => typeof id === "string"))) ? {overflow:raw.overflow} : {}) });
         }
         if (times.size) accepted.set(key, times);
       }
@@ -373,16 +373,20 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         kinds ??= new Map(options.devices().map(d => [d.deviceId,d.deviceKind]));
         const kind = kinds.get(deviceId) ?? previous?.kind;
         entries.set(address, { at: Math.max(time, previous?.at ?? time), local: true, ...(kind ? {kind} : {}),
-          ...(previous?.overflow ? {overflow:true} : {}) });
+          ...(previous?.overflow ? {overflow:previous.overflow} : {}) });
         accepted.set(key, entries);
       }
     }
     // A session can register after the phone was notified. Remember the
     // association while we still know the address, even if it never claims.
     for (const [key, entries] of accepted) for (const [address, receipt] of entries) {
-      const ids = peers.get(address);
-      if (!ids) continue;
+      const ids = peers.get(address) ?? [];
       const devices = told.get(key) ?? new Map<string, Delivery>();
+      if (Array.isArray(receipt.overflow)) {
+        receipt.overflow = receipt.overflow.filter(id=>owners.has(id) && !devices.has(id) && !ids.includes(id));
+        if (!receipt.overflow.length) delete receipt.overflow;
+      }
+      if (!ids.length) continue;
       if (receipt.local) for (const id of ids) {
         const prior = devices.get(id);
         if (prior && typeof prior !== "number" && !prior.local) {
@@ -393,7 +397,10 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       if (!additional.length) continue;
       const owner = owners.get(additional[0]!)!;
       if (!available.fits(additional, owner)) {
-        receipt.overflow = true;
+        if (receipt.overflow !== true) {
+          const unresolved = [...new Set([...(receipt.overflow ?? []), ...additional])];
+          receipt.overflow = unresolved.length > 64 ? true : unresolved;
+        }
         continue;
       }
       for (const peer of additional) {
@@ -437,7 +444,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
       const entries = accepted.get(key);
       if (!entries) continue;
       const prior = [...entries].filter(([address]) => address.startsWith(prefix));
-      if (prior.some(([,receipt]) => receipt.overflow)) {
+      if (prior.some(([,r]) => r.overflow === true || r.overflow?.includes(deviceId))) {
         throw new ApiError(429, "ready_claim_limit", "Too many pending alert receipts. Try again later.");
       }
       if (!registered && prior.some(([,r]) => !kind || !r.kind || r.kind === kind)) {
@@ -519,7 +526,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
     reserved.set(delivery, receipt);
     const guarded = new Set(recipients.map(r => JSON.stringify([r.deviceId,key])));
     sending.set(delivery,{owner,key,guarded});
-    let overflow = false;
+    const overflow = new Set<string>();
     // Retain new sessions until APNs answers, even if they deregister first.
     function observe(owners: Map<string,string>) {
       for (const peer of store.list()) {
@@ -527,7 +534,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
             recipients.some(r => r.deviceId === peer.deviceId)) continue;
         guarded.add(JSON.stringify([peer.deviceId,key]));
         if (!told.get(key)?.has(peer.deviceId)) {
-          if (!room?.fits([peer.deviceId],owner)) { overflow = true; continue; }
+          if (!room?.fits([peer.deviceId],owner)) { overflow.add(peer.deviceId); continue; }
           extra.push(peer.deviceId);
           room.use(peer.deviceId,1);
         }
@@ -559,7 +566,7 @@ export function createReadyAlerts(options: ReadyAlertsOptions) {
         if (arrival) arrival.announced = true;
         if (!accepted.get(key)?.has(receipt)) room?.count(receipt);
         remember(key, receipt, record.deviceId);
-        if (overflow) accepted.get(key)!.get(receipt)!.overflow = true;
+        if (overflow.size) accepted.get(key)!.get(receipt)!.overflow = overflow.size > 64 ? true : [...overflow];
         for (const recipient of recipients) tell(key, recipient.deviceId, recipient);
         persist();
         return;

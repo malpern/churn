@@ -437,8 +437,27 @@ describe("the sign-in alert sender", () => {
     const legacy = createSignInAlertStore({stateDir});
     legacy.put(record("old"));
     legacy.put(record("new"));
-    const next = createSignInAlertStore({stateDir,ownerOf:id=>id==="old"?"ada":undefined});
+    const options = {stateDir,ownerOf:(id:string)=>id==="new"?undefined:"ada",pairedAt:(id:string)=>id==="old"?1:4,now:()=>3};
+    const next = createSignInAlertStore(options);
     expect(next.list()).toEqual([]);
+    expect(() => next.put(record("old"))).toThrow("older pairing");
+    const restored = createSignInAlertStore(options);
+    expect(() => restored.put(record("old"))).toThrow("older pairing");
+    restored.put(record("fresh"));
+    expect(restored.list()).toMatchObject([record("fresh")]);
+  });
+
+  it("honors the latest pairing's opt-out across unregister and restart", () => {
+    const options = {stateDir:tempDir(),ownerOf:()=>"ada",pairedAt:(id:string)=>id==="old"?1:2};
+    const store = createSignInAlertStore(options);
+    store.put({...record("old"),ready:true});
+    store.put(record("new"));
+    const next = createSignInAlertStore(options);
+    expect(next.list()).toMatchObject([record("new")]);
+    next.remove("new");
+    const final = createSignInAlertStore(options);
+    expect(final.list()).toEqual([]);
+    expect(() => final.put({...record("old"),ready:true})).toThrow("older pairing");
   });
 
   it("withholds conflicting legacy registrations until a fresh registration", () => {

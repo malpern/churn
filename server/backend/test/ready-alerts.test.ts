@@ -625,6 +625,7 @@ it.concurrent("full peer capacity keeps the destination and defers uncertain cla
   // requires a durable reply, so retry that one after capacity recovers.
   expect(build({device:10,total:1}).claim("ada-mac",keys)).toEqual([]);
   expect(build().claim("ada-mac",keys,["peer"])).toEqual([]);
+  expect(build().claim("old-app",keys,["separate"])).toEqual(keys);
 });
 
 it.concurrent("a local grant binds once even across restart and registration rotation", ctx => {

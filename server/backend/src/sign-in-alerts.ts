@@ -57,13 +57,13 @@ function syncDirectory(dir: string): void {
 }
 
 /** One registration per device, persisted 0600 in the state directory. */
-export function createSignInAlertStore(options: { stateDir: string; bindingLimits?: {account:number; total:number}; syncDirectory?: typeof syncDirectory; pairedAt?: (id:string) => number | undefined; ownerOf?: (id: string) => string | undefined; onWarning?: (message: string) => void }) {
+export function createSignInAlertStore(options: { stateDir: string; now?:()=>number; bindingLimits?: {account:number; total:number}; syncDirectory?: typeof syncDirectory; pairedAt?: (id:string) => number | undefined; ownerOf?: (id: string) => string | undefined; onWarning?: (message: string) => void }) {
   const file = path.join(options.stateDir, STORE_FILE);
   const revoked = file + ".revoked";
   // The APNs address identifies this installation. Use server-issued
   // pairing times, never arrival order. Keep the high water mark after
   // a token rotates or unregisters so a delayed request cannot reclaim it.
-  type Binding = { destination: string; owner: string; paired: number };
+  type Binding = { destination: string; owner: string; paired: number; device?: string };
   const bindings = new Map<string, Binding>();
   function loadBinding(entry:unknown) {
     if (!entry || typeof entry !== "object" || !("destination" in entry)) return false;
@@ -152,18 +152,20 @@ export function createSignInAlertStore(options: { stateDir: string; bindingLimit
   }
 
   const address = (r: SignInAlertRegistration) => JSON.stringify([r.token.toLowerCase(), r.environment, r.bundleId]);
+  const destinationOf = (r: SignInAlertRegistration) => createHash("sha256").update(address(r)).digest("hex");
   function bind(record: SignInAlertRegistration, owner: string, migration = false) {
     if (!options.pairedAt) return;
     const paired = options.pairedAt(record.deviceId);
     if (paired === undefined) throw new Error("Expired alert registration");
-    const destination = createHash("sha256").update(address(record)).digest("hex");
+    const destination = destinationOf(record);
     const last = bindings.get(destination);
     if (last && paired <= last.paired) {
-      if (migration && paired === last.paired && last.owner !== owner) {
+      const conflict = last.owner !== owner || (last.device && last.device !== record.deviceId);
+      if (migration && paired === last.paired && conflict) {
         // Tied legacy sessions have no trustworthy winner. Require a fresh pairing.
         bindings.set(destination,{destination,owner:"",paired});
       }
-      if (last.owner !== owner) throw new Error("Alert registration from older pairing");
+      if (paired < last.paired || conflict) throw new Error("Alert registration from older pairing");
       return;
     }
     // Never evict an older destination to make room. Ownership changes
@@ -174,7 +176,7 @@ export function createSignInAlertStore(options: { stateDir: string; bindingLimit
         throw new Error("Alert destination limit reached");
       }
     }
-    const binding = {destination,owner,paired};
+    const binding = {destination,owner,paired,device:record.deviceId};
     bindings.set(destination,binding);
     return binding;
   }
@@ -188,7 +190,14 @@ export function createSignInAlertStore(options: { stateDir: string; bindingLimit
       const key = address(record);
       const active = ownerOf(record.deviceId);
       const owner = record.ownerId ?? active;
-      if (!active || owner !== active) records.delete(record.deviceId);
+      if (!active || owner !== active) {
+        if (!owner && options.pairedAt) {
+          const destination = destinationOf(record);
+          const paired = Math.max((options.now ?? Date.now)(), bindings.get(destination)?.paired ?? 0);
+          bindings.set(destination,{destination,owner:"",paired});
+        }
+        records.delete(record.deviceId);
+      }
       else {
         // Preserve ordering even if the cleanup below quarantines all senders.
         try { bind(record,active,true); }
@@ -229,7 +238,7 @@ export function createSignInAlertStore(options: { stateDir: string; bindingLimit
         binding = bind(record, owner);
         record = { ...record, ownerId: owner, generation: record.generation ?? randomUUID() };
         for (const prior of records.values()) {
-          if (address(prior) === address(record) && ownerOf(prior.deviceId) !== owner) next.delete(prior.deviceId);
+          if (address(prior) === address(record) && (ownerOf(prior.deviceId) !== owner || (options.pairedAt && prior.deviceId !== record.deviceId))) next.delete(prior.deviceId);
         }
       }
       const displaced = [...before.keys()].filter(id => !next.has(id));
