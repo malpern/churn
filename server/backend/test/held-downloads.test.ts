@@ -8,7 +8,7 @@ import type { AppConfig } from "../src/config.js";
 import { DIRECT_IMPORTED_TAG, grabTorrentDirect, mediaOwnerTag, observeDownloads, removeTorrents, requestTickets, returnSpace } from "../src/direct-grab.js";
 import { createDirectImporter, DEFAULT_IMPORT_RETRY_MS, DEFAULT_IMPORT_TIMEOUT_MS, DIRECT_IMPORT_MAX_ATTEMPTS, settleImports, settleJoined, type DirectImporter, type DirectImporterDeps } from "../src/direct-import.js";
 import { createDiskShareService, type UsageSources } from "../src/disk-shares.js";
-import { type ImportEvidence, downloadHolds, IDLE_RELEASE_MS, IDLE_STEP_MS } from "../src/download-holds.js";
+import { type ImportEvidence, downloadHolds, hasHolds, IDLE_RELEASE_MS, IDLE_STEP_MS } from "../src/download-holds.js";
 import { UpstreamError } from "../src/errors.js";
 import { fetchWithTimeout } from "../src/http.js";
 import { createLibraryScanWatcher } from "../src/library-scan.js";
@@ -1273,6 +1273,30 @@ it.concurrent("a retry that lists what a joined request was credited with has it
   const look = (added: number) => holds.observe(() => ({ state: "waiting", torrent: HASH, added }), NOW).get(user.id);
   expect(look(since)).toBe(45);
   expect(look(since + 1000)).toBe(80);
+});
+
+it.concurrent("another copy does not wait for what only an earlier attempt brought", context => {
+  const holds = downloadHolds(importState(context));
+  const since = NOW - 60_000;
+  holds.reserve(user.id, "late", 100, 0, () => {});
+  holds.credit("late", `${HASH} ${since}`, new Map([["/a", 30]]), NOW);
+  // The retry leaves out what the library had. Of the 100 bytes, 5 are extras.
+  holds.importing("late", { service: "sonarr", downloadId: HASH, files: [[2, "/b", new Date(NOW).toISOString(), 65]] });
+  const added = NOW + 1000;
+  const look = (asked: number) => holds.observe(() => ({ state: "waiting", torrent: HASH, added, size: 100 }), asked).get(user.id);
+  expect(look(added)).toBe(100);
+  const [ticket, evidence] = holds.imports()[0]!;
+  // History names what it brought by its id.
+  holds.landed([[ticket, evidence, evidence.files.filter(([id]) => id === 2)]]);
+  expect(holds.imports()).toEqual([]);
+  expect(look(added + 1)).toBeUndefined();
+});
+
+it.concurrent("reading the usage creates no file for the holds", async context => {
+  const home = household(context);
+  await home.quota.setEnabled(true);
+  expect(await home.quota.summary(user)).toMatchObject({ state: "ok" });
+  expect(hasHolds(home.dir)).toBe(false);
 });
 
 it.concurrent("asks to try again when a resumed torrent's file may have landed", async context => {

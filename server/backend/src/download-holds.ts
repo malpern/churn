@@ -352,15 +352,19 @@ export function downloadHolds(dir: string) {
           if (known && older.length > 0) {
             // Those were asked of a copy that was deleted, so this one brings them again.
             for (const file of older) file.splice(2, 3, new Date(added!).toISOString(), file[3]);
+            // Without an id nothing can say that it landed. An import that brings it again will name it.
+            known.files = known.files.filter(([id, , , , landed]) => id !== 0 || landed);
             row.landed = total(arrivals(known));
             db.prepare("UPDATE holds SET import=?, landed=? WHERE ticket=?").run(JSON.stringify(known), row.landed, row.ticket!);
             changed(db, owner);
           }
           // A torrent is never smaller than what is known to come from it.
           const size = sight.size === undefined || !known ? sight.size : Math.max(sight.size, needed(Number(row.landed), known));
-          if (row.asked !== asked) order.run(asked, row.ticket!);
           // Kept while its torrent is listed, to know what landed if that downloads again.
-          if (seen === "idle" && !(hash !== undefined && complete(known))) {
+          const settled = seen === "idle" && hash !== undefined && complete(known);
+          // It may seed for weeks and holds nothing, so an older listing can do no harm: save no order.
+          if (row.asked !== asked && !settled) order.run(asked, row.ticket!);
+          if (seen === "idle" && !settled) {
             const since = row.checked === null ? undefined : now - Number(row.checked);
             const idle = Number(row.idle) + Math.min(Math.max(since ?? 0, 0), IDLE_STEP_MS);
             if (idle >= IDLE_RELEASE_MS) {
