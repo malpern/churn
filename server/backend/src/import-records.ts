@@ -62,8 +62,12 @@ export function verifiedLocation(row:Torrent, root:string): Location | undefined
 			path.posix.resolve(row.save_path) !== expected || row.save_path.split("/").includes(".."))) return;
 	const content = row.content_path;
 	if (!content) return {root:expected};
-	if (typeof content !== "string" || !path.posix.isAbsolute(content) || content.split("/").includes("..") ||
-			(path.posix.resolve(content) !== expected && !path.posix.resolve(content).startsWith(expected + "/"))) return;
+	if (typeof content !== "string" || !path.posix.isAbsolute(content) || content.split("/").includes("..")) return;
+	const inside = path.posix.resolve(content) === expected || path.posix.resolve(content).startsWith(expected + "/");
+	// qBittorrent can keep unfinished files in another folder, or under a longer
+	// name, and moves them into place at the end. Only that place is ever pinned.
+	if (typeof row.progress === "number" && row.progress < 1 && (!inside || content.endsWith(".!qB"))) return {root:expected};
+	if (!inside) return;
 	if (provisional(row)) return {root:expected};
 	return {root:expected, content:path.posix.resolve(content)};
 }
