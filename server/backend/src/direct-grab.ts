@@ -157,10 +157,12 @@ export function observeDownloads(
     const sized = known.filter(row => typeof row.size === "number" && Number.isFinite(row.size) && row.size > 0);
     const counted = sized.find(active);
     if (counted) return { ...torrent, state: "counted", size: counted.size! };
+    // Somebody else's torrent is charged to them, so this request only waits out its time.
+    const others = (row: QbittorrentTorrent) => hasOwnerTag(row.tags) && !ownerTagMatches(row.tags, owner);
     // An import that is still to come needs the space, however long Sonarr or Radarr is away.
     const pending = (row: QbittorrentTorrent) => (row.progress ?? 0) >= 1 && splitTags(row.tags).includes(DIRECT_IMPORT_TAG) &&
       ![DIRECT_IMPORTED_TAG, DIRECT_IMPORT_FAILED_TAG].some(tag => splitTags(row.tags).includes(tag));
-    return { ...torrent, state: own.some(row => active(row) || pending(row)) ? "waiting" : "idle", ...(sized[0] ? { size: sized[0].size! } : {}) };
+    return { ...torrent, state: own.some(row => !others(row) && (active(row) || pending(row))) ? "waiting" : "idle", ...(sized[0] ? { size: sized[0].size! } : {}) };
   }, now, asked, check);
 }
 

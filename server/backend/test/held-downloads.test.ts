@@ -5,7 +5,7 @@ import { expect, it } from "vitest";
 import { importState } from "./import-state.js";
 import type { AuthUser, ProfileRecord } from "../src/auth.js";
 import type { AppConfig } from "../src/config.js";
-import { grabTorrentDirect, mediaOwnerTag, observeDownloads, removeTorrents, requestTickets } from "../src/direct-grab.js";
+import { DIRECT_IMPORTED_TAG, grabTorrentDirect, mediaOwnerTag, observeDownloads, removeTorrents, requestTickets } from "../src/direct-grab.js";
 import { createDirectImporter, DEFAULT_IMPORT_RETRY_MS, DEFAULT_IMPORT_TIMEOUT_MS, DIRECT_IMPORT_MAX_ATTEMPTS, settleImports, type DirectImporter, type DirectImporterDeps } from "../src/direct-import.js";
 import { createDiskShareService, type UsageSources } from "../src/disk-shares.js";
 import { type ImportEvidence, downloadHolds, IDLE_RELEASE_MS, IDLE_STEP_MS } from "../src/download-holds.js";
@@ -38,7 +38,8 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
   const time = { now: Date.parse("2026-01-02T03:04:05Z") };
   const world = { queue: [] as QbittorrentTorrent[], librarySize: 0, offline: false, untaggable: false, tags: [] as string[], duringSnapshot: () => {} };
   const scans: unknown[] = [];
-  const library = { file: 4 as number | undefined, status: "started", landed: [] as ServarrHistoryRecord[], offline: [] as string[], duringHistory: () => {} };
+  const library = { file: 4 as number | undefined, status: "started", landed: [] as ServarrHistoryRecord[], offline: [] as string[], duringHistory: () => {},
+    fileIds: undefined as UsageSources["fileIds"] | undefined };
   // Typed in full, so a new upstream call cannot reach the network from here.
   const sources: UsageSources = {
     disk: async () => {
@@ -57,7 +58,7 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
       if (library.offline.includes(service)) throw new Error("offline");
       return library.landed;
     },
-    fileIds: async () => new Map([[7, library.file]]),
+    fileIds: async target => library.fileIds?.(target) ?? new Map([[7, library.file]]),
     now: () => time.now,
     scan: async (service, command) => { scans.push([service, command]); },
   };
@@ -438,6 +439,50 @@ it("reads the usage again when the holds were locked or changed meanwhile", asyn
   expect(added).toBe(3);
 });
 
+it.concurrent("a request on somebody else's download waits out its time", async context => {
+  const home = household(context);
+  await home.grab();
+  home.world.queue = [home.row({ ...active, tags: `${home.ticket()},${mediaOwnerTag("other")}` })];
+  expect(await home.used()).toBe(80);
+  home.idleFor(IDLE_RELEASE_MS);
+  expect(await home.used()).toBe(0);
+});
+
+it.concurrent("a request on a download that was marked before its import was sent keeps its space", async context => {
+  const home = household(context);
+  await home.grab(undefined, true);
+  // Churn stopped between the mark and the import, so nobody knows if it was sent.
+  home.world.queue = [home.row({ tags: [...home.world.tags, DIRECT_IMPORTED_TAG].join() })];
+  home.idleFor(IDLE_RELEASE_MS / 2);
+  expect(await home.used()).toBe(80);
+});
+
+it.concurrent("many slow imports are looked up together, and only for so long", async context => {
+  const home = household(context, { users: ["sam"] });
+  await home.quota.setEnabled(true);
+  for (const id of [user.id, "sam"]) await home.quota.setUserLimit(id, 1000);
+  const holds = downloadHolds(home.dir);
+  const asked: number[][] = [];
+  // Twelve of title 1 and twelve titles of their own, of which one never answers.
+  for (let index = 1; index <= 24; index++) {
+    const owner = index === 24 ? "sam" : user.id;
+    holds.reserve(owner, `pack-${index}`, 1, holds.revision(owner), () => {});
+    holds.importing(`pack-${index}`, { service: "sonarr", downloadId: String(index).padStart(40, "a"), title: index <= 12 ? 1 : index,
+      files: [[index, `/${index}`, new Date(home.time.now).toISOString(), 1]] });
+  }
+  home.library.fileIds = async ({ arrId, episodeIds }) => {
+    asked.push(episodeIds);
+    await new Promise(resolve => arrId === 24 ? undefined : setTimeout(resolve, 5));
+    return new Map(episodeIds.map(id => [id, undefined]));
+  };
+  const started = performance.now();
+  expect(await home.quota.summary(user)).toMatchObject({ state: "ok", usedBytes: 23 });
+  expect(performance.now() - started).toBeLessThan(2000);
+  expect(asked).toHaveLength(13);
+  expect(asked[0]).toHaveLength(12);
+  expect(await home.quota.summary({ id: "sam", name: "sam", isAdmin: false })).toMatchObject({ state: "unavailable" });
+});
+
 it.concurrent("one person's unsettled import leaves everyone else's usage exact", async context => {
   const home = household(context, { users: ["sam"] });
   const sam: AuthUser = { id: "sam", name: "sam", isAdmin: false };
@@ -764,7 +809,7 @@ for (const [name, found, held, untaggable] of [
   const title = "Dune Part Two 2024 1080p";
   await expect(home.grab(() => {
     // Someone added it in between, without a request of ours.
-    home.world.tags = [];
+    home.world.tags = found.tags ? [found.tags] : [];
     home.world.queue = [home.row({ ...active, name: title, ...found })];
     home.world.untaggable = untaggable;
     lostAnswer();
@@ -772,7 +817,7 @@ for (const [name, found, held, untaggable] of [
   const attached = held > 0 && !untaggable && !found.hash;
   // Its size may not be known yet, and it may be finished before it is imported.
   for (const [fields, counted] of [[{ ...active, size: 0 }, false], [active, attached], [{}, false]] as const) {
-    const listed = home.row({ ...found, ...(attached ? {} : { tags: found.tags ?? "" }), ...fields });
+    const listed = home.row({ ...found, tags: home.world.tags.join(), ...fields });
     const outside = observeDownloads(home.dir, [listed], isActiveTorrent, home.time.now += 1).get(user.id) ?? 0;
     expect(outside, JSON.stringify(fields)).toBe(counted ? 0 : held);
   }

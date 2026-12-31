@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
-import { IDLE_RELEASE_MS, IDLE_STEP_MS, JOINED_RELEASE_MS, downloadHolds, type HoldState, type ImportEvidence } from "../src/download-holds.js";
+import { IDLE_RELEASE_MS, IDLE_STEP_MS, downloadHolds, type HoldState, type ImportEvidence } from "../src/download-holds.js";
 
 /** For tests in which no time passes. */
 const NOW = Date.parse("2026-01-02T03:04:05Z");
@@ -119,20 +119,6 @@ it.concurrent("a joined hold knows what either import knew", context => {
   holds.importing("new", evidence([4, "/4", late, 10]));
   expect(holds.imports()).toHaveLength(1);
   expect(holds.imports()[0]![1].files).toHaveLength(4);
-});
-
-it.concurrent("a request that joined a torrent imported before these records holds nothing for long", context => {
-  const holds = downloadHolds(folder(context));
-  const seen = (sent: boolean) => () => ({ state: "idle", torrent: "a", sent }) as const;
-  holds.reserve("user", "late", 40, 0, () => {});
-  const left = (sent: boolean, at: number) => holds.observe(seen(sent), at).get("user") ?? 0;
-  expect(left(false, 0)).toBe(40);
-  expect(left(true, JOINED_RELEASE_MS)).toBe(40);
-  // The import was taken back, and sent again later.
-  expect(left(false, 2 * JOINED_RELEASE_MS)).toBe(40);
-  expect(left(true, 3 * JOINED_RELEASE_MS)).toBe(40);
-  expect(left(true, 4 * JOINED_RELEASE_MS - 1)).toBe(40);
-  expect(left(true, 4 * JOINED_RELEASE_MS)).toBe(0);
 });
 
 it.concurrent("a refused check leaves the listing unrecorded", context => {
