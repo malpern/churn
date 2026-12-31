@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { refusedAdd } from "../src/direct-grab.js";
 import { UpstreamError } from "../src/errors.js";
 import { fetchWithTimeout } from "../src/http.js";
 import { createQbittorrentClient } from "../src/upstream/qbittorrent.js";
@@ -383,6 +384,26 @@ describe("qBittorrent client", () => {
       clearTimeout(fallback);
       server.closeAllConnections();
       await new Promise(resolve => server.close(resolve));
+    }
+  });
+
+  it("follows no redirect after an add, which may have been accepted", async () => {
+    const paths: (string | undefined)[] = [];
+    const server = createServer((request, response) => {
+      paths.push(request.url);
+      // Port 1 refuses connections, which would look as if nothing was sent.
+      response.writeHead(302, { location: "http://127.0.0.1:1/" }).end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const { port } = server.address() as { port: number };
+      const client = createQbittorrentClient({ url: `http://127.0.0.1:${port}`, apiKey: "qbt_test-key" }, 5_000);
+      const error = await client.addTorrent({ url: "magnet:?x", savePath: "/data" }).catch((caught: unknown) => caught);
+      expect(error).toMatchObject({ kind: "http", status: 302 });
+      expect(refusedAdd(error)).toBe(false);
+      expect(paths).toEqual(["/api/v2/torrents/add"]);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
     }
   });
 });
