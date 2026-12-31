@@ -72,6 +72,7 @@ it.concurrent("two requests on one torrent become one hold, for good", context =
   // The first was almost overdue by itself. Each person needs the space.
   expect(holds.observe(() => ({ state: "idle", torrent: "a" }), time)).toEqual(all(50));
   // The torrent is gone, also after a restart.
+  time += IDLE_STEP_MS;
   expect(downloadHolds(dir).observe(() => "idle", time)).toEqual(all(50));
   // It counts while it carries either tag.
   expect(holds.observe(ticket => ticket === "new" ? { state: "counted", size: 60 } : "idle", time)).toEqual(new Map([["other", 40]]));
