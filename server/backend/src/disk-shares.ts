@@ -238,6 +238,9 @@ export function createDiskShareService(
       const asked = clock();
       library = await readLibrary();
       try {
+        // A torrent that was added again must be known before the history is read: what
+        // the last copy brought in would settle this one.
+        observe(asked);
         const settlement = await settleImports(config.stateDir, history);
         const listed = library[3].status === "fulfilled" && Array.isArray(library[3].value) ? library[3].value : [];
         for (const owner of await settleJoined(config.stateDir, listed, asked, history, sources.files ?? qbittorrent.getTorrentFiles, timeUp)) settlement.add(owner);
