@@ -184,6 +184,7 @@ for (const size of [10, 95]) it.concurrent(`charges the real size of a torrent o
     () => { home.land(); home.world.librarySize = size; },
   ]) {
     await enter();
+    home.time.now += 1;
     expect(await home.used()).toBe(size);
     await home.agrees();
   }
@@ -211,19 +212,32 @@ it.concurrent("needs the space of one torrent once when two requests ended up on
   expect(observeDownloads(home.dir, [], isActiveTorrent)).toEqual(new Map());
 });
 
-it.concurrent("settles neither of two downloads that one record could belong to", async context => {
+it.concurrent("one import settles two downloads of the same file, past malformed records", async context => {
   const dir = importState(context);
   const holds = downloadHolds(dir);
   const since = "2026-01-02T03:04:05.000Z";
-  for (const [index, downloadId] of [HASH, "b".repeat(40)].entries()) {
+  for (const [index, downloadId] of [HASH, "b".repeat(40), "c".repeat(40)].entries()) {
     holds.reserve(user.id, downloadId, 10, index, () => {});
-    holds.importing(downloadId, { service: "radarr", downloadId, files: [[7, "/same", since, 10]] });
+    holds.importing(downloadId, { service: "radarr", downloadId, files: [[7, index === 2 ? "/other" : "/same", since, 10]] });
   }
   const record = { eventType: "downloadFolderImported", movieId: 7, date: since, data: { droppedPath: "/same" } };
-  await settleImports(dir, async () => [record]);
+  await settleImports(dir, async () => [null, { ...record, downloadId: 5, data: {} }, record] as never);
+  expect(holds.imports().map(([ticket]) => ticket)).toEqual(["c".repeat(40)]);
+});
+
+it.concurrent("space whose import was retried during the check is not settled", async context => {
+  const dir = importState(context);
+  const holds = downloadHolds(dir);
+  const since = "2026-01-02T03:04:05.000Z";
+  const attempt = (id: number) => holds.importing("pack", { service: "sonarr", downloadId: HASH, files: [[id, `/${id}`, since, 10]] });
+  holds.reserve(user.id, "pack", 20, 0, () => {});
+  attempt(1);
+  const unsettled = await settleImports(dir, async () => {
+    attempt(2);
+    return [{ eventType: "downloadFolderImported", downloadId: HASH, episodeId: 1, date: since }];
+  });
+  expect(unsettled).toEqual(new Set([user.id]));
   expect(holds.observe(() => "waiting")).toEqual(new Map([[user.id, 20]]));
-  await settleImports(dir, async () => [record, { ...record, downloadId: HASH }]);
-  expect(holds.imports().map(([ticket]) => ticket)).toEqual(["b".repeat(40)]);
 });
 
 it.concurrent("gives back the space of each file as it lands", async context => {
@@ -381,10 +395,14 @@ it("sends no import that it could not recognise afterwards", async context => {
   await home.grab(undefined, true);
   home.world.queue = [home.row()];
   const unlock = home.lock();
-  await home.poll(importer);
+  // However long that lasts, the download itself has not failed.
+  for (let poll = 0; poll <= DIRECT_IMPORT_MAX_ATTEMPTS; poll++) {
+    await home.poll(importer);
+    home.time.now += DEFAULT_IMPORT_RETRY_MS;
+  }
   unlock();
   expect(home.world.tags).not.toContain("churn-imported");
-  home.time.now += DEFAULT_IMPORT_RETRY_MS;
+  expect(home.world.tags).not.toContain("churn-import-failed");
   await home.poll(importer);
   expect(home.world.tags).toContain("churn-imported");
   home.land();

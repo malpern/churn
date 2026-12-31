@@ -19,8 +19,8 @@ const IDLE_SAVE_MS = 60_000;
  * it is missing or no longer downloading; "unknown" that the listing could not
  * tell: that time does not count, and what came before it does. */
 export type HoldState = "counted" | "waiting" | "idle" | "unknown";
-/** With the torrent's real size, once that is known, and the older hold that
- * already stands for the same torrent, if there is one. */
+/** With the torrent's real size, once that is known, and an older hold for the
+ * same torrent, if there is one. The two are charged once. */
 export interface HoldSighting { state: HoldState; size?: number; same?: string }
 
 /** The import of a download, as the arr's history will name it. */
@@ -63,10 +63,11 @@ export function downloadHolds(dir: string) {
   const changed = (db: DatabaseSync, owner: string) => db.prepare(
     "INSERT INTO revision VALUES(?,1) ON CONFLICT(owner) DO UPDATE SET value=value+1",
   ).run(owner);
+  const total = (db: DatabaseSync) => Number(db.prepare("SELECT total(value) AS sum FROM revision").get()!.sum);
   return {
     revision: (owner: string) => transaction(db => version(db, owner)),
     /** Changes whenever anyone's held space does. */
-    generation: () => transaction(db => Number(db.prepare("SELECT total(value) AS sum FROM revision").get()!.sum)),
+    generation: () => transaction(total),
     reserve(owner: string, ticket: string | undefined, bytes: number, expected: number, check: () => void) {
       return transaction(db => {
         if (version(db, owner) !== expected) return false;
@@ -104,16 +105,23 @@ export function downloadHolds(dir: string) {
       .map(row => [String(row.ticket), JSON.parse(String(row.import)) as ImportEvidence, String(row.owner)] as const)),
     /** The library's own size replaces the held space, of the whole download or of
      * the `bytes` that landed so far. Does nothing when another attempt was
-     * remembered since the evidence was read, or a later reading saw more land. */
-    landed(imports: Iterable<readonly [ticket: string, evidence: ImportEvidence, bytes?: number]>) {
-      transaction(db => {
+     * remembered since the evidence was read, or a later reading saw more land.
+     * Returns the owners with another attempt. */
+    landed(imports: Iterable<readonly [ticket: string, evidence: ImportEvidence, bytes?: number]>): string[] {
+      return transaction(db => {
+        const retried: string[] = [];
         for (const [ticket, evidence, bytes] of imports) {
           const seen = JSON.stringify(evidence);
           const owner = (bytes === undefined
             ? db.prepare("DELETE FROM holds WHERE ticket=? AND import=? RETURNING owner").get(ticket, seen)
             : db.prepare("UPDATE holds SET landed=? WHERE ticket=? AND import=? AND landed<? RETURNING owner").get(bytes, ticket, seen, bytes))?.owner;
           if (owner !== undefined) changed(db, String(owner));
+          else {
+            const other = db.prepare("SELECT owner FROM holds WHERE ticket=? AND import<>?").get(ticket, seen);
+            if (other) retried.push(String(other.owner));
+          }
         }
+        return retried;
       });
     },
     /** qBittorrent confirmed that these downloads are gone. */
@@ -127,42 +135,38 @@ export function downloadHolds(dir: string) {
     },
     /** Records a listing and returns the bytes per owner that it does not count.
      * `asked` is when the listing was requested: one that was overtaken by a later
-     * one changes nothing that the later one found. */
-    observe(sighting: (ticket: string, owner: string) => HoldSighting | HoldState, now = Date.now(), asked = now): Map<string, number> {
+     * one changes nothing that the later one found. Two requested in the same
+     * millisecond have no order, so the larger size stands. `check` gets the
+     * generation first, and throws to leave everything as it is. */
+    observe(sighting: (ticket: string, owner: string) => HoldSighting | HoldState, now = Date.now(), asked = now, check?: (generation: number) => void): Map<string, number> {
       return transaction(db => {
-        const outstanding = new Map<string, number>();
+        check?.(total(db));
         const remove = db.prepare("DELETE FROM holds WHERE ticket=?");
         const order = db.prepare("UPDATE holds SET asked=? WHERE ticket=?");
+        const join = db.prepare("UPDATE holds SET import=(SELECT import FROM holds WHERE ticket=?) WHERE ticket=?");
         const mark = db.prepare("UPDATE holds SET idle=?, checked=? WHERE ticket=?");
         const rows = db.prepare("SELECT ticket,owner,bytes,landed,idle,checked,asked,import FROM holds ORDER BY rowid").all();
         const look = (row: (typeof rows)[number]): HoldSighting => {
           const sighted = sighting(String(row.ticket), String(row.owner));
           return typeof sighted === "string" ? { state: sighted } : sighted;
         };
-        const overtaken = (row: (typeof rows)[number]) => row.asked !== null && asked < Number(row.asked) && now >= Number(row.asked);
-        const holds = new Map(rows.map(row => [String(row.ticket), { row, ...look(row) }]));
-        for (const [ticket, { row, same }] of holds) {
-          const older = same === undefined ? undefined : holds.get(same)?.row;
-          if (!older || overtaken(row) || overtaken(older)) continue;
-          // One torrent needs one hold: the older one, as fresh as the newer.
-          older.idle = Math.min(Number(older.idle), Number(row.idle));
-          older.import ??= row.import!;
-          db.prepare("UPDATE holds SET idle=?, import=? WHERE ticket=?").run(older.idle, older.import, same!);
-          remove.run(ticket);
-          changed(db, String(row.owner));
-          holds.delete(ticket);
-        }
-        for (const { row, state: seen, size } of holds.values()) {
+        const charges = new Map<string, { owner: string; left: number }>();
+        for (const row of rows) {
+          const { state: seen, size, same } = look(row);
           const owner = String(row.owner);
           // What the listing counts for an active torrent can be less than is known.
           const charge = (bytes: number) => {
             const left = bytes - (seen === "counted" ? size ?? bytes : Number(row.landed));
-            if (left > 0) outstanding.set(owner, (outstanding.get(owner) ?? 0) + left);
+            const torrent = same ?? String(row.ticket);
+            if (left > (charges.get(torrent)?.left ?? 0)) charges.set(torrent, { owner, left });
           };
-          if (overtaken(row)) {
+          const last = row.asked === null ? -Infinity : Number(row.asked);
+          if (now >= last && (asked < last || (asked === last && size !== undefined && size < Number(row.bytes)))) {
             charge(Number(row.bytes));
             continue;
           }
+          // A request that joined the torrent later ends with the same import.
+          if (same !== undefined && row.import === null) join.run(same, row.ticket!);
           if (row.asked !== asked) order.run(asked, row.ticket!);
           if (seen === "idle") {
             const since = row.checked === null ? undefined : now - Number(row.checked);
@@ -183,6 +187,8 @@ export function downloadHolds(dir: string) {
           }
           charge(size ?? Number(row.bytes));
         }
+        const outstanding = new Map<string, number>();
+        for (const { owner, left } of charges.values()) outstanding.set(owner, (outstanding.get(owner) ?? 0) + left);
         return outstanding;
       });
     },

@@ -139,6 +139,7 @@ export function observeDownloads(
   active: (row: Torrent) => boolean,
   now = Date.now(),
   asked = now,
+  check?: (generation: number) => void,
 ): Map<string, number> {
   if (!hasHolds(dir)) return new Map();
   // Indexed before the transaction, which other downloads wait for.
@@ -165,7 +166,7 @@ export function observeDownloads(
     const counted = sized.find(active);
     if (counted) return { state: "counted", size: counted.size!, ...(older ? { same: older } : {}) };
     return { state: own.some(active) ? "waiting" : "idle", ...(sized[0] ? { size: sized[0].size! } : {}), ...(older ? { same: older } : {}) };
-  }, now, asked);
+  }, now, asked, check);
 }
 
 /** Return the space held for a download that qBittorrent confirmed it removed. */

@@ -190,11 +190,13 @@ export function createDiskShareService(
     const history = sources.history ?? ((service, since) =>
       (service === "radarr" ? radarr : sonarr).getImportsSince(since));
     const holds = downloadHolds(config.stateDir);
+    const observe = (asked: number, check?: (generation: number) => void) => observeDownloads(config.stateDir,
+      library[3].status === "fulfilled" ? library[3].value : undefined, isActiveTorrent, clock(), asked, check);
     const generation = () => hasHolds(config.stateDir) ? holds.generation() : 0;
     let holdsReadable = true;
     let library: Awaited<ReturnType<typeof readLibrary>>;
     let unsettled: Set<string> | undefined;
-    let asked = 0;
+    let held = new Map<string, number>();
     // An import that lands while the library is read could count twice or not at
     // all, so read again until no held space changed in between. Both arrs save
     // the file before they write its history and add sizes up from the saved
@@ -202,15 +204,23 @@ export function createDiskShareService(
     for (let attempt = 0; ; attempt++) {
       let before: number | undefined;
       try { before = generation(); } catch { /* It may be readable by the next attempt. */ }
-      asked = clock();
+      const asked = clock();
       library = await readLibrary();
       try {
         const settlement = await settleImports(config.stateDir, history);
-        if (generation() === before) unsettled = settlement;
+        // Space held for a download that no other figure counts yet: not listed,
+        // or finished and waiting for its import.
+        held = observe(asked, now => { if (now !== before) throw new Error("Held space changed"); });
+        unsettled = settlement;
+        break;
       } catch {
-        // Reading the holds below decides whether this snapshot can be used at all.
+        if (attempt < 2) continue;
       }
-      if (unsettled || attempt === 2) break;
+      try { held = observe(asked); } catch {
+        holdsReadable = false;
+        warnOnce("Could not read the space held for downloads");
+      }
+      break;
     }
     const [disk, series, movies, torrents] = library;
 
@@ -339,16 +349,7 @@ export function createDiskShareService(
       }
     }
 
-    // Space held for a download that no other figure counts yet: not listed, or
-    // finished and waiting for its import.
-    let held = new Map<string, number>();
-    try {
-      held = observeDownloads(config.stateDir,
-        torrents.status === "fulfilled" ? torrents.value : undefined, isActiveTorrent, clock(), asked);
-    } catch {
-      holdsReadable = false;
-      detail ??= "Could not read the space held for downloads";
-    }
+    if (!holdsReadable) detail ??= "Could not read the space held for downloads";
     for (const [owner, bytes] of held) {
       const usage = byUser.get(owner) ?? { libraryBytes: 0, downloadBytes: 0, titles: [] };
       usage.downloadBytes += bytes;
