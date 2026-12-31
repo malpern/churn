@@ -138,19 +138,17 @@ export function observeDownloads(
   if (!hasHolds(dir)) return new Map();
   // Indexed before the transaction, which other downloads wait for.
   const byTicket = new Map<string, QbittorrentTorrent[]>();
-  // Unreadable tags might belong to any download, so they never count as missing.
-  let unreadable = !Array.isArray(rows);
-  for (const row of Array.isArray(rows) ? rows : []) {
-    if (typeof row?.tags !== "string") {
-      unreadable = true;
-      continue;
-    }
+  // A row without tags is not a held download. One odd row must not keep others
+  // from ever counting as missing.
+  const listed = Array.isArray(rows);
+  for (const row of listed ? rows : []) {
+    if (typeof row?.tags !== "string") continue;
     const ticket = requestTicket(row);
     if (ticket) byTicket.set(ticket, [...(byTicket.get(ticket) ?? []), row]);
   }
   return downloadHolds(dir).observe((ticket, owner) => {
     const own = byTicket.get(ticket);
-    if (!own) return unreadable ? "unknown" : "idle";
+    if (!own) return listed ? "idle" : "unknown";
     if (!own.some(active)) return "idle";
     return own.some(row => ownerTagMatches(row.tags, owner) &&
       [row.hash, row.infohash_v1, row.infohash_v2].some(id =>

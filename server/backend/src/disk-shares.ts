@@ -181,8 +181,9 @@ export function createDiskShareService(
     // Before the library is read: an import that lands in between is then
     // counted twice in this one snapshot, never missed.
     let holdsReadable = true;
+    let settled = true;
     try {
-      await settleImports(config.stateDir, sources.history ?? ((service, since) =>
+      settled = await settleImports(config.stateDir, sources.history ?? ((service, since) =>
         (service === "radarr" ? radarr : sonarr).getImportsSince(since)));
     } catch {
       // Reading the holds below decides whether this snapshot can be used.
@@ -235,6 +236,10 @@ export function createDiskShareService(
     }
     if (torrents.status === "rejected") {
       detail ??= "Could not read qBittorrent downloads";
+    }
+
+    if (!settled) {
+      detail ??= "Could not read import history from Sonarr or Radarr";
     }
 
     const totalBytes =

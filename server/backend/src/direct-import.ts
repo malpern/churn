@@ -196,15 +196,17 @@ export type ImportHistory = (service: ArrServiceId, since: string) => Promise<Se
  * Return the space held for every download the arr has imported in full. Only
  * its history says which download a library file came from: another release of
  * the same title settles nothing. It works from what was saved with each hold,
- * so a restart or a failed write only delays it.
+ * so a restart or a failed write only delays it. Returns false when a history
+ * could not be read, so held space may be in the library already.
  */
-export async function settleImports(dir: string, history: ImportHistory): Promise<void> {
+export async function settleImports(dir: string, history: ImportHistory): Promise<boolean> {
   if (!hasHolds(dir)) {
-    return;
+    return true;
   }
   const holds = downloadHolds(dir);
   const sent = holds.imports();
-  const landed: string[] = [];
+  const landed: (typeof sent)[number][] = [];
+  let complete = true;
   // One request per service, however many imports are outstanding.
   await Promise.all((["sonarr", "radarr"] as const).map(async (service) => {
     const own = sent.filter(([, evidence]) => evidence.service === service);
@@ -215,6 +217,7 @@ export async function settleImports(dir: string, history: ImportHistory): Promis
     const records = await history(service, since).catch(() => undefined);
     if (!Array.isArray(records)) {
       // The arr may be restarting. The hold stays until it answers or idles out.
+      complete = false;
       return;
     }
     const imported = new Map<number | undefined, ServarrHistoryRecord[]>();
@@ -224,16 +227,18 @@ export async function settleImports(dir: string, history: ImportHistory): Promis
         imported.set(id, [...(imported.get(id) ?? []), record]);
       }
     }
-    for (const [ticket, evidence] of own) {
+    for (const entry of own) {
+      const [, evidence] = entry;
       if (evidence.files.length > 0 && evidence.files.every((file) =>
         imported.get(file[0])?.some((record) => isImportOf(record, evidence, file)))) {
-        landed.push(ticket);
+        landed.push(entry);
       }
     }
   }));
   if (landed.length > 0) {
-    holds.release(landed);
+    holds.landed(landed);
   }
+  return complete;
 }
 
 export function createDirectImporter(

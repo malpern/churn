@@ -94,7 +94,18 @@ export function downloadHolds(dir: string) {
     /** Every import whose space is still held, read once however many torrents seed. */
     imports: () => transaction(db => db.prepare("SELECT ticket,import FROM holds WHERE import IS NOT NULL").all()
       .map(row => [String(row.ticket), JSON.parse(String(row.import)) as ImportEvidence] as const)),
-    /** Another figure replaces the held space, or its download is gone. */
+    /** The library's own size replaces the held space, unless another attempt was
+     * remembered since its evidence was read. */
+    landed(imports: Iterable<readonly [ticket: string, evidence: ImportEvidence]>) {
+      transaction(db => {
+        for (const [ticket, evidence] of imports) {
+          const owner = db.prepare("DELETE FROM holds WHERE ticket=? AND import=? RETURNING owner")
+            .get(ticket, JSON.stringify(evidence))?.owner;
+          if (owner !== undefined) changed(db, String(owner));
+        }
+      });
+    },
+    /** qBittorrent confirmed that these downloads are gone. */
     release(tickets: Iterable<string>) {
       transaction(db => {
         for (const ticket of tickets) {
