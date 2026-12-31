@@ -89,16 +89,18 @@ export interface DiskShareServiceOptions {
   config: AppConfig;
   attribution: MediaAttributionStore;
   profiles: () => ProfileRecord[];
-  /** Replaces what the usage snapshot reads from the other services. */
+  /** Replaces every call the usage snapshot makes to the other services. */
   sources?: Partial<UsageSources>;
   onWarning: (message: string) => void;
 }
 
-interface UsageSources {
+export interface UsageSources {
   disk: () => ReturnType<typeof loadDiskSource>;
   series: ReturnType<typeof createArrClient>["listSeries"];
   movies: ReturnType<typeof createArrClient>["listMovies"];
   torrents: ReturnType<typeof createQbittorrentClient>["getTorrents"];
+  /** Asks Sonarr or Radarr to scan the folder of a finished download. */
+  scan: (service: "sonarr" | "radarr", command: Record<string, unknown> & { name: string }) => Promise<unknown>;
 }
 
 interface UserUsage {
@@ -202,8 +204,9 @@ export function createDiskShareService(
         media.kind === "movie"
           ? { name: "RescanMovie", movieId: media.arrId }
           : { name: "RescanSeries", seriesId: media.arrId };
-      const client = media.kind === "movie" ? radarr : sonarr;
-      void client.runCommand(command).catch(() => {
+      const service = media.kind === "movie" ? "radarr" : "sonarr";
+      const scan = sources.scan ?? ((_, body) => (service === "radarr" ? radarr : sonarr).runCommand(body));
+      void scan(service, command).catch(() => {
         warnOnce("Could not ask Radarr or Sonarr to scan a finished download");
       });
     };

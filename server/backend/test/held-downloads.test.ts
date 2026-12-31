@@ -6,10 +6,10 @@ import { expect, it } from "vitest";
 
 import type { AuthUser, ProfileRecord } from "../src/auth.js";
 import type { AppConfig } from "../src/config.js";
-import { grabTorrentDirect, mediaOwnerTag } from "../src/direct-grab.js";
-import { createDirectImporter } from "../src/direct-import.js";
-import { createDiskShareService } from "../src/disk-shares.js";
-import { ABSENT_RELEASE_MS, downloadHolds } from "../src/download-holds.js";
+import { grabTorrentDirect, mediaOwnerTag, observeDownloads } from "../src/direct-grab.js";
+import { createDirectImporter, type DirectImporterDeps } from "../src/direct-import.js";
+import { createDiskShareService, type UsageSources } from "../src/disk-shares.js";
+import { ABSENT_RELEASE_MS, downloadHolds, IMPORT_RELEASE_MS } from "../src/download-holds.js";
 import { UpstreamError } from "../src/errors.js";
 import { fetchWithTimeout } from "../src/http.js";
 import { claimMediaAttribution, createMediaAttributionStore } from "../src/media-attribution.js";
@@ -30,18 +30,22 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
   } as unknown as AppConfig;
   const attribution = createMediaAttributionStore({ stateDir: dir });
   const world = { queue: [] as QbittorrentTorrent[], librarySize: 0, tags: [] as string[] };
+  const scans: unknown[] = [];
+  // Typed in full, so a new upstream call cannot reach the network from here.
+  const sources: UsageSources = {
+    disk: async () => {
+      if (share.diskFails) throw new Error("offline");
+      return { diskSpace: [{ path: "/data", totalSpace: 100, freeSpace: 100 }], rootFolders: [{ path: "/data/media", accessible: true }] };
+    },
+    series: async () => [],
+    movies: async () => [{ id: 7, tmdbId: 70, title: "Dune", statistics: { sizeOnDisk: world.librarySize } }],
+    torrents: async () => world.queue,
+    scan: async (service, command) => { scans.push([service, command]); },
+  };
   const quota = createDiskShareService({
     config, attribution, onWarning: () => {},
     profiles: () => [{ id: "p", name: "alex", jellyfinUserId: user.id } as ProfileRecord],
-    sources: {
-      disk: async () => {
-        if (share.diskFails) throw new Error("offline");
-        return { diskSpace: [{ path: "/data", totalSpace: 100, freeSpace: 100 }], rootFolders: [{ path: "/data/media", accessible: true }] };
-      },
-      series: async () => [],
-      movies: async () => [{ id: 7, tmdbId: 70, title: "Dune", statistics: { sizeOnDisk: world.librarySize } }],
-      torrents: async () => world.queue,
-    },
+    sources,
   });
   const grab = async (add: (input: QbittorrentAddTorrentInput) => void = () => {}) => {
     await quota.setEnabled(share.enabled ?? true);
@@ -77,18 +81,22 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
   };
   const ticket = () => world.tags.find(tag => tag.startsWith("churn-request-"))!;
   /** An importer over a fake arr. A new one is what a restart leaves. */
-  const library = { file: 4 as number, status: "started" };
-  const importer = (log: string[] = []) => createDirectImporter(config, { log: message => log.push(message), deps: {
-    fileNames: async () => ["Dune.mkv"],
-    preview: async () => [{ path: "/data/churn-movies/Dune.mkv", movie: { id: 7 } }],
-    start: async () => ({ id: 1, status: "queued" }),
-    command: async () => ({ id: 1, status: library.status }),
-    fileIds: async () => new Map([[7, library.file]]),
-    addTags: async (_, tags) => { world.tags.push(...tags); world.queue = [row()]; },
-    removeTags: async () => {},
-  } });
+  const library = { file: 4 as number | undefined, status: "started" };
+  const importer = (log: string[] = [], now = Date.now) => {
+    const deps: DirectImporterDeps = {
+      fileNames: async () => ["Dune.mkv"],
+      preview: async () => [{ path: "/data/churn-movies/Dune.mkv", movie: { id: 7 } }],
+      start: async () => ({ id: 1, status: "queued" }),
+      command: async () => ({ id: 1, status: library.status }),
+      fileIds: async () => new Map([[7, library.file]]),
+      addTags: async (_, tags) => { world.tags.push(...tags); world.queue = [row()]; },
+      removeTags: async () => {},
+    };
+    return createDirectImporter(config, { now, log: message => log.push(message), deps });
+  };
   const land = () => { library.file = 9; library.status = "completed"; world.librarySize = 80; };
-  return { agrees, dir, grab, importer, land, quota, row, ticket, used, world };
+  const deleteTitle = () => { library.file = undefined; world.librarySize = 0; };
+  return { agrees, deleteTitle, dir, grab, importer, land, quota, row, scans, ticket, used, world };
 }
 
 const lostAnswer = () => { throw new UpstreamError("qbittorrent", "unreachable", "no answer"); };
@@ -111,13 +119,13 @@ it.concurrent("counts a download once from the request until the import lands", 
     expect(await home.used(), stage).toBe(80);
     await home.agrees();
   }
+  expect(home.scans).toEqual([["radarr", { name: "RescanMovie", movieId: 7 }]]);
   home.land();
-  await importer.poll(home.world.queue);
   await importer.poll(home.world.queue);
   expect(await home.used()).toBe(80);
   await home.agrees();
-  // Deleting the title then frees the share, though the torrent still seeds.
-  home.world.librarySize = 0;
+  // Deleting the title at once frees the share, though the torrent still seeds.
+  home.deleteTitle();
   expect(await home.used()).toBe(0);
 });
 
@@ -157,7 +165,6 @@ it.concurrent("settles a landed import again after the write failed", async cont
   home.world.queue = [home.row()];
   await importer.poll(home.world.queue);
   home.land();
-  await importer.poll(home.world.queue);
   // Another writer holds the database past the busy timeout.
   const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
   const db = new DatabaseSync(path.join(home.dir, "download-holds.sqlite"));
@@ -167,8 +174,40 @@ it.concurrent("settles a landed import again after the write failed", async cont
   db.close();
   expect(log.at(-1)).toContain("could not settle held space yet");
   expect(await home.used()).toBe(160);
+  // What was seen stays true after the title is deleted.
+  home.deleteTitle();
   await importer.poll(home.world.queue);
-  expect(await home.used()).toBe(80);
+  expect(await home.used()).toBe(0);
+});
+
+it.concurrent("returns the space of an import whose result was missed", async context => {
+  const home = household(context);
+  let time = Date.now();
+  await home.grab();
+  home.world.queue = [home.row()];
+  await home.importer([], () => time).poll(home.world.queue);
+  // Imported and deleted while churn was down, so no file will ever show it.
+  const restarted = home.importer([], () => time);
+  for (const [wait, bytes] of [[IMPORT_RELEASE_MS - 1, 80], [1, 0]] as const) {
+    time += wait;
+    await restarted.poll(home.world.queue);
+    expect(await home.used()).toBe(bytes);
+  }
+});
+
+it.concurrent("reads each listed torrent once, however many holds there are", async context => {
+  const { dir } = household(context);
+  const holds = downloadHolds(dir);
+  let reads = 0;
+  const rows = Array.from({ length: 2_000 }, (_, index) => ({
+    hash: HASH, size: 1, get tags() { reads++; return `churn-request-${index},${mediaOwnerTag(user.id)}`; },
+  }));
+  for (let index = 0; index < 100; index++) {
+    holds.reserve(user.id, `churn-request-${index * 40}`, 1, index, () => {});
+  }
+  // Half of the holds are listed as active; the rest are nowhere.
+  expect(observeDownloads(dir, rows, () => true)).toEqual(new Map([[user.id, 50]]));
+  expect(reads).toBeLessThanOrEqual(3 * rows.length);
 });
 
 for (const [name, error] of [

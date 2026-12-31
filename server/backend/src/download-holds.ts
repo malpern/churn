@@ -19,7 +19,13 @@ export interface ImportEvidence {
   episodeIds: number[];
   /** Library file per movie or episode before the import; null when it had none. */
   before: [id: number, fileId: number | null][];
+  /** When it was sent, in epoch milliseconds. */
+  sentAt: number;
 }
+
+/** No import is still running this long after it was sent. Without this limit, a
+ * result missed during a restart would charge its owner for as long as it seeds. */
+export const IMPORT_RELEASE_MS = 24 * 60 * 60_000;
 
 /** A change between reading queue usage and spending the remaining space
  * invalidates the snapshot. Never wait on network I/O inside a transaction. */

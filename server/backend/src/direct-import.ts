@@ -8,7 +8,7 @@ import {
   parseMediaDownloadTag,
   requestTicket,
 } from "./direct-grab.js";
-import { downloadHolds } from "./download-holds.js";
+import { downloadHolds, IMPORT_RELEASE_MS } from "./download-holds.js";
 import { isCompletedTorrent } from "./download-import.js";
 import {
   createQbittorrentClient,
@@ -185,6 +185,8 @@ export function createDirectImporter(
   const timeoutMs = options.timeoutMs ?? DEFAULT_IMPORT_TIMEOUT_MS;
   const log = options.log ?? (() => undefined);
   const states = new Map<string, ImportState>();
+  /** Request tickets whose import was seen in the library but not settled yet. */
+  const landed = new Set<string>();
 
   async function poll(torrents: QbittorrentTorrent[]): Promise<void> {
     const present = new Set<string>();
@@ -219,24 +221,29 @@ export function createDirectImporter(
   }
 
   /**
-   * Return the space held for an import once the library shows its files. It
-   * works from the saved evidence, so a restart or a failed write only delays it.
+   * Return the space held for an import once the library shows its files. What
+   * `follow` saw stays true if the files are deleted before a failed write is
+   * retried. After a restart the saved evidence answers instead.
    */
   async function settle(torrent: QbittorrentTorrent): Promise<void> {
     const ticket = requestTicket(torrent);
-    if (!ticket || !splitTags(torrent.tags).includes(DIRECT_IMPORTED_TAG)) {
+    if (!ticket || !(landed.has(ticket) || splitTags(torrent.tags).includes(DIRECT_IMPORTED_TAG))) {
       return;
     }
     try {
       const holds = downloadHolds(config.stateDir);
-      const sent = holds.evidence(ticket);
-      if (!sent) {
-        return;
+      if (!landed.has(ticket)) {
+        const sent = holds.evidence(ticket);
+        if (!sent) {
+          return;
+        }
+        const before = new Map(sent.before.map(([id, fileId]) => [id, fileId ?? undefined]));
+        if (!importLanded(before, await deps.fileIds(sent)) && now() - sent.sentAt < IMPORT_RELEASE_MS) {
+          return;
+        }
       }
-      const before = new Map(sent.before.map(([id, fileId]) => [id, fileId ?? undefined]));
-      if (importLanded(before, await deps.fileIds(sent))) {
-        holds.landed(ticket);
-      }
+      holds.landed(ticket);
+      landed.delete(ticket);
     } catch (error) {
       log(`direct import: could not settle held space yet: ${errorMessage(error)}`);
     }
@@ -309,6 +316,7 @@ export function createDirectImporter(
         downloadHolds(config.stateDir).importing(ticket, {
           ...target,
           before: [...before].map(([id, fileId]) => [id, fileId ?? null]),
+          sentAt: now(),
         });
       }
       // Tag first: if churn stops between sending the import and tagging it,
@@ -396,6 +404,11 @@ export function createDirectImporter(
       if (importLanded(running.before, after)) {
         states.delete(hash);
         log(`direct import: ${name} is in the library`);
+        const ticket = requestTicket(torrent);
+        if (ticket) {
+          landed.add(ticket);
+          await settle(torrent);
+        }
         return;
       }
       await untag(hash);
