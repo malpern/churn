@@ -116,6 +116,9 @@ interface UserUsage {
 interface UsageSnapshot {
   /** False when held space is unknown, so no download may rely on this snapshot. */
   holdsReadable: boolean;
+  /** False when an import may have landed whose space is still held, so usage may
+   * be too high. That is safe to enforce, but not to show. */
+  settled: boolean;
   usable: boolean;
   detail?: string;
   totalBytes?: number;
@@ -238,10 +241,6 @@ export function createDiskShareService(
       detail ??= "Could not read qBittorrent downloads";
     }
 
-    if (!settled) {
-      detail ??= "Could not read import history from Sonarr or Radarr";
-    }
-
     const totalBytes =
       disk.status === "fulfilled"
         ? aggregateDiskUsage(disk.value.diskSpace, disk.value.rootFolders)?.totalBytes
@@ -342,6 +341,7 @@ export function createDiskShareService(
 
     return {
       usable: detail === undefined,
+      settled,
       holdsReadable,
       ...(detail !== undefined ? { detail } : {}),
       ...(totalBytes !== undefined ? { totalBytes } : {}),
@@ -392,6 +392,7 @@ export function createDiskShareService(
           (usage?.downloadBytes ?? 0) +
           (reserved.get(actor.id) ?? 0);
         if (used + bytes > limit) {
+          if (!snapshot.settled) throw busy();
           throw new ApiError(
             409,
             "disk_share_exceeded",
@@ -423,6 +424,13 @@ export function createDiskShareService(
     } else {
       reserved.set(actorId, next);
     }
+  }
+
+  /** A snapshot to show to people: exact, or marked as unavailable. */
+  async function loadUsage(): Promise<UsageSnapshot> {
+    const snapshot = await loadSnapshot();
+    return snapshot.settled ? snapshot
+      : { ...snapshot, usable: false, detail: snapshot.detail ?? "Could not read import history from Sonarr or Radarr" };
   }
 
   async function summary(actor: AuthUser): Promise<DiskShareSummary> {
@@ -460,7 +468,7 @@ export function createDiskShareService(
       };
     }
 
-    const snapshot = await loadSnapshot();
+    const snapshot = await loadUsage();
     const limit = diskShareLimit(settings, actor.id, snapshot.totalBytes, userCount);
     const usage = snapshot.byUser.get(actor.id);
     const libraryBytes = usage?.libraryBytes ?? 0;
@@ -508,7 +516,7 @@ export function createDiskShareService(
       };
     }
 
-    const snapshot = await loadSnapshot();
+    const snapshot = await loadUsage();
     const equalShareBytes =
       snapshot.totalBytes !== undefined && userCount > 0
         ? Math.floor(snapshot.totalBytes / userCount)
@@ -555,7 +563,7 @@ export function createDiskShareService(
     if (!settings.enabled || actor.isAdmin) {
       return { state: "ok", items: [] };
     }
-    const snapshot = await loadSnapshot();
+    const snapshot = await loadUsage();
     if (!snapshot.usable) {
       return {
         state: "unavailable",

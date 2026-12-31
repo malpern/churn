@@ -150,11 +150,12 @@ export function observeDownloads(
     const own = byTicket.get(ticket);
     if (!own) return listed ? "idle" : "unknown";
     if (!own.some(active)) return "idle";
-    return own.some(row => ownerTagMatches(row.tags, owner) &&
+    const counted = own.find(row => ownerTagMatches(row.tags, owner) &&
       [row.hash, row.infohash_v1, row.infohash_v2].some(id =>
         typeof id === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(id) && !/^0+$/.test(id)) &&
       typeof row.size === "number" && Number.isFinite(row.size) && row.size > 0 &&
-      active(row)) ? "counted" : "waiting";
+      active(row));
+    return counted ? { counted: counted.size! } : "waiting";
   }, now);
 }
 

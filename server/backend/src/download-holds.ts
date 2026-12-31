@@ -14,11 +14,11 @@ export const IDLE_STEP_MS = 10 * 60_000;
 /** Idle time is saved this often, not on every poll. */
 const IDLE_SAVE_MS = 60_000;
 
-/** What one complete queue listing says about a held download. "counted" means
- * the same listing already charges its size to the owner as an active torrent;
- * "idle" that it is missing or no longer downloading; "unknown" that the listing
+/** What one complete queue listing says about a held download. A `counted` size is
+ * one the same listing already charges to the owner as an active torrent; "idle"
+ * means that it is missing or no longer downloading; "unknown" that the listing
  * could not tell: that time does not count, and what came before it does. */
-export type HoldSighting = "counted" | "waiting" | "idle" | "unknown";
+export type HoldSighting = { counted: number } | "waiting" | "idle" | "unknown";
 
 /** The import of a download, as the arr's history will name it. */
 export interface ImportEvidence {
@@ -135,7 +135,13 @@ export function downloadHolds(dir: string) {
           } else if (row.checked !== null || (seen !== "unknown" && row.idle !== 0)) {
             mark.run(seen === "unknown" ? row.idle! : 0, null, row.ticket!);
           }
-          if (seen !== "counted") outstanding.set(owner, (outstanding.get(owner) ?? 0) + Number(row.bytes));
+          if (typeof seen !== "object") {
+            outstanding.set(owner, (outstanding.get(owner) ?? 0) + Number(row.bytes));
+          } else if (seen.counted !== row.bytes) {
+            // The torrent's real size, which still holds once it has finished.
+            db.prepare("UPDATE holds SET bytes=? WHERE ticket=?").run(seen.counted, row.ticket!);
+            changed(db, owner);
+          }
         }
         return outstanding;
       });

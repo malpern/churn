@@ -6,7 +6,7 @@ import { importState } from "./import-state.js";
 import type { AuthUser, ProfileRecord } from "../src/auth.js";
 import type { AppConfig } from "../src/config.js";
 import { grabTorrentDirect, mediaOwnerTag, observeDownloads, removeTorrents } from "../src/direct-grab.js";
-import { createDirectImporter, DEFAULT_IMPORT_RETRY_MS, settleImports, type DirectImporter, type DirectImporterDeps } from "../src/direct-import.js";
+import { createDirectImporter, DEFAULT_IMPORT_RETRY_MS, DIRECT_IMPORT_MAX_ATTEMPTS, settleImports, type DirectImporter, type DirectImporterDeps } from "../src/direct-import.js";
 import { createDiskShareService, type UsageSources } from "../src/disk-shares.js";
 import { downloadHolds, IDLE_RELEASE_MS, IDLE_STEP_MS } from "../src/download-holds.js";
 import { UpstreamError } from "../src/errors.js";
@@ -165,6 +165,23 @@ it.concurrent("counts a download once from the request until the import lands", 
   expect(await home.used()).toBe(0);
 });
 
+for (const size of [10, 95]) it.concurrent(`charges the real size of a torrent once it is known: ${size}`, async context => {
+  const home = household(context);
+  const importer = home.importer();
+  await home.grab(undefined, true);
+  expect(await home.used()).toBe(80);
+  for (const enter of [
+    () => { home.world.queue = [home.row({ ...active, size })]; },
+    () => { home.world.queue = [home.row({ size })]; },
+    () => home.poll(importer),
+    () => { home.land(); home.world.librarySize = size; },
+  ]) {
+    await enter();
+    expect(await home.used()).toBe(size);
+    await home.agrees();
+  }
+});
+
 it.concurrent("only an active torrent with the right owner, ticket, hash and size stands in for its hold", async context => {
   const home = household(context);
   await home.grab();
@@ -278,8 +295,13 @@ it.concurrent("does not present a total while it cannot tell whether an import l
   const { landed } = (home.land(), home.library);
   home.library.landed = undefined;
   expect(await home.quota.summary(user)).toMatchObject({ state: "unavailable", detail: "Could not read import history from Sonarr or Radarr" });
-  // Like any other outage of the arr, this does not block a download.
-  await expect(home.quota.reserve(user, 20, "during")).resolves.toBe(false);
+  // Limits still apply, counting the space that may have been returned already.
+  await expect(home.quota.reserve(user, 1, "during")).rejects.toMatchObject({ code: "disk_share_busy" });
+  home.deleteTitle();
+  await expect(home.quota.reserve(user, 21, "over")).rejects.toMatchObject({ code: "disk_share_busy" });
+  await expect(home.quota.reserve(user, 20, "fits")).resolves.toBe(true);
+  home.quota.release(user.id, 20, "fits");
+  home.land();
   home.library.landed = landed;
   expect(await home.quota.summary(user)).toMatchObject({ state: "ok", usedBytes: 80 });
 });
@@ -303,11 +325,13 @@ for (const [name, run] of [
   ["that failed for good", async home => {
     const importer = home.importer();
     home.library.status = "failed";
-    while (!home.world.tags.includes("churn-import-failed")) {
+    // One poll sends an attempt and the next one sees it fail.
+    for (let poll = 0; poll < 2 * DIRECT_IMPORT_MAX_ATTEMPTS; poll++) {
       expect(await home.used()).toBe(80);
       await home.poll(importer);
       home.time.now += DEFAULT_IMPORT_RETRY_MS;
     }
+    expect(home.world.tags).toContain("churn-import-failed");
   }],
 ] as [string, (home: ReturnType<typeof household>) => Promise<void>][]) it("returns the space of an import " + name + " after a day", async context => {
   const home = household(context);
