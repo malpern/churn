@@ -479,10 +479,12 @@ it.concurrent("holds a real grab across service restarts and racing snapshots", 
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   const config = makeConfig(dir);
   const user = actor("alex");
+  let time = Date.parse("2026-01-02T03:04:05Z");
   const service = (read: () => Promise<number>) => createDiskShareService({
     config, attribution: createMediaAttributionStore({ stateDir: dir }),
     profiles: () => [profile("p", user.id)], onWarning: () => {},
     sources: {
+      now: () => time++,
       disk: async () => ({ diskSpace: [{ path: "/data", totalSpace: 100, freeSpace: 100 }], rootFolders: [{ path: "/data/media", accessible: true }] }),
       series: async () => [], movies: async () => [],
       torrents: async () => {

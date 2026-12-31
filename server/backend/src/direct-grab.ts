@@ -724,9 +724,9 @@ export async function grabTorrentDirect(
 			}
 			if (!found) needsReconciliation = true;
 			// A hash can be in the queue only once. A torrent that has it without this
-			// ticket was there already, and is charged by its own tags.
+			// ticket was there already, and its owner is charged for it.
 			if (!found && options.actor && advertised && queueEntries(last).some(t =>
-				identities(t).includes(advertised) && !requestTickets(t).includes(ticket))) options.quota?.release(options.actor.id, bytes, ticket);
+				identities(t).includes(advertised) && hasOwnerTag(t.tags) && !requestTickets(t).includes(ticket))) options.quota?.release(options.actor.id, bytes, ticket);
 			if (!found) throw new ApiError(502, "download_unconfirmed",
 				"Churn couldn’t confirm this download. Check Downloads before trying another copy.");
 		}

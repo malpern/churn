@@ -16,7 +16,7 @@ import {
   parseMediaDownloadTag,
   type GrabQuota,
 } from "./direct-grab.js";
-import { DEFAULT_IMPORT_TIMEOUT_MS, settleImports, type ImportHistory } from "./direct-import.js";
+import { settleImports, type ImportHistory } from "./direct-import.js";
 import { downloadHolds, hasHolds } from "./download-holds.js";
 import { ApiError } from "./errors.js";
 import type { MediaAttributionStore } from "./media-attribution.js";
@@ -212,13 +212,13 @@ export function createDiskShareService(
         // or finished and waiting for its import.
         held = observe(asked, now => { if (now !== before) throw new Error("Held space changed"); });
         // A file is in the library just before its history says so, and until then
-        // it counts twice. That is possible once the title is large enough.
-        const late = clock() - DEFAULT_IMPORT_TIMEOUT_MS;
+        // it counts twice. That is possible once the title is large enough. If the
+        // history never says so, nobody can tell until the hold idles out.
         if (held.size) for (const [, { service, title, files }, owner] of holds.imports()) {
           const listed = library[service === "radarr" ? 2 : 1];
           const all: { id?: number; statistics?: { sizeOnDisk?: number } }[] = listed.status === "fulfilled" ? listed.value : [];
           const bytes = title === undefined ? Infinity : all.find(({ id }) => id === title)?.statistics?.sizeOnDisk ?? 0;
-          if (files.some(([, , since, size, landed]) => !landed && Date.parse(since) > late && bytes >= (size || 1))) settlement.add(owner);
+          if (files.some(([, , , size, landed]) => !landed && bytes >= (size || 1))) settlement.add(owner);
         }
         unsettled = settlement;
         break;

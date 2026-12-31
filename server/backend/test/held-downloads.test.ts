@@ -62,7 +62,9 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
     profiles: () => [user.id, ...share.users ?? []].map(id => ({ id, name: id, jellyfinUserId: id }) as ProfileRecord),
     sources,
   });
-  const addTags = async (_: unknown, tags: string[]) => { world.tags.push(...tags); };
+  const addTags = async (_: unknown, tags: string[]) => {
+    world.tags.push(...tags);
+  };
   const removeTags = async (_: unknown, tags: string[]) => { world.tags = world.tags.filter(tag => !tags.includes(tag)); };
   /** `listed` puts the torrent in the queue as soon as it is added. */
   const grab = async (add: (input: QbittorrentAddTorrentInput) => void = () => {}, listed = false, release: { title?: string; infoHash?: string } = {}) => {
@@ -266,9 +268,12 @@ it.concurrent("asks to try again while a landed file may not be in the history y
   expect(await home.quota.summary(user)).toMatchObject({ state: "unavailable" });
   expect(await home.quota.adminSummary()).toMatchObject({ state: "unavailable" });
   await expect(more()).rejects.toMatchObject({ code: "disk_share_busy" });
-  // It never says so: the import failed, and the space counts until it idles out.
-  home.time.now += DEFAULT_IMPORT_TIMEOUT_MS;
-  await expect(more()).rejects.toMatchObject({ code: "disk_share_exceeded" });
+  // The history never says so. Nobody can tell until the hold idles out.
+  home.idleFor(DEFAULT_IMPORT_TIMEOUT_MS);
+  await expect(more()).rejects.toMatchObject({ code: "disk_share_busy" });
+  home.idleFor(IDLE_RELEASE_MS);
+  expect(await home.used()).toBe(80);
+  await expect(more()).resolves.toBe(true);
 });
 
 it.concurrent("keeps the space of an import that starts when the wait is almost over", async context => {
@@ -713,14 +718,15 @@ for (const [name, error] of [
 });
 
 for (const [name, found, held] of [
-  ["the same torrent", {}, 0],
+  ["the same torrent", { tags: mediaOwnerTag("other") }, 0],
+  ["the same torrent without an owner", {}, 80],
   ["one that only has the same title", { hash: "b".repeat(40) }, 80],
 ] as const) it.concurrent(`a lost answer to a duplicate request holds ${held} bytes beside ${name}`, async context => {
   const home = household(context);
   const title = "Dune Part Two 2024 1080p";
   await home.grab(() => {
     // Someone added it in between, without a request of ours.
-    home.world.queue = [home.row({ ...active, name: title, tags: "", ...found })];
+    home.world.queue = [home.row({ ...active, name: title, ...{ tags: "", ...found } })];
     lostAnswer();
   }, false, { title, infoHash: HASH });
   expect(observeDownloads(home.dir, [], isActiveTorrent, home.time.now).get(user.id) ?? 0).toBe(held);
