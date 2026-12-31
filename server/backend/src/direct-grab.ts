@@ -133,6 +133,7 @@ export function observeDownloads(
   now: number,
   asked = now,
   check?: (generation: number) => void,
+  doubled?: Set<string>,
 ): Map<string, number> {
   if (!hasHolds(dir)) return new Map();
   // Indexed before the transaction, which other downloads wait for.
@@ -160,7 +161,7 @@ export function observeDownloads(
     const pending = (row: QbittorrentTorrent) => (row.progress ?? 0) >= 1 && splitTags(row.tags).includes(DIRECT_IMPORT_TAG) &&
       ![DIRECT_IMPORTED_TAG, DIRECT_IMPORT_FAILED_TAG].some(tag => splitTags(row.tags).includes(tag));
     return { ...torrent, state: own.some(row => !others(row) && (active(row) || pending(row))) ? "waiting" : "idle", ...(sized[0] ? { size: sized[0].size! } : {}) };
-  }, now, asked, check);
+  }, now, asked, check, doubled);
 }
 
 /** Return the space held for a download that qBittorrent confirmed it removed. */

@@ -143,6 +143,15 @@ it.concurrent("a joined hold covers both parts when the queue gives no size", co
   expect(holds.observe(() => ({ state: "waiting", torrent: "a" }), NOW).get("user")).toBe(80);
 });
 
+for (const order of [["bare", "own"], ["own", "bare"]]) it.concurrent("credit of a joined request says nothing about an import: " + order.join(), context => {
+  const holds = downloadHolds(folder(context));
+  for (const ticket of order) holds.reserve("user", ticket, 80, holds.revision("user"), () => {});
+  expect(holds.credit("bare", "copy", new Map([["/a", 80]]), NOW)).toBe(true);
+  // The size of its file is not known.
+  holds.importing("own", { service: "radarr", downloadId: "a", files: [[1, "/a", "2026-01-02T03:04:05.000Z"]] });
+  for (const asked of [NOW, NOW + 1]) expect(holds.observe(() => ({ state: "waiting", torrent: "a" }), asked).get("user")).toBe(80);
+});
+
 it.concurrent("what landed of one download says nothing about another", context => {
   const holds = downloadHolds(folder(context));
   const evidence = (downloadId: string): ImportEvidence => ({ service: "sonarr", downloadId, files: [1, 2].map(id => [id, `/${id}`, "2026-01-02T03:04:05.000Z", 20]) });

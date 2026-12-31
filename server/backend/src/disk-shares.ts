@@ -221,8 +221,8 @@ export function createDiskShareService(
     const timeUp = (signal: AbortSignal) =>
       (sources.wait ?? ((ms) => setTimeout(ms, undefined, { signal })))(config.requestTimeoutMs, signal);
     const holds = downloadHolds(config.stateDir);
-    const observe = (asked: number, check?: (generation: number) => void) => observeDownloads(config.stateDir,
-      library[3].status === "fulfilled" ? library[3].value : undefined, isActiveTorrent, clock(), asked, check);
+    const observe = (asked: number, check?: (generation: number) => void, doubled?: Set<string>) => observeDownloads(config.stateDir,
+      library[3].status === "fulfilled" ? library[3].value : undefined, isActiveTorrent, clock(), asked, check, doubled);
     const generation = () => hasHolds(config.stateDir) ? holds.generation() : 0;
     let holdsReadable = true;
     let library: Awaited<ReturnType<typeof readLibrary>>;
@@ -243,7 +243,7 @@ export function createDiskShareService(
         for (const owner of await settleJoined(config.stateDir, listed, asked, history, sources.files ?? qbittorrent.getTorrentFiles, timeUp)) settlement.add(owner);
         // Space held for a download that no other figure counts yet: not listed,
         // or finished and waiting for its import.
-        held = observe(asked, now => { if (now !== before) throw new Error("Held space changed"); });
+        held = observe(asked, now => { if (now !== before) throw new Error("Held space changed"); }, settlement);
         // A file is in the library just before its history says so, and until then
         // it counts twice. If the history never says so, nobody can tell until the
         // hold idles out. Read after the sizes, so an unchanged file is not in them.

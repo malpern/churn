@@ -338,11 +338,16 @@ it.concurrent("an answer about a copy that was replaced credits nothing", async 
   // Nothing marks the change when the new copy is first seen with its import sent.
   expect(await settleJoined(dir, [copy(old, true)], NOW + 3, async () => landed, async () => [], never)).toEqual(new Set());
   expect(left(copy(old, true), NOW + 3)).toBe(0);
-  await settleJoined(dir, [copy(again, true)], NOW + 4, async () => landed, async () => [], never);
-  expect(left(copy(again, true), NOW + 4)).toBe(80);
+  // Not even when the history cannot be read.
+  expect(await settleJoined(dir, [copy(old, true)], NOW + 4, async () => { throw new Error("offline"); }, async () => [], never)).toEqual(new Set([user.id]));
+  expect(left(copy(old, true), NOW + 4)).toBe(0);
+  expect(await settleJoined(dir, [copy(again, true)], NOW + 5, async () => { throw new Error("offline"); }, async () => [], never)).toEqual(new Set([user.id]));
+  expect(left(copy(again, true), NOW + 5)).toBe(80);
+  await settleJoined(dir, [copy(again, true)], NOW + 6, async () => landed, async () => [], never);
+  expect(left(copy(again, true), NOW + 6)).toBe(80);
 });
 
-it.concurrent("a torrent that downloads again after a part landed counts that part once", async context => {
+for (const deleted of [false, true]) it.concurrent("a torrent that downloads again after a part landed is charged in full, deleted from the library: " + deleted, async context => {
   const home = household(context);
   await home.grab(undefined, true);
   const since = new Date(home.time.now).toISOString();
@@ -350,12 +355,15 @@ it.concurrent("a torrent that downloads again after a part landed counts that pa
     files: [[7, "/a", since, 30], [7, "/b", since, 50]] });
   home.library.landed = [{ eventType: "downloadFolderImported", movieId: 7, downloadId: HASH, date: since, data: { droppedPath: "/a", size: "30" } }];
   home.world.librarySize = 30;
-  for (const fields of [{}, active, {}]) {
-    home.time.now += 1;
-    home.world.queue = [home.row(fields)];
-    expect(await home.used()).toBe(80);
-    await home.agrees();
-  }
+  home.world.queue = [home.row()];
+  expect(await home.used()).toBe(80);
+  await home.agrees();
+  if (deleted) home.deleteTitle();
+  home.time.now += 1;
+  home.world.queue = [home.row(active)];
+  // Nobody can tell whether the library still has the part that landed.
+  expect(await home.quota.summary(user)).toMatchObject({ state: "unavailable" });
+  await expect(home.quota.reserve(user, 21, "too-big")).rejects.toMatchObject({ code: "disk_share_busy" });
 });
 
 it.concurrent("a file with two episodes needs its space once", async context => {
