@@ -1,7 +1,6 @@
 import {createHash} from "node:crypto";
 import {existsSync,mkdirSync,writeFileSync,unlinkSync} from "node:fs";
 import { UpstreamError } from "../src/errors.js";
-import { importState } from "./import-state.js";
 import {
   mediaOwnerTag,
   grabTorrentDirect,
@@ -17,6 +16,7 @@ import {
 } from "../src/import-permission.js";
 import { describe, expect, it } from "vitest";
 
+import { importState } from "./import-state.js";
 import type { AppConfig } from "../src/config.js";
 import {
   createDirectImporter,

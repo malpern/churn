@@ -9,18 +9,24 @@ import type { DatabaseSync } from "node:sqlite";
  * was missed, so a seeding torrent cannot charge its owner forever. Later
  * progress still counts, through the owner tag or the library. */
 export const IDLE_RELEASE_MS = 24 * 60 * 60_000;
+/** The most idle time one listing can add, so an outage does not count as idle. */
+export const IDLE_STEP_MS = 10 * 60_000;
+/** Idle time is saved this often, not on every poll. */
+const IDLE_SAVE_MS = 60_000;
 
 /** What one complete queue listing says about a held download. "counted" means
  * the same listing already charges its size to the owner as an active torrent;
- * "idle" that it is missing or no longer downloading. */
-export type HoldSighting = "counted" | "waiting" | "idle";
+ * "idle" that it is missing or no longer downloading; "unknown" that the listing
+ * could not tell, which leaves the idle time as it was. */
+export type HoldSighting = "counted" | "waiting" | "idle" | "unknown";
 
-/** What a sent import should change, kept so a restart can still recognise it. */
+/** The import command sent for a download and what it should change. */
 export interface ImportEvidence {
   service: "sonarr" | "radarr";
   arrId: number;
   episodeIds: number[];
-  /** Library file per movie or episode before the import; null when it had none. */
+  commandId: number;
+  /** Library file per expected movie or episode before the import; null when it had none. */
   before: [id: number, fileId: number | null][];
 }
 
@@ -38,7 +44,7 @@ export function downloadHolds(dir: string) {
       db.exec(`
         PRAGMA busy_timeout=500;
         BEGIN IMMEDIATE;
-        CREATE TABLE IF NOT EXISTS holds(ticket TEXT PRIMARY KEY, owner TEXT NOT NULL, bytes INTEGER NOT NULL CHECK(bytes>0), idle INTEGER, import TEXT);
+        CREATE TABLE IF NOT EXISTS holds(ticket TEXT PRIMARY KEY, owner TEXT NOT NULL, bytes INTEGER NOT NULL CHECK(bytes>0), idle INTEGER NOT NULL DEFAULT 0, checked INTEGER, import TEXT);
         CREATE TABLE IF NOT EXISTS revision(owner TEXT PRIMARY KEY, value INTEGER NOT NULL);
       `);
       const result = fn(db);
@@ -72,17 +78,23 @@ export function downloadHolds(dir: string) {
         if (db.prepare("DELETE FROM holds WHERE ticket=? AND owner=?").run(ticket, owner).changes) changed(db, owner);
       });
     },
-    /** Remember what an import is about to change. */
+    /** Remember the import sent for a download. */
     importing(ticket: string, evidence: ImportEvidence) {
       transaction(db => {
         db.prepare("UPDATE holds SET import=? WHERE ticket=?").run(JSON.stringify(evidence), ticket);
       });
     },
+    /** Forget an import that finished without changing the library, unless a newer one was sent. */
+    importFailed(ticket: string, evidence: ImportEvidence) {
+      transaction(db => {
+        db.prepare("UPDATE holds SET import=NULL WHERE ticket=? AND import=?").run(ticket, JSON.stringify(evidence));
+      });
+    },
     /** Every import whose space is still held, read once however many torrents seed. */
     imports: () => transaction(db => db.prepare("SELECT ticket,import FROM holds WHERE import IS NOT NULL").all()
       .map(row => [String(row.ticket), JSON.parse(String(row.import)) as ImportEvidence] as const)),
-    /** The library's own size replaces the held space. */
-    landed(tickets: Iterable<string>) {
+    /** Another figure replaces the held space, or its download is gone. */
+    release(tickets: Iterable<string>) {
       transaction(db => {
         for (const ticket of tickets) {
           const owner = db.prepare("DELETE FROM holds WHERE ticket=? RETURNING owner").get(ticket)?.owner;
@@ -95,16 +107,22 @@ export function downloadHolds(dir: string) {
       return transaction(db => {
         const outstanding = new Map<string, number>();
         const remove = db.prepare("DELETE FROM holds WHERE ticket=?");
-        const mark = db.prepare("UPDATE holds SET idle=? WHERE ticket=?");
-        for (const row of db.prepare("SELECT ticket,owner,bytes,idle FROM holds").all()) {
+        const mark = db.prepare("UPDATE holds SET idle=?, checked=? WHERE ticket=?");
+        for (const row of db.prepare("SELECT ticket,owner,bytes,idle,checked FROM holds").all()) {
           const owner = String(row.owner);
           const seen = sighting(String(row.ticket), owner);
-          if (seen === "idle" && row.idle !== null && now - Number(row.idle) >= IDLE_RELEASE_MS) {
-            remove.run(row.ticket!);
-            changed(db, owner);
-            continue;
+          if (seen === "idle") {
+            const since = row.checked === null ? undefined : now - Number(row.checked);
+            const idle = Number(row.idle) + Math.min(Math.max(since ?? 0, 0), IDLE_STEP_MS);
+            if (idle >= IDLE_RELEASE_MS) {
+              remove.run(row.ticket!);
+              changed(db, owner);
+              continue;
+            }
+            if (since === undefined || since < 0 || since >= IDLE_SAVE_MS) mark.run(idle, now, row.ticket!);
+          } else if (seen !== "unknown" && row.checked !== null) {
+            mark.run(0, null, row.ticket!);
           }
-          if ((seen === "idle") !== (row.idle !== null)) mark.run(seen === "idle" ? now : null, row.ticket!);
           if (seen !== "counted") outstanding.set(owner, (outstanding.get(owner) ?? 0) + Number(row.bytes));
         }
         return outstanding;

@@ -1,6 +1,6 @@
 import { seasonRangeFromTitle } from "./activity.js";
 import type { AppConfig } from "./config.js";
-import { isDirectDownloadTorrent, isExecutableFilename, migrateDirectDownloadCategories } from "./direct-grab.js";
+import { isDirectDownloadTorrent, isExecutableFilename, migrateDirectDownloadCategories, observeDownloads, releaseRemoved } from "./direct-grab.js";
 import {
   createDirectImporter,
   isImportedDirectDownload,
@@ -12,6 +12,7 @@ import {
   providerString,
   type JellyfinItem,
 } from "./upstream/jellyfin.js";
+import { isActiveTorrent } from "./qbittorrent-activity.js";
 import { seasonNumberFromTitle } from "./qbittorrent-show.js";
 import { jellyfinEpisodeCoordinates } from "./shows.js";
 import {
@@ -248,6 +249,12 @@ export function createLibraryScanWatcher(
       // qBittorrent may be restarting; the next poll can still catch the import.
       return;
     }
+    try {
+      // Starts and resets the idle clock of held space without anyone looking.
+      observeDownloads(config.stateDir, torrents, isActiveTorrent, now());
+    } catch {
+      // The holds database may be busy; the next poll looks again.
+    }
 
     let observed = directEnabled;
     try { if (observed) await importer.snapshot?.(torrents); }
@@ -418,6 +425,7 @@ export function createLibraryScanWatcher(
       rejected.add(hash);
       try {
         await removeTorrent(hash, true);
+        releaseRemoved(config.stateDir, torrent);
       } catch {
         // Retry next poll so the payload does not stay in the media folder.
         continue;

@@ -10,6 +10,7 @@ import { ApiError, isUnauthorized, isUpstreamNotFound, UpstreamError } from "../
 import {
   directGrabError,
   grabTorrentDirect,
+  removeTorrents,
   type DirectGrabOptions,
   directGrabLifetime,
 } from "../direct-grab.js";
@@ -580,25 +581,7 @@ async function cancelMovieTorrents(
   const matched = matchMovieTorrents(torrents, title, year, radarrId).filter(
     isActiveTorrent,
   );
-  const hashes = [
-    ...new Set(
-      matched
-        .map((torrent) => torrent.hash ?? torrent.infohash_v1 ?? torrent.infohash_v2)
-        .filter((hash): hash is string => Boolean(hash?.trim())),
-    ),
-  ];
-  let removed = 0;
-  await Promise.all(
-    hashes.map(async (hash) => {
-      try {
-        await client.removeTorrent(hash, false);
-        removed += 1;
-      } catch {
-        // Report only torrents qBittorrent confirmed it removed.
-      }
-    }),
-  );
-  return removed;
+  return removeTorrents(config.stateDir, client, matched, false);
 }
 
 async function grabMovieRelease(

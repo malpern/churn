@@ -1,17 +1,17 @@
-import { mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
 
+import { importState } from "./import-state.js";
 import type { AuthUser, ProfileRecord } from "../src/auth.js";
 import type { AppConfig } from "../src/config.js";
-import { grabTorrentDirect, mediaOwnerTag, observeDownloads } from "../src/direct-grab.js";
-import { createDirectImporter, DEFAULT_IMPORT_RETRY_MS, type DirectImporter, type DirectImporterDeps } from "../src/direct-import.js";
+import { grabTorrentDirect, mediaOwnerTag, observeDownloads, removeTorrents } from "../src/direct-grab.js";
+import { createDirectImporter, DEFAULT_IMPORT_RETRY_MS, settleImports, type DirectImporter, type DirectImporterDeps } from "../src/direct-import.js";
 import { createDiskShareService, type UsageSources } from "../src/disk-shares.js";
-import { downloadHolds, IDLE_RELEASE_MS } from "../src/download-holds.js";
+import { downloadHolds, IDLE_RELEASE_MS, IDLE_STEP_MS } from "../src/download-holds.js";
 import { UpstreamError } from "../src/errors.js";
 import { fetchWithTimeout } from "../src/http.js";
+import { createLibraryScanWatcher } from "../src/library-scan.js";
 import { claimMediaAttribution, createMediaAttributionStore } from "../src/media-attribution.js";
 import { isActiveTorrent } from "../src/qbittorrent-activity.js";
 import type { QbittorrentAddTorrentInput, QbittorrentTorrent } from "../src/upstream/qbittorrent.js";
@@ -22,8 +22,7 @@ const user: AuthUser = { id: "alex", name: "alex", isAdmin: false };
 
 /** A 100-byte share over fake services, read through the production usage snapshot. */
 function household(context: { onTestFinished: (done: () => void) => void }, share: { enabled?: boolean; diskFails?: boolean } = {}) {
-  const dir = mkdtempSync(path.join(tmpdir(), "churn-held-"));
-  context.onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const dir = importState(context);
   const service = { url: "http://arr.test", apiKey: "key" };
   const config = {
     requestTimeoutMs: 500, stateDir: dir,
@@ -31,7 +30,7 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
     qbittorrent: { url: "http://q.test", apiKey: "key" },
   } as unknown as AppConfig;
   const attribution = createMediaAttributionStore({ stateDir: dir });
-  const world = { queue: [] as QbittorrentTorrent[], librarySize: 0, tags: [] as string[] };
+  const world = { queue: [] as QbittorrentTorrent[], librarySize: 0, offline: false, tags: [] as string[] };
   const scans: unknown[] = [];
   const library = { file: 4 as number | undefined, status: "started" };
   // Typed in full, so a new upstream call cannot reach the network from here.
@@ -42,8 +41,14 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
     },
     series: async () => [],
     movies: async () => [{ id: 7, tmdbId: 70, title: "Dune", statistics: { sizeOnDisk: world.librarySize } }],
-    torrents: async () => world.queue,
-    fileIds: async () => new Map([[7, library.file]]),
+    torrents: async () => {
+      if (world.offline) throw new Error("offline");
+      return world.queue;
+    },
+    imports: {
+      command: async () => ({ id: 1, status: library.status }),
+      fileIds: async () => new Map([[7, library.file]]),
+    },
     scan: async (service, command) => { scans.push([service, command]); },
   };
   const quota = createDiskShareService({
@@ -53,8 +58,8 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
   });
   const addTags = async (_: unknown, tags: string[]) => { world.tags.push(...tags); };
   const removeTags = async (_: unknown, tags: string[]) => { world.tags = world.tags.filter(tag => !tags.includes(tag)); };
-  /** `seen` puts the torrent in the queue at once, so Churn can confirm it. */
-  const grab = async (add: (input: QbittorrentAddTorrentInput) => void = () => {}, seen = false) => {
+  /** `listed` puts the torrent in the queue as soon as it is added. */
+  const grab = async (add: (input: QbittorrentAddTorrentInput) => void = () => {}, listed = false) => {
     await quota.setEnabled(share.enabled ?? true);
     // The movie route records who asked for a title nobody owned.
     await claimMediaAttribution(attribution, { kind: "movie", tmdbId: 70 }, { id: user.id, name: user.name });
@@ -64,7 +69,7 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
       { kind: "movie", arrId: 7, title: "Dune", libraryPath: "/data/media/movies/Dune" },
       { actor: user, quota, monotonic: () => elapsed, pause: async ms => { elapsed += ms; },
         deferCleanup: work => { checks.push(work); }, client: {
-        removeTags, deleteRequestTag: async () => {}, getTorrents: async () => seen && world.tags.length ? [row(active)] : world.queue, getDefaultSavePath: async () => "/data",
+        removeTags, deleteRequestTag: async () => {}, getTorrents: async () => listed && world.tags.length ? [row(active)] : world.queue, getDefaultSavePath: async () => "/data",
         ensureCategory: async () => {}, addTags,
         addTorrent: async input => {
           world.tags = input.tags ?? [];
@@ -92,13 +97,12 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
   };
   const ticket = () => world.tags.find(tag => tag.startsWith("churn-request-"))!;
   /** An importer over a fake arr. A new one is what a restart leaves. */
-  const importer = (log: string[] = [], now = Date.now, fileIds: DirectImporterDeps["fileIds"] = sources.fileIds) => {
+  const importer = (log: string[] = [], now = Date.now, reader = sources.imports) => {
     const deps: DirectImporterDeps = {
       fileNames: async () => ["Dune.mkv"],
       preview: async () => [{ path: "/data/churn-movies/Dune.mkv", movie: { id: 7 } }],
       start: async () => ({ id: 1, status: "queued" }),
-      command: async () => ({ id: 1, status: library.status }),
-      fileIds,
+      ...reader,
       root: async () => "/data", queue: async () => [row()], commands: async () => [], addTags, removeTags,
       history: async () => library.status === "completed"
         ? [{ eventType: "downloadFolderImported", movieId: 7, downloadId: HASH, date: new Date(now()).toISOString() }] : [],
@@ -115,9 +119,19 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
     db.exec("BEGIN IMMEDIATE");
     return () => { db.exec("ROLLBACK"); db.close(); };
   };
-  return { agrees, deleteTitle, dir, grab, importer, land, library, lock, poll, quota, row, scans, ticket, used, world };
+  /** Regular listings of the current queue for this long. */
+  const idleFor = (ms: number) => {
+    for (const end = clock + ms; clock < end;) {
+      clock += IDLE_STEP_MS;
+      observeDownloads(dir, world.queue, isActiveTorrent, clock);
+    }
+  };
+  let clock = Date.now();
+  return { agrees, idleFor, config, deleteTitle, dir, grab, importer, land, library, lock, poll, quota, row, scans, ticket, used, world };
 }
 
+// Tests that hold the thread, by waiting for a lock or writing a day of listings, run
+// alone: beside others they would use up the others' time limits.
 const lostAnswer = () => { throw new UpstreamError("qbittorrent", "unreachable", "no answer"); };
 
 it.concurrent("counts a download once from the request until the import lands", async context => {
@@ -176,7 +190,7 @@ it.concurrent("recognises an import that landed while churn was restarting", asy
   expect(await home.used()).toBe(80);
 });
 
-it.concurrent("settles a landed import again after the write failed", async context => {
+it("settles a landed import again after the write failed", async context => {
   const home = household(context);
   const log: string[] = [];
   const importer = home.importer(log);
@@ -194,7 +208,7 @@ it.concurrent("settles a landed import again after the write failed", async cont
   expect(await home.used()).toBe(0);
 });
 
-it.concurrent("a failed settlement never counts a landed import twice", async context => {
+it("a failed settlement never counts a landed import twice", async context => {
   const home = household(context);
   await home.grab(undefined, true);
   home.world.queue = [home.row()];
@@ -220,24 +234,50 @@ for (const [name, run] of [
       time += DEFAULT_IMPORT_RETRY_MS;
     }
   }],
-] as [string, (home: ReturnType<typeof household>) => Promise<void>][]) it.concurrent("returns the space of an import " + name + " after a day", async context => {
+] as [string, (home: ReturnType<typeof household>) => Promise<void>][]) it("returns the space of an import " + name + " after a day", async context => {
   const home = household(context);
   await home.grab(undefined, true);
   home.world.queue = [home.row()];
   await run(home);
   expect(await home.used()).toBe(80);
-  const later = (ms: number) => observeDownloads(home.dir, home.world.queue, isActiveTorrent, Date.now() + ms);
-  expect(later(IDLE_RELEASE_MS / 2)).toEqual(new Map([[user.id, 80]]));
-  expect(later(IDLE_RELEASE_MS)).toEqual(new Map());
+  home.idleFor(IDLE_RELEASE_MS / 2);
+  expect(await home.used()).toBe(80);
+  home.idleFor(IDLE_RELEASE_MS / 2 + IDLE_STEP_MS);
   expect(await home.used()).toBe(0);
 });
+
+it.concurrent("returns the space of a download once qBittorrent removed it", async context => {
+  const home = household(context);
+  await home.grab(undefined, true);
+  const rows = [home.row(active), home.row(active), { name: "no hash", tags: home.world.tags.join() }];
+  home.world.queue = [];
+  const calls: unknown[] = [];
+  const refuse = { removeTorrent: async () => { throw new Error("offline"); } };
+  expect(await removeTorrents(home.dir, refuse, rows, true)).toBe(0);
+  expect(await home.used()).toBe(80);
+  const client = { removeTorrent: async (...call: unknown[]) => { calls.push(call); } };
+  expect(await removeTorrents(home.dir, client, rows, true)).toBe(1);
+  expect(calls).toEqual([[HASH, true]]);
+  expect(await home.used()).toBe(0);
+});
+
+it("shows usage as unavailable, and allows nothing, while the holds cannot be read", async context => {
+  const home = household(context);
+  await home.grab();
+  const unlock = home.lock();
+  expect(await home.quota.summary(user)).toMatchObject({ state: "unavailable" });
+  await expect(home.quota.reserve(user, 1, "during")).rejects.toThrow();
+  unlock();
+  expect(await home.quota.summary(user)).toMatchObject({ state: "ok", usedBytes: 80 });
+// Three real waits for the lock.
+}, 15_000);
 
 it.concurrent("does no settlement work for torrents that only seed", async context => {
   const home = household(context);
   await home.grab();
   downloadHolds(home.dir).drop(user.id, home.ticket());
   let reads = 0;
-  const importer = home.importer([], undefined, async () => { reads++; return new Map(); });
+  const importer = home.importer([], undefined, { command: async () => { reads++; return {}; }, fileIds: async () => { reads++; return new Map(); } });
   await importer.poll(Array.from({ length: 200 }, (_, index) => home.row({
     hash: index.toString(16).padStart(40, "a"), tags: `churn-direct,churn-import,churn-imported,churn-movie-7,churn-request-${index}`,
   })));
@@ -257,6 +297,67 @@ it.concurrent("reads each listed torrent once, however many holds there are", as
   // Half of the holds are listed as active; the rest are nowhere.
   expect(observeDownloads(dir, rows, () => true)).toEqual(new Map([[user.id, 50]]));
   expect(reads).toBeLessThanOrEqual(3 * rows.length);
+});
+
+it("starts the day of an unanswered add without anyone checking their share", async context => {
+  const home = household(context);
+  await expect(home.grab(lostAnswer)).rejects.toThrow();
+  let time = Date.now();
+  let listing: () => QbittorrentTorrent[] = () => [];
+  const service = { apiKey: "key", url: "http://arr.test" };
+  const watcher = createLibraryScanWatcher({ ...home.config, services: { sonarr: service, radarr: service, jellyfin: service } } as AppConfig, {
+    now: () => time, getTorrents: async () => listing(), getImports: async () => [], refresh: async () => {},
+    resolve: async () => [], resolveDirect: async () => false, recategorize: async () => [], importer: { poll: async () => {} },
+  });
+  const pollFor = async (ms: number) => {
+    for (const end = time + ms; time < end;) {
+      await watcher.pollOnce();
+      time += IDLE_STEP_MS;
+    }
+  };
+  await pollFor(IDLE_RELEASE_MS - IDLE_STEP_MS);
+  // Nobody can read the queue for a while, neither here nor for a summary.
+  listing = () => { throw new Error("offline"); };
+  await pollFor(IDLE_RELEASE_MS);
+  home.world.offline = true;
+  expect(await home.used()).toBe(80);
+  home.world.offline = false;
+  listing = () => [];
+  expect(downloadHolds(home.dir).revision(user.id)).toBe(1);
+  await pollFor(3 * IDLE_STEP_MS);
+  expect(await home.used()).toBe(0);
+});
+
+it.concurrent("settles only its own completed import, once every file changed", async context => {
+  const dir = importState(context);
+  const holds = downloadHolds(dir);
+  const importing = (ticket: string, commandId: number, before: [number, number | null][]) => {
+    holds.reserve(user.id, ticket, 10, holds.revision(user.id), () => {});
+    if (commandId) holds.importing(ticket, { service: "sonarr", arrId: 3, episodeIds: before.map(([id]) => id), before, commandId });
+  };
+  importing("season", 1, [[11, null], [12, 4]]);
+  importing("same-episode", 2, [[11, null]]);
+  importing("refused", 0, [[11, null]]);
+  importing("changed-nothing", 3, [[11, 8]]);
+  const status = new Map([[1, "started"], [2, "queued"], [3, "completed"]]);
+  let files = new Map<number, number | undefined>([[11, 8], [12, 9]]);
+  const settled = async () => {
+    await settleImports(dir, { command: async (_, id) => ({ id, status: status.get(id) }), fileIds: async () => files });
+    return 40 - holds.observe(() => "waiting").get(user.id)!;
+  };
+  expect(await settled()).toBe(0);
+  status.set(1, "completed");
+  files = new Map([[11, 8]]);
+  expect(await settled()).toBe(0);
+  files = new Map([[11, 8], [12, 9]]);
+  expect(await settled()).toBe(10);
+  // Another release of the same episode is still waiting for its own import.
+  expect(await settled()).toBe(10);
+  status.set(2, "completed");
+  expect(await settled()).toBe(20);
+  // Nor does a later release settle an import that finished without changing anything.
+  files = new Map([[11, 15], [12, 9]]);
+  expect(await settled()).toBe(20);
 });
 
 for (const [name, error] of [
@@ -279,11 +380,11 @@ it.concurrent("a lost answer keeps its hold until the torrent shows up late", as
   }
 });
 
-it.concurrent("a lost answer that never becomes a torrent is returned after a day of listings", async context => {
+it("a lost answer that never becomes a torrent is returned after a day of listings", async context => {
   const home = household(context);
   await home.grab(lostAnswer);
   expect(await home.used()).toBe(80);
-  downloadHolds(home.dir).observe(() => "idle", Date.now() + IDLE_RELEASE_MS);
+  home.idleFor(IDLE_RELEASE_MS + IDLE_STEP_MS);
   expect(await home.used()).toBe(0);
 });
 

@@ -31,6 +31,7 @@ import { isCompletedTorrent } from "./download-import.js";
 import {
   createQbittorrentClient,
   normalizeInfoHash,
+  type QbittorrentTorrent,
   type QbittorrentTorrent as Torrent,
   type QbittorrentTorrentFile,
 } from "./upstream/qbittorrent.js";
@@ -215,15 +216,22 @@ export function importLanded(
   return true;
 }
 
+const targetIds = (target: DirectImportTarget) =>
+  target.service === "radarr" ? [target.arrId] : target.episodeIds;
+
+/** What settling an import reads from the arr. */
+export type ImportReader = Pick<DirectImporterDeps, "command" | "fileIds">;
+
 /**
- * Return the space held for every import the library already shows. It works
- * from the evidence saved with each hold, so a restart or a failed write only
- * delays it. `seen` adds tickets whose files were there earlier, in case they
- * have been deleted since.
+ * Return the space held for every import that finished and shows in the library.
+ * The command is the one sent for that download, so another release of the same
+ * title settles nothing. It works from the evidence saved with each hold, so a
+ * restart or a failed write only delays it. `seen` adds tickets whose files were
+ * there earlier, in case they have been deleted since.
  */
 export async function settleImports(
   dir: string,
-  fileIds: DirectImporterDeps["fileIds"],
+  arr: ImportReader,
   seen: Iterable<string> = [],
 ): Promise<void> {
   if (!hasHolds(dir)) {
@@ -232,14 +240,29 @@ export async function settleImports(
   const holds = downloadHolds(dir);
   const landed = new Set(seen);
   await Promise.all(holds.imports().map(async ([ticket, sent]) => {
-    const before = new Map(sent.before.map(([id, fileId]) => [id, fileId ?? undefined]));
-    const after = await fileIds(sent).catch(() => undefined);
-    if (after && importLanded(before, after)) {
-      landed.add(ticket);
+    try {
+      const command = await arr.command(sent.service, sent.commandId);
+      const before = new Map(sent.before.map(([id, fileId]) => [id, fileId ?? undefined]));
+      if (command.status?.toLowerCase() !== "completed") {
+        return;
+      }
+      const after = await arr.fileIds(sent);
+      // A partial answer proves nothing about the files it leaves out.
+      if (![...before.keys()].every((id) => after.has(id))) {
+        return;
+      }
+      if (importLanded(before, after)) {
+        landed.add(ticket);
+      } else {
+        // Otherwise a later release of the same title would settle this one.
+        holds.importFailed(ticket, sent);
+      }
+    } catch {
+      // The arr may be restarting. The hold stays until it answers or idles out.
     }
   }));
   if (landed.size > 0) {
-    holds.landed(landed);
+    holds.release(landed);
   }
 }
 
@@ -561,10 +584,26 @@ export function createDirectImporter(
 			await retryStatus(normalizeInfoHash(row.hash ?? row.infohash_v1),row);
     }
     try {
-      await settleImports(config.stateDir, deps.fileIds, settling);
+      await settleImports(config.stateDir, deps, settling);
       settling.clear();
     } catch (error) {
       log(`direct import: could not settle held space yet: ${errorMessage(error)}`);
+    }
+  }
+
+  /** Save what a sent import should change, for every file it should change. */
+  function rememberImport(torrent: QbittorrentTorrent, target: DirectImportTarget, before: DirectImportFileIds, commandId: number): void {
+    const ticket = requestTicket(torrent);
+    const ids = targetIds(target);
+    if (!ticket || ids.length === 0) {
+      return;
+    }
+    try {
+      downloadHolds(config.stateDir).importing(ticket, {
+        ...target, commandId, before: ids.map((id) => [id, before.get(id) ?? null]),
+      });
+    } catch (error) {
+      log(`direct import: could not save what the import changes: ${errorMessage(error)}`);
     }
   }
 
@@ -807,12 +846,6 @@ export function createDirectImporter(
 			if (!approved(dir,torrent,true) || readJournal(torrent)?.dispatch !== preparation ||
 					retryState(torrent).selection !== state.selection || (!state.selection && unresolved(torrent))) return false;
 			state.original = torrent;
-			const ticket = requestTicket(torrent);
-			// Only the files being sent can change, even when others were restored earlier.
-			const sent = new Set(files.flatMap(file => file.episodeIds ?? [file.movieId!]));
-			if (ticket) downloadHolds(dir).importing(ticket, {...target,
-				before: [...before].filter(([id]) => sent.has(id)).map(([id,old]) => [id,old ?? null]),
-				episodeIds: target.episodeIds.filter(id => sent.has(id))});
 			dispatch = remember(torrent, target, before, files,selectionKey(allowed,files));
 		} catch {
 			await fail(hash,name,state,"verification unavailable",true);
@@ -847,6 +880,9 @@ export function createDirectImporter(
 		const record = readJournal(torrent);
 		if (!record || record.dispatch !== dispatch) return true;
 		persist(torrent,{...record,command:{id:command.id,startedAt}});
+		// Only the files sent can change, even when others were restored earlier.
+		const sent = new Set(files.flatMap(file => file.episodeIds ?? []));
+		rememberImport(torrent, {...target, episodeIds: target.episodeIds.filter(id => sent.has(id))}, before, command.id);
     log(`direct import: sent ${name} to ${service} (${files.length} file${files.length === 1 ? "" : "s"})`);
     return true;
   }
@@ -1222,10 +1258,10 @@ export function completedNames(files: QbittorrentTorrentFile[]): string[] {
     .map(file => file.name ?? "");
 }
 
-/** Reads which library files a title has now. */
-export function libraryFileIds(config: AppConfig, timeoutMs = config.requestTimeoutMs): DirectImporterDeps["fileIds"] {
+/** Reads import commands, and which library files a title has now. */
+export function importReader(config: AppConfig, timeoutMs = config.requestTimeoutMs): ImportReader {
   const arr = (service: ArrServiceId) => createArrClient(service, config.services[service], timeoutMs);
-  return async (target) => {
+  const fileIds: ImportReader["fileIds"] = async (target) => {
     const ids: DirectImportFileIds = new Map();
     if (target.service === "radarr") {
       const movie = await arr("radarr").getMovie(target.arrId);
@@ -1242,6 +1278,7 @@ export function libraryFileIds(config: AppConfig, timeoutMs = config.requestTime
     }
     return ids;
   };
+  return { command: (service, id) => arr(service).getCommand(id), fileIds };
 }
 
 function defaultDeps(config: AppConfig): DirectImporterDeps {
@@ -1263,8 +1300,7 @@ function defaultDeps(config: AppConfig): DirectImporterDeps {
         importMode: "copy",
         files,
       })) as ServarrCommand,
-    command: (service, id) => arr(service).getCommand(id),
-    fileIds: libraryFileIds(config, timeoutMs),
+    ...importReader(config, timeoutMs),
     addTags: (hash, tags) => qbittorrent().addTags([hash], tags),
     removeTags: (hash, tags) => qbittorrent().removeTags([hash], tags),
   };
