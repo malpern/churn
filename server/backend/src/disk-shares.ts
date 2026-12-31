@@ -544,6 +544,7 @@ export function createDiskShareService(
           ? null
           : Math.round((usedBytes / limit) * 1000) / 10,
       nearLimit:
+        snapshot.usable &&
         limit !== undefined &&
         limit > 0 &&
         usedBytes >= (limit * NEAR_LIMIT_USED_PERCENT) / 100,
@@ -602,6 +603,7 @@ export function createDiskShareService(
           customLimit: settings.overrides[profile.jellyfinUserId] !== undefined,
           usedBytes,
           nearLimit:
+            snapshot.usable &&
             limit !== undefined &&
             limit > 0 &&
             usedBytes >= (limit * NEAR_LIMIT_USED_PERCENT) / 100,
