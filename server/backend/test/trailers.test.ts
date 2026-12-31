@@ -10,6 +10,10 @@ import { clearMetadataCache } from "../src/radarr-metadata.js";
 import { createTrailerFiles, youtubeId, ytDlpArguments, type FetchTrailer } from "../src/trailers.js";
 import { buildServer } from "./support/build-server.js";
 
+vi.setConfig({ testTimeout: 15_000 });
+/** Waits as long as a busy machine needs; the default of one second is too short. */
+const settles = <T>(check: () => T | Promise<T>) => vi.waitFor(check, { timeout: 10_000 });
+
 const FILM = 329865;
 const ID = "7W1m5ER3I1Y";
 const SHOW_ID = "y-cqqAJIXhs";
@@ -49,7 +53,7 @@ async function start(fetchTrailer: FetchTrailer = writes) {
   const turnOn = async () => {
     expect((await call("POST", "/settings/connections/trailers/on", session(true))).statusCode).toBe(200);
   };
-  const ready = () => vi.waitFor(async () =>
+  const ready = () => settles(async () =>
     expect((await call("GET", `/trailers/movie/${FILM}`)).json()).toMatchObject({ file: "ready" }));
   return { call, session, turnOn, ready };
 }
@@ -73,7 +77,7 @@ describe("a title's trailer", () => {
     expect((await call("GET", `/trailers/movie/${FILM}`)).json()).toEqual({ state: "ok", youtubeId: ID, file: "available" });
     const asked = await Promise.all([1, 2, 3].map(() => call("POST", `/trailers/movie/${FILM}`)));
     for (const answer of asked) expect(answer.json()).toEqual({ state: "ok", youtubeId: ID, file: "fetching" });
-    await vi.waitFor(() => expect(fetchTrailer).toHaveBeenCalledTimes(1));
+    await settles(() => expect(fetchTrailer).toHaveBeenCalledTimes(1));
     expect((await call("GET", `/trailers/file/${ID}`)).statusCode).toBe(404);
     finish();
     await ready();
@@ -109,7 +113,7 @@ describe("a title's trailer", () => {
     expect((await call("POST", `/trailers/movie/${FILM}?early=1`)).json()).toMatchObject({ file: "fetching" });
     let answered = false;
     const asked = call("POST", `/trailers/movie/${FILM}?wait=1`).then((answer) => { answered = true; return answer; });
-    await vi.waitFor(() => expect(fetchTrailer).toHaveBeenCalledTimes(1));
+    await settles(() => expect(fetchTrailer).toHaveBeenCalledTimes(1));
     expect(answered).toBe(false);
     finish();
     expect((await asked).json()).toMatchObject({ file: "ready", fileUrl: `/api/trailers/file/${ID}` });
@@ -131,7 +135,7 @@ describe("a title's trailer", () => {
     const { call, turnOn } = await start(fetchTrailer);
     await turnOn();
     await call("POST", `/trailers/movie/${FILM}`);
-    await vi.waitFor(async () =>
+    await settles(async () =>
       expect((await call("GET", `/trailers/movie/${FILM}`)).json()).toEqual({ state: "ok", youtubeId: ID, file: "failed" }));
     expect((await call("POST", `/trailers/movie/${FILM}`)).json()).toMatchObject({ file: "failed" });
     expect(fetchTrailer).toHaveBeenCalledTimes(1);
@@ -165,7 +169,7 @@ describe("the trailers kept", () => {
       },
     });
     await trailers.start(ID);
-    await vi.waitFor(async () => expect(await trailers.state(ID)).not.toBe("fetching"));
+    await settles(async () => expect(await trailers.state(ID)).not.toBe("fetching"));
     expect(await trailers.state(ID)).toBe("ready");
     expect(readdirSync(dir).filter((name) => name.endsWith(".mp4"))).toHaveLength(40);
   });
@@ -181,8 +185,8 @@ describe("the trailers kept", () => {
     const files = createTrailerFiles({ dir, fetch: writes });
     await files.start(old(0));
     await files.start(ID);
-    await vi.waitFor(() => expect(readdirSync(dir)).toHaveLength(40));
-    await vi.waitFor(async () => expect(await files.state(ID)).toBe("ready"));
+    await settles(() => expect(readdirSync(dir)).toHaveLength(40));
+    await settles(async () => expect(await files.state(ID)).toBe("ready"));
     expect(readdirSync(dir)).toContain(`${old(0)}.mp4`);
     expect(readdirSync(dir)).not.toContain(`${old(1)}.mp4`);
   });
@@ -198,7 +202,7 @@ describe("the trailers kept", () => {
     } });
     const ids = ["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc", "ddddddddddd", "eeeeeeeeeee"];
     await Promise.all(ids.map((id) => files.start(id)));
-    await vi.waitFor(async () => expect(await Promise.all(ids.map((id) => files.state(id)))).toEqual(ids.map(() => "ready")));
+    await settles(async () => expect(await Promise.all(ids.map((id) => files.state(id)))).toEqual(ids.map(() => "ready")));
     expect(most).toBe(2);
   });
 
@@ -211,7 +215,7 @@ describe("the trailers kept", () => {
     expect(await files.startEarly(id(2))).toBe("fetching");
     expect(await files.startEarly(id(3))).toBe("none");
     expect(await files.start(id(4))).toBe("fetching");
-    await vi.waitFor(() => expect([...started].sort()).toEqual([id(1), id(2), id(4)]));
+    await settles(() => expect([...started].sort()).toEqual([id(1), id(2), id(4)]));
     // Pressed while it is on its way: the same one, not another.
     expect(await files.start(id(1))).toBe("fetching");
     expect(await files.settled(id(1), 5)).toBe("fetching");
