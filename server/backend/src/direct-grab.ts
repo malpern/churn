@@ -418,13 +418,13 @@ export async function grabTorrentDirect(
     // failed add so a double click still behaves like the first click.
     const current = await findExistingTorrent(client, release, true);
     if (current) {
+      const tagged = await tagExistingTorrent(client, current, missingTags(current, mediaTag, ownerTag, coversTag));
       // A hash can be in the queue only once, so this torrent stands for the
-      // request, and it is charged by its own tags. A title alone proves nothing.
-      if (ticket && options.actor && !requestTickets(current).includes(ticket) &&
+      // request once it has an owner to charge. A title alone proves nothing.
+      if (tagged && ticket && options.actor && !requestTickets(current).includes(ticket) &&
           [current.hash, current.infohash_v1, current.infohash_v2].map(normalizeInfoHash).includes(normalizeInfoHash(release.infoHash) || "none")) {
         options.quota?.release(options.actor.id, bytes, ticket);
       }
-      await tagExistingTorrent(client, current, missingTags(current, mediaTag, ownerTag, coversTag));
       return {
         title: release.title?.trim() || target.title,
         savePath,
@@ -532,25 +532,28 @@ function normalizeTitle(value: string | undefined): string {
   return (value ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "");
 }
 
+/** Returns whether the torrent has the tags now. */
 async function tagExistingTorrent(
   client: GrabClient,
   torrent: QbittorrentTorrent,
   tags: string[],
-): Promise<void> {
+): Promise<boolean> {
   if (tags.length === 0) {
-    return;
+    return true;
   }
   const hash = [torrent.hash, torrent.infohash_v1, torrent.infohash_v2]
     .map(normalizeInfoHash)
     .find((value) => value !== "");
   if (!hash) {
-    return;
+    return false;
   }
   try {
     await client.addTags([hash], tags);
+    return true;
   } catch {
     // The torrent already exists; a failed tag must not turn a duplicate grab
     // into an error. The normal title matcher still works for named torrents.
+    return false;
   }
 }
 

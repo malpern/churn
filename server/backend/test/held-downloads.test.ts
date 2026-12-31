@@ -33,7 +33,7 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
   const attribution = createMediaAttributionStore({ stateDir: dir });
   // The one clock of this household. Only a test moves it.
   const time = { now: Date.parse("2026-01-02T03:04:05Z") };
-  const world = { queue: [] as QbittorrentTorrent[], librarySize: 0, offline: false, tags: [] as string[], duringSnapshot: () => {} };
+  const world = { queue: [] as QbittorrentTorrent[], librarySize: 0, offline: false, untaggable: false, tags: [] as string[], duringSnapshot: () => {} };
   const scans: unknown[] = [];
   const library = { file: 4 as number | undefined, status: "started", landed: [] as ServarrHistoryRecord[], offline: [] as string[], duringHistory: () => {} };
   // Typed in full, so a new upstream call cannot reach the network from here.
@@ -62,7 +62,10 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
     profiles: () => [user.id, ...share.users ?? []].map(id => ({ id, name: id, jellyfinUserId: id }) as ProfileRecord),
     sources,
   });
-  const addTags = async (_: unknown, tags: string[]) => { world.tags.push(...tags); };
+  const addTags = async (_: unknown, tags: string[]) => {
+    if (world.untaggable) throw new Error("offline");
+    world.tags.push(...tags);
+  };
   const removeTags = async (_: unknown, tags: string[]) => { world.tags = world.tags.filter(tag => !tags.includes(tag)); };
   /** `listed` puts the torrent in the queue as soon as it is added. */
   const grab = async (add: (input: QbittorrentAddTorrentInput) => void = () => {}, listed = false, release: { title?: string; infoHash?: string } = {}) => {
@@ -261,9 +264,12 @@ it.concurrent("asks to try again while a landed file may not be in the history y
   expect(await home.quota.summary(user)).toMatchObject({ state: "unavailable" });
   expect(await home.quota.adminSummary()).toMatchObject({ state: "unavailable" });
   await expect(more()).rejects.toMatchObject({ code: "disk_share_busy" });
-  // It never says so: the import failed, and the space counts until it idles out.
-  home.time.now += DEFAULT_IMPORT_TIMEOUT_MS;
-  await expect(more()).rejects.toMatchObject({ code: "disk_share_exceeded" });
+  // The history never says so. Nobody can tell until the hold idles out.
+  home.idleFor(DEFAULT_IMPORT_TIMEOUT_MS);
+  await expect(more()).rejects.toMatchObject({ code: "disk_share_busy" });
+  home.idleFor(IDLE_RELEASE_MS);
+  expect(await home.used()).toBe(80);
+  await expect(more()).resolves.toBe(true);
 });
 
 it.concurrent("keeps the space of an import that starts when the wait is almost over", async context => {
@@ -707,15 +713,17 @@ for (const [name, error] of [
   expect(await home.used()).toBe(0);
 });
 
-for (const [name, found, held] of [
-  ["the same torrent", {}, 0],
-  ["one that only has the same title", { hash: "b".repeat(40) }, 80],
+for (const [name, found, held, untaggable] of [
+  ["the same torrent", {}, 0, false],
+  ["the same torrent when it could not be given an owner", {}, 80, true],
+  ["one that only has the same title", { hash: "b".repeat(40) }, 80, false],
 ] as const) it.concurrent(`a lost answer to a duplicate request holds ${held} bytes beside ${name}`, async context => {
   const home = household(context);
   const title = "Dune Part Two 2024 1080p";
   await expect(home.grab(() => {
     // Someone added it in between, without a request of ours.
     home.world.queue = [home.row({ ...active, name: title, tags: "", ...found })];
+    home.world.untaggable = untaggable;
     lostAnswer();
   }, false, { title, infoHash: HASH })).resolves.toMatchObject({ alreadyDownloading: true });
   expect(observeDownloads(home.dir, [], isActiveTorrent, home.time.now).get(user.id) ?? 0).toBe(held);

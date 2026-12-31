@@ -12,8 +12,8 @@ export const IDLE_RELEASE_MS = 24 * 60 * 60_000;
 /** The most idle time one listing can add, so an outage does not count as idle. */
 export const IDLE_STEP_MS = 10 * 60_000;
 /** A request can join a torrent whose import was sent before it, which leaves no
- * evidence here. This is long enough to know that none will come. */
-export const JOINED_RELEASE_MS = 30 * 60_000;
+ * evidence here. By now that import has landed, or failed and lost its tag. */
+export const JOINED_RELEASE_MS = 3 * 60 * 60_000;
 /** Idle time is saved this often, not on every poll. */
 const IDLE_SAVE_MS = 60_000;
 
