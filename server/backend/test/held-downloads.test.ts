@@ -6,7 +6,7 @@ import { importState } from "./import-state.js";
 import type { AuthUser, ProfileRecord } from "../src/auth.js";
 import type { AppConfig } from "../src/config.js";
 import { DIRECT_IMPORTED_TAG, grabTorrentDirect, mediaOwnerTag, observeDownloads, removeTorrents, requestTickets } from "../src/direct-grab.js";
-import { createDirectImporter, DEFAULT_IMPORT_RETRY_MS, DEFAULT_IMPORT_TIMEOUT_MS, DIRECT_IMPORT_MAX_ATTEMPTS, settleImports, type DirectImporter, type DirectImporterDeps } from "../src/direct-import.js";
+import { createDirectImporter, DEFAULT_IMPORT_RETRY_MS, DEFAULT_IMPORT_TIMEOUT_MS, DIRECT_IMPORT_MAX_ATTEMPTS, settleImports, settleJoined, type DirectImporter, type DirectImporterDeps } from "../src/direct-import.js";
 import { createDiskShareService, type UsageSources } from "../src/disk-shares.js";
 import { type ImportEvidence, downloadHolds, IDLE_RELEASE_MS, IDLE_STEP_MS } from "../src/download-holds.js";
 import { UpstreamError } from "../src/errors.js";
@@ -129,7 +129,7 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
   const land = () => {
     library.file = 9;
     library.status = "completed";
-    library.landed = [{ eventType: "downloadFolderImported", movieId: 7, data: { droppedPath: "/data/churn-movies/Dune.mkv" }, date: new Date(time.now).toISOString() }];
+    library.landed = [{ eventType: "downloadFolderImported", movieId: 7, data: { droppedPath: "/data/churn-movies/Dune.mkv", size: "80" }, date: new Date(time.now).toISOString() }];
     world.librarySize = 80;
   };
   const poll = async (importer: DirectImporter) => { const { size = 80 } = world.queue[0] ?? {}; await importer.poll([row({ size })]); world.queue = [row({ size })]; };
@@ -227,27 +227,48 @@ it.concurrent("a request that joins a torrent after its import landed holds noth
   const home = household(context);
   const importer = home.importer();
   const holds = downloadHolds(home.dir);
+  let added_on = home.time.now / 1000;
   await home.grab(undefined, true);
   await home.poll(importer);
   home.land();
   expect(await home.used()).toBe(80);
-  const join = () => {
-    home.time.now += 1;
-    holds.reserve(user.id, "churn-request-late", 80, holds.revision(user.id), () => {});
-    home.world.queue = [home.row({ tags: [...home.world.tags, "churn-request-late"].join(",") })];
+  const join = (ticket: string) => {
+    home.time.now += 1000;
+    holds.reserve(user.id, ticket, 80, holds.revision(user.id), () => {});
+    home.world.queue = [home.row({ added_on, tags: [...home.world.tags, ticket].join(",") })];
   };
-  join();
+  join("churn-request-late");
   expect(await home.used()).toBe(80);
   await home.agrees();
-  // Deleted and added again: the same torrent is new, and its import is ahead.
+  // Deleted and added again: the same torrent is new. Its mark is set before its
+  // import is sent, and can be there the first time it is listed.
   home.deleteTitle();
-  home.world.tags = home.world.tags.filter(tag => tag !== "churn-imported");
-  join();
+  added_on = home.time.now / 1000 + 1;
+  join("churn-request-again");
   expect(await home.used()).toBe(80);
-  home.world.tags.push("churn-imported");
-  home.time.now += 1;
-  home.world.queue = [home.row({ tags: [...home.world.tags, "churn-request-late"].join(",") })];
-  expect(await home.used()).toBe(80);
+});
+
+it.concurrent("a joined request is credited file by file, as each import shows up", async context => {
+  const dir = importState(context);
+  const holds = downloadHolds(dir);
+  holds.reserve(user.id, "churn-request-late", 100, 0, () => {});
+  const pack = { hash: HASH, added_on: NOW / 1000, content_path: "/tv/pack", size: 100, progress: 1, state: "stalledUP",
+    tags: `churn-direct,churn-series-5,${mediaOwnerTag(user.id)},churn-request-late,${DIRECT_IMPORTED_TAG}` };
+  const file = (episodeId: number, name: string, size: number) => ({ eventType: "downloadFolderImported", seriesId: 5, episodeId,
+    date: new Date(NOW).toISOString(), data: { droppedPath: `/tv/pack/${name}`, size: String(size) } });
+  // One file holds two episodes. A later answer can leave out what an earlier one had.
+  for (const [records, left] of [
+    [[file(1, "a", 30), file(2, "a", 30)], 70], [[file(1, "a", 30), file(3, "b", 40)], 30], [[file(3, "b", 40)], 30],
+    [[file(1, "a", 30), file(3, "b", 40), file(4, "c", 30)], 0],
+  ] as const) {
+    await settleJoined(dir, [pack], async () => [...records]);
+    expect(observeDownloads(dir, [pack], isActiveTorrent, NOW).get(user.id) ?? 0).toBe(left);
+  }
+  // An import of its own starts from nothing, and room counted before that is gone.
+  const before = holds.revision(user.id);
+  holds.importing("churn-request-late", { service: "sonarr", downloadId: HASH, files: [[9, "/tv/pack/d", new Date(NOW).toISOString(), 30]] });
+  expect(holds.reserve(user.id, "stale", 1, before, () => {})).toBe(false);
+  expect(observeDownloads(dir, [pack], isActiveTorrent, NOW).get(user.id)).toBe(100);
 });
 
 it.concurrent("adds up files that separate history answers show", async context => {
@@ -340,7 +361,7 @@ it.concurrent("one import settles two downloads of the same file, past malformed
     holds.reserve(user.id, downloadId, 10, index, () => {});
     holds.importing(downloadId, { service: "radarr", downloadId, files: [[7, index === 2 ? "/other" : "/same", since, 10]] });
   }
-  const record = { eventType: "downloadFolderImported", movieId: 7, date: since, data: { droppedPath: "/same" } };
+  const record = { eventType: "downloadFolderImported", movieId: 7, date: since, data: { droppedPath: "/same", size: "10" } };
   await settleImports(dir, async () => [null, { ...record, downloadId: 5, data: {} }, record] as never);
   expect(holds.imports().map(([ticket]) => ticket)).toEqual(["c".repeat(40)]);
 });
@@ -385,9 +406,10 @@ it.concurrent("an import settles only the download it came from when a path was 
     await settleImports(dir, async () => [{ ...record, data }]);
     return holds.imports().map(([ticket]) => ticket);
   };
-  expect(await left({ droppedPath: "/same" })).toEqual(["request-0", "request-1", "request-2"]);
-  expect(await left({ droppedPath: "/same", size: "10" })).toEqual(["request-1", "request-2"]);
-  expect(await left({ droppedPath: "/same", size: "40" })).toEqual(["request-2"]);
+  expect(await left({ droppedPath: "/same" })).toHaveLength(3);
+  // The same record is read again on every later check.
+  for (let again = 0; again < 3; again++) expect(await left({ droppedPath: "/same", size: "10" })).toEqual(["request-1", "request-2"]);
+  for (let again = 0; again < 3; again++) expect(await left({ droppedPath: "/same", size: "40" })).toEqual(["request-2"]);
 });
 
 it.concurrent("a request on a torrent that was imported before any records needs only what the library lacks", async context => {
@@ -447,7 +469,7 @@ it.concurrent("gives back the space of each file as it lands", async context => 
   const files = (sized: boolean) => ([[1, "/a", 30], [2, "/a", 30], [3, "/b", 40]] as const)
     .map(([id, name, size]): [number, string, string, number?] => [id, pack + name, at, sized ? size : undefined]);
   const episode = (id: number, name: string): ServarrHistoryRecord =>
-    ({ eventType: "downloadFolderImported", episodeId: id, date: at, data: { droppedPath: pack + name } });
+    ({ eventType: "downloadFolderImported", downloadId: HASH, episodeId: id, date: at, data: { droppedPath: pack + name } });
   home.world.queue = [home.row()];
   holds.importing(home.ticket(), { service: "sonarr", downloadId: HASH, files: files(false) });
   home.library.landed = [episode(1, "/a"), episode(2, "/a")];
@@ -849,7 +871,7 @@ it.concurrent("settles only the download that the history names, once every file
     ["movie", "radarr", HASH, [[11, source(11)]]], ["nothing expected", "sonarr", HASH, []],
   ] as const) {
     holds.reserve(user.id, ticket, 10, holds.revision(user.id), () => {});
-    holds.importing(ticket, { service, downloadId, files: files.map(([id, path]) => [id, path, since]) });
+    holds.importing(ticket, { service, downloadId, files: files.map(([id, path]) => [id, path, since, 5]) });
   }
   const requests: unknown[] = [];
   const records: ServarrHistoryRecord[] = [];
@@ -863,18 +885,18 @@ it.concurrent("settles only the download that the history names, once every file
     });
     return 40 - holds.observe(() => "waiting", NOW).get(user.id)!;
   };
-  expect(await settled({ episodeId: 11 })).toBe(0);
+  expect(await settled({ episodeId: 11 })).toBe(5);
   expect(requests).toEqual([["sonarr", since], ["radarr", since]]);
   // None of these is this download bringing in episode 12 after it was sent.
-  expect(await settled({ episodeId: 12, date: "2026-01-02T03:04:04Z" })).toBe(0);
-  expect(await settled({ episodeId: 12, eventType: "grabbed" })).toBe(0);
-  expect(await settled({ episodeId: 12, downloadId: undefined })).toBe(0);
-  expect(await settled({ episodeId: 12, downloadId: "c".repeat(40) })).toBe(0);
-  expect(await settled({ episodeId: 12, data: { droppedPath: source(12, "other") } })).toBe(0);
+  expect(await settled({ episodeId: 12, date: "2026-01-02T03:04:04Z" })).toBe(5);
+  expect(await settled({ episodeId: 12, eventType: "grabbed" })).toBe(5);
+  expect(await settled({ episodeId: 12, downloadId: undefined })).toBe(5);
+  expect(await settled({ episodeId: 12, downloadId: "c".repeat(40) })).toBe(5);
+  expect(await settled({ episodeId: 12, data: { droppedPath: source(12, "other") } })).toBe(5);
   expect(await settled({ episodeId: 12 })).toBe(10);
   // The other release of episode 11 waits for its own import.
   // The arr did not start this download, so only the path names it.
-  expect(await settled({ episodeId: 11, downloadId: undefined, data: { droppedPath: source(11, "other") } })).toBe(20);
+  expect(await settled({ episodeId: 11, downloadId: undefined, data: { droppedPath: source(11, "other"), size: "5" } })).toBe(20);
 });
 
 for (const [name, error] of [
