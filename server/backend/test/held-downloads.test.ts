@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 import path from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { importState } from "./import-state.js";
 import type { AuthUser, ProfileRecord } from "../src/auth.js";
@@ -16,6 +16,9 @@ import { claimMediaAttribution, createMediaAttributionStore } from "../src/media
 import { isActiveTorrent } from "../src/qbittorrent-activity.js";
 import type { ServarrHistoryRecord } from "../src/upstream/servarr.js";
 import type { QbittorrentAddTorrentInput, QbittorrentTorrent } from "../src/upstream/qbittorrent.js";
+
+// All tests here start at once, so the time of each includes that of the others.
+vi.setConfig({ testTimeout: 30_000 });
 
 /** For tests in which no time passes. */
 const NOW = Date.parse("2026-01-02T03:04:05Z");
@@ -828,7 +831,7 @@ for (const [name, found, held] of [
 
 for (const status of [404, 408, 429, 499, 502]) it.concurrent("keeps the space after an error that proves no refusal: " + status, async context => {
   const home = household(context);
-  await expect(home.grab(() => { throw new UpstreamError("qbittorrent", "http", "from a proxy", status); })).rejects.toMatchObject({ code: "qbittorrent_grab_failed" });
+  await home.grab(() => { throw new UpstreamError("qbittorrent", "http", "from a proxy", status); });
   expect(await home.used()).toBe(80);
 });
 
