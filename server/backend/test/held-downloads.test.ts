@@ -33,12 +33,13 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
   const attribution = createMediaAttributionStore({ stateDir: dir });
   // The one clock of this household. Only a test moves it.
   const time = { now: Date.parse("2026-01-02T03:04:05Z") };
-  const world = { queue: [] as QbittorrentTorrent[], librarySize: 0, offline: false, tags: [] as string[] };
+  const world = { queue: [] as QbittorrentTorrent[], librarySize: 0, offline: false, tags: [] as string[], duringSnapshot: () => {} };
   const scans: unknown[] = [];
   const library = { file: 4 as number | undefined, status: "started", landed: [] as ServarrHistoryRecord[] | undefined };
   // Typed in full, so a new upstream call cannot reach the network from here.
   const sources: UsageSources = {
     disk: async () => {
+      world.duringSnapshot();
       if (share.diskFails) throw new Error("offline");
       return { diskSpace: [{ path: "/data", totalSpace: 100, freeSpace: 100 }], rootFolders: [{ path: "/data/media", accessible: true }] };
     },
@@ -100,7 +101,7 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
   const importer = (log: string[] = [], history = sources.history) => {
     const deps: DirectImporterDeps = {
       fileNames: async () => ["Dune.mkv"],
-      preview: async () => [{ path: "/data/churn-movies/Dune.mkv", movie: { id: 7 } }],
+      preview: async () => [{ path: "/data/churn-movies/Dune.mkv", size: 80, movie: { id: 7 } }],
       start: async () => ({ id: 1, status: "queued" }),
       command: async () => ({ id: 1, status: library.status }),
       fileIds: async () => new Map([[7, library.file]]),
@@ -114,7 +115,7 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
     library.landed = [{ eventType: "downloadFolderImported", movieId: 7, data: { droppedPath: "/data/churn-movies/Dune.mkv" }, date: new Date(time.now).toISOString() }];
     world.librarySize = 80;
   };
-  const poll = async (importer: DirectImporter) => { await importer.poll([row()]); world.queue = [row()]; };
+  const poll = async (importer: DirectImporter) => { const { size = 80 } = world.queue[0] ?? {}; await importer.poll([row({ size })]); world.queue = [row({ size })]; };
   const deleteTitle = () => { library.file = undefined; world.librarySize = 0; };
   /** Another writer holds the database past the busy timeout. */
   const lock = () => {
@@ -180,6 +181,72 @@ for (const size of [10, 95]) it.concurrent(`charges the real size of a torrent o
     expect(await home.used()).toBe(size);
     await home.agrees();
   }
+});
+
+for (const size of [10, 95]) it.concurrent(`charges the real size of a torrent first seen when it had finished: ${size}`, async context => {
+  const home = household(context);
+  await home.grab(undefined, true);
+  home.world.queue = [home.row({ size })];
+  expect(await home.used()).toBe(size);
+  await home.agrees();
+});
+
+it.concurrent("needs the space of one torrent once when two requests ended up on it", async context => {
+  const home = household(context);
+  await home.grab();
+  const first = home.world.tags;
+  // The second was sent before the first was listed.
+  downloadHolds(home.dir).reserve(user.id, "churn-request-second", 80, downloadHolds(home.dir).revision(user.id), () => {});
+  downloadHolds(home.dir).reserve("sam", "churn-request-third", 80, 0, () => {});
+  const row = home.row({ tags: [...first, "churn-request-second", "churn-request-third"].join() });
+  // Another person's request is not settled by a torrent that is not theirs.
+  expect(observeDownloads(home.dir, [row], isActiveTorrent)).toEqual(new Map([[user.id, 80], ["sam", 80]]));
+  expect(await removeTorrents(home.dir, { removeTorrent: async () => {} }, [row], true)).toBe(1);
+  expect(observeDownloads(home.dir, [], isActiveTorrent)).toEqual(new Map());
+});
+
+it.concurrent("gives back the space of each file as it lands", async context => {
+  const home = household(context);
+  await home.grab(undefined, true);
+  const at = new Date(home.time.now).toISOString();
+  const holds = downloadHolds(home.dir);
+  const pack = "/data/churn-tv/pack";
+  // One file holds two episodes. Together with extras the torrent has 80 bytes.
+  const files = (sized: boolean) => ([[1, "/a", 30], [2, "/a", 30], [3, "/b", 40]] as const)
+    .map(([id, name, size]): [number, string, string, number?] => [id, pack + name, at, sized ? size : undefined]);
+  const episode = (id: number, name: string): ServarrHistoryRecord =>
+    ({ eventType: "downloadFolderImported", episodeId: id, date: at, data: { droppedPath: pack + name } });
+  home.world.queue = [home.row()];
+  holds.importing(home.ticket(), { service: "sonarr", downloadId: HASH, files: files(false) });
+  home.library.landed = [episode(1, "/a"), episode(2, "/a")];
+  home.world.librarySize = 30;
+  // Without a size, nobody can tell how much is counted twice.
+  expect(await home.quota.summary(user)).toMatchObject({ state: "unavailable" });
+  await expect(home.quota.reserve(user, 15, "during")).rejects.toMatchObject({ code: "disk_share_busy" });
+  holds.release([home.ticket()]);
+  holds.reserve(user.id, home.ticket(), 80, holds.revision(user.id), () => {});
+  holds.importing(home.ticket(), { service: "sonarr", downloadId: HASH, files: files(true) });
+  for (let again = 0; again < 2; again++) {
+    expect(await home.used()).toBe(80);
+    await home.agrees();
+  }
+  home.library.landed.push(episode(3, "/b"));
+  home.world.librarySize = 70;
+  expect(await home.used()).toBe(70);
+  await home.agrees();
+});
+
+it("does not present a total when settling failed but the holds could be read", async context => {
+  const home = household(context);
+  await home.grab(undefined, true);
+  home.world.queue = [home.row()];
+  await home.poll(home.importer());
+  home.land();
+  const unlock = home.lock();
+  home.world.duringSnapshot = () => unlock();
+  expect(await home.quota.summary(user)).toMatchObject({ state: "unavailable" });
+  home.world.duringSnapshot = () => {};
+  expect(await home.quota.summary(user)).toMatchObject({ state: "ok", usedBytes: 80 });
 });
 
 it.concurrent("only an active torrent with the right owner, ticket, hash and size stands in for its hold", async context => {
@@ -294,7 +361,7 @@ it.concurrent("does not present a total while it cannot tell whether an import l
   await home.poll(home.importer());
   const { landed } = (home.land(), home.library);
   home.library.landed = undefined;
-  expect(await home.quota.summary(user)).toMatchObject({ state: "unavailable", detail: "Could not read import history from Sonarr or Radarr" });
+  expect(await home.quota.summary(user)).toMatchObject({ state: "unavailable", detail: "Could not check which downloads were imported" });
   // Limits still apply, counting the space that may have been returned already.
   await expect(home.quota.reserve(user, 1, "during")).rejects.toMatchObject({ code: "disk_share_busy" });
   home.deleteTitle();
