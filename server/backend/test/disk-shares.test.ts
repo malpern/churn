@@ -521,5 +521,6 @@ it.concurrent("holds a real grab across service restarts and racing snapshots", 
     return 0;
   });
   await expect(b.reserve(user, 30, crypto.randomUUID())).rejects.toMatchObject({ code: "disk_share_exceeded" });
-  expect(reads).toBe(2);
+  // Once more within the first snapshot, and again because its revision was stale.
+  expect(reads).toBe(3);
 });

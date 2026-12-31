@@ -243,18 +243,18 @@ export type ImportHistory = (service: ArrServiceId, since: string) => Promise<Se
  * Return the space held for what the arr has imported, file by file. Only
  * its history says which download a library file came from: another release of
  * the same title settles nothing. It works from what was saved with each hold,
- * so a restart or a failed write only delays it. Returns false when a history
- * could not be read, or a landed file has no known size, so held space may be in
- * the library already.
+ * so a restart or a failed write only delays it. Returns the owners
+ * whose held space may be in the library already, because a history could not be
+ * read or a landed file has no known size.
  */
-export async function settleImports(dir: string, history: ImportHistory): Promise<boolean> {
+export async function settleImports(dir: string, history: ImportHistory): Promise<Set<string>> {
+  const unsettled = new Set<string>();
   if (!hasHolds(dir)) {
-    return true;
+    return unsettled;
   }
   const holds = downloadHolds(dir);
   const sent = holds.imports();
   const landed: [ticket: string, evidence: ImportEvidence, bytes?: number][] = [];
-  let complete = true;
   // One request per service, however many imports are outstanding.
   await Promise.all((["sonarr", "radarr"] as const).map(async (service) => {
     const own = sent.filter(([, evidence]) => evidence.service === service);
@@ -265,7 +265,9 @@ export async function settleImports(dir: string, history: ImportHistory): Promis
     const records = await history(service, since).catch(() => undefined);
     if (!Array.isArray(records)) {
       // The arr may be restarting. The hold stays until it answers or idles out.
-      complete = false;
+      for (const [, , owner] of own) {
+        unsettled.add(owner);
+      }
       return;
     }
     const imported = new Map<number | undefined, ServarrHistoryRecord[]>();
@@ -275,7 +277,7 @@ export async function settleImports(dir: string, history: ImportHistory): Promis
         imported.set(id, [...(imported.get(id) ?? []), record]);
       }
     }
-    for (const [ticket, evidence] of own) {
+    for (const [ticket, evidence, owner] of own) {
       const arrived = evidence.files.filter((file) =>
         imported.get(file[0])?.some((record) => isImportOf(record, evidence, file)));
       if (arrived.length === 0) {
@@ -288,7 +290,7 @@ export async function settleImports(dir: string, history: ImportHistory): Promis
       // One file can hold several episodes.
       const sizes = [...new Map(arrived.map(([, source, , size]) => [source, size])).values()];
       if (sizes.some((size) => !size)) {
-        complete = false;
+        unsettled.add(owner);
       } else {
         landed.push([ticket, evidence, sizes.reduce<number>((sum, size) => sum + size!, 0)]);
       }
@@ -297,7 +299,7 @@ export async function settleImports(dir: string, history: ImportHistory): Promis
   if (landed.length > 0) {
     holds.landed(landed);
   }
-  return complete;
+  return unsettled;
 }
 
 export function createDirectImporter(

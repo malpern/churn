@@ -22,7 +22,7 @@ const active = { progress: 0.5, state: "downloading" };
 const user: AuthUser = { id: "alex", name: "alex", isAdmin: false };
 
 /** A 100-byte share over fake services, read through the production usage snapshot. */
-function household(context: { onTestFinished: (done: () => void) => void }, share: { enabled?: boolean; diskFails?: boolean } = {}) {
+function household(context: { onTestFinished: (done: () => void) => void }, share: { enabled?: boolean; diskFails?: boolean; users?: string[] } = {}) {
   const dir = importState(context);
   const service = { url: "http://arr.test", apiKey: "key" };
   const config = {
@@ -35,7 +35,7 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
   const time = { now: Date.parse("2026-01-02T03:04:05Z") };
   const world = { queue: [] as QbittorrentTorrent[], librarySize: 0, offline: false, tags: [] as string[], duringSnapshot: () => {} };
   const scans: unknown[] = [];
-  const library = { file: 4 as number | undefined, status: "started", landed: [] as ServarrHistoryRecord[] | undefined };
+  const library = { file: 4 as number | undefined, status: "started", landed: [] as ServarrHistoryRecord[], offline: [] as string[], duringHistory: () => {} };
   // Typed in full, so a new upstream call cannot reach the network from here.
   const sources: UsageSources = {
     disk: async () => {
@@ -49,8 +49,9 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
       if (world.offline) throw new Error("offline");
       return world.queue;
     },
-    history: async () => {
-      if (!library.landed) throw new Error("offline");
+    history: async service => {
+      library.duringHistory();
+      if (library.offline.includes(service)) throw new Error("offline");
       return library.landed;
     },
     now: () => time.now,
@@ -58,7 +59,7 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
   };
   const quota = createDiskShareService({
     config, attribution, onWarning: () => {},
-    profiles: () => [{ id: "p", name: "alex", jellyfinUserId: user.id } as ProfileRecord],
+    profiles: () => [user.id, ...share.users ?? []].map(id => ({ id, name: id, jellyfinUserId: id }) as ProfileRecord),
     sources,
   });
   const addTags = async (_: unknown, tags: string[]) => { world.tags.push(...tags); };
@@ -265,17 +266,52 @@ it.concurrent("tells torrents apart by whichever hash is usable", async context 
   expect(observeDownloads(dir, rows, () => false)).toEqual(new Map([[user.id, 80]]));
 });
 
-it("does not present a total when settling failed but the holds could be read", async context => {
+for (const moment of ["before the library is read", "after it"]) it.concurrent("counts an import once that lands " + moment, async context => {
+  const home = household(context);
+  await home.grab(undefined, true);
+  home.world.queue = [home.row()];
+  await home.poll(home.importer());
+  const land = () => {
+    home.world.duringSnapshot = home.library.duringHistory = () => {};
+    home.land();
+  };
+  if (moment === "after it") home.library.duringHistory = land;
+  else home.world.duringSnapshot = land;
+  expect(await home.quota.summary(user)).toMatchObject({ state: "ok", usedBytes: 80 });
+  await home.agrees();
+});
+
+it("reads the usage again when the holds were locked or changed meanwhile", async context => {
   const home = household(context);
   await home.grab(undefined, true);
   home.world.queue = [home.row()];
   await home.poll(home.importer());
   home.land();
   const unlock = home.lock();
-  home.world.duringSnapshot = () => unlock();
-  expect(await home.quota.summary(user)).toMatchObject({ state: "unavailable" });
-  home.world.duringSnapshot = () => {};
+  home.world.duringSnapshot = () => { home.world.duringSnapshot = () => {}; unlock(); };
   expect(await home.quota.summary(user)).toMatchObject({ state: "ok", usedBytes: 80 });
+  // With no quiet moment at all, it says so.
+  const holds = downloadHolds(home.dir);
+  let added = 0;
+  home.world.duringSnapshot = () => { holds.reserve("sam", `t${added}`, 1, added++, () => {}); };
+  expect(await home.quota.summary(user)).toMatchObject({ state: "unavailable" });
+  expect(added).toBe(3);
+});
+
+it.concurrent("one person's unsettled import leaves everyone else's usage exact", async context => {
+  const home = household(context, { users: ["sam"] });
+  const sam: AuthUser = { id: "sam", name: "sam", isAdmin: false };
+  await home.quota.setEnabled(true);
+  for (const { id } of [user, sam]) await home.quota.setUserLimit(id, 100);
+  const holds = downloadHolds(home.dir);
+  holds.reserve(sam.id, "theirs", 30, 0, () => {});
+  holds.importing("theirs", { service: "sonarr", downloadId: HASH, files: [[1, "/1", new Date(home.time.now).toISOString(), 30]] });
+  home.library.offline = ["sonarr"];
+  expect(await home.quota.summary(user)).toMatchObject({ state: "ok", usedBytes: 0 });
+  await expect(home.quota.reserve(user, 101, "over")).rejects.toMatchObject({ code: "disk_share_exceeded" });
+  expect(await home.quota.summary(sam)).toMatchObject({ state: "unavailable" });
+  await expect(home.quota.reserve(sam, 71, "over")).rejects.toMatchObject({ code: "disk_share_busy" });
+  expect(await home.quota.adminSummary()).toMatchObject({ state: "unavailable" });
 });
 
 it.concurrent("only an active torrent with the right owner, ticket, hash and size stands in for its hold", async context => {
@@ -388,8 +424,8 @@ it.concurrent("does not present a total while it cannot tell whether an import l
   await home.grab(undefined, true);
   home.world.queue = [home.row()];
   await home.poll(home.importer());
-  const { landed } = (home.land(), home.library);
-  home.library.landed = undefined;
+  home.land();
+  home.library.offline = ["radarr"];
   expect(await home.quota.summary(user)).toMatchObject({ state: "unavailable", detail: "Could not check which downloads were imported" });
   // Limits still apply, counting the space that may have been returned already.
   await expect(home.quota.reserve(user, 1, "during")).rejects.toMatchObject({ code: "disk_share_busy" });
@@ -398,7 +434,7 @@ it.concurrent("does not present a total while it cannot tell whether an import l
   await expect(home.quota.reserve(user, 20, "fits")).resolves.toBe(true);
   home.quota.release(user.id, 20, "fits");
   home.land();
-  home.library.landed = landed;
+  home.library.offline = [];
   expect(await home.quota.summary(user)).toMatchObject({ state: "ok", usedBytes: 80 });
 });
 

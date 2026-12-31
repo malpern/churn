@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
-import { IDLE_RELEASE_MS, IDLE_STEP_MS, downloadHolds, type HoldState } from "../src/download-holds.js";
+import { IDLE_RELEASE_MS, IDLE_STEP_MS, downloadHolds, type HoldState, type ImportEvidence } from "../src/download-holds.js";
 
 function folder(context: { onTestFinished: (done: () => void) => void }): string {
   const dir = mkdtempSync(path.join(tmpdir(), "quota-"));
@@ -10,7 +10,7 @@ function folder(context: { onTestFinished: (done: () => void) => void }): string
   return dir;
 }
 
-for (const operation of ["release", "import"]) {
+for (const operation of ["drop", "removal", "import", "partial import"]) {
   it.concurrent("invalidates stale usage after " + operation, context => {
     const dir = folder(context);
     const a = downloadHolds(dir);
@@ -23,10 +23,16 @@ for (const operation of ["release", "import"]) {
     b.drop("other", "first");
     expect(b.revision("user")).toBe(stale);
     expect(() => b.reserve("user", "second", 8, stale, () => { throw new Error("over limit"); })).toThrow("over limit");
-    if (operation === "release") a.drop("user", "first");
-    else a.release(["first"]);
+    const evidence: ImportEvidence = { service: "radarr", downloadId: "a", files: [[7, "/7", "2026-01-02T03:04:05Z", 2]] };
+    a.importing("first", evidence);
+    // Remembering an import, or settling other evidence, changes no usage.
+    a.landed([["first", { ...evidence, downloadId: "b" }], ["first", { ...evidence, downloadId: "b" }, 1]]);
+    expect(b.revision("user")).toBe(stale);
+    if (operation === "drop") a.drop("user", "first");
+    else if (operation === "removal") a.release(["first"]);
+    else a.landed([operation === "import" ? ["first", evidence] : ["first", evidence, 2]]);
     expect(add("second", stale)).toBe(false);
-    expect(a.observe(() => "waiting")).toEqual(new Map([["other", 1]]));
+    expect(a.observe(() => "waiting")).toEqual(new Map([...(operation === "partial import" ? [["user", 40]] as const : []), ["other", 1]]));
     expect(add("second", b.revision("user"))).toBe(true);
   });
 }
