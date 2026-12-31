@@ -130,8 +130,17 @@ it.concurrent("a joined hold adds up what landed and what is still to come of bo
     holds.landed([[ticket, evidence, evidence.files.slice(0, 1)]]);
     expect(holds.imports()).toHaveLength(index + 1);
   }
-  // Without a size from the queue, 30 and 40 landed, and twice 25 is to come.
-  expect(holds.observe(() => ({ state: "waiting", torrent: "a" }), NOW).get("user")).toBe(50);
+  // Of 125 bytes, 30 and 40 landed. Twice 25 is to come, and there are extras.
+  expect(holds.observe(() => ({ state: "waiting", torrent: "a", size: 125 }), NOW).get("user")).toBe(55);
+});
+
+it.concurrent("a joined hold covers both parts when the queue gives no size", context => {
+  const holds = downloadHolds(folder(context));
+  for (const id of [1, 2]) {
+    holds.reserve("user", `ticket-${id}`, 40, holds.revision("user"), () => {});
+    holds.importing(`ticket-${id}`, { service: "sonarr", downloadId: "a", files: [[id, `/${id}`, "2026-01-02T03:04:05.000Z", 40]] });
+  }
+  expect(holds.observe(() => ({ state: "waiting", torrent: "a" }), NOW).get("user")).toBe(80);
 });
 
 it.concurrent("what landed of one download says nothing about another", context => {
@@ -143,6 +152,8 @@ it.concurrent("what landed of one download says nothing about another", context 
   expect(holds.observe(() => "waiting", NOW).get("user")).toBe(20);
   holds.importing("ticket", evidence("b"));
   expect(holds.observe(() => "waiting", NOW + 1).get("user")).toBe(40);
+  holds.landed([["ticket", evidence("b"), evidence("b").files.slice(0, 1)]]);
+  expect(holds.observe(() => "waiting", NOW + 2).get("user")).toBe(20);
 });
 
 it.concurrent("an overtaken listing joins no requests", context => {
