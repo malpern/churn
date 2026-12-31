@@ -50,9 +50,13 @@ function union(prior: ImportEvidence, next: ImportEvidence): ImportEvidence {
   return { ...next, ...(before.length ? { before } : {}), files: [...files.values()] };
 }
 
-/** What a download needs once `landed` bytes of it arrived. One file can hold several episodes. */
-function needed(landed: number, { files }: ImportEvidence): number {
-  const ahead = new Map(files.filter(file => !file[4]).map(([, source, , size]) => [source, size ?? 0]));
+/** The files that landed, by path. One file can hold several episodes. */
+const arrivals = ({ files }: ImportEvidence) => new Map(files.filter(file => file[4]).map(([, source, , size]) => [source, size ?? 0]));
+
+/** What a download needs once `landed` bytes of it arrived. */
+function needed(landed: number, evidence: ImportEvidence): number {
+  const arrived = arrivals(evidence);
+  const ahead = new Map(evidence.files.filter(([, source]) => !arrived.has(source)).map(([, source, , size]) => [source, size ?? 0]));
   return [...ahead.values()].reduce((sum, size) => sum + size, landed);
 }
 
@@ -160,9 +164,9 @@ export function downloadHolds(dir: string) {
         const row = db.prepare("SELECT owner,bytes,landed,import FROM holds WHERE ticket=?").get(hold);
         if (!row) return;
         const saved = row.import;
-        // What came from the torrent before is no part of this import.
-        const landed = saved ? Number(row.landed) : 0;
         const known = saved ? union(JSON.parse(String(saved)) as ImportEvidence, evidence) : evidence;
+        // What came from the torrent before, or from another one, is no part of this import.
+        const landed = known === evidence ? 0 : Number(row.landed);
         const bytes = Math.max(Number(row.bytes), needed(landed, known));
         db.prepare("UPDATE holds SET import=?, credit=NULL, landed=?, bytes=?, idle=0, checked=NULL WHERE ticket=?")
           .run(JSON.stringify(known), landed, bytes, hold);
@@ -204,9 +208,8 @@ export function downloadHolds(dir: string) {
             if (arrived.some(([id, source]) => id === file[0] && source === file[1])) file[4] = true;
           }
           const landed = now.files.filter(file => file[4]);
-          // One file can hold several episodes.
-          const sizes = [...new Map(landed.map(([, source, , size]) => [source, size])).values()];
-          const bytes = Math.max(Number(row.landed), sizes.reduce<number>((sum, size) => sum + (size ?? 0), 0));
+          const sizes = arrivals(now);
+          const bytes = Math.max(Number(row.landed), total(sizes));
           const known = JSON.stringify(now);
           if (landed.length === now.files.length) {
             const others = db.prepare("SELECT ticket FROM joined WHERE hold=?").all(ticket).map(other => other.ticket);
@@ -214,7 +217,7 @@ export function downloadHolds(dir: string) {
             db.prepare("INSERT INTO landed(torrent,hold) VALUES(?,?)").run(downloadId, JSON.stringify({ row: { ...row, landed: bytes, import: known }, others }));
             continue;
           }
-          if (sizes.some(size => !size)) unsized.push(String(row.owner));
+          if ([...sizes.values()].includes(0)) unsized.push(String(row.owner));
           if (known === row.import && bytes === row.landed) continue;
           db.prepare("UPDATE holds SET landed=?, import=? WHERE ticket=?").run(bytes, known, ticket);
           changed(db, String(row.owner));
@@ -273,11 +276,13 @@ export function downloadHolds(dir: string) {
           // One torrent needs its space once. That stays true whatever a later
           // listing shows, so from now on both requests have one hold.
           const parse = (value: unknown) => JSON.parse(String(value)) as ImportEvidence;
-          first.import = first.import && row.import ? JSON.stringify(union(parse(first.import), parse(row.import))) : first.import ?? row.import!;
-          first.bytes = Math.max(Number(first.bytes), Number(row.bytes));
+          const known = first.import && row.import ? union(parse(first.import), parse(row.import))
+            : first.import || row.import ? parse(first.import ?? row.import) : undefined;
+          first.import = known ? JSON.stringify(known) : null;
           const credit = new Map([...credited(first.credit), ...credited(row.credit)]);
-          first.credit = first.import || credit.size === 0 ? null : JSON.stringify([...credit].sort());
-          first.landed = first.import ? Math.max(Number(first.landed), Number(row.landed)) : total(credit);
+          first.credit = known || credit.size === 0 ? null : JSON.stringify([...credit].sort());
+          first.landed = known ? Math.max(Number(first.landed), Number(row.landed), total(arrivals(known))) : total(credit);
+          first.bytes = Math.max(Number(first.bytes), Number(row.bytes), known ? needed(first.landed, known) : 0);
           first.idle = Math.min(Number(first.idle), Number(row.idle));
           first.checked = null;
           first.asked = first.asked === null ? row.asked! : Math.max(Number(first.asked), Number(row.asked));
@@ -294,9 +299,10 @@ export function downloadHolds(dir: string) {
           const size = sight.size === undefined || !row.import ? sight.size
             : Math.max(sight.size, needed(Number(row.landed), JSON.parse(String(row.import)) as ImportEvidence));
           const owner = String(row.owner);
-          // What the listing counts for an active torrent can be less than is known.
+          // The library counts what landed, and the listing an active torrent, which
+          // can be less than is known.
           const charge = (bytes: number) => {
-            const left = bytes - (seen === "counted" ? size ?? bytes : Number(row.landed));
+            const left = bytes - Number(row.landed) - (seen === "counted" ? sight.size ?? bytes : 0);
             if (left > 0) outstanding.set(owner, (outstanding.get(owner) ?? 0) + left);
           };
           if (overtaken(row, sight)) {

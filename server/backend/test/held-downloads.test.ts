@@ -246,6 +246,9 @@ it.concurrent("a request that joins a torrent after its import landed holds noth
   expect(await home.used()).toBe(80);
 });
 
+/** For lookups that all answer. */
+const never = () => new Promise(() => {});
+
 it.concurrent("a joined request is credited file by file, as each import shows up", async context => {
   const dir = importState(context);
   const holds = downloadHolds(dir);
@@ -263,7 +266,7 @@ it.concurrent("a joined request is credited file by file, as each import shows u
     [[file(1, "a", 30), file(2, "a", 30)], 70], [[file(3, "b", 40)], 30], [[file(1, "a", 30)], 30],
     [[file(4, "c", 30, HASH)], 0],
   ] as const) {
-    await settleJoined(dir, [pack], async () => [...records], files);
+    await settleJoined(dir, [pack], async () => [...records], files, never);
     expect(left()).toBe(bytes);
   }
   // An import of its own starts from nothing, and room counted before that is gone.
@@ -271,6 +274,27 @@ it.concurrent("a joined request is credited file by file, as each import shows u
   holds.importing("churn-request-late", { service: "sonarr", downloadId: HASH, files: [[9, "/tv/pack/d", new Date(NOW).toISOString(), 30]] });
   expect(holds.reserve(user.id, "stale", 1, before, () => {})).toBe(false);
   expect(left()).toBe(100);
+});
+
+it.concurrent("slow file lists hold up nobody else", async context => {
+  const dir = importState(context);
+  const holds = downloadHolds(dir);
+  const torrents = Array.from({ length: 20 }, (_, index) => {
+    const owner = index === 19 ? "sam" : user.id;
+    holds.reserve(owner, `churn-request-${index}`, 10, holds.revision(owner), () => {});
+    return { hash: String(index).padStart(40, "a"), added_on: NOW / 1000, save_path: "/movies", size: 10, progress: 1, state: "stalledUP",
+      tags: `churn-movie-${index + 1},${mediaOwnerTag(owner)},churn-request-${index},${DIRECT_IMPORTED_TAG}` };
+  });
+  const records = torrents.map((_, index) => ({ eventType: "downloadFolderImported", movieId: index + 1,
+    date: new Date(NOW).toISOString(), data: { droppedPath: `/movies/${index}`, size: "10" } }));
+  let expire = () => {};
+  const unsettled = await settleJoined(dir, torrents, async () => records, async hash => {
+    // The last one never answers. The time is up once the others have.
+    if (hash === torrents[19]!.hash) await new Promise(() => setImmediate(expire));
+    return [{ name: String(torrents.findIndex(torrent => torrent.hash === hash)), size: 10 }];
+  }, () => new Promise<void>(resolve => { expire = resolve; }));
+  expect(unsettled).toEqual(new Set(["sam"]));
+  expect(observeDownloads(dir, torrents, isActiveTorrent, NOW)).toEqual(new Map([["sam", 10]]));
 });
 
 it.concurrent("a retry that finds more than was reserved holds all of it", async context => {
@@ -291,6 +315,23 @@ it.concurrent("a retry that finds more than was reserved holds all of it", async
   expect(holds.reserve(user.id, "stale", 1, before, () => {})).toBe(false);
   expect(held()).toBe(90);
   expect(held()).toBe(90);
+  // The library counts 60 and the queue 80 of the 150 that it needs.
+  expect(holds.observe(() => ({ state: "counted", torrent: HASH, size: 80 }), now += 1).get(user.id)).toBe(10);
+});
+
+it.concurrent("a file with two episodes needs its space once", async context => {
+  const dir = importState(context);
+  const holds = downloadHolds(dir);
+  const since = "2026-01-02T03:04:05.000Z";
+  holds.reserve(user.id, "pack", 70, 0, () => {});
+  holds.importing("pack", { service: "sonarr", downloadId: HASH, files: [[1, "/a", since, 30], [2, "/a", since, 30], [3, "/b", since, 40]] });
+  const records: ServarrHistoryRecord[] = [];
+  let now = NOW;
+  for (const [episodeId, left] of [[1, 40], [2, 40], [3, 0]] as const) {
+    records.push({ eventType: "downloadFolderImported", downloadId: HASH, episodeId, date: since });
+    await settleImports(dir, async () => records);
+    expect(holds.observe(() => ({ state: "waiting", torrent: HASH, size: 70 }), now += 1).get(user.id) ?? 0).toBe(left);
+  }
 });
 
 it.concurrent("adds up files that separate history answers show", async context => {
