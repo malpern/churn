@@ -205,13 +205,19 @@ export function downloadHolds(dir: string) {
         };
         const outstanding = new Map<string, number>();
         const torrents = new Map<string, (typeof rows)[number]>();
+        // A newer listing was recorded before this one, so this one decides nothing.
+        const overtaken = (row: (typeof rows)[number], { size }: HoldSighting) => {
+          const last = row.asked === null ? -Infinity : Number(row.asked);
+          return now >= last && (asked < last || (asked === last && size !== undefined && size < Number(row.bytes)));
+        };
         const kept: { row: (typeof rows)[number]; sight: HoldSighting }[] = [];
         for (const row of rows) {
           const sight = look(row);
           const key = `${row.owner} ${sight.torrent}`;
-          const first = sight.torrent === undefined ? undefined : torrents.get(key);
+          const single = sight.torrent === undefined || overtaken(row, sight);
+          const first = single ? undefined : torrents.get(key);
           if (!first) {
-            if (sight.torrent !== undefined) torrents.set(key, row);
+            if (!single) torrents.set(key, row);
             kept.push({ row, sight });
             continue;
           }
@@ -239,8 +245,7 @@ export function downloadHolds(dir: string) {
             const left = bytes - (seen === "counted" ? size ?? bytes : Number(row.landed));
             if (left > 0) outstanding.set(owner, (outstanding.get(owner) ?? 0) + left);
           };
-          const last = row.asked === null ? -Infinity : Number(row.asked);
-          if (now >= last && (asked < last || (asked === last && size !== undefined && size < Number(row.bytes)))) {
+          if (overtaken(row, sight)) {
             charge(Number(row.bytes));
             continue;
           }

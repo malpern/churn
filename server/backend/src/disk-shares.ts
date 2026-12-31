@@ -1,3 +1,4 @@
+import { setTimeout } from "node:timers/promises";
 import { readFileSync } from "node:fs";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -104,35 +105,35 @@ export interface UsageSources {
   history: ImportHistory;
   fileIds: (target: Parameters<typeof libraryFileIds>[1]) => ReturnType<typeof libraryFileIds>;
   now: () => number;
+  /** Resolves after `ms`, unless it is stopped. */
+  wait: (ms: number, signal: AbortSignal) => Promise<unknown>;
   /** Asks Sonarr or Radarr to scan the folder of a finished download. */
   scan: (service: "sonarr" | "radarr", command: Record<string, unknown> & { name: string }) => Promise<unknown>;
 }
 
 /** Owners with an import whose file may be in the library although its history
- * does not say so yet: the file changed, or could not be read within `limitMs`. */
+ * does not say so yet: the file changed, or could not be read before `timeUp`. */
 async function possiblyLanded(
   imports: ReturnType<ReturnType<typeof downloadHolds>["imports"]>,
   fileIds: UsageSources["fileIds"],
-  limitMs: number,
+  timeUp: (signal: AbortSignal) => Promise<unknown>,
 ): Promise<Set<string>> {
   const pending = imports.map(([, { service, title, before = [], files }, owner]) => ({
     owner, service, title, before: new Map(before), key: `${service} ${title}`,
     ids: files.filter((file) => !file[4]).map(([id]) => id),
   })).filter(({ ids }) => ids.length > 0);
   const read = new Map<string, Awaited<ReturnType<typeof fileIds>>>();
-  let late = false;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  const done = new AbortController();
   await Promise.race([
     mapWithConcurrency([...Map.groupBy(pending, ({ key }) => key).values()], 6, async (same) => {
       const { key, service, title } = same[0]!;
-      if (late || title === undefined) return;
+      if (done.signal.aborted || title === undefined) return;
       const ids = await fileIds({ service, arrId: title, episodeIds: [...new Set(same.flatMap((one) => one.ids))] }).catch(() => undefined);
       if (ids) read.set(key, ids);
     }),
-    new Promise<void>((resolve) => { timer = setTimeout(resolve, limitMs); }),
+    timeUp(done.signal).catch(() => {}),
   ]);
-  late = true;
-  clearTimeout(timer);
+  done.abort();
   return new Set(pending.filter(({ key, ids, before }) => {
     const now = read.get(key);
     return !now || ids.some((id) => now.get(id) !== undefined && now.get(id) !== before.get(id));
@@ -224,6 +225,8 @@ export function createDiskShareService(
       (service === "radarr" ? radarr : sonarr).getImportsSince(since));
     const fileIds = sources.fileIds ?? ((target) =>
       libraryFileIds((service) => service === "radarr" ? radarr : sonarr, target));
+    const timeUp = (signal: AbortSignal) =>
+      (sources.wait ?? ((ms) => setTimeout(ms, undefined, { signal })))(config.requestTimeoutMs, signal);
     const holds = downloadHolds(config.stateDir);
     const observe = (asked: number, check?: (generation: number) => void) => observeDownloads(config.stateDir,
       library[3].status === "fulfilled" ? library[3].value : undefined, isActiveTorrent, clock(), asked, check);
@@ -249,7 +252,7 @@ export function createDiskShareService(
         // A file is in the library just before its history says so, and until then
         // it counts twice. If the history never says so, nobody can tell until the
         // hold idles out. Read after the sizes, so an unchanged file is not in them.
-        if (held.size) for (const owner of await possiblyLanded(holds.imports(), fileIds, config.requestTimeoutMs)) settlement.add(owner);
+        if (held.size) for (const owner of await possiblyLanded(holds.imports(), fileIds, timeUp)) settlement.add(owner);
         unsettled = settlement;
         break;
       } catch {

@@ -108,9 +108,7 @@ it.concurrent("a joined hold knows what either import knew", context => {
   const part = evidence([1, "/1", early, 30], [3, "/3", early, 40]);
   holds.importing("new", part);
   holds.landed([["new", part, part.files.slice(0, 1)]]);
-  // Even a listing that was overtaken proves that they share a torrent.
-  holds.observe(() => "waiting", 300, 200);
-  expect(holds.observe(() => ({ state: "waiting", torrent: "a" }), 300, 100)).toEqual(new Map([["user", 70]]));
+  expect(holds.observe(() => ({ state: "waiting", torrent: "a" }), 300)).toEqual(new Map([["user", 70]]));
   const [ticket, joined] = holds.imports()[0]!;
   expect(ticket).toBe("old");
   expect(joined.files.map(([id, , since, size, landed]) => [id, since, size, Boolean(landed)]).sort())
@@ -119,6 +117,17 @@ it.concurrent("a joined hold knows what either import knew", context => {
   holds.importing("new", evidence([4, "/4", late, 10]));
   expect(holds.imports()).toHaveLength(1);
   expect(holds.imports()[0]![1].files).toHaveLength(4);
+});
+
+it.concurrent("an overtaken listing joins no requests", context => {
+  const holds = downloadHolds(folder(context));
+  holds.reserve("user", "first", 40, 0, () => {});
+  holds.reserve("user", "second", 40, holds.revision("user"), () => {});
+  const listing = (torrent: (ticket: string) => string) => (ticket: string) => ({ state: "waiting", torrent: torrent(ticket) }) as const;
+  expect(holds.observe(listing(ticket => ticket), 2, 2).get("user")).toBe(80);
+  expect(holds.observe(listing(() => "same"), 3, 1).get("user")).toBe(80);
+  expect(holds.observe(listing(ticket => ticket), 4, 4).get("user")).toBe(80);
+  expect(holds.observe(listing(() => "same"), 5, 5).get("user")).toBe(40);
 });
 
 it.concurrent("a refused check leaves the listing unrecorded", context => {
