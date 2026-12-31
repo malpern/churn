@@ -1,6 +1,9 @@
+import { createServer } from "node:http";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { UpstreamError } from "../src/errors.js";
+import { fetchWithTimeout } from "../src/http.js";
 import { createQbittorrentClient } from "../src/upstream/qbittorrent.js";
 
 afterEach(() => {
@@ -205,7 +208,7 @@ describe("qBittorrent client", () => {
             success_count: 1,
             failure_count: 0,
             pending_count: 0,
-            added_torrent_ids: ["abc123"],
+            added_torrent_ids: ["a".repeat(40)],
           }),
           { status: 200, headers: { "content-type": "application/json" } },
         ),
@@ -224,7 +227,7 @@ describe("qBittorrent client", () => {
         category: "movies",
         contentLayout: "NoSubfolder",
       }),
-    ).resolves.toEqual({ added: 1, pending: 0, failed: 0, torrentIds: ["abc123"] });
+    ).resolves.toEqual({ added: 1, pending: 0, failed: 0, torrentIds: ["a".repeat(40)] });
   });
 
   it("reports a rejected add response", async () => {
@@ -300,4 +303,86 @@ describe("qBittorrent client", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it.each([200, 403])("limits ticket cleanup and checks status %i", async status => {
+    const tag = "churn-request-" + crypto.randomUUID();
+    const send = vi.fn(async () => new Response("", { status }));
+    const client = createQbittorrentClient({ url: "http://q.test", apiKey: "fixture" }, 5000, send);
+    await expect(client.deleteRequestTag("churn-direct")).rejects.toThrow();
+    await expect(client.deleteRequestTag("churn-request-" + "-".repeat(36))).rejects.toThrow();
+    expect(send).not.toHaveBeenCalled();
+    const cleanup = client.deleteRequestTag(tag);
+    if (status === 403) await expect(cleanup).rejects.toBeInstanceOf(UpstreamError);
+    else await cleanup;
+    expect(send).toHaveBeenCalledWith("qbittorrent", "http://q.test/api/v2/torrents/deleteTags",
+      expect.objectContaining({ method: "POST", body: "tags=" + tag }), 1000);
+  });
+
+  it.each([
+    { failure_count: 1 }, { pending_count: 1 }, { success_count: 2 },
+    { success_count: 0, added_torrent_ids: ["abc"] }, { added_torrent_ids: ["abc", "def"] },
+    { added_torrent_ids: ["garbage"] }, { added_torrent_ids: ["0".repeat(40)] },
+    { failure_count: null }, { failure_count: "1" }, { failure_count: 0.5 },
+    { added_torrent_ids: [null] }, { added_torrent_ids: "hash" }, { added_torrent_ids: [" "] },
+  ])("treats malformed add results as unconfirmed %j", async fields => {
+    const client = createQbittorrentClient({ url: "http://q.test", apiKey: "fixture" }, 500,
+      async () => Response.json({ success_count: 1, ...fields }));
+    await expect(client.addTorrent({ url: "http://q.test/file", savePath: "/data" }))
+      .rejects.toMatchObject({ kind: "invalid_response" });
+  });
+
+  it.each([undefined, 230])("uses the confirmation timeout %s", async timeout => {
+    const seen: number[] = [];
+    const client = createQbittorrentClient({ url: "http://q.test", apiKey: "fixture" }, 500,
+      async (_, _url, _init, ms) => { seen.push(ms); return new Response(""); },
+      async <T>(_service: string, _url: string, options: { timeoutMs: number }) => {
+        seen.push(options.timeoutMs);
+        return [] as T;
+      });
+    await client.getTorrents(timeout);
+    await client.addTags(["abc"], ["test"], timeout);
+    await client.removeTags(["abc"], ["test"], timeout);
+    expect(seen).toEqual(Array(3).fill(timeout ?? 500));
+  });
+
+  it.each([
+    [{ success_count: 1, added_torrent_ids: ["B".repeat(64)] }, { added: 1, pending: 0 }],
+    [{ success_count: 0, pending_count: 1, added_torrent_ids: ["c".repeat(40)] }, { added: 0, pending: 1 }],
+  ])("accepts a valid single add %j", async (reply, counts) => {
+    const client = createQbittorrentClient({ url: "http://q.test", apiKey: "fixture" }, 500,
+      async () => Response.json(reply));
+    await expect(client.addTorrent({ url: "http://q.test/file", savePath: "/data" }))
+      .resolves.toEqual({ ...counts, failed: 0, torrentIds: reply.added_torrent_ids });
+  });
+
+  // Real sockets: the deadline has to cover a body that stalls after its headers.
+  it.each([
+    [200, { name: "TimeoutError" }],
+    [500, { name: "UpstreamError", status: 500 }],
+  ])("ends ticket cleanup when a %i body stalls", async (status, failure) => {
+    const server = createServer((_request, response) => {
+      response.writeHead(status, { "content-type": "text/plain" });
+      response.write("partial");
+    });
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    let fallback: NodeJS.Timeout | undefined;
+    try {
+      const { port } = server.address() as { port: number };
+      let headers: number | undefined;
+      const client = createQbittorrentClient({ url: `http://127.0.0.1:${port}`, apiKey: "fixture" }, 5_000,
+        async (...request) => {
+          const response = await fetchWithTimeout(...request);
+          headers = response.status;
+          return response;
+        });
+      const cleanup = client.deleteRequestTag("churn-request-" + crypto.randomUUID())
+        .then(() => { throw new Error("cleanup finished"); }, error => ({ error, headers }));
+      const stalled = new Promise(resolve => { fallback = setTimeout(resolve, 4_000, "stalled"); });
+      // The headers had arrived, so the deadline ended the body and nothing earlier.
+      await expect(Promise.race([cleanup, stalled])).resolves.toMatchObject({ error: failure, headers: status });
+    } finally {
+      clearTimeout(fallback);
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+    }
+  });
 });

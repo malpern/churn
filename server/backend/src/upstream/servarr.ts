@@ -311,6 +311,7 @@ export interface ServarrMediaCover {
  * them.
  */
 export interface ServarrHistoryRecord {
+  data?: { droppedPath?: string };
   id?: number;
   eventType?: string;
   date?: string;
@@ -347,6 +348,16 @@ export interface ServarrManualImportItem {
 
 /** A queued or finished arr command. */
 export interface ServarrCommand {
+  queued?: string;
+  body?: {
+    files?: {
+      path?: string;
+      downloadId?: string;
+      movieId?: number;
+      seriesId?: number;
+      episodeIds?: number[];
+    }[];
+  };
   id?: number;
   name?: string;
   /** queued, started, completed, failed, aborted or cancelled. */
@@ -366,7 +377,7 @@ const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 const LOOKUP_TIMEOUT_MS = 5_000;
 const LOOKUP_ATTEMPTS = 2;
 
-export function createArrClient(service: ArrServiceId, config: ServiceConfig, timeoutMs: number) {
+export function createArrClient(service: ArrServiceId, config: ServiceConfig, timeoutMs: number, read = fetchJson) {
   const authHeaders = (): Record<string, string> => {
     if (!config.apiKey) {
       throw new UpstreamError(service, "unauthorized", `${service} API key is not configured`);
@@ -375,7 +386,7 @@ export function createArrClient(service: ArrServiceId, config: ServiceConfig, ti
   };
 
   const get = <T>(path: string, ms = timeoutMs): Promise<T> =>
-    fetchJson<T>(service, `${config.url}${path}`, { timeoutMs: ms, headers: authHeaders() });
+    read<T>(service, `${config.url}${path}`, { timeoutMs: ms, headers: authHeaders() });
 
   /** Retries a lookup once when the attempt timed out or never connected. */
   const getLookup = async <T>(path: string): Promise<T> => {
@@ -594,6 +605,10 @@ export function createArrClient(service: ArrServiceId, config: ServiceConfig, ti
       return get<ServarrManualImportItem[]>(`/api/v3/manualimport?${query.toString()}`);
     },
 
+    async getCommands(): Promise<ServarrCommand[]> {
+      return get<ServarrCommand[]>("/api/v3/command");
+    },
+
     async getCommand(id: number): Promise<ServarrCommand> {
       return get<ServarrCommand>(`/api/v3/command/${id}`);
     },
@@ -729,3 +744,11 @@ export function createArrClient(service: ArrServiceId, config: ServiceConfig, ti
 }
 
 export type ArrClient = ReturnType<typeof createArrClient>;
+
+/** Only an explicit, consistent absence permits a restore. A partial reply
+ * must stop the import before it can overwrite an unidentified file. */
+export function libraryFileId(hasFile?: boolean, id?: number): number | undefined {
+  if (hasFile === false && (id == null || id === 0)) return undefined;
+  if (hasFile === true && id !== undefined && Number.isSafeInteger(id) && id > 0) return id;
+  throw new Error("Cannot confirm the library file identity");
+}
