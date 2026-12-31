@@ -6,7 +6,7 @@ import { importState } from "./import-state.js";
 import type { AuthUser, ProfileRecord } from "../src/auth.js";
 import type { AppConfig } from "../src/config.js";
 import { grabTorrentDirect, mediaOwnerTag, observeDownloads, removeTorrents, requestTickets } from "../src/direct-grab.js";
-import { createDirectImporter, DEFAULT_IMPORT_RETRY_MS, DIRECT_IMPORT_MAX_ATTEMPTS, settleImports, type DirectImporter, type DirectImporterDeps } from "../src/direct-import.js";
+import { createDirectImporter, DEFAULT_IMPORT_RETRY_MS, DEFAULT_IMPORT_TIMEOUT_MS, DIRECT_IMPORT_MAX_ATTEMPTS, settleImports, type DirectImporter, type DirectImporterDeps } from "../src/direct-import.js";
 import { createDiskShareService, type UsageSources } from "../src/disk-shares.js";
 import { type ImportEvidence, downloadHolds, IDLE_RELEASE_MS, IDLE_STEP_MS } from "../src/download-holds.js";
 import { UpstreamError } from "../src/errors.js";
@@ -88,11 +88,11 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
   /** What the person is told they use, after one production snapshot. */
   const used = async () => (await quota.summary(user)).usedBytes;
   /** The reported room is exactly what the next download may take. */
-  const agrees = async () => {
+  const agrees = async (code = "disk_share_exceeded") => {
     const { remainingBytes } = await quota.summary(user);
     const [admin] = (await quota.adminSummary()).users;
     expect(admin!.usedBytes).toBe(100 - remainingBytes!);
-    await expect(quota.reserve(user, remainingBytes! + 1, "too-big")).rejects.toMatchObject({ code: "disk_share_exceeded" });
+    await expect(quota.reserve(user, remainingBytes! + 1, "too-big")).rejects.toMatchObject({ code });
     if (!remainingBytes) return;
     await expect(quota.reserve(user, remainingBytes, "fits")).resolves.toBe(true);
     quota.release(user.id, remainingBytes, "fits");
@@ -153,7 +153,7 @@ it.concurrent("counts a download once from the request until the import lands", 
   for (const [stage, enter] of stages) {
     await enter();
     expect(await home.used(), stage).toBe(80);
-    await home.agrees();
+    await home.agrees(stage.includes("import") ? "disk_share_busy" : undefined);
   }
   expect(home.scans).toEqual([["radarr", { name: "RescanMovie", movieId: 7 }]]);
   // The library shows it before the importer's next poll.
@@ -181,7 +181,7 @@ for (const size of [10, 95]) it.concurrent(`charges the real size of a torrent o
     await enter();
     home.time.now += 1;
     expect(await home.used()).toBe(size);
-    await home.agrees();
+    await home.agrees(downloadHolds(home.dir).imports().length ? "disk_share_busy" : undefined);
   }
 });
 
@@ -250,6 +250,20 @@ it.concurrent("adds up files that separate history answers show", async context 
   }
 });
 
+it.concurrent("asks to try again while a landed file may not be in the history yet", async context => {
+  const home = household(context);
+  await home.grab(undefined, true);
+  home.world.queue = [home.row()];
+  await home.agrees();
+  await home.poll(home.importer());
+  home.world.librarySize = 80;
+  const more = () => home.quota.reserve(user, 20, "more");
+  await expect(more()).rejects.toMatchObject({ code: "disk_share_busy" });
+  // It never says so: the import failed, and the space counts until it idles out.
+  home.time.now += DEFAULT_IMPORT_TIMEOUT_MS;
+  await expect(more()).rejects.toMatchObject({ code: "disk_share_exceeded" });
+});
+
 it.concurrent("one import settles two downloads of the same file, past malformed records", async context => {
   const dir = importState(context);
   const holds = downloadHolds(dir);
@@ -300,7 +314,7 @@ it.concurrent("gives back the space of each file as it lands", async context => 
   holds.importing(home.ticket(), { service: "sonarr", downloadId: HASH, files: files(true) });
   for (let again = 0; again < 2; again++) {
     expect(await home.used()).toBe(80);
-    await home.agrees();
+    await home.agrees("disk_share_busy");
   }
   home.library.landed.push(episode(3, "/b"));
   home.world.librarySize = 70;
