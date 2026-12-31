@@ -194,11 +194,15 @@ export function createDiskShareService(
     let holdsReadable = true;
     let library: Awaited<ReturnType<typeof readLibrary>>;
     let unsettled: Set<string> | undefined;
+    let asked = 0;
     // An import that lands while the library is read could count twice or not at
-    // all, so read again until no held space changed in between.
+    // all, so read again until no held space changed in between. Both arrs save
+    // the file before they write its history and add sizes up from the saved
+    // files on every request, so a library read after the history has the file.
     for (let attempt = 0; ; attempt++) {
       let before: number | undefined;
       try { before = generation(); } catch { /* It may be readable by the next attempt. */ }
+      asked = clock();
       library = await readLibrary();
       try {
         const settlement = await settleImports(config.stateDir, history);
@@ -340,7 +344,7 @@ export function createDiskShareService(
     let held = new Map<string, number>();
     try {
       held = observeDownloads(config.stateDir,
-        torrents.status === "fulfilled" ? torrents.value : undefined, isActiveTorrent, clock());
+        torrents.status === "fulfilled" ? torrents.value : undefined, isActiveTorrent, clock(), asked);
     } catch {
       holdsReadable = false;
       detail ??= "Could not read the space held for downloads";
