@@ -158,7 +158,7 @@ it.concurrent("counts a download once from the request until the import lands", 
   for (const [stage, enter] of stages) {
     await enter();
     expect(await home.used(), stage).toBe(80);
-    await home.agrees(stage.includes("import") ? "disk_share_busy" : undefined);
+    await home.agrees();
   }
   expect(home.scans).toEqual([["radarr", { name: "RescanMovie", movieId: 7 }]]);
   // The library shows it before the importer's next poll.
@@ -186,7 +186,7 @@ for (const size of [10, 95]) it.concurrent(`charges the real size of a torrent o
     await enter();
     home.time.now += 1;
     expect(await home.used()).toBe(size);
-    await home.agrees(downloadHolds(home.dir).imports().length ? "disk_share_busy" : undefined);
+    await home.agrees();
   }
 });
 
@@ -263,10 +263,22 @@ it.concurrent("asks to try again while a landed file may not be in the history y
   await home.poll(home.importer());
   home.world.librarySize = 80;
   const more = () => home.quota.reserve(user, 20, "more");
+  expect(await home.quota.summary(user)).toMatchObject({ state: "unavailable" });
+  expect(await home.quota.adminSummary()).toMatchObject({ state: "unavailable" });
   await expect(more()).rejects.toMatchObject({ code: "disk_share_busy" });
   // It never says so: the import failed, and the space counts until it idles out.
   home.time.now += DEFAULT_IMPORT_TIMEOUT_MS;
   await expect(more()).rejects.toMatchObject({ code: "disk_share_exceeded" });
+});
+
+it.concurrent("keeps the space of an import that starts when the wait is almost over", async context => {
+  const home = household(context);
+  await home.grab(undefined, true);
+  home.world.queue = [home.row()];
+  home.idleFor(IDLE_RELEASE_MS - IDLE_STEP_MS);
+  await home.poll(home.importer());
+  home.idleFor(3 * IDLE_STEP_MS);
+  expect(await home.used()).toBe(80);
 });
 
 it.concurrent("one import settles two downloads of the same file, past malformed records", async context => {
