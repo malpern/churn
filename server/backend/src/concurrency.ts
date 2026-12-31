@@ -30,14 +30,17 @@ export async function mapUntil<T, R>(
   const results: (R | undefined)[] = new Array(items.length).fill(undefined);
   if (items.length === 0) return results;
   const done = new AbortController();
-  await Promise.race([
-    mapWithConcurrency([...items.entries()], limit, async ([index, item]) => {
-      if (done.signal.aborted) return;
-      const result = await run(item).catch(() => undefined);
-      if (!done.signal.aborted) results[index] = result;
-    }),
-    timeUp(done.signal).catch(() => {}),
-  ]);
-  done.abort();
+  try {
+    await Promise.race([
+      mapWithConcurrency([...items.entries()], limit, async ([index, item]) => {
+        if (done.signal.aborted) return;
+        const result = await Promise.resolve().then(() => run(item)).catch(() => undefined);
+        if (!done.signal.aborted) results[index] = result;
+      }),
+      timeUp(done.signal).catch(() => {}),
+    ]);
+  } finally {
+    done.abort();
+  }
   return results;
 }

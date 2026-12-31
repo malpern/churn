@@ -303,10 +303,10 @@ export async function settleImports(dir: string, history: ImportHistory): Promis
 /**
  * Return the space of requests that joined a torrent whose import was sent before
  * them, for which nothing was saved: it can be older than these records. The
- * history says how much came from that torrent since it was added. Returns the
- * owners for whom it could not be read.
+ * history says how much came from that torrent since it was added. `asked` is when
+ * the torrents were listed. Returns the owners for whom it could not be told.
  */
-export async function settleJoined(dir: string, torrents: QbittorrentTorrent[], history: ImportHistory,
+export async function settleJoined(dir: string, torrents: QbittorrentTorrent[], asked: number, history: ImportHistory,
   files: (hash: string) => Promise<QbittorrentTorrentFile[]>, timeUp: (signal: AbortSignal) => Promise<unknown>): Promise<Set<string>> {
   const unsettled = new Set<string>();
   const holds = downloadHolds(dir);
@@ -339,7 +339,7 @@ export async function settleJoined(dir: string, torrents: QbittorrentTorrent[], 
         if (!known) unnamed.set(source, size);
         else if (hashes.includes(normalizeInfoHash(known))) landed.set(source, size);
       }
-      return { hash: hashes[0]!, folder, tickets, landed, unnamed };
+      return { hash: hashes[0]!, since, folder, tickets, landed, unnamed };
     });
     // Releases can share a folder, so without a download id only the torrent's own
     // list says which files are its own.
@@ -353,8 +353,10 @@ export async function settleJoined(dir: string, torrents: QbittorrentTorrent[], 
         if (size !== undefined && unnamed.get(source) === size) landed.set(source, size);
       }
     }
-    for (const { tickets, landed } of imports) {
-      if (landed.size > 0) for (const ticket of tickets) holds.credit(ticket, landed);
+    for (const { hash, since, tickets, landed } of imports) {
+      for (const ticket of tickets) {
+        if (!holds.credit(ticket, `${hash} ${since}`, landed, asked)) unsettled.add(bare.get(ticket)!);
+      }
     }
   }));
   return unsettled;

@@ -240,7 +240,7 @@ export function createDiskShareService(
       try {
         const settlement = await settleImports(config.stateDir, history);
         const listed = library[3].status === "fulfilled" && Array.isArray(library[3].value) ? library[3].value : [];
-        for (const owner of await settleJoined(config.stateDir, listed, history, sources.files ?? qbittorrent.getTorrentFiles, timeUp)) settlement.add(owner);
+        for (const owner of await settleJoined(config.stateDir, listed, asked, history, sources.files ?? qbittorrent.getTorrentFiles, timeUp)) settlement.add(owner);
         // Space held for a download that no other figure counts yet: not listed,
         // or finished and waiting for its import.
         held = observe(asked, now => { if (now !== before) throw new Error("Held space changed"); });
