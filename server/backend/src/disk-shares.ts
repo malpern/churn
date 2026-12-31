@@ -16,7 +16,7 @@ import {
   parseMediaDownloadTag,
   type GrabQuota,
 } from "./direct-grab.js";
-import { libraryFileIds, settleImports } from "./direct-import.js";
+import { importReader, settleImports, type ImportReader } from "./direct-import.js";
 import { downloadHolds } from "./download-holds.js";
 import { ApiError } from "./errors.js";
 import type { MediaAttributionStore } from "./media-attribution.js";
@@ -100,7 +100,7 @@ export interface UsageSources {
   series: ReturnType<typeof createArrClient>["listSeries"];
   movies: ReturnType<typeof createArrClient>["listMovies"];
   torrents: ReturnType<typeof createQbittorrentClient>["getTorrents"];
-  fileIds: ReturnType<typeof libraryFileIds>;
+  imports: ImportReader;
   /** Asks Sonarr or Radarr to scan the folder of a finished download. */
   scan: (service: "sonarr" | "radarr", command: Record<string, unknown> & { name: string }) => Promise<unknown>;
 }
@@ -113,6 +113,8 @@ interface UserUsage {
 }
 
 interface UsageSnapshot {
+  /** False when held space is unknown, so no download may rely on this snapshot. */
+  holdsReadable: boolean;
   usable: boolean;
   detail?: string;
   totalBytes?: number;
@@ -162,7 +164,12 @@ export function createDiskShareService(
   async function loadSnapshot(): Promise<UsageSnapshot> {
     // Before the library is read: an import that lands in between is then
     // counted twice in this one snapshot, never missed.
-    await settleImports(config.stateDir, sources.fileIds ?? libraryFileIds(config));
+    let holdsReadable = true;
+    try {
+      await settleImports(config.stateDir, sources.imports ?? importReader(config));
+    } catch {
+      // Reading the holds below decides whether this snapshot can be used.
+    }
     const qbittorrent = createQbittorrentClient(
       config.qbittorrent,
       config.requestTimeoutMs,
@@ -311,8 +318,14 @@ export function createDiskShareService(
 
     // Space held for a download that no other figure counts yet: not listed, or
     // finished and waiting for its import.
-    const held = observeDownloads(config.stateDir,
-      torrents.status === "fulfilled" ? torrents.value : undefined, isActiveTorrent);
+    let held = new Map<string, number>();
+    try {
+      held = observeDownloads(config.stateDir,
+        torrents.status === "fulfilled" ? torrents.value : undefined, isActiveTorrent);
+    } catch {
+      holdsReadable = false;
+      detail ??= "Could not read the space held for downloads";
+    }
     for (const [owner, bytes] of held) {
       const usage = byUser.get(owner) ?? { libraryBytes: 0, downloadBytes: 0, titles: [] };
       usage.downloadBytes += bytes;
@@ -321,6 +334,7 @@ export function createDiskShareService(
 
     return {
       usable: detail === undefined,
+      holdsReadable,
       ...(detail !== undefined ? { detail } : {}),
       ...(totalBytes !== undefined ? { totalBytes } : {}),
       byUser,
@@ -338,6 +352,7 @@ export function createDiskShareService(
       // Unchanged holds make the held bytes in this snapshot exact.
       const revision = holds.revision(actor.id);
       const snapshot = await loadSnapshot();
+      if (!snapshot.holdsReadable) break;
       if (!snapshot.usable) {
         warnOnce(
           `Disk share check skipped (${snapshot.detail ?? "usage is unavailable"}); allowing the download`,

@@ -10,6 +10,7 @@ import { refreshJellyfinLibrary } from "../library-scan.js";
 import {
   directGrabError,
   grabTorrentDirect,
+  removeTorrents,
   type DirectGrabOptions,
 } from "../direct-grab.js";
 import type { DiskShareService } from "../disk-shares.js";
@@ -665,25 +666,7 @@ async function cancelUntrackedEpisodeDownload(
     (torrent) =>
       mapShowTorrentDownloads([torrent], seriesTitle, [identity], { seriesId }).size > 0,
   );
-  const hashes = [
-    ...new Set(
-      matched
-        .map((torrent) => torrent.hash ?? torrent.infohash_v1 ?? torrent.infohash_v2)
-        .filter((hash): hash is string => Boolean(hash?.trim())),
-    ),
-  ];
-  let removed = 0;
-  await Promise.all(
-    hashes.map(async (hash) => {
-      try {
-        await client.removeTorrent(hash, false);
-        removed += 1;
-      } catch {
-        // Report only the torrents qBittorrent confirmed it removed.
-      }
-    }),
-  );
-  return removed;
+  return removeTorrents(config.stateDir, client, matched, false);
 }
 
 function releaseApiError(error: unknown, fallback: string, status = 502): ApiError {

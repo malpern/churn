@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { importState } from "./import-state.js";
 import type { AppConfig } from "../src/config.js";
 import {
   createDirectImporter,
@@ -17,8 +18,7 @@ const HASH = "a".repeat(40);
 
 function config(): AppConfig {
   return {
-    stateDir: "/nonexistent/churn-direct-import",
-    requestTimeoutMs: 500,
+    stateDir: importState(), requestTimeoutMs: 500,
     services: {
       jellyfin: { id: "jellyfin", name: "Jellyfin", url: "http://jellyfin.test", apiKey: "j" },
       sonarr: { id: "sonarr", name: "Sonarr", url: "http://sonarr.test", apiKey: "s" },
