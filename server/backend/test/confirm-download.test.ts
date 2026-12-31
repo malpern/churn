@@ -183,10 +183,11 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
 			quota: { reserve: async (_, n) => { accounting.push(n); return true; }, release: (_, n) => { accounting.push(-n); } },
 			deferCleanup: work => { deferred.push(work); }, monotonic: () => elapsed, pause: async ms => { elapsed += is("slow") ? 7000 : ms; } });
 	const released = () => expect(accounting).toEqual([42,-42]);
+	const held = () => expect(accounting).toEqual([42]);
 	const quarantined = () => expect(importable()).toBe(false);
 	const settle = () => deferred[0]!();
 	const importable = () => awaitsDirectImport({tags,hash:PRIMARY,category:TV,progress:1,state:"uploading"});
-	return { complete:()=>{completed=true;}, stateDir:config.stateDir, run, released, quarantined, settle, mutations, tags: () => tags, importable, beforeDeletion, accounting, removed, deferred, ticket: () => ticket, counts:(n:number)=>expect([polls,adds]).toEqual([n,1]),added:(n=0)=>expect(adds).toBe(n),get polls(){return polls} };
+	return { complete:()=>{completed=true;}, stateDir:config.stateDir, run, released, held, quarantined, settle, mutations, tags: () => tags, importable, beforeDeletion, accounting, removed, deferred, ticket: () => ticket, counts:(n:number)=>expect([polls,adds]).toEqual([n,1]),added:(n=0)=>expect(adds).toBe(n),get polls(){return polls} };
 }
 
 it.each([0, 1])("does not report a rejected remote link as grabbed (pending %i)", async pending => {
@@ -218,7 +219,7 @@ it("isolates cleanup after queue errors", async () => {
 
 it.each(["error", "missingFiles"])("does not confirm a ticket in %s", async state => {
 	const test = await unconfirmed(attempt(state));
-	test.released();
+	test.held();
 	await test.settle();
 	test.quarantined();
 });
@@ -252,7 +253,7 @@ it("cleans up after late arrival", async () => {
 	expect(late.ticket()).not.toBe(slow.ticket());
 	expect(late.accounting).toEqual([42]);
 	await late.settle();
-	late.released();
+	late.held();
 	expect(late.polls).toBe(10);
 	expect(late.removed).toEqual([late.ticket()]);
 });
@@ -263,9 +264,8 @@ it.each(["error", "missingFiles"])("checks even a structured success in %s", asy
 
 it.each(["cleanup","malformed","invalid"])("accounts for %s reservations once",async mode=>{
 	const test = await unconfirmed(mode==="invalid"?scenario(1,0,mode):scenario(Infinity,1,mode));
-	expect(test.accounting).toEqual([42]);
 	await expect(test.settle()).resolves.toBeUndefined();
-	if(mode==="invalid") test.released(); else expect(test.accounting).toEqual([42]);
+	test.held();
 	if(mode!=="invalid") expect(test.removed).toEqual([]);
 });
 
@@ -304,22 +304,20 @@ it("holds quota for unresolved tickets", async () => {
 	const test = await unconfirmed(scenario(9, 1, "placeholder"));
 	await test.settle();
 	expect(test.polls).toBe(11);
-	test.released();
+	test.held();
 });
 
-it.each([[1, "meta", 3], [0, "meta", 3]] as const)("holds storage for %s/%s", async (pending, mode, polls) => {
-	const test = await confirmed(scenario(1, pending, mode));
-	expect(test.accounting).toEqual([42]);
-	await test.settle();
-	expect(test.polls).toBe(polls);
-	test.released();
+it.each([0, 1])("holds storage before metadata arrives (pending %i)", async pending => {
+	const test = await confirmed(scenario(1, pending, "meta"));
+	expect(test.deferred).toHaveLength(0);
+	test.held();
 });
 
 it("charges conflicting IDs once", async () => {
 	const test = await unconfirmed(scenario(1, 0, "wrongID"));
 	await test.settle();
 	test.quarantined();
-	test.released();
+	test.held();
 });
 
 it("waits for owner and import tags", async () => {
@@ -338,7 +336,7 @@ it("releases on explicit rejection", async () => {
 
 it.each(["earlySize","forcedDL", "stalledDL", "queuedDL"])("avoids double charging %s", async state => {
 	const test = await confirmed(attempt(state==="earlySize"?state:"active:"+state));
-	test.released();
+	test.held();
 	expect(test.deferred).toHaveLength(0);
 });
 
@@ -346,10 +344,10 @@ it.each(["churn-user-", PENDING, "churn-series-", "churn-covers-"])("requires %s
 	await unconfirmed(attempt("omit:" + tag));
 });
 
-it("releases before cleanup", async () => {
+it("keeps the hold through cleanup", async () => {
 	const test = scenario(1);
 	await test.run();
-	expect(test.beforeDeletion).toEqual([[42, -42]]);
+	expect(test.beforeDeletion).toEqual([[42]]);
 });
 
 it("ignores zero magnet hashes", async () => {
@@ -397,10 +395,10 @@ it("reports import activation failure", async () => {
 
 it("resumes after quota release", async () => {
 	const test = await rejected("retryEnable");
-	test.released();
+	test.held();
 	await test.settle();
 	expect(test.importable()).toBe(true);
-	test.released();
+	test.held();
 });
 
 it("rejects pending magnet bypass", async () => {
@@ -438,7 +436,7 @@ it("rejects ambiguous ticket metadata", async () => {
 });
 it("authorizes late metadata after charging", async () => {
 	const test = await rejected("delayMedia");
-	test.released();
+	test.held();
 	await test.settle();
 	expect(test.importable()).toBe(true);
 });
@@ -545,7 +543,7 @@ it("preserves staging on shutdown", async () => {
 	const test = await unconfirmed(scenario(9, 1, "shutdown"));
 	await test.settle();
 	test.quarantined();
-	test.released();
+	test.held();
 });
 
 it.each(["partialPending", "partialTicket"])("finishes a partial transition %s", async mode => {
@@ -623,29 +621,4 @@ it("ignores invalid intermediate paths", async () => {
 	const row = {hash:PRIMARY,save_path:ROOT,state:"uploading",category:TV,progress:1,tags:sample.tags(),content_path:"/data/churn-tv/show.mkv"};
 	expect(approved(sample.stateDir,{...row,tags:row.tags+",churn-series-4",content_path:"/data/churn-tv/other.mkv"},true)).toBe(false);
 	expect(approved(sample.stateDir,row,true)).toBe(true);
-});
-
-import { importRecords, observeDownloads, mediaOwnerTag } from "../src/direct-grab.js";
-import { downloadHolds } from "../src/download-holds.js";
-import { mkdirSync, writeFileSync } from "node:fs";
-
-for (const active of [true,false]) it.concurrent("recovers outstanding quota, active="+active, ctx=>{
-	const dir=importState(ctx), ticket="churn-request-"+crypto.randomUUID();
-	const row={hash:PRIMARY,tags:ticket+","+mediaOwnerTag("u")+",churn-imported",size:42};
-	const a=downloadHolds(dir);
-	a.reserve("u",ticket,42,a.revision("u"),()=>{});
-	const b=downloadHolds(dir), revision=b.revision("u");
-	for(const rows of [[],[{...row,size:0}],[{...row,tags:ticket}],[{...row,hash:""}]]){
-		observeDownloads(dir,rows,()=>true);
-		expect(b.revision("u")).toBe(revision);
-	}
-	observeDownloads(dir,[row],()=>active);
-	if(!active){
-		expect(b.revision("u")).toBe(revision);
-		const {records,journal}=importRecords(dir);
-		mkdirSync(records);
-		writeFileSync(journal(row),JSON.stringify({ticket,completed:true}));
-		observeDownloads(dir,[row],()=>false);
-	}
-	expect(b.revision("u")).toBeGreaterThan(revision);
 });

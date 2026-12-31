@@ -150,12 +150,22 @@ export function observeDownloads(
   active: (row: Torrent) => boolean,
 ): Map<string, number> {
   if (!existsSync(path.join(dir, "download-holds.sqlite"))) return new Map();
+  // Indexed before the transaction, which other downloads wait for.
+  const byTicket = new Map<string, Torrent[]>();
+  // Unreadable tags might belong to any download, so they never count as absence.
+  let unreadable = !Array.isArray(rows);
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (typeof row?.tags !== "string") {
+      unreadable = true;
+      continue;
+    }
+    const ticket = requestTicket(row);
+    if (ticket) byTicket.set(ticket, [...(byTicket.get(ticket) ?? []), row]);
+  }
   return downloadHolds(dir).observe((ticket, owner) => {
-    if (!Array.isArray(rows)) return "present";
-    const own = rows.filter(row => typeof row?.tags !== "string" || requestTicket(row) === ticket);
-    // Unreadable tags might belong to this download, so they never count as absence.
-    if (own.length === 0) return "absent";
-    return own.some(row => typeof row?.tags === "string" && ownerTagMatches(row.tags, owner) &&
+    const own = byTicket.get(ticket);
+    if (!own) return unreadable ? "present" : "absent";
+    return own.some(row => ownerTagMatches(row.tags, owner) &&
       [row.hash, row.infohash_v1, row.infohash_v2].some(id =>
         typeof id === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(id) && !/^0+$/.test(id)) &&
       typeof row.size === "number" && Number.isFinite(row.size) && row.size > 0 &&
@@ -559,7 +569,6 @@ function legacyKey(row:Torrent) {
 }
 export const failureReceipt=(dir:string,row:Torrent)=>receipt(dir,"failed-"+legacyKey(row));
 export async function snapshot(dir:string,rows:Torrent[],root?:()=>Promise<string>){
-	observeDownloads(dir,rows,(await import("./qbittorrent-activity.js")).isActiveTorrent);
 	if(!statEntry(legacyFile(dir))) migrateLegacyImports(dir,rows,true,queueEntries(rows).some(isDirectDownloadTorrent)?await root?.():undefined);
 }
 export function migrateLegacyImports(dir:string,rows:Torrent[],initialOnly=false,root=DEFAULT_DOWNLOAD_ROOT) {

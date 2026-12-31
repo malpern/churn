@@ -12,7 +12,7 @@ import {
   isDirectDownloadTorrent,
   parseMediaDownloadTag,
 } from "./direct-grab.js";
-import { downloadHolds } from "./download-holds.js";
+import { downloadHolds, IMPORT_RELEASE_MS } from "./download-holds.js";
 import { isCompletedTorrent } from "./download-import.js";
 import {
   createQbittorrentClient,
@@ -525,8 +525,9 @@ export function createDirectImporter(
 	}
 
   /**
-   * Return the space held for an import once the library shows its files. It
-   * works from the saved evidence, so a restart or a failed write only delays it.
+   * Return the space held for an import once the library shows its files. A
+   * completed journal stays true if the files are deleted before a failed write
+   * is retried. Without one, the evidence saved with the hold answers.
    */
   async function settle(torrent: Torrent): Promise<void> {
     const ticket = requestTicket(torrent);
@@ -535,14 +536,17 @@ export function createDirectImporter(
     }
     try {
       const holds = downloadHolds(config.stateDir);
-      const sent = holds.evidence(ticket);
-      if (!sent) {
-        return;
+      if (!readJournal(torrent)?.completed) {
+        const sent = holds.evidence(ticket);
+        if (!sent) {
+          return;
+        }
+        const before = new Map(sent.before.map(([id, fileId]) => [id, fileId ?? undefined]));
+        if (!importLanded(before, await deps.fileIds(sent)) && now() - sent.sentAt < IMPORT_RELEASE_MS) {
+          return;
+        }
       }
-      const before = new Map(sent.before.map(([id, fileId]) => [id, fileId ?? undefined]));
-      if (importLanded(before, await deps.fileIds(sent))) {
-        holds.landed(ticket);
-      }
+      holds.landed(ticket);
     } catch (error) {
       log(`direct import: could not settle held space yet: ${errorMessage(error)}`);
     }
@@ -792,7 +796,7 @@ export function createDirectImporter(
 			const sent = new Set(files.flatMap(file => file.episodeIds ?? [file.movieId!]));
 			if (ticket) downloadHolds(dir).importing(ticket, {...target,
 				before: [...before].filter(([id]) => sent.has(id)).map(([id,old]) => [id,old ?? null]),
-				episodeIds: target.episodeIds.filter(id => sent.has(id))});
+				episodeIds: target.episodeIds.filter(id => sent.has(id)), sentAt: now()});
 			dispatch = remember(torrent, target, before, files,selectionKey(allowed,files));
 		} catch {
 			await fail(hash,name,state,"verification unavailable",true);
@@ -933,6 +937,7 @@ export function createDirectImporter(
 				rmSync(checked(original)+".prior",{force:true});
 				rmSync(checked(original),{force:true});
 				rmSync(budget(original),{force:true});
+				await settle(final);
 				if(!remaining) log(`direct import: ${original.name ?? hash} is in the library`);
 				return;
 			}
