@@ -293,28 +293,43 @@ export async function settleJoined(dir: string, torrents: QbittorrentTorrent[], 
       const { hashes, link, since, folder, tickets } = one;
       const landed = new Map<string, number>();
       const unnamed = new Map<string, number>();
+      const unsized = new Map<string, boolean>();
+      let vague = false;
       for (const record of records) {
-        const source = record?.data?.droppedPath;
-        const size = Number(record?.data?.size);
-        if (record?.eventType !== "downloadFolderImported" || !source || !(size > 0) || !(Date.parse(record.date ?? "") >= since) ||
+        if (record?.eventType !== "downloadFolderImported" || !(Date.parse(record.date ?? "") >= since) ||
           (service === "radarr" ? record.movieId : record.seriesId) !== link.arrId) continue;
         const known = typeof record.downloadId === "string" ? record.downloadId : "";
-        if (!known) unnamed.set(source, size);
-        else if (hashes.includes(normalizeInfoHash(known))) landed.set(source, size);
+        const named = hashes.includes(normalizeInfoHash(known) || "none");
+        if (known && !named) continue;
+        const source = record.data?.droppedPath;
+        const size = Number(record.data?.size);
+        if (!source) vague = true;
+        else if (!(size > 0)) unsized.set(source, named || unsized.get(source) === true);
+        else (named ? landed : unnamed).set(source, size);
       }
-      return { one, hash: hashes[0]!, folder, tickets, landed, unnamed };
+      return { one, hash: hashes[0]!, folder, tickets, landed, unnamed, unsized, vague };
     });
     // Releases can share a folder, so without a download id only the torrent's own
-    // list says which files are its own.
-    const unclear = imports.filter(({ unnamed }) => unnamed.size > 0);
+    // list says which files are its own. It also has the size that a record lacks.
+    const unclear = imports.filter(({ unnamed, unsized }) => unnamed.size + unsized.size > 0);
     const lists = await mapUntil(unclear, 6, timeUp, ({ hash }) => files(hash));
-    for (const [index, { folder, tickets, landed, unnamed }] of unclear.entries()) {
+    for (const [index, one] of unclear.entries()) {
       const members = lists[index];
-      if (!Array.isArray(members)) for (const ticket of tickets) unsettled.add(bare.get(ticket)!);
-      else for (const { name, size } of members) {
-        const source = name ? path.posix.join(folder, name) : "";
-        if (size !== undefined && unnamed.get(source) === size) landed.set(source, size);
+      if (!Array.isArray(members)) {
+        one.vague = true;
+        continue;
       }
+      const { folder, landed, unnamed, unsized } = one;
+      for (const { name, size } of members) {
+        const source = name ? path.posix.join(folder, name) : "";
+        if (size !== undefined && (unnamed.get(source) === size || (size > 0 && unsized.get(source)))) landed.set(source, size);
+        // It may be this file, or one that had its path before.
+        else if (unsized.get(source) === false) one.vague = true;
+      }
+      if ([...unsized].some(([source, named]) => named && !landed.has(source))) one.vague = true;
+    }
+    for (const { tickets, vague } of imports) {
+      if (vague) for (const ticket of tickets) unsettled.add(bare.get(ticket)!);
     }
     for (const { one, landed } of imports) credit(one, landed);
   }));
