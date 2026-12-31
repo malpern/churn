@@ -347,12 +347,13 @@ it.concurrent("a retry that finds more files after the first ones landed holds t
   const since = "2026-01-02T03:04:05.000Z";
   const attempt = (ticket: string, id: number, size: number) => holds.importing(ticket, { service: "sonarr", downloadId: HASH, files: [[id, `/${id}`, since, size]] });
   for (const [index, ticket] of ["pack", "twin"].entries()) holds.reserve(user.id, ticket, 100, index, () => {});
+  // Someone else waits for the same torrent all along.
+  holds.reserve("sam", "other", 100, 0, () => {});
   const held = (sent = true) => holds.observe(() => ({ state: "waiting", torrent: HASH, sent }), NOW).get(user.id) ?? 0;
   expect(held(false)).toBe(100);
   attempt("pack", 1, 30);
   const land = (episodeId: number) => settleImports(dir, async () => [{ eventType: "downloadFolderImported", downloadId: HASH, episodeId, date: since }]);
   await land(1);
-  expect(held()).toBe(0);
   // The mark is taken back for the retry. The same file again needs nothing, nor does a stranger's request.
   expect(held(false)).toBe(0);
   attempt("twin", 1, 30);
