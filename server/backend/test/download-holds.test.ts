@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
@@ -174,6 +174,27 @@ it.concurrent("an overtaken listing joins no requests", context => {
   expect(holds.observe(listing(() => "same"), 3, 1).get("user")).toBe(80);
   expect(holds.observe(listing(ticket => ticket), 4, 4).get("user")).toBe(80);
   expect(holds.observe(listing(() => "same"), 5, 5).get("user")).toBe(40);
+});
+
+it.concurrent("a torrent that seeds after all landed writes nothing", context => {
+  const dir = folder(context);
+  const holds = downloadHolds(dir);
+  const evidence: ImportEvidence = { service: "radarr", downloadId: "a", files: [[7, "/7", "2026-01-02T03:04:05.000Z", 40]] };
+  holds.reserve("user", "ticket", 40, 0, () => {});
+  holds.importing("ticket", evidence);
+  holds.landed([["ticket", evidence, evidence.files]]);
+  const added = NOW - 1000;
+  const see = (asked: number, state: HoldState = "idle") => holds.observe(() => ({ state, torrent: "a", added, size: 40 }), asked);
+  see(NOW);
+  // SQLite counts its commits to the file here.
+  const commits = () => readFileSync(path.join(dir, "download-holds.sqlite")).readUInt32BE(24);
+  const before = commits();
+  for (let poll = 1; poll <= 20; poll++) expect(see(NOW + poll * 5_000)).toEqual(new Map());
+  expect(commits()).toBe(before);
+  // Added again it counts in full, also when an older listing is answered late.
+  const again = NOW + 200_000;
+  expect(holds.observe(() => ({ state: "waiting", torrent: "a", added: again, size: 40 }), again + 2, again + 1).get("user")).toBe(40);
+  expect(holds.observe(() => ({ state: "idle", torrent: "a", added, size: 40 }), again + 3, again - 1).get("user")).toBe(40);
 });
 
 it.concurrent("a refused check leaves the listing unrecorded", context => {
