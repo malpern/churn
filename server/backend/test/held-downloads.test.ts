@@ -5,7 +5,7 @@ import { expect, it, vi } from "vitest";
 import { importState } from "./import-state.js";
 import type { AuthUser, ProfileRecord } from "../src/auth.js";
 import type { AppConfig } from "../src/config.js";
-import { DIRECT_IMPORTED_TAG, grabTorrentDirect, mediaOwnerTag, observeDownloads, removeTorrents, requestTickets } from "../src/direct-grab.js";
+import { DIRECT_IMPORTED_TAG, grabTorrentDirect, mediaOwnerTag, observeDownloads, removeTorrents, requestTickets, returnSpace } from "../src/direct-grab.js";
 import { createDirectImporter, DEFAULT_IMPORT_RETRY_MS, DEFAULT_IMPORT_TIMEOUT_MS, DIRECT_IMPORT_MAX_ATTEMPTS, settleImports, settleJoined, type DirectImporter, type DirectImporterDeps } from "../src/direct-import.js";
 import { createDiskShareService, type UsageSources } from "../src/disk-shares.js";
 import { type ImportEvidence, downloadHolds, IDLE_RELEASE_MS, IDLE_STEP_MS } from "../src/download-holds.js";
@@ -1351,4 +1351,26 @@ it.concurrent("a torrent that stops just short of the end still waits for its im
   home.world.queue = [home.row({ progress: 0.9995, state: "stalledDL" })];
   home.idleFor(IDLE_RELEASE_MS + IDLE_STEP_MS);
   expect(await home.used()).toBe(80);
+});
+
+for (const own of [true, false]) it.concurrent("a finished download is remembered while it is listed, with its own import: " + own, context => {
+  const dir = importState(context);
+  const holds = downloadHolds(dir);
+  holds.reserve(user.id, "churn-request-a", 80, 0, () => {});
+  if (own) holds.importing("churn-request-a", { service: "radarr", downloadId: HASH, files: [[7, "/a", new Date(NOW).toISOString(), 80]] });
+  const row = { hash: HASH, size: 80, progress: 1, state: "stalledUP", added_on: NOW / 1000 - 60, tags: `churn-direct,${mediaOwnerTag(user.id)},churn-request-a` };
+  const before = holds.revision(user.id);
+  returnSpace(dir, row, NOW);
+  expect(holds.reserve(user.id, "stale", 1, before, () => {})).toBe(false);
+  const look = (fields: Partial<QbittorrentTorrent> = {}) => {
+    const doubled = new Set<string>();
+    return [observeDownloads(dir, [{ ...row, ...fields }], isActiveTorrent, NOW, NOW, undefined, doubled).get(user.id) ?? 0, doubled.size];
+  };
+  expect(look()).toEqual([0, 0]);
+  expect(look(active)).toEqual([0, 1]);
+  // Another copy brings all of it again.
+  expect(look({ added_on: NOW / 1000 + 60 })).toEqual([80, 0]);
+  returnSpace(dir, row);
+  expect(look()).toEqual([0, 0]);
+  expect(look(active)).toEqual([0, 0]);
 });
