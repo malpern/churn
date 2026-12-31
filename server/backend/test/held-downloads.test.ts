@@ -280,7 +280,8 @@ it.concurrent("a retry that finds more than was reserved holds all of it", async
   const attempt = (...files: [number, number][]) => holds.importing("pack", { service: "sonarr", downloadId: HASH,
     files: files.map(([id, size]) => [id, `/${id}`, since, size]) });
   // The queue still lists the size it had before.
-  const held = () => holds.observe(() => ({ state: "waiting", torrent: HASH, size: 80 }), NOW).get(user.id);
+  let now = NOW;
+  const held = () => holds.observe(() => ({ state: "waiting", torrent: HASH, size: 80 }), now += 1).get(user.id);
   holds.reserve(user.id, "pack", 80, 0, () => {});
   attempt([1, 60], [2, 20]);
   await settleImports(dir, async () => [{ eventType: "downloadFolderImported", downloadId: HASH, episodeId: 1, date: since }]);
