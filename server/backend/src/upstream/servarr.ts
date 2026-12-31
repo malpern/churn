@@ -334,6 +334,7 @@ export interface ServarrImportRejection {
  */
 export interface ServarrManualImportItem {
   path?: string;
+  size?: number;
   series?: { id?: number };
   movie?: { id?: number };
   episodes?: { id?: number }[];

@@ -116,9 +116,9 @@ export interface GrabQuota {
 /** Names one submission, so its held space can be matched to its torrent. */
 const REQUEST_TAG_PREFIX = "churn-request-";
 
-/** The request tag on a torrent, when space was held for it. */
-export function requestTicket(torrent: QbittorrentTorrent): string | undefined {
-  return splitTags(torrent.tags).find(tag => tag.startsWith(REQUEST_TAG_PREFIX));
+/** The request tags on a torrent. qBittorrent merges those of duplicate requests. */
+export function requestTickets(torrent: QbittorrentTorrent): string[] {
+  return splitTags(torrent.tags).filter(tag => tag.startsWith(REQUEST_TAG_PREFIX));
 }
 
 /**
@@ -140,28 +140,32 @@ export function observeDownloads(
   const listed = Array.isArray(rows);
   for (const row of listed ? rows : []) {
     if (typeof row?.tags !== "string") continue;
-    const ticket = requestTicket(row);
-    if (ticket) byTicket.set(ticket, [...(byTicket.get(ticket) ?? []), row]);
+    for (const ticket of requestTickets(row)) byTicket.set(ticket, [...(byTicket.get(ticket) ?? []), row]);
   }
+  const held = new Set<string>();
   return downloadHolds(dir).observe((ticket, owner) => {
     const own = byTicket.get(ticket);
     if (!own) return listed ? "idle" : "unknown";
-    if (!own.some(active)) return "idle";
-    const counted = own.find(row => ownerTagMatches(row.tags, owner) &&
+    // Two requests of one person for the same torrent need its space once.
+    const known = own.filter(row => ownerTagMatches(row.tags, owner) &&
       [row.hash, row.infohash_v1, row.infohash_v2].some(id =>
-        typeof id === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(id) && !/^0+$/.test(id)) &&
-      typeof row.size === "number" && Number.isFinite(row.size) && row.size > 0 &&
-      active(row));
-    return counted ? { counted: counted.size! } : "waiting";
+        typeof id === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(id) && !/^0+$/.test(id)));
+    const same = known.map(row => JSON.stringify([owner, row.hash ?? row.infohash_v1 ?? row.infohash_v2]));
+    if (same.some(key => held.has(key))) return "duplicate";
+    for (const key of same) held.add(key);
+    const sized = known.filter(row => typeof row.size === "number" && Number.isFinite(row.size) && row.size > 0);
+    const counted = sized.find(active);
+    if (counted) return { state: "counted", size: counted.size! };
+    return { state: own.some(active) ? "waiting" : "idle", ...(sized[0] ? { size: sized[0].size! } : {}) };
   }, now);
 }
 
 /** Return the space held for a download that qBittorrent confirmed it removed. */
 export function releaseRemoved(dir: string, torrent: QbittorrentTorrent): void {
-  const ticket = requestTicket(torrent);
-  if (!ticket || !hasHolds(dir)) return;
+  const tickets = requestTickets(torrent);
+  if (!tickets.length || !hasHolds(dir)) return;
   try {
-    downloadHolds(dir).release([ticket]);
+    downloadHolds(dir).release(tickets);
   } catch {
     // The removal itself succeeded. A missing download's space returns within a day.
   }

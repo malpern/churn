@@ -189,7 +189,8 @@ export function createDiskShareService(
       settled = await settleImports(config.stateDir, sources.history ?? ((service, since) =>
         (service === "radarr" ? radarr : sonarr).getImportsSince(since)));
     } catch {
-      // Reading the holds below decides whether this snapshot can be used.
+      // An import may have landed. Reading the holds below decides the rest.
+      settled = false;
     }
     const [disk, series, movies, torrents] = await Promise.allSettled([
       (sources.disk ?? (() => loadDiskSource(config)))(),
@@ -430,7 +431,7 @@ export function createDiskShareService(
   async function loadUsage(): Promise<UsageSnapshot> {
     const snapshot = await loadSnapshot();
     return snapshot.settled ? snapshot
-      : { ...snapshot, usable: false, detail: snapshot.detail ?? "Could not read import history from Sonarr or Radarr" };
+      : { ...snapshot, usable: false, detail: snapshot.detail ?? "Could not check which downloads were imported" };
   }
 
   async function summary(actor: AuthUser): Promise<DiskShareSummary> {

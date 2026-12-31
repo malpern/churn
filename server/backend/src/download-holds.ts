@@ -14,19 +14,22 @@ export const IDLE_STEP_MS = 10 * 60_000;
 /** Idle time is saved this often, not on every poll. */
 const IDLE_SAVE_MS = 60_000;
 
-/** What one complete queue listing says about a held download. A `counted` size is
- * one the same listing already charges to the owner as an active torrent; "idle"
- * means that it is missing or no longer downloading; "unknown" that the listing
- * could not tell: that time does not count, and what came before it does. */
-export type HoldSighting = { counted: number } | "waiting" | "idle" | "unknown";
+/** What one complete queue listing says about a held download. "counted" means the
+ * same listing already charges it to the owner as an active torrent; "idle" that
+ * it is missing or no longer downloading; "unknown" that the listing could not
+ * tell: that time does not count, and what came before it does; "duplicate" that
+ * another hold already stands for the same torrent. */
+export type HoldState = "counted" | "waiting" | "idle" | "unknown" | "duplicate";
+/** With the torrent's real size, once that is known. */
+export interface HoldSighting { state: HoldState; size?: number }
 
 /** The import of a download, as the arr's history will name it. */
 export interface ImportEvidence {
   service: "sonarr" | "radarr";
   downloadId: string;
-  /** Every movie or episode it should import, from which file, and when that was
-   * first asked for. Earlier imports do not count. */
-  files: [id: number, source: string, since: string][];
+  /** Every movie or episode it should import, from which file, when that was first
+   * asked for (earlier imports do not count), and the size of the file. */
+  files: [id: number, source: string, since: string, size?: number][];
 }
 
 /** Reading must not create the file: most installs never hold anything. */
@@ -44,7 +47,7 @@ export function downloadHolds(dir: string) {
       db.exec(`
         PRAGMA busy_timeout=50;
         BEGIN IMMEDIATE;
-        CREATE TABLE IF NOT EXISTS holds(ticket TEXT PRIMARY KEY, owner TEXT NOT NULL, bytes INTEGER NOT NULL CHECK(bytes>0), idle INTEGER NOT NULL DEFAULT 0, checked INTEGER, import TEXT);
+        CREATE TABLE IF NOT EXISTS holds(ticket TEXT PRIMARY KEY, owner TEXT NOT NULL, bytes INTEGER NOT NULL CHECK(bytes>0), landed INTEGER NOT NULL DEFAULT 0, idle INTEGER NOT NULL DEFAULT 0, checked INTEGER, import TEXT);
         CREATE TABLE IF NOT EXISTS revision(owner TEXT PRIMARY KEY, value INTEGER NOT NULL);
       `);
       const result = fn(db);
@@ -94,13 +97,16 @@ export function downloadHolds(dir: string) {
     /** Every import whose space is still held, read once however many torrents seed. */
     imports: () => transaction(db => db.prepare("SELECT ticket,import FROM holds WHERE import IS NOT NULL").all()
       .map(row => [String(row.ticket), JSON.parse(String(row.import)) as ImportEvidence] as const)),
-    /** The library's own size replaces the held space, unless another attempt was
-     * remembered since its evidence was read. */
-    landed(imports: Iterable<readonly [ticket: string, evidence: ImportEvidence]>) {
+    /** The library's own size replaces the held space, of the whole download or of
+     * the `bytes` that landed so far. Does nothing when another attempt was
+     * remembered since the evidence was read. */
+    landed(imports: Iterable<readonly [ticket: string, evidence: ImportEvidence, bytes?: number]>) {
       transaction(db => {
-        for (const [ticket, evidence] of imports) {
-          const owner = db.prepare("DELETE FROM holds WHERE ticket=? AND import=? RETURNING owner")
-            .get(ticket, JSON.stringify(evidence))?.owner;
+        for (const [ticket, evidence, bytes] of imports) {
+          const seen = JSON.stringify(evidence);
+          const owner = (bytes === undefined
+            ? db.prepare("DELETE FROM holds WHERE ticket=? AND import=? RETURNING owner").get(ticket, seen)
+            : db.prepare("UPDATE holds SET landed=? WHERE ticket=? AND import=? AND landed<>? RETURNING owner").get(bytes, ticket, seen, bytes))?.owner;
           if (owner !== undefined) changed(db, String(owner));
         }
       });
@@ -115,14 +121,20 @@ export function downloadHolds(dir: string) {
       });
     },
     /** Records a listing and returns the bytes per owner that it does not count. */
-    observe(sighting: (ticket: string, owner: string) => HoldSighting, now = Date.now()): Map<string, number> {
+    observe(sighting: (ticket: string, owner: string) => HoldSighting | HoldState, now = Date.now()): Map<string, number> {
       return transaction(db => {
         const outstanding = new Map<string, number>();
         const remove = db.prepare("DELETE FROM holds WHERE ticket=?");
         const mark = db.prepare("UPDATE holds SET idle=?, checked=? WHERE ticket=?");
-        for (const row of db.prepare("SELECT ticket,owner,bytes,idle,checked FROM holds").all()) {
+        for (const row of db.prepare("SELECT ticket,owner,bytes,landed,idle,checked FROM holds ORDER BY rowid").all()) {
           const owner = String(row.owner);
-          const seen = sighting(String(row.ticket), owner);
+          const sighted = sighting(String(row.ticket), owner);
+          const { state: seen, size } = typeof sighted === "string" ? { state: sighted, size: undefined } : sighted;
+          if (seen === "duplicate") {
+            remove.run(row.ticket!);
+            changed(db, owner);
+            continue;
+          }
           if (seen === "idle") {
             const since = row.checked === null ? undefined : now - Number(row.checked);
             const idle = Number(row.idle) + Math.min(Math.max(since ?? 0, 0), IDLE_STEP_MS);
@@ -135,12 +147,14 @@ export function downloadHolds(dir: string) {
           } else if (row.checked !== null || (seen !== "unknown" && row.idle !== 0)) {
             mark.run(seen === "unknown" ? row.idle! : 0, null, row.ticket!);
           }
-          if (typeof seen !== "object") {
-            outstanding.set(owner, (outstanding.get(owner) ?? 0) + Number(row.bytes));
-          } else if (seen.counted !== row.bytes) {
-            // The torrent's real size, which still holds once it has finished.
-            db.prepare("UPDATE holds SET bytes=? WHERE ticket=?").run(seen.counted, row.ticket!);
+          if (size !== undefined && size !== row.bytes) {
+            // It still holds once the torrent has finished.
+            db.prepare("UPDATE holds SET bytes=? WHERE ticket=?").run(size, row.ticket!);
             changed(db, owner);
+          }
+          if (seen !== "counted") {
+            const left = Math.max(0, (size ?? Number(row.bytes)) - Number(row.landed));
+            if (left > 0) outstanding.set(owner, (outstanding.get(owner) ?? 0) + left);
           }
         }
         return outstanding;
