@@ -10,6 +10,7 @@ import {
   requestTickets,
   releaseRemoved as returnSpace,
   isDirectDownloadTorrent,
+  ownerTagMatches,
   parseMediaDownloadTag,
 } from "./direct-grab.js";
 import {
@@ -222,22 +223,24 @@ export function importLanded(
 /**
  * True when a history record is this download's own import of one file. The arr
  * leaves out the download id when it did not start the download itself; the
- * source path then names the file. That settles every download that waits for the
- * same path and the same movie or episode, on purpose, also when a later download
- * reused the path: a path holds one file. Whatever import of it is still queued can
- * only bring in that file again, in place of the one the library has now, so it
- * needs no more space. Without a path, the record names a file only when it is the
- * only one expected for that movie or episode.
+ * source path then names the file. A path holds one file, so downloads of one
+ * size that wait for the same path and the same movie or episode have it between
+ * them, and one record settles them all. If they differ in size, the path was
+ * reused, and only the size on the record says whose import it was (`reused`).
+ * Without a path, the record names a file only when it is the only one expected
+ * for that movie or episode.
  */
 function isImportOf(
   record: ServarrHistoryRecord,
   sent: ImportEvidence,
-  [id, source, since]: ImportEvidence["files"][number],
+  [id, source, since, size]: ImportEvidence["files"][number],
+  reused: boolean,
 ): boolean {
   const path = record.data?.droppedPath;
   const known = typeof record.downloadId === "string" ? record.downloadId : "";
   return Date.parse(record.date ?? "") >= Date.parse(since) &&
     (!known || normalizeInfoHash(known) === sent.downloadId) &&
+    (known !== "" || !reused || (size !== undefined && Number(record.data?.size) === size)) &&
     (path ? path === source : Boolean(known) && sent.files.filter((file) => file[0] === id).length === 1);
 }
 
@@ -282,9 +285,16 @@ export async function settleImports(dir: string, history: ImportHistory): Promis
         imported.set(id, [...(imported.get(id) ?? []), record]);
       }
     }
+    const waiting = Map.groupBy(own.flatMap(([, { downloadId, files }]) => files.map(([id, source, , size]) =>
+      ({ key: JSON.stringify([id, source]), downloadId, size }))), ({ key }) => key);
+    const reused = ([id, source]: ImportEvidence["files"][number]) => {
+      const same = waiting.get(JSON.stringify([id, source])) ?? [];
+      return same.some((one) => one.downloadId !== same[0]!.downloadId) &&
+        same.some((one) => one.size === undefined || one.size !== same[0]!.size);
+    };
     for (const [ticket, evidence, owner] of own) {
       const arrived = evidence.files.filter((file) => file[4] ||
-        imported.get(file[0])?.some((record) => isImportOf(record, evidence, file)));
+        imported.get(file[0])?.some((record) => isImportOf(record, evidence, file, reused(file))));
       if (arrived.length > 0) {
         landed.push([ticket, evidence, arrived]);
       }
@@ -295,6 +305,50 @@ export async function settleImports(dir: string, history: ImportHistory): Promis
       unsettled.add(owner);
     }
   }
+  return unsettled;
+}
+
+/**
+ * Return the space of requests that joined a torrent whose import was sent before
+ * them, for which nothing was saved: it can be older than these records. The
+ * history says how much came from that torrent since it was added. Returns the
+ * owners for whom it could not be read.
+ */
+export async function settleJoined(dir: string, torrents: QbittorrentTorrent[], history: ImportHistory): Promise<Set<string>> {
+  const unsettled = new Set<string>();
+  const holds = downloadHolds(dir);
+  const bare = hasHolds(dir) ? holds.bare() : new Map<string, string>();
+  const joined = (bare.size ? torrents : []).flatMap((torrent) => {
+    if (typeof torrent?.tags !== "string" || !torrent.tags.split(",").some((tag) => tag.trim() === DIRECT_IMPORTED_TAG)) return [];
+    const link = parseMediaDownloadTag(torrent.tags);
+    const { added_on: added, content_path: folder } = torrent;
+    const tickets = requestTickets(torrent).filter((ticket) => bare.has(ticket) && ownerTagMatches(torrent.tags, bare.get(ticket)!));
+    return link && added && added > 0 && folder && tickets.length ? [{ torrent, link, since: added * 1000, folder, tickets }] : [];
+  });
+  await Promise.all((["sonarr", "radarr"] as const).map(async (service) => {
+    const own = joined.filter(({ link }) => (link.kind === "movie") === (service === "radarr"));
+    if (own.length === 0) return;
+    const records = await history(service, new Date(Math.min(...own.map(({ since }) => since))).toISOString()).catch(() => undefined);
+    for (const { torrent, link, since, folder, tickets } of own) {
+      if (!Array.isArray(records)) {
+        for (const ticket of tickets) unsettled.add(bare.get(ticket)!);
+        continue;
+      }
+      const hashes = [torrent.hash, torrent.infohash_v1, torrent.infohash_v2].map(normalizeInfoHash).filter(Boolean);
+      // One file can hold several episodes, and can have been imported twice.
+      const sizes = new Map<string, number>();
+      for (const record of records) {
+        const source = record?.data?.droppedPath;
+        const size = Number(record?.data?.size);
+        if (record?.eventType !== "downloadFolderImported" || !source || !(size > 0) || !(Date.parse(record.date ?? "") >= since) ||
+          (service === "radarr" ? record.movieId : record.seriesId) !== link.arrId) continue;
+        const known = typeof record.downloadId === "string" ? record.downloadId : "";
+        if (known ? hashes.includes(normalizeInfoHash(known)) : source === folder || source.startsWith(`${folder}/`)) sizes.set(source, size);
+      }
+      const bytes = [...sizes.values()].reduce((sum, size) => sum + size, 0);
+      if (bytes > 0) for (const ticket of tickets) holds.credit(ticket, bytes);
+    }
+  }));
   return unsettled;
 }
 
