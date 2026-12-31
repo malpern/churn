@@ -317,7 +317,7 @@ export function createDirectImporter(
   }
 
   /** Save which import would return the space held for this download. */
-  function rememberImport(hash: string, torrent: QbittorrentTorrent, service: ArrServiceId, files: DirectImportFile[], sizes: Map<string, number>): void {
+  function rememberImport(hash: string, torrent: QbittorrentTorrent, service: ArrServiceId, title: number, files: DirectImportFile[], sizes: Map<string, number>): void {
     const tickets = requestTickets(torrent);
     if (!tickets.length || !hasHolds(config.stateDir)) {
       return;
@@ -327,6 +327,7 @@ export function createDirectImporter(
     const evidence: ImportEvidence = {
       service,
       downloadId: hash,
+      title,
       files: files.flatMap((file) =>
         (file.episodeIds ?? (file.movieId ? [file.movieId] : [])).map((id): ImportEvidence["files"][number] =>
           [id, file.path, since, sizes.get(file.path)])),
@@ -402,7 +403,7 @@ export function createDirectImporter(
       before = await deps.fileIds(target);
       try {
         // Without it, nothing could tell that this import landed.
-        rememberImport(hash, torrent, service, files, sizes);
+        rememberImport(hash, torrent, service, target.arrId, files, sizes);
       } catch (error) {
         // Nothing is wrong with the download, so this does not use up an attempt.
         log(`direct import: ${name} waits, could not save its import: ${errorMessage(error)}`);

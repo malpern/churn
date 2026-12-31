@@ -11,6 +11,9 @@ import type { DatabaseSync } from "node:sqlite";
 export const IDLE_RELEASE_MS = 24 * 60 * 60_000;
 /** The most idle time one listing can add, so an outage does not count as idle. */
 export const IDLE_STEP_MS = 10 * 60_000;
+/** A request can join a torrent whose import was sent before it, which leaves no
+ * evidence here. This is long enough to know that none will come. */
+export const JOINED_RELEASE_MS = 30 * 60_000;
 /** Idle time is saved this often, not on every poll. */
 const IDLE_SAVE_MS = 60_000;
 
@@ -27,6 +30,8 @@ export interface HoldSighting { state: HoldState; size?: number; torrent?: strin
 export interface ImportEvidence {
   service: "sonarr" | "radarr";
   downloadId: string;
+  /** The movie or series, as the library lists it. */
+  title?: number;
   /** Every movie or episode it should import, from which file, when that was first
    * asked for (earlier imports do not count), the size of the file, and whether
    * the history has shown it: a later answer may leave it out. */
@@ -60,7 +65,7 @@ export function downloadHolds(dir: string) {
       db.exec(`
         PRAGMA busy_timeout=50;
         BEGIN IMMEDIATE;
-        CREATE TABLE IF NOT EXISTS holds(ticket TEXT PRIMARY KEY, owner TEXT NOT NULL, bytes INTEGER NOT NULL CHECK(bytes>0), landed INTEGER NOT NULL DEFAULT 0, idle INTEGER NOT NULL DEFAULT 0, checked INTEGER, asked INTEGER, import TEXT);
+        CREATE TABLE IF NOT EXISTS holds(ticket TEXT PRIMARY KEY, owner TEXT NOT NULL, bytes INTEGER NOT NULL CHECK(bytes>0), landed INTEGER NOT NULL DEFAULT 0, idle INTEGER NOT NULL DEFAULT 0, checked INTEGER, asked INTEGER, sent INTEGER, import TEXT);
         CREATE TABLE IF NOT EXISTS joined(ticket TEXT PRIMARY KEY, hold TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS landed(id INTEGER PRIMARY KEY, torrent TEXT NOT NULL UNIQUE);
         CREATE TABLE IF NOT EXISTS revision(owner TEXT PRIMARY KEY, value INTEGER NOT NULL);
@@ -122,13 +127,13 @@ export function downloadHolds(dir: string) {
         changed(db, owner);
       });
     },
-    /** Remember an import before it is sent. A retry adds to the attempts before
+    /** Remember an import before it is sent, which starts the idle time again. A retry adds to the attempts before
      * it, since each may bring in a part of the download. */
     importing(ticket: string, evidence: ImportEvidence) {
       transaction(db => {
         const hold = holdOf(db, ticket);
         const saved = db.prepare("SELECT import FROM holds WHERE ticket=?").get(hold)?.import;
-        db.prepare("UPDATE holds SET import=? WHERE ticket=?")
+        db.prepare("UPDATE holds SET import=?, idle=0, checked=NULL WHERE ticket=?")
           .run(JSON.stringify(saved ? union(JSON.parse(String(saved)) as ImportEvidence, evidence) : evidence), hold);
       });
     },
@@ -181,7 +186,7 @@ export function downloadHolds(dir: string) {
         const landed = db.prepare("SELECT 1 FROM landed WHERE torrent=?");
         const forget = db.prepare("DELETE FROM landed WHERE torrent=?");
         const mark = db.prepare("UPDATE holds SET idle=?, checked=? WHERE ticket=?");
-        const rows = db.prepare("SELECT ticket,owner,bytes,landed,idle,checked,asked,import FROM holds ORDER BY rowid").all();
+        const rows = db.prepare("SELECT ticket,owner,bytes,landed,idle,checked,asked,sent,import FROM holds ORDER BY rowid").all();
         const joined = Map.groupBy(db.prepare("SELECT ticket,hold FROM joined").all(), row => String(row.hold));
         const look = (row: (typeof rows)[number]): HoldSighting => {
           const owner = String(row.owner);
@@ -237,11 +242,14 @@ export function downloadHolds(dir: string) {
           if (hash !== undefined && !sent) {
             // Added again since: this one still has its import ahead.
             forget.run(hash);
-          } else if (hash !== undefined && row.import === null && landed.get(hash)) {
-            // It joined a torrent that the library has already.
+          }
+          // It joined a torrent that the library has already, or must have by now.
+          const alone = hash !== undefined && sent === true && row.import === null;
+          if (alone && (landed.get(hash) || (row.sent !== null && now - Number(row.sent) >= JOINED_RELEASE_MS))) {
             end(db, String(row.ticket));
             continue;
           }
+          if (alone !== (row.sent !== null)) db.prepare("UPDATE holds SET sent=? WHERE ticket=?").run(alone ? now : null, row.ticket!);
           if (row.asked !== asked) order.run(asked, row.ticket!);
           if (seen === "idle") {
             const since = row.checked === null ? undefined : now - Number(row.checked);
