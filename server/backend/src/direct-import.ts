@@ -258,14 +258,15 @@ export async function settleImports(dir: string, history: ImportHistory): Promis
  * history says how much came from that torrent since it was added. Returns the
  * owners for whom it could not be read.
  */
-export async function settleJoined(dir: string, torrents: QbittorrentTorrent[], history: ImportHistory): Promise<Set<string>> {
+export async function settleJoined(dir: string, torrents: QbittorrentTorrent[], history: ImportHistory,
+  files: (hash: string) => Promise<QbittorrentTorrentFile[]>): Promise<Set<string>> {
   const unsettled = new Set<string>();
   const holds = downloadHolds(dir);
   const bare = hasHolds(dir) ? holds.bare() : new Map<string, string>();
   const joined = (bare.size ? torrents : []).flatMap((torrent) => {
     if (typeof torrent?.tags !== "string" || !torrent.tags.split(",").some((tag) => tag.trim() === DIRECT_IMPORTED_TAG)) return [];
     const link = parseMediaDownloadTag(torrent.tags);
-    const { added_on: added, content_path: folder } = torrent;
+    const { added_on: added, save_path: folder } = torrent;
     const tickets = requestTickets(torrent).filter((ticket) => bare.has(ticket) && ownerTagMatches(torrent.tags, bare.get(ticket)!));
     return link && added && added > 0 && folder && tickets.length ? [{ torrent, link, since: added * 1000, folder, tickets }] : [];
   });
@@ -279,18 +280,26 @@ export async function settleJoined(dir: string, torrents: QbittorrentTorrent[], 
         continue;
       }
       const hashes = [torrent.hash, torrent.infohash_v1, torrent.infohash_v2].map(normalizeInfoHash).filter(Boolean);
-      // One file can hold several episodes, and can have been imported twice.
-      const sizes = new Map<string, number>();
+      const landed = new Map<string, number>();
+      const unnamed = new Map<string, number>();
       for (const record of records) {
         const source = record?.data?.droppedPath;
         const size = Number(record?.data?.size);
         if (record?.eventType !== "downloadFolderImported" || !source || !(size > 0) || !(Date.parse(record.date ?? "") >= since) ||
           (service === "radarr" ? record.movieId : record.seriesId) !== link.arrId) continue;
         const known = typeof record.downloadId === "string" ? record.downloadId : "";
-        if (known ? hashes.includes(normalizeInfoHash(known)) : source === folder || source.startsWith(`${folder}/`)) sizes.set(source, size);
+        if (!known) unnamed.set(source, size);
+        else if (hashes.includes(normalizeInfoHash(known))) landed.set(source, size);
       }
-      const bytes = [...sizes.values()].reduce((sum, size) => sum + size, 0);
-      if (bytes > 0) for (const ticket of tickets) holds.credit(ticket, bytes);
+      // Releases can share a folder, so without a download id only the torrent's
+      // own list says which files are its own.
+      const members = unnamed.size ? await files(hashes[0]!).catch(() => undefined) : [];
+      if (!Array.isArray(members)) for (const ticket of tickets) unsettled.add(bare.get(ticket)!);
+      else for (const { name, size } of members) {
+        const source = name ? path.posix.join(folder, name) : "";
+        if (size !== undefined && unnamed.get(source) === size) landed.set(source, size);
+      }
+      if (landed.size > 0) for (const ticket of tickets) holds.credit(ticket, landed);
     }
   }));
   return unsettled;

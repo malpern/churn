@@ -15,7 +15,7 @@ import { createLibraryScanWatcher } from "../src/library-scan.js";
 import { claimMediaAttribution, createMediaAttributionStore } from "../src/media-attribution.js";
 import { isActiveTorrent } from "../src/qbittorrent-activity.js";
 import type { ServarrHistoryRecord } from "../src/upstream/servarr.js";
-import type { QbittorrentAddTorrentInput, QbittorrentTorrent } from "../src/upstream/qbittorrent.js";
+import type { QbittorrentAddTorrentInput, QbittorrentTorrent, QbittorrentTorrentFile } from "../src/upstream/qbittorrent.js";
 
 // All tests here start at once, so the time of each includes that of the others.
 vi.setConfig({ testTimeout: 30_000 });
@@ -42,6 +42,7 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
   const world = { queue: [] as QbittorrentTorrent[], librarySize: 0, offline: false, untaggable: false, tags: [] as string[], duringSnapshot: () => {} };
   const scans: unknown[] = [];
   const library = { file: 4 as number | undefined, status: "started", landed: [] as ServarrHistoryRecord[], offline: [] as string[], duringHistory: () => {},
+    files: [{ name: "Dune.mkv", size: 80 }] as QbittorrentTorrentFile[],
     fileIds: undefined as UsageSources["fileIds"] | undefined, wait: (() => new Promise(() => {})) as UsageSources["wait"] };
   // Typed in full, so a new upstream call cannot reach the network from here.
   const sources: UsageSources = {
@@ -61,6 +62,7 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
       if (library.offline.includes(service)) throw new Error("offline");
       return library.landed;
     },
+    files: async () => { if (library.offline.includes("files")) throw new Error("offline"); return library.files; },
     fileIds: async target => library.fileIds?.(target) ?? new Map([[7, library.file]]),
     now: () => time.now,
     wait: (ms, signal) => library.wait(ms, signal),
@@ -114,7 +116,7 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
   const importer = (log: string[] = [], history = sources.history) => {
     const deps: DirectImporterDeps = {
       fileNames: async () => ["Dune.mkv"],
-      preview: async () => [{ path: "/data/churn-movies/Dune.mkv", size: 80, movie: { id: 7 } }],
+      preview: async () => [{ path: "/data/churn-movies/Dune.mkv", size: world.queue[0]?.size ?? 80, movie: { id: 7 } }],
       start: async () => ({ id: 1, status: "queued" }),
       command: async () => ({ id: 1, status: library.status }),
       fileIds: async () => new Map([[7, library.file]]),
@@ -125,7 +127,7 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
   const land = () => {
     library.file = 9;
     library.status = "completed";
-    library.landed = [{ eventType: "downloadFolderImported", movieId: 7, data: { droppedPath: "/data/churn-movies/Dune.mkv", size: "80" }, date: new Date(time.now).toISOString() }];
+    library.landed = [{ eventType: "downloadFolderImported", movieId: 7, data: { droppedPath: "/data/churn-movies/Dune.mkv", size: String(world.queue[0]?.size ?? 80) }, date: new Date(time.now).toISOString() }];
     world.librarySize = 80;
   };
   const poll = async (importer: DirectImporter) => { const { size = 80 } = world.queue[0] ?? {}; await importer.poll([row({ size })]); world.queue = [row({ size })]; };
@@ -248,23 +250,47 @@ it.concurrent("a joined request is credited file by file, as each import shows u
   const dir = importState(context);
   const holds = downloadHolds(dir);
   holds.reserve(user.id, "churn-request-late", 100, 0, () => {});
-  const pack = { hash: HASH, added_on: NOW / 1000, content_path: "/tv/pack", size: 100, progress: 1, state: "stalledUP",
+  // Two releases of one series are in the same folder. The other one has file x.
+  const pack = { hash: HASH, added_on: NOW / 1000, save_path: "/tv", content_path: "/tv/pack", size: 100, progress: 1, state: "stalledUP",
     tags: `churn-direct,churn-series-5,${mediaOwnerTag(user.id)},churn-request-late,${DIRECT_IMPORTED_TAG}` };
-  const file = (episodeId: number, name: string, size: number) => ({ eventType: "downloadFolderImported", seriesId: 5, episodeId,
-    date: new Date(NOW).toISOString(), data: { droppedPath: `/tv/pack/${name}`, size: String(size) } });
-  // One file holds two episodes. A later answer can leave out what an earlier one had.
-  for (const [records, left] of [
-    [[file(1, "a", 30), file(2, "a", 30)], 70], [[file(1, "a", 30), file(3, "b", 40)], 30], [[file(3, "b", 40)], 30],
-    [[file(1, "a", 30), file(3, "b", 40), file(4, "c", 30)], 0],
+  const files = async () => [["a", 30], ["b", 40], ["c", 30]].map(([name, size]) => ({ name: `pack/${name}`, size: Number(size) }));
+  const file = (episodeId: number, name: string, size: number, downloadId?: string) => ({ eventType: "downloadFolderImported", seriesId: 5, episodeId,
+    ...(downloadId ? { downloadId } : {}), date: new Date(NOW).toISOString(), data: { droppedPath: `/tv/pack/${name}`, size: String(size) } });
+  const left = () => observeDownloads(dir, [pack], isActiveTorrent, NOW).get(user.id) ?? 0;
+  for (const [records, bytes] of [
+    [[file(8, "x", 30), file(1, "a", 31)], 100],
+    // One file holds two episodes. Answers can each show another part.
+    [[file(1, "a", 30), file(2, "a", 30)], 70], [[file(3, "b", 40)], 30], [[file(1, "a", 30)], 30],
+    [[file(4, "c", 30, HASH)], 0],
   ] as const) {
-    await settleJoined(dir, [pack], async () => [...records]);
-    expect(observeDownloads(dir, [pack], isActiveTorrent, NOW).get(user.id) ?? 0).toBe(left);
+    await settleJoined(dir, [pack], async () => [...records], files);
+    expect(left()).toBe(bytes);
   }
   // An import of its own starts from nothing, and room counted before that is gone.
   const before = holds.revision(user.id);
   holds.importing("churn-request-late", { service: "sonarr", downloadId: HASH, files: [[9, "/tv/pack/d", new Date(NOW).toISOString(), 30]] });
   expect(holds.reserve(user.id, "stale", 1, before, () => {})).toBe(false);
-  expect(observeDownloads(dir, [pack], isActiveTorrent, NOW).get(user.id)).toBe(100);
+  expect(left()).toBe(100);
+});
+
+it.concurrent("a retry that finds more than was reserved holds all of it", async context => {
+  const dir = importState(context);
+  const holds = downloadHolds(dir);
+  const since = "2026-01-02T03:04:05.000Z";
+  const attempt = (...files: [number, number][]) => holds.importing("pack", { service: "sonarr", downloadId: HASH,
+    files: files.map(([id, size]) => [id, `/${id}`, since, size]) });
+  // The queue still lists the size it had before.
+  let now = NOW;
+  const held = () => holds.observe(() => ({ state: "waiting", torrent: HASH, size: 80 }), now += 1).get(user.id);
+  holds.reserve(user.id, "pack", 80, 0, () => {});
+  attempt([1, 60], [2, 20]);
+  await settleImports(dir, async () => [{ eventType: "downloadFolderImported", downloadId: HASH, episodeId: 1, date: since }]);
+  expect(held()).toBe(20);
+  const before = holds.revision(user.id);
+  attempt([3, 70]);
+  expect(holds.reserve(user.id, "stale", 1, before, () => {})).toBe(false);
+  expect(held()).toBe(90);
+  expect(held()).toBe(90);
 });
 
 it.concurrent("adds up files that separate history answers show", async context => {
@@ -426,10 +452,14 @@ it.concurrent("a request on a torrent that was imported before any records needs
     home.library.landed = [other];
     expect(await home.used()).toBe(155);
   }
-  home.library.offline = ["radarr"];
-  expect(await home.quota.summary(user)).toMatchObject({ state: "unavailable" });
-  home.library.offline = [];
+  home.library.files = [{ name: "Dune/a.mkv", size: 75 }, { name: "Dune/a.nfo", size: 5 }];
   home.library.landed = [record(), record({ downloadId: HASH.toUpperCase() })];
+  for (const service of ["radarr", "files"]) {
+    home.library.offline = [service];
+    home.library.landed = service === "files" ? [record()] : home.library.landed;
+    expect(await home.quota.summary(user)).toMatchObject({ state: "unavailable" });
+  }
+  home.library.offline = [];
   // Five bytes of extras are not in the library.
   expect(await home.used()).toBe(80);
   await home.agrees();
