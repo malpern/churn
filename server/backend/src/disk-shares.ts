@@ -101,6 +101,7 @@ export interface UsageSources {
   movies: ReturnType<typeof createArrClient>["listMovies"];
   torrents: ReturnType<typeof createQbittorrentClient>["getTorrents"];
   history: ImportHistory;
+  now: () => number;
   /** Asks Sonarr or Radarr to scan the folder of a finished download. */
   scan: (service: "sonarr" | "radarr", command: Record<string, unknown> & { name: string }) => Promise<unknown>;
 }
@@ -129,6 +130,7 @@ export function createDiskShareService(
   const { config, attribution, profiles, onWarning, sources = {} } = options;
   const filePath = path.join(config.stateDir, DISK_SHARES_FILENAME);
   const settings = loadSettings(filePath, onWarning);
+  const clock = sources.now ?? Date.now;
   const reserved = new Map<string, number>();
   const scanRequests = new Map<string, number>();
   const warned = new Set<string>();
@@ -208,7 +210,7 @@ export function createDiskShareService(
       scanKey: string,
     ): void => {
       const last = scanRequests.get(scanKey);
-      const now = Date.now();
+      const now = clock();
       if (last !== undefined && now - last < SCAN_RETRY_MS) {
         return;
       }
@@ -322,7 +324,7 @@ export function createDiskShareService(
     let held = new Map<string, number>();
     try {
       held = observeDownloads(config.stateDir,
-        torrents.status === "fulfilled" ? torrents.value : undefined, isActiveTorrent);
+        torrents.status === "fulfilled" ? torrents.value : undefined, isActiveTorrent, clock());
     } catch {
       holdsReadable = false;
       detail ??= "Could not read the space held for downloads";
