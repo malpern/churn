@@ -242,13 +242,13 @@ export function downloadHolds(dir: string) {
         for (const ticket of tickets) end(db, holdOf(db, ticket));
       });
     },
-    /** Records a listing and returns the bytes per owner that it does not count,
-     * less those that both it and the library count.
+    /** Records a listing and returns the bytes per owner that it does not count.
+     * `doubled` gets the owners of whom it and the library may count a part twice.
      * `asked` is when the listing was requested: one that was overtaken by a later
      * one changes nothing that the later one found. Two requested in the same
      * millisecond have no order, so the larger size stands. `check` gets the
      * generation first, and throws to leave everything as it is. */
-    observe(sighting: (ticket: string, owner: string) => HoldSighting | HoldState, now: number, asked = now, check?: (generation: number) => void): Map<string, number> {
+    observe(sighting: (ticket: string, owner: string) => HoldSighting | HoldState, now: number, asked = now, check?: (generation: number) => void, doubled = new Set<string>()): Map<string, number> {
       return transaction(db => {
         check?.(generation(db));
         const order = db.prepare("UPDATE holds SET asked=? WHERE ticket=?");
@@ -292,7 +292,8 @@ export function downloadHolds(dir: string) {
           const [one, other] = [credited(first.credit), credited(row.credit)];
           const credit = known ? undefined : other ? addCredit(one, other) : one;
           first.credit = credit ? JSON.stringify(credit) : null;
-          first.landed = known ? Math.max(Number(first.landed), Number(row.landed), total(arrivals(known))) : total(new Map(credit?.files));
+          // What a bare request was credited with is no part of an import.
+          first.landed = known ? total(arrivals(known)) : total(new Map(credit?.files));
           first.bytes = Math.max(Number(first.bytes), Number(row.bytes), known ? needed(first.landed, known) : 0);
           first.idle = Math.min(Number(first.idle), Number(row.idle));
           first.checked = null;
@@ -311,11 +312,12 @@ export function downloadHolds(dir: string) {
             : Math.max(sight.size, needed(Number(row.landed), JSON.parse(String(row.import)) as ImportEvidence));
           const owner = String(row.owner);
           // The library counts what landed, and the listing an active torrent, which
-          // can be less than is known. Together they can also count a part twice, which
-          // this takes off again.
+          // can be less than is known. Together they can also count a part twice: nobody
+          // can tell, since what landed may be gone from the library by now.
           const charge = (bytes: number) => {
             const left = bytes - Number(row.landed) - (seen === "counted" ? sight.size ?? bytes : 0);
-            if (left > 0 || (left < 0 && seen === "counted")) outstanding.set(owner, (outstanding.get(owner) ?? 0) + left);
+            if (left < 0 && seen === "counted" && Number(row.landed) > 0) doubled.add(owner);
+            if (left > 0) outstanding.set(owner, (outstanding.get(owner) ?? 0) + left);
           };
           if (overtaken(row, sight)) {
             charge(Number(row.bytes));

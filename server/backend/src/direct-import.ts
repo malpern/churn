@@ -316,18 +316,28 @@ export async function settleJoined(dir: string, torrents: QbittorrentTorrent[], 
     const link = parseMediaDownloadTag(torrent.tags);
     const { added_on: added, save_path: folder } = torrent;
     const tickets = requestTickets(torrent).filter((ticket) => bare.has(ticket) && ownerTagMatches(torrent.tags, bare.get(ticket)!));
-    return link && added && added > 0 && folder && tickets.length ? [{ torrent, link, since: added * 1000, folder, tickets }] : [];
+    const hashes = [torrent.hash, torrent.infohash_v1, torrent.infohash_v2].map(normalizeInfoHash).filter(Boolean);
+    return link && added && added > 0 && folder && tickets.length ? [{ hashes, link, since: added * 1000, folder, tickets }] : [];
   });
   await Promise.all((["sonarr", "radarr"] as const).map(async (service) => {
     const own = joined.filter(({ link }) => (link.kind === "movie") === (service === "radarr"));
     if (own.length === 0) return;
+    const credit = ({ hashes, since, tickets }: (typeof own)[number], landed: ReadonlyMap<string, number>) => {
+      for (const ticket of tickets) {
+        if (!holds.credit(ticket, `${hashes[0]} ${since}`, landed, asked)) unsettled.add(bare.get(ticket)!);
+      }
+    };
     const records = await history(service, new Date(Math.min(...own.map(({ since }) => since))).toISOString()).catch(() => undefined);
     if (!Array.isArray(records)) {
-      for (const ticket of own.flatMap(({ tickets }) => tickets)) unsettled.add(bare.get(ticket)!);
+      for (const one of own) {
+        // What another copy brought in is no longer true, whatever this one did.
+        credit(one, new Map());
+        for (const ticket of one.tickets) unsettled.add(bare.get(ticket)!);
+      }
       return;
     }
-    const imports = own.map(({ torrent, link, since, folder, tickets }) => {
-      const hashes = [torrent.hash, torrent.infohash_v1, torrent.infohash_v2].map(normalizeInfoHash).filter(Boolean);
+    const imports = own.map((one) => {
+      const { hashes, link, since, folder, tickets } = one;
       const landed = new Map<string, number>();
       const unnamed = new Map<string, number>();
       for (const record of records) {
@@ -339,7 +349,7 @@ export async function settleJoined(dir: string, torrents: QbittorrentTorrent[], 
         if (!known) unnamed.set(source, size);
         else if (hashes.includes(normalizeInfoHash(known))) landed.set(source, size);
       }
-      return { hash: hashes[0]!, since, folder, tickets, landed, unnamed };
+      return { one, hash: hashes[0]!, folder, tickets, landed, unnamed };
     });
     // Releases can share a folder, so without a download id only the torrent's own
     // list says which files are its own.
@@ -353,11 +363,7 @@ export async function settleJoined(dir: string, torrents: QbittorrentTorrent[], 
         if (size !== undefined && unnamed.get(source) === size) landed.set(source, size);
       }
     }
-    for (const { hash, since, tickets, landed } of imports) {
-      for (const ticket of tickets) {
-        if (!holds.credit(ticket, `${hash} ${since}`, landed, asked)) unsettled.add(bare.get(ticket)!);
-      }
-    }
+    for (const { one, landed } of imports) credit(one, landed);
   }));
   return unsettled;
 }
