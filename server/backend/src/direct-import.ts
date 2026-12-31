@@ -210,7 +210,7 @@ export async function settleImports(dir: string, history: ImportHistory): Promis
   }
   const holds = downloadHolds(dir);
   const sent = holds.imports();
-  const landed: [ticket: string, evidence: ImportEvidence, bytes?: number][] = [];
+  const landed: Parameters<typeof holds.landed>[0] & unknown[] = [];
   // One request per service, however many imports are outstanding.
   await Promise.all((["sonarr", "radarr"] as const).map(async (service) => {
     const own = sent.filter(([, evidence]) => evidence.service === service);
@@ -234,7 +234,7 @@ export async function settleImports(dir: string, history: ImportHistory): Promis
       }
     }
     for (const [ticket, evidence, owner] of own) {
-      const arrived = evidence.files.filter((file) =>
+      const arrived = evidence.files.filter((file) => file[4] ||
         imported.get(file[0])?.some((record) => isImportOf(record, evidence, file)));
       if (arrived.length === 0) {
         continue;
@@ -247,9 +247,9 @@ export async function settleImports(dir: string, history: ImportHistory): Promis
       const sizes = [...new Map(arrived.map(([, source, , size]) => [source, size])).values()];
       if (sizes.some((size) => !size)) {
         unsettled.add(owner);
-      } else {
-        landed.push([ticket, evidence, sizes.reduce<number>((sum, size) => sum + size!, 0)]);
       }
+      const now = evidence.files.map((file): typeof file => arrived.includes(file) ? [file[0], file[1], file[2], file[3], true] : file);
+      landed.push([ticket, evidence, sizes.reduce<number>((sum, size) => sum + (size ?? 0), 0), { ...evidence, files: now }]);
     }
   }));
   if (landed.length > 0) {

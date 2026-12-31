@@ -75,6 +75,19 @@ it("charges a torrent that two requests share once, until the last one ends", co
   expect(holds.observe(() => "idle", time)).toEqual(new Map([["user", 40]]));
 });
 
+it.concurrent("requests that share a torrent share its import, whichever began it", context => {
+  const holds = downloadHolds(folder(context));
+  const since = "2026-01-02T03:04:05.000Z";
+  const evidence = (landed: boolean): ImportEvidence => ({ service: "sonarr", downloadId: "a", files: [[1, "/1", since, 30, landed], [2, "/2", since, 70]] });
+  holds.reserve("user", "old", 100, 0, () => {});
+  holds.reserve("user", "new", 100, 1, () => {});
+  // The newer request reached qBittorrent first, and part of it has landed.
+  holds.importing("new", evidence(false));
+  holds.landed([["new", evidence(false), 30, evidence(true)]]);
+  expect(holds.observe(ticket => ({ state: "waiting", ...(ticket === "new" ? { same: "old" } : {}) }))).toEqual(new Map([["user", 70]]));
+  expect(holds.imports().map(([ticket, sent]) => [ticket, sent])).toEqual([["old", evidence(true)], ["new", evidence(true)]]);
+});
+
 it.concurrent("a refused check leaves the listing unrecorded", context => {
   const holds = downloadHolds(folder(context));
   holds.reserve("user", "ticket", 40, 0, () => {});
