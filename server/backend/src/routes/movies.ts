@@ -12,6 +12,7 @@ import {
   grabTorrentDirect,
   removeTorrents,
   type DirectGrabOptions,
+  directGrabLifetime,
 } from "../direct-grab.js";
 import type { DiskShareService } from "../disk-shares.js";
 import {
@@ -65,6 +66,7 @@ export function registerMovieRoutes(
   attribution: MediaAttributionStore,
 ): void {
   const api = app.withTypeProvider<TypeBoxTypeProvider>();
+  const lifetime = directGrabLifetime(app);
   const downloads = createLiveDownloadStore();
 
   api.get(
@@ -248,7 +250,7 @@ export function registerMovieRoutes(
         releaseSearch,
         movieId,
         request.body,
-        { actor: auth.user, quota: diskShares },
+        { actor: auth.user, quota: diskShares, ...lifetime },
         attribution,
       );
     },
@@ -617,9 +619,9 @@ async function grabMovieRelease(
         title: found.media.title || found.release.title,
         ...(found.media.year !== undefined ? { year: found.media.year } : {}),
       },
-      options,
+      { ...options, onLateConfirmation: claim },
     );
-    await claim();
+    if(!result.otherOwner) await claim();
     return { status: "grabbed", title: result.title };
   } catch (error) {
     throw directGrabError(error);

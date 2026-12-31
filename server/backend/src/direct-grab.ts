@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 
@@ -6,34 +7,34 @@ import type { AppConfig } from "./config.js";
 import { downloadHolds, hasHolds } from "./download-holds.js";
 import { isCompletedTorrent } from "./download-import.js";
 import { ApiError, UpstreamError } from "./errors.js";
-import { splitTags } from "./transfer-identity.js";
 import {
   createQbittorrentClient,
   normalizeInfoHash,
   type QbittorrentTorrent,
+  type QbittorrentTorrent as Torrent,
 } from "./upstream/qbittorrent.js";
 import { errorMessage } from "./upstream/states.js";
+import { checkLocation, claim, importRecords, publish, receipt, statEntry, verifiedLocation } from "./import-records.js";
+import { permissionPrefix, commitTag, boundTicket, permission, hasImportMarker, validImportPermission, approve, withGrants, legacyGrants, legacyKey, snapshot, legacyOutstanding, recovery, approved, stillAuthorized, mapped } from "./import-permission.js";
+import { aliasConflict, confirmedTransfer, identities, listingId, magnetTopic, queueEntries, queueIndex, rawMatches, splitTags, ticketCount, transferId } from "./transfer-identity.js";
 
 /** Applied to every download churn sends straight to qBittorrent. */
 export const DIRECT_DOWNLOAD_TAG = "churn-direct";
 
 /**
- * Direct downloads save into qBittorrent's download folder, like Sonarr and
- * Radarr grabs, and seed from there; churn has the arr import a copy into the
- * library (direct-import.ts). The tags record where each torrent is, so a
- * restart picks up where it left off without a state file:
- * - `churn-import`: saved outside the library; churn imports it once finished.
- *   Direct downloads without it predate this and were saved into the library.
- * - `churn-imported`: the arr accepted the import. Set before the import is
- *   sent, so a crash in between can never import the same files twice.
- * - `churn-import-failed`: every attempt failed. Remove it in qBittorrent to
- *   try again.
+ * Direct downloads seed outside the library. Sonarr or Radarr imports a
+ * copy. Keep the state directory across upgrades. Versioned transfers need
+ * both the verified receipt and queue tags. The journal tracks preparation,
+ * dispatch and uncertain outcomes. Never clear status tags to force a retry.
+ * Use scripts/recover-pending-import.ts for staged transfers or, after checking
+ * history and stopping the scanner, scripts/retry-uncertain-import.ts.
  */
+const PENDING = "churn-unverified";
 export const DIRECT_IMPORT_TAG = "churn-import";
-/** Added, but not yet confirmed to be what was asked for. */
-export const DIRECT_PENDING_TAG = "churn-unverified";
-export const DIRECT_IMPORTED_TAG = "churn-imported";
-export const DIRECT_IMPORT_FAILED_TAG = "churn-import-failed";
+const SENT = "churn-imported";
+const FAILED = "churn-import-failed";
+
+export { PENDING as DIRECT_PENDING_TAG, SENT as DIRECT_IMPORTED_TAG, FAILED as DIRECT_IMPORT_FAILED_TAG };
 
 const OWNER_TAG_PREFIX = "churn-user-";
 export const OWNER_TAG_PATTERN = /^churn-user-([0-9a-f]{16})$/;
@@ -120,9 +121,12 @@ export interface GrabQuota {
 /** Names one submission, so its held space can be matched to its torrent. */
 const REQUEST_TAG_PREFIX = "churn-request-";
 
-/** The request tags on a torrent. qBittorrent merges those of duplicate requests. */
-export function requestTickets(torrent: QbittorrentTorrent): string[] {
-  return splitTags(torrent.tags).filter(tag => tag.startsWith(REQUEST_TAG_PREFIX));
+/** The request tags on a torrent, or the ones its import marker replaced.
+ * qBittorrent merges those of duplicate requests. */
+export function requestTickets(torrent: Torrent): string[] {
+  const { tags } = torrent;
+  const bound = boundTicket({ tags });
+  return [...new Set([...splitTags(tags).filter(tag => tag.startsWith(REQUEST_TAG_PREFIX)), ...(bound ? [bound] : [])])];
 }
 
 /** When this copy of a torrent was added, in milliseconds. An odd time is no time. */
@@ -136,8 +140,8 @@ export const addedAt = ({ added_on: added }: QbittorrentTorrent): number | undef
  */
 export function observeDownloads(
   dir: string,
-  rows: QbittorrentTorrent[] | undefined,
-  active: (row: QbittorrentTorrent) => boolean,
+  rows: Torrent[] | undefined,
+  active: (row: Torrent) => boolean,
   now: number,
   asked = now,
   check?: (generation: number) => void,
@@ -167,8 +171,9 @@ export function observeDownloads(
     // Somebody else's torrent is charged to them, so this request only waits out its time.
     const others = (row: QbittorrentTorrent) => hasOwnerTag(row.tags) && !ownerTagMatches(row.tags, owner);
     // An import that is still to come needs the space, however long Sonarr or Radarr is away.
-    const pending = (row: QbittorrentTorrent) => isCompletedTorrent(row) && splitTags(row.tags).includes(DIRECT_IMPORT_TAG) &&
-      ![DIRECT_IMPORTED_TAG, DIRECT_IMPORT_FAILED_TAG].some(tag => splitTags(row.tags).includes(tag));
+    const pending = (row: QbittorrentTorrent) => isCompletedTorrent(row) &&
+      (boundTicket(row) || [DIRECT_IMPORT_TAG, PENDING].some(tag => splitTags(row.tags).includes(tag))) &&
+      ![SENT, FAILED].some(tag => splitTags(row.tags).includes(tag));
     return { ...torrent, state: own.some(row => !others(row) && (active(row) || pending(row))) ? "waiting" : "idle", ...(sized[0] ? { size: sized[0].size! } : {}) };
   }, now, asked, check, doubled);
 }
@@ -222,10 +227,33 @@ export function refusedAdd(error: unknown): boolean {
 }
 
 type GrabClient = Pick<ReturnType<typeof createQbittorrentClient>,
-  "getDefaultSavePath" | "ensureCategory" | "getTorrents" | "addTorrent" | "addTags">;
+	"removeTags" | "deleteRequestTag" | "getDefaultSavePath" | "ensureCategory" | "getTorrents" | "addTorrent" | "addTags">;
+
+export function directGrabLifetime(app: import("fastify").FastifyInstance) {
+	const pending = new Set<Promise<void>>();
+	const shutdown = new AbortController();
+	app.addHook("onClose", async () => {
+		shutdown.abort();
+		await Promise.allSettled(pending);
+	});
+	return {
+		...app.hasDecorator("grabClock") ? app.getDecorator<Pick<DirectGrabOptions,"pause"|"monotonic">>("grabClock") : {},
+		signal: shutdown.signal,
+		deferCleanup(work: () => Promise<void>) {
+			const task = work().catch(() => console.warn("qBittorrent request reconciliation failed"));
+			pending.add(task);
+			void task.finally(() => pending.delete(task));
+		},
+	};
+}
 
 export interface DirectGrabOptions {
-  client?: GrabClient;
+	onLateConfirmation?: () => Promise<void>;
+	signal?: AbortSignal;
+	client?: GrabClient;
+	deferCleanup?: (work: () => Promise<void>) => void;
+	monotonic?: () => number;
+	pause?: (ms: number) => Promise<void>;
   actor?: AuthUser;
   quota?: GrabQuota;
 }
@@ -267,6 +295,7 @@ export interface DirectGrabResult {
   savePath: string;
   /** True when the same torrent was already present in qBittorrent. */
   alreadyDownloading: boolean;
+  otherOwner?:boolean;
 }
 
 /**
@@ -274,20 +303,50 @@ export interface DirectGrabResult {
  * containers share gluetun's network namespace. Magnet URLs are used first so
  * no HTTP fetch is needed. A bare HTTP GUID is only a landing page, not a file.
  */
-export function isDirectDownloadTorrent(torrent: QbittorrentTorrent): boolean {
+export function isDirectDownloadTorrent(torrent: Torrent): boolean {
   return splitTags(torrent.tags).includes(DIRECT_DOWNLOAD_TAG);
 }
 
 /** Status line for a finished direct download that is not playable yet. */
+function uncertain(dir:string,r:Torrent){
+	return !boundTicket(r)&&legacyOutstanding(dir,r)&&!["retry-","recovered-"].some(p=>statEntry(receipt(dir,p+legacyKey(r))));
+}
+const receiptPresent = Symbol("verified transfer");
+function uncertainDispatch(dir:string,row:Torrent) {
+	try {
+		const file=importRecords(dir).journal(row);
+		if (!statEntry(file)) return false;
+		const entry=JSON.parse(readFileSync(file,"utf8"));
+		return entry.target && !entry.completed && !entry.command && !(entry.acceptedUntil>Date.now());
+	} catch { return true; }
+}
+export function withImportStatus(torrents: Torrent[], dir: string): Torrent[] {
+	const {counts,tickets}=queueIndex(torrents);
+	return withGrants(()=>queueEntries(torrents).map(row => {
+		const ticket = boundTicket(row);
+		if (!ticket && !hasImportMarker(row)) return row;
+		const ids = identities(row);
+		const verified = !!mapped(row) && (!ticket || !tickets.has(ticket)) && ids.length > 0 && ids.every(id => counts.get(id) === 1) && approved(dir,row);
+		return {...row,[receiptPresent]:verified && (uncertain(dir,row)||uncertainDispatch(dir,row)) ? "check" as const : verified};
+	}));
+}
+
 export function finishedDirectDownloadMessage(
-  torrent: QbittorrentTorrent,
+  torrent: Torrent & { [receiptPresent]?: boolean|"check" },
   arrName: "Sonarr" | "Radarr",
 ): string {
   const tags = splitTags(torrent.tags);
-  if (tags.includes(DIRECT_IMPORT_FAILED_TAG)) {
+  if (torrent[receiptPresent]==="check" || tags.includes(FAILED) && tags.includes(SENT)) {
+    return "Download finished. Churn could not confirm the import. Check the library before trying again.";
+  }
+  if (tags.includes(FAILED)) {
     return `Download finished, but ${arrName} could not import it into the library.`;
   }
-  if (tags.includes(DIRECT_IMPORT_TAG)) {
+	if (torrent[receiptPresent] === false || (boundTicket(torrent) && !torrent[receiptPresent]) || tags.includes(PENDING) || tags.some(tag => tag.startsWith("churn-request-")) ||
+			(hasImportMarker(torrent) && !validImportPermission(torrent))) {
+		return "Download finished, but Churn has not verified it for import. Check Downloads.";
+	}
+	if (hasImportMarker(torrent)) {
     return `Download finished in qBittorrent. ${arrName} is importing it into the library.`;
   }
   return "Download finished in qBittorrent. Jellyfin has not indexed it yet.";
@@ -345,6 +404,12 @@ export function parseCoverageTag(tags: string | undefined): DownloadCoverage | u
   return undefined;
 }
 
+function matchesStaging(tags: string[], required: string[]): boolean {
+	return required.every(tag => tags.includes(tag)) && tags.every(tag =>
+		!tag.startsWith("churn-") || required.includes(tag) ||
+		tag === commitTag || tag === DIRECT_IMPORT_TAG || tag.startsWith(permissionPrefix) || tag === SENT);
+}
+
 export function directDownloadSource(release: DirectReleaseSource): string | undefined {
   const magnet = release.magnetUrl?.trim();
   if (magnet) {
@@ -373,7 +438,7 @@ export async function grabTorrentDirect(
   }
 
   const url = directDownloadSource(release);
-  if (!url) {
+  if (!url || !/^(?:https?:\/\/|magnet:\?)/i.test(url) || !URL.canParse(url) || /[\r\n]/.test(url)) {
     throw new ApiError(
       409,
       "release_download_unavailable",
@@ -381,77 +446,368 @@ export async function grabTorrentDirect(
     );
   }
 
-  const client = options.client ?? createQbittorrentClient(config.qbittorrent, config.requestTimeoutMs);
+	const advertised = listingId(release.infoHash);
+	if (release.infoHash?.trim() && !advertised) {
+		throw new ApiError(409, "conflicting_transfer", "This copy has an invalid identifier. Choose another copy.");
+	}
+	const client = options.client ?? createQbittorrentClient(config.qbittorrent, config.requestTimeoutMs);
   const category = directDownloadCategory(target.kind);
   const savePath = await resolveDownloadPath(client, category);
   const mediaTag = mediaDownloadTag(target.kind, target.arrId);
   const ownerTag = options.actor ? mediaOwnerTag(options.actor.id) : undefined;
   const coversTag = coverageTag(target.coverage);
-  const existing = await findExistingTorrent(client, release, false);
-  if (existing) {
-    await tagExistingTorrent(client, existing, missingTags(existing, mediaTag, ownerTag, coversTag));
-    return {
-      title: release.title?.trim() || target.title,
-      savePath,
-      alreadyDownloading: true,
+	const validateExisting = async (torrent: Torrent, locked=false):Promise<Awaited<ReturnType<typeof grabTorrentDirect>>> => {
+		const refuse = () => new ApiError(409, "download_needs_attention",
+			"This copy is already in Downloads but needs attention. Check it before choosing another copy.");
+		const valid = (entry: Torrent, additions: string[]) => {
+			const persisted = splitTags(entry.tags);
+			const owners = persisted.filter(t => OWNER_TAG_PATTERN.test(t));
+			const expected = [DIRECT_DOWNLOAD_TAG, mediaTag, ...owners, ...(coversTag ? [coversTag] : [])];
+			return entry.category === category && transferId(entry.hash) && confirmedTransfer(entry) &&
+				owners.length <= 1 && (!ownerTag || owners.length === 1 || additions.includes(ownerTag)) &&
+				matchesStaging([...persisted, ...additions], expected.concat(additions.filter(t => OWNER_TAG_PATTERN.test(t)))) &&
+				validImportPermission(entry);
     };
-  }
+		const missing = /^magnet:/i.test(url) ? missingTags(torrent, mediaTag, ownerTag, coversTag) : [];
+		// Missing markers cannot authorize changing ownership or coverage.
+		if (missing.length && ((hasOwnerTag(torrent.tags) && (!ownerTag || !splitTags(torrent.tags).includes(ownerTag))) || parseMediaDownloadTag(torrent.tags) ||
+				splitTags(torrent.tags).some(t => t.startsWith(permissionPrefix) || t === SENT))) throw refuse();
+		const known=approved(config.stateDir,torrent);
+		if (!hasImportMarker(torrent) || (!known && missing.length) || uncertain(config.stateDir,torrent)) throw refuse();
+		if (!valid(torrent, missing)) throw refuse();
+		const sent=splitTags(torrent.tags).includes(SENT);
+		if (sent || known && !missing.length) {
+			const {createDirectImporter}=await import("./direct-import.js");
+			if(!known || missing.length || sent && splitTags(torrent.tags).find(t=>OWNER_TAG_PATTERN.test(t))!==ownerTag || sent && !stillAuthorized(torrent,await client.getTorrents()) ||
+				!createDirectImporter(config).recheck(torrent)) throw refuse();
+		} else {
+			const hash = transferId(torrent.hash)!;
+			if (!locked) {
+				const guard=claim(config.stateDir,"bind-"+hash);
+				if (!guard) throw refuse();
+				try {
+					const fresh=await findExistingTorrent(client,release,config.stateDir);
+					if (!fresh || transferId(fresh.hash)!==hash) throw refuse();
+					return await validateExisting(fresh,true);
+				} finally { guard.close(); }
+			}
+			const dir=config.stateDir,grants=legacyGrants(dir);
+			const bare=legacyKey({...torrent,content_path:undefined});
+			const intent=(key:string)=>receipt(dir,"backfill-"+key);
+			let key=legacyKey({...torrent,tags:[...splitTags(torrent.tags),...missing].join(",")});
+			if(!known&&!statEntry(intent(key))) key=bare;
+			const pending=intent(key);
+			if(!known&&!statEntry(pending)) throw refuse();
+			const source=known?(grants.has(legacyKey(torrent))?legacyKey(torrent):bare):JSON.parse(readFileSync(pending,"utf8"))[0];
+			const binding=receipt(dir,source);
+			if(!grants.has(source)||statEntry(binding)) throw refuse();
+			if(!statEntry(pending)) publish(pending,[source]);
+			if(known) await client.addTags([hash],missing).catch(()=>{});
+			const updated=await findExistingTorrent(client,release);
+			if(!updated||!valid(updated,[])||![legacyKey(updated),legacyKey({...updated,content_path:undefined})].includes(key)) throw refuse();
+			publish(binding,[key]);
+			if(!approved(dir,updated)) throw refuse();
+		}
+		return { title:release.title?.trim() || target.title,savePath,alreadyDownloading:true,
+			otherOwner:!!ownerTag && splitTags(torrent.tags).some(t=>OWNER_TAG_PATTERN.test(t)&&t!==ownerTag) };
+	};
+	const existing = await findExistingTorrent(client, release, config.stateDir);
+	if (existing) return validateExisting(existing);
 
+	const magnet = /^magnet:/i.test(url);
+	const topics = magnet ? new URL(url).searchParams.getAll("xt").map(magnetTopic) : [];
+	const ticket = REQUEST_TAG_PREFIX + randomUUID();
+	const requestTags = [
+		DIRECT_DOWNLOAD_TAG, PENDING, mediaTag,
+		...(ownerTag ? [ownerTag] : []),
+		...(coversTag ? [coversTag] : []),
+		ticket,
+	];
+	const supplied = [...topics, advertised].filter((id): id is string => !!id);
+	try {
+		for (const hash of supplied) checkLocation(config.stateDir, {hash}, {root:path.posix.resolve(savePath)}, false);
+	} catch {
+		// It could download, but never be imported from here.
+		throw new ApiError(409, "conflicting_transfer", "This copy was downloaded to another folder before, so it can’t be imported now. Choose another copy.");
+	}
+	let needsReconciliation = false;
+	let added: string | null | undefined;
+	let ambiguous = false;
+	const observedIDs = new Map<string, string>();
+	let authorizedHash: string | undefined;
+	let transitionAttempted = false;
+	let pinnedContent: string | undefined;
+	const identify = (queue: unknown) => {
+		if (ambiguous || added === null) return undefined;
+		const known = added ? [...supplied, added] : supplied;
+		if (rawMatches(queue, known).length > 1) {
+			ambiguous = true;
+			return undefined;
+		}
+		const holders = ticketCount(queue, ticket);
+		if (holders > 1) {
+			ambiguous = true;
+			return undefined;
+		}
+		if (holders === 0 && !transitionAttempted) return undefined;
+		// Check all known aliases before excluding malformed rows.
+		if (Array.isArray(queue)) {
+			const raw = queue.find(t => holders
+				? typeof t?.tags === "string" && splitTags(t.tags).includes(ticket)
+				: typeof t?.hash === "string" && transferId(t.hash) === authorizedHash);
+			for (const field of ["hash", "infohash_v1", "infohash_v2"]) {
+				const seen = typeof raw?.[field] === "string" ? transferId(raw[field]) : undefined;
+				if (raw && observedIDs.has(field) && observedIDs.get(field) !== seen) ambiguous = true;
+				if (seen) observedIDs.set(field, seen);
+			}
+			for (const id of supplied) {
+				const alias = observedIDs.get(id.length === 40 ? "infohash_v1" : "infohash_v2");
+				if (alias && alias !== id) ambiguous = true;
+			}
+			if (rawMatches(queue, [...known, ...observedIDs.values()]).length > 1) ambiguous = true;
+			if (ambiguous) return undefined;
+		}
+		const entries = queueEntries(queue);
+		// A URL needs ticket verification.
+		const candidates = entries.filter(t => holders ? splitTags(t.tags).includes(ticket) :
+			transitionAttempted && transferId(t.hash) === authorizedHash);
+		if (candidates.length !== 1) return undefined;
+		const exact = candidates[0]!;
+		if (!exact.save_path) return;
+		const location = verifiedLocation(exact,savePath);
+		if (!location || (pinnedContent && pinnedContent !== location.content)) { ambiguous = true; return undefined; }
+		pinnedContent = location.content;
+		if (exact.category !== category) return undefined;
+		const tags = splitTags(exact.tags);
+		const hash = transferId(exact.hash);
+		if (!hash) return undefined;
+		if (authorizedHash && hash !== authorizedHash) {
+			ambiguous = true;
+			return undefined;
+		}
+		const staged = tags.includes(PENDING) || holders === 1;
+		if ((staged && tags.includes(commitTag)) || tags.includes(SENT)) return undefined;
+		const markers = tags.filter(t => t.startsWith(permissionPrefix));
+		const strengthening = transitionAttempted && !staged && !tags.includes(commitTag) &&
+			hash === authorizedHash && markers.length === 2 && new Set(markers).size === 2 &&
+			markers.includes(permission(exact,ticket)) &&
+			markers.every(marker => [1,2,3].some(mask=>marker===permission(exact,ticket,mask)));
+		if (!strengthening && hasImportMarker(exact) && (!validImportPermission(exact, false) || boundTicket(exact) !== ticket)) return undefined;
+		if (!strengthening && transitionAttempted && (!validImportPermission(exact, false) || hash !== authorizedHash)) return undefined;
+		const required = transitionAttempted ? requestTags.filter(t =>
+			(t !== PENDING && t !== ticket) || tags.includes(t)) : requestTags;
+		if (!matchesStaging(tags, required)) return undefined;
+		const ids = [exact.hash, exact.infohash_v1, exact.infohash_v2].map(transferId);
+		if (aliasConflict(exact, advertised) || topics.some(topic => aliasConflict(exact, topic))) {
+			ambiguous = true;
+			return undefined;
+		}
+		if (topics.some(topic => !topic || !ids.includes(topic)) ||
+				(advertised && !ids.includes(advertised)) || (added && !ids.includes(added))) return undefined;
+		if (rawMatches(queue, ids.filter((id): id is string => !!id)).length !== 1) {
+			ambiguous = true;
+			return undefined;
+		}
+		return confirmedTransfer(exact) ? exact : undefined;
+	};
+	let enabled = false;
+
+	const enableImport = async (transfer: Torrent, timeout = 1200) => {
+
+		// Lost tags never grant access.
+		const hash = transferId(transfer.hash);
+		if (!hash || timeout <= 0 || options.signal?.aborted) return false;
+		const lock=claim(config.stateDir,"bind-"+hash);
+		if(!lock) return false;
+		try {
+			const clock = options.monotonic ?? (() => performance.now());
+			const end = clock() + Math.min(timeout, 1200, config.requestTimeoutMs);
+			const budget = () => {
+				const left = Math.floor(end - clock());
+				if (left <= 0 || options.signal?.aborted) throw new Error("Confirmation deadline reached");
+				return left;
+			};
+			const fresh=identify(await client.getTorrents(budget()));
+			if(!fresh || transferId(fresh.hash)!==hash) return false;
+			transfer=fresh;
+			const tags=splitTags(transfer.tags);
+			const published=()=>statEntry(receipt(config.stateDir,permission(transfer,ticket)));
+			if(published()) return false;
+			let latest = transfer;
+			const verify = async (staged: boolean, committed = false) => {
+				const current = identify(await client.getTorrents(budget()));
+				if (!current || transferId(current.hash) !== hash) return false;
+				if (clock() > end || options.signal?.aborted) return false;
+				latest = current;
+				const observed = splitTags(current.tags);
+				return (observed.includes(PENDING) || observed.includes(ticket)) === staged &&
+					validImportPermission(current, committed);
+			};
+			authorizedHash = hash;
+			if (tags.includes(PENDING) || tags.includes(ticket)) {
+				if (!validImportPermission(transfer, false)) {
+					await client.addTags([hash], [permission(transfer, ticket)], budget());
+					if (!await verify(true)) return false;
+				}
+				const timeLeft = budget();
+				transitionAttempted = true;
+				await client.removeTags([hash], [PENDING, ticket].filter(tag => tags.includes(tag)), timeLeft);
+				if (!await verify(false)) return false;
+			}
+			// Recheck the queue after unstaging before committing.
+			if (!tags.includes(commitTag)) {
+				// Bind any newly disclosed hybrid alias before dispatch.
+				const full = permission(latest, ticket);
+				const previous = splitTags(latest.tags).filter(t => t.startsWith(permissionPrefix));
+				if (!previous.includes(full) || previous.length > 1) {
+					if (!previous.includes(full)) await client.addTags([hash], [full], budget());
+					await client.removeTags([hash], previous.filter(marker=>marker!==full), budget());
+					if (!await verify(false) || !splitTags(latest.tags).includes(full)) return false;
+				}
+				let committed = false;
+				try {
+					await client.addTags([hash], [commitTag], budget());
+					committed = await verify(false, true) && splitTags(latest.tags).includes(permission(latest, ticket));
+					if (!committed) return false;
+				} finally {
+					if (!committed && !published()) await client.removeTags([hash], [commitTag], 500).catch(() => {});
+				}
+			}
+			if (!validImportPermission(latest) || !splitTags(latest.tags).includes(permission(latest, ticket))) return false;
+			approve(config.stateDir, permission(latest, ticket), verifiedLocation(latest,savePath)!,latest);
+			enabled = true;
+			return true;
+		} catch {
+			return false;
+		} finally { lock.close(); }
+	};
   const bytes = release.size ?? 0;
-  const request = REQUEST_TAG_PREFIX + randomUUID();
-  const ticket = options.quota && options.actor &&
-    await options.quota.reserve(options.actor, bytes, request) ? request : undefined;
+  if (options.quota && options.actor) {
+    await options.quota.reserve(options.actor, bytes, ticket);
+  }
   try {
     // qBittorrent creates a missing category on add as well; creating it
     // first just makes that explicit, so a failure here must not stop the grab.
     await client.ensureCategory(category).catch(() => undefined);
-    await client.addTorrent({
+		// HTTP acceptance precedes fetching. Correlate by tag even without a hash.
+		const result = await client.addTorrent({
       url,
       savePath,
       category,
-      tags: [
-        DIRECT_DOWNLOAD_TAG,
-        DIRECT_IMPORT_TAG,
-        mediaTag,
-        ...(ownerTag ? [ownerTag] : []),
-        ...(coversTag ? [coversTag] : []),
-        ...(ticket ? [ticket] : []),
-      ],
+      tags: requestTags,
       // The torrent downloads and seeds in the download folder, like an arr
       // grab. Once it finishes, churn has the arr import a copy into the
       // library (direct-import.ts), so the library file can be renamed,
       // upgraded or repackaged while the torrent keeps seeding.
       contentLayout: "Original",
       autoTMM: false,
+		}).catch(error => {
+			// Check the ticket on response loss.
+			if (error instanceof ApiError) throw error;
+			if (error instanceof UpstreamError && error.kind === "invalid_response") {
+				added = null;
+				needsReconciliation = true;
+				throw new ApiError(502, "download_unconfirmed",
+					"Churn couldn’t confirm this download. Check Downloads before trying another copy.");
+			}
+			if (refusedAdd(error)) throw error;
+			return undefined;
     });
+		{
+			if (result && result.failed > 0 && !result.added && !result.pending) {
+				throw new UpstreamError("qbittorrent", "http", "qBittorrent rejected that torrent");
+			}
+			// Undefined means absent, null means invalid or contradictory.
+			if (result && (result.added + result.pending !== 1 || result.failed !== 0)) {
+				added = null;
+			} else if (result && result.torrentIds.length > 0) {
+				added = result.torrentIds.length === 1 ? transferId(result.torrentIds[0]) ?? null : null;
+			}
+			const pause = options.pause ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
+			const now = options.monotonic ?? (() => performance.now());
+			const deadline = now() + 6500;
+			let found = false;
+			let last: Torrent[] = [];
+			for (const delay of [0, 250, 500, 1000, 1000, 1000, 1000, 1500]) {
+				const budget = Math.floor(deadline - now());
+				if (budget <= 0) break;
+				const wait = Math.min(delay, Math.max(0, budget - 500));
+				if (wait) await pause(wait);
+				let queue: Torrent[];
+				try {
+					const left = Math.floor(deadline - now());
+					if (left <= 0) break;
+					queue = await client.getTorrents(Math.min(left, 1200, config.requestTimeoutMs));
+				} catch {
+					continue;
+				}
+				last = queue;
+				const exact = identify(queue);
+				if (exact && await enableImport(exact, Math.floor(deadline - now()))) {
+					found = true;
+					break;
+				}
+			}
+			if (!found) needsReconciliation = true;
+			// A hash can be in the queue only once. A torrent that has it without this
+			// ticket was there already. It is charged to someone else, or to a request
+			// of its own. Otherwise this hold is all that stands for it.
+			if (!found && options.actor && advertised && queueEntries(last).some(t =>
+				identities(t).includes(advertised) && hasOwnerTag(t.tags) && !requestTickets(t).includes(ticket) &&
+				(!ownerTagMatches(t.tags, options.actor!.id) || requestTickets(t).length > 0))) options.quota?.release(options.actor.id, bytes, ticket);
+			if (!found) throw new ApiError(502, "download_unconfirmed",
+				"Churn couldn’t confirm this download. Check Downloads before trying another copy.");
+		}
   } catch (error) {
-    // After a lost answer the hold stays until its outcome is known (download-holds.ts).
-    const refused = refusedAdd(error);
-    if (ticket && options.actor && refused) {
-      options.quota?.release(options.actor.id, bytes, ticket);
-    }
+		if (error instanceof ApiError && error.code === "download_unconfirmed") throw error;
+		// After a lost answer the hold stays until its outcome is known (download-holds.ts).
+		if (options.actor && refusedAdd(error)) options.quota?.release(options.actor.id, bytes, ticket);
+		// Only magnets identify content after a rejected add.
+		if (!magnet || !(error instanceof UpstreamError) || error.kind !== "http") throw directGrabError(error);
     // qBittorrent reports a duplicate add as a failure. Re-check after the
     // failed add so a double click still behaves like the first click.
-    const current = await findExistingTorrent(client, release, true);
-    if (current) {
-      // A hash can be in the queue only once, so this torrent stands for the
-      // request. A title alone proves nothing.
-      const same = ticket && !refused && options.actor &&
-        [current.hash, current.infohash_v1, current.infohash_v2].map(normalizeInfoHash).includes(normalizeInfoHash(release.infoHash) || "none");
-      // Somebody else's download is charged to them. Any other keeps this hold.
-      const theirs = same && hasOwnerTag(current.tags) && !ownerTagMatches(current.tags, options.actor!.id);
-      if (theirs) options.quota?.release(options.actor!.id, bytes, ticket);
-      await tagExistingTorrent(client, current, [
-        ...missingTags(current, mediaTag, ownerTag, coversTag),
-        ...(same && !theirs && !requestTickets(current).includes(ticket) ? [ticket] : []),
-      ]);
-      return {
-        title: release.title?.trim() || target.title,
-        savePath,
-        alreadyDownloading: true,
-      };
-    }
+    const current = await findExistingTorrent(client, release);
+    if (current) return await validateExisting(current);
     throw directGrabError(error);
+  } finally {
+		const cleanup = async () => {
+			// Keep tickets on uncertain transfers.
+			if (!enabled || ambiguous || options.signal?.aborted) return;
+			const raw = await client.getTorrents(Math.min(1200, config.requestTimeoutMs)).catch(() => undefined);
+			if (!Array.isArray(raw) || ticketCount(raw, ticket) !== 0) return;
+			if (!options.signal?.aborted) await client.deleteRequestTag(ticket).catch(() => {
+				console.warn("qBittorrent request tag cleanup failed");
+			});
+		};
+		if (needsReconciliation) {
+			// Unresolved reservations survive the bounded checks. Never resubmit a pending URL.
+			const reconcile = async () => {
+				try {
+					const pause = options.pause ?? (async (ms: number) => {
+						const { setTimeout } = await import("node:timers/promises");
+						await setTimeout(ms, undefined, { signal: options.signal }).catch(error => {
+							if (!options.signal?.aborted) throw error;
+						});
+					});
+					for (const delay of [2000, 5000, 10000, 20000, 30000]) {
+						if (options.signal?.aborted) return;
+						await pause(delay);
+						if (options.signal?.aborted) return;
+						const queue = await client.getTorrents(Math.min(1200, config.requestTimeoutMs)).catch(() => []);
+						if (options.signal?.aborted) return;
+						const exact = identify(queue);
+						if (exact && await enableImport(exact)) await options.onLateConfirmation?.();
+						if (enabled) break;
+					}
+				} finally {
+					await cleanup();
+				}
+			};
+			if (options.deferCleanup) options.deferCleanup(reconcile);
+			else void reconcile().catch(() => console.warn("qBittorrent request reconciliation failed"));
+		} else {
+			await cleanup();
+    }
   }
 
   return {
@@ -463,7 +819,7 @@ export async function grabTorrentDirect(
 
 /** Tags this torrent lacks; an owner tag is only added when none is present. */
 function missingTags(
-  torrent: QbittorrentTorrent,
+  torrent: Torrent,
   mediaTag: string,
   ownerTag: string | undefined,
   coversTag: string | undefined,
@@ -517,60 +873,56 @@ async function resolveDownloadPath(
 async function findExistingTorrent(
   client: GrabClient,
   release: DirectReleaseSource,
-  allowTitleMatch: boolean,
-): Promise<QbittorrentTorrent | undefined> {
-  let torrents: QbittorrentTorrent[];
+	migrationDir?:string,
+): Promise<Torrent | undefined> {
+	const source = directDownloadSource(release) ?? "";
+	const magnet = /^magnet:/i.test(source);
+	const advertised = listingId(release.infoHash);
+	const topics = magnet ? new URL(source).searchParams.getAll("xt") : [];
+	const hashes = topics.map(magnetTopic).filter((id): id is string => !!id);
+	if (!topics.length) {
+		const id = transferId(advertised);
+		if (id) hashes.push(id);
+	}
+	const conflict = () => new ApiError(409, "conflicting_transfer", "This copy has conflicting identifiers. Choose another copy.");
+	if (magnet && (!/^magnet:\?/i.test(source) || !topics.length || !hashes.length ||
+			topics.some(topic => !magnetTopic(topic)))) throw conflict();
+	const listing = transferId(advertised);
+	if (magnet && listing && hashes.some(id => id.length === listing.length && id !== listing)) throw conflict();
+	if (new Set(hashes).size !== new Set(hashes.map(id => id.length)).size) throw conflict();
+	let raw: unknown;
   try {
-    torrents = await client.getTorrents();
+    raw = await client.getTorrents();
   } catch {
+    if (migrationDir) throw new ApiError(503,"queue_unavailable","Cannot verify Downloads right now.");
     return undefined;
   }
-
-  const wantedHash = normalizeInfoHash(release.infoHash);
-  if (wantedHash) {
-    const match = torrents.find((torrent) =>
-      [torrent.hash, torrent.infohash_v1, torrent.infohash_v2]
-        .map(normalizeInfoHash)
-        .includes(wantedHash),
-    );
-    if (match) {
-      return match;
-    }
+  if (migrationDir) {
+    if (!Array.isArray(raw)) throw new ApiError(503,"queue_unavailable","Cannot verify Downloads right now.");
+    await snapshot(migrationDir,raw,client.getDefaultSavePath);
   }
 
-  if (!allowTitleMatch) {
-    return undefined;
-  }
-  const wantedTitle = normalizeTitle(release.title);
-  if (wantedTitle.length < 16) {
-    return undefined;
-  }
-  return torrents.find((torrent) => normalizeTitle(torrent.name) === wantedTitle);
-}
-
-function normalizeTitle(value: string | undefined): string {
-  return (value ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "");
-}
-
-async function tagExistingTorrent(
-  client: GrabClient,
-  torrent: QbittorrentTorrent,
-  tags: string[],
-): Promise<void> {
-  if (tags.length === 0) {
-    return;
-  }
-  const hash = [torrent.hash, torrent.infohash_v1, torrent.infohash_v2]
-    .map(normalizeInfoHash)
-    .find((value) => value !== "");
-  if (!hash) {
-    return;
-  }
-  try {
-    await client.addTags([hash], tags);
-  } catch {
-    // The torrent already exists; a failed tag must not turn a duplicate grab
-    // into an error. The normal title matcher still works for named torrents.
+	const torrents = queueEntries(raw);
+	const unique = (match?:Torrent) => {
+		const ticket = match && boundTicket(match);
+		if (ticket && ticketCount(raw,ticket)) throw conflict();
+		return match;
+	};
+	if (hashes.length) {
+		const matches = torrents.filter(t => {
+			const ids = [t.hash, t.infohash_v1, t.infohash_v2].map(transferId);
+			return hashes.some(hash => ids.includes(hash));
+		});
+		const supplied = listing ? [...hashes, listing] : hashes;
+		if (matches.length > 1 || rawMatches(raw, supplied).length !== matches.length) throw conflict();
+		const match = matches[0];
+		if (match && (rawMatches(raw, identities(match)).length !== 1 || aliasConflict(match, listing) ||
+				hashes.some(hash => aliasConflict(match, hash)))) throw conflict();
+		if (match && supplied.length > 1) {
+			const ids = [match.hash, match.infohash_v1, match.infohash_v2].map(transferId);
+			if (!supplied.every(hash => ids.includes(hash))) throw conflict();
+		}
+		return unique(match);
   }
 }
 
@@ -588,7 +940,7 @@ export interface DirectCategoryClient {
  */
 export async function migrateDirectDownloadCategories(
   client: DirectCategoryClient,
-  torrents: QbittorrentTorrent[],
+  torrents: Torrent[],
 ): Promise<string[]> {
   const byCategory = new Map<string, string[]>();
   for (const torrent of torrents) {
@@ -612,4 +964,123 @@ export async function migrateDirectDownloadCategories(
     moved.push(...hashes);
   }
   return moved;
+}
+
+/** Explicit operator recovery after a restart. The expected content ID must
+ * come from the original provider, not the unverified queue entry. */
+export async function recoverPendingImport(
+	client: Pick<GrabClient, "getTorrents" | "addTags" | "removeTags"> & Partial<Pick<GrabClient, "deleteRequestTag" | "getDefaultSavePath">>,
+	expected: { hash: string; media: string; owner: string; coverage: string },
+	stateDir: string,
+): Promise<void> {
+	const id = transferId(expected.hash);
+	const media = parseMediaDownloadTag(expected.media);
+	const refused = () => new Error("Cannot verify this pending import. No authorization granted.");
+	if (!id || !media || !MEDIA_TAG_PATTERN.test(expected.media) || (expected.owner !== "-" && !OWNER_TAG_PATTERN.test(expected.owner)) ||
+			(expected.coverage !== "-" && !COVERAGE_TAG_PATTERN.test(expected.coverage))) throw refused();
+	const primary=transferId(queueEntries(rawMatches(await client.getTorrents(),[id]))[0]?.hash);
+	const lock=primary && claim(stateDir,"bind-"+primary);
+	if(!lock) throw refused();
+	try {
+	const raw = await client.getTorrents();
+	await snapshot(stateDir,raw,client.getDefaultSavePath);
+	const queue = queueEntries(raw);
+	const matches = queue.filter(t => [t.hash, t.infohash_v1, t.infohash_v2].some(h => transferId(h) === id));
+	const one = matches[0];
+	if (rawMatches(raw, [id]).length !== 1 || matches.length !== 1 || !one || aliasConflict(one, id) || !confirmedTransfer(one) ||
+			one.category !== directDownloadCategory(media.kind)) throw refused();
+	const base = client.getDefaultSavePath ? (await client.getDefaultSavePath()).trim() : DEFAULT_DOWNLOAD_ROOT;
+	if (!path.posix.isAbsolute(base) || base.split("/").includes("..")) throw refused();
+	const root = path.posix.join(base, directDownloadCategory(media.kind));
+	const location = verifiedLocation(one,root);
+	if (!location) throw refused();
+	try { checkLocation(stateDir,one,location,false); } catch { throw refused(); }
+	const hash = transferId(one.hash);
+	const tags = splitTags(one.tags);
+	const tickets = tags.filter(tag => tag.startsWith("churn-request-"));
+	if (!hash || hash!==primary || rawMatches(raw, identities(one)).length !== 1 || tickets.length > 1 ||
+			(tickets.length && ticketCount(raw, tickets[0]!) !== 1)) throw refused();
+	const original = boundTicket(one);
+	if (original && (tickets.length ? tickets[0] !== original : ticketCount(raw, original))) throw refused();
+	const binding = original ?? tickets[0] ?? "churn-request-" + randomUUID();
+	const replacement = permission(one, binding);
+	const prior = tags.filter(t => t.startsWith(permissionPrefix));
+	// Interrupted expansion can leave two bindings on one ticket.
+	const resumable = prior.length === 2 && prior.includes(replacement) && new Set(prior).size === 2 &&
+		prior.every(marker => [1, 2, 3].some(mask => marker === permission(one, binding, mask)));
+	const required = [DIRECT_DOWNLOAD_TAG, expected.media, ...tickets];
+	if (tags.includes(PENDING)) required.push(PENDING);
+	else if (!tickets.length && !resumable && !validImportPermission(one, false)) {
+		// Bind only omitted transfers. Preserve all startup grants.
+		if (prior.length || !validImportPermission(one) || approved(stateDir,one) ||
+				legacyOutstanding(stateDir,one) || !location.content ||
+				identities(one).some(id=>legacyGrants(stateDir).has("granted:"+id))) throw refused();
+		required.push(DIRECT_IMPORT_TAG);
+	}
+	// Never move a transfer or replace even an unreadable receipt.
+	for (const marker of new Set([...prior,replacement])) {
+		if (statEntry(receipt(stateDir,marker)) || statEntry(receipt(stateDir,marker)+".content")) throw refused();
+	}
+	if (tags.includes(commitTag) && !validImportPermission(one)) throw refused();
+	if (expected.owner !== "-") required.push(expected.owner);
+	if (expected.coverage !== "-") required.push(expected.coverage);
+	if (!matchesStaging(tags, required) || tags.includes(SENT)) throw refused();
+	const pinned = new Map<string, string>();
+	const stable = (row: Torrent) => {
+		for (const field of ["hash", "infohash_v1", "infohash_v2"] as const) {
+			const observed = transferId(row[field]);
+			if (pinned.has(field) && pinned.get(field) !== observed) throw refused();
+			if (observed) pinned.set(field, observed);
+		}
+	};
+	stable(one);
+	const verify = async (staged: boolean, committed = false, rollback = false) => {
+		const snapshot = await client.getTorrents();
+		if (ticketCount(snapshot, binding) !== (staged ? tickets.length : 0)) throw refused();
+		const rows = queueEntries(snapshot).filter(t =>
+			[t.hash, t.infohash_v1, t.infohash_v2].some(h => transferId(h) === id || transferId(h) === hash));
+		const current = rows[0];
+		if (rows.length !== 1 || !current || aliasConflict(current, id) || rawMatches(snapshot, [...identities(one), ...identities(current)]).length !== 1 || transferId(current.hash) !== hash ||
+				![current.hash, current.infohash_v1, current.infohash_v2].some(h => transferId(h) === id) ||
+				!confirmedTransfer(current) || current.category !== one.category) throw refused();
+		stable(current);
+		const updated = verifiedLocation(current, root);
+		if (!updated || (location.content && location.content !== updated.content)) throw refused();
+		location.content = updated.content;
+		const observed = splitTags(current.tags);
+		const wanted = staged ? required : required.filter(t => t !== PENDING && !tickets.includes(t));
+		if (observed.includes(commitTag) !== committed || (!rollback && !observed.includes(permission(current, binding))) || !matchesStaging(observed, wanted) || observed.includes(SENT) || !validImportPermission(current, committed)) throw refused();
+	};
+	if (tags.includes(commitTag)) {
+		await client.removeTags([hash], [commitTag]);
+		await verify(true, false, true);
+	}
+	if (prior.length && !resumable && !validImportPermission(one, false)) throw refused();
+	if (resumable) {
+		await client.removeTags([hash], prior.filter(t => t !== replacement));
+		await verify(true);
+	} else if (!prior.includes(replacement)) {
+		// Replace without committing.
+		await client.addTags([hash], [replacement]);
+		if (prior.length) await client.removeTags([hash], prior);
+		await verify(true);
+	}
+	try {
+		if (tags.includes(PENDING) || tickets.length) await client.removeTags([hash], [PENDING, ...tickets]);
+		await verify(false);
+		try {
+			await client.addTags([hash], [commitTag]);
+			await verify(false, true);
+			approve(stateDir, replacement, location,one);
+		} catch (error) {
+			if (!statEntry(receipt(stateDir,replacement))) await client.removeTags([hash], [commitTag]).catch(() => {});
+			throw error;
+		}
+		for (const ticket of tickets) {
+			await client.deleteRequestTag?.(ticket).catch(() => console.warn("Recovered request tag cleanup failed"));
+		}
+	} catch {
+		throw new Error("Import authorization may have changed. Check Downloads before retrying.");
+	}
+	} finally { lock.close(); }
 }

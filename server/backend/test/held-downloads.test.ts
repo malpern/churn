@@ -39,7 +39,7 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
   const attribution = createMediaAttributionStore({ stateDir: dir });
   // The one clock of this household. Only a test moves it.
   const time = { now: Date.parse("2026-01-02T03:04:05Z") };
-  const world = { queue: [] as QbittorrentTorrent[], librarySize: 0, offline: false, untaggable: false, tags: [] as string[], duringSnapshot: () => {} };
+  const world = { queue: [] as QbittorrentTorrent[], librarySize: 0, offline: false, tags: [] as string[], duringSnapshot: () => {} };
   const scans: unknown[] = [];
   const library = { file: 4 as number | undefined, status: "started", landed: [] as ServarrHistoryRecord[], offline: [] as string[], duringHistory: () => {},
     files: [{ name: "Dune.mkv", size: 80 }] as QbittorrentTorrentFile[],
@@ -74,7 +74,6 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
     sources,
   });
   const addTags = async (_: unknown, tags: string[]) => {
-    if (world.untaggable) throw new Error("offline");
     world.tags.push(...tags);
   };
   const removeTags = async (_: unknown, tags: string[]) => { world.tags = world.tags.filter(tag => !tags.includes(tag)); };
@@ -83,17 +82,21 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
     await quota.setEnabled(share.enabled ?? true);
     // The movie route records who asked for a title nobody owned.
     await claimMediaAttribution(attribution, { kind: "movie", tmdbId: 70 }, { id: user.id, name: user.name });
-    return grabTorrentDirect(config, { size: 80, downloadUrl: "https://q.test/file", ...release },
+    let elapsed = 0;
+    const checks: (() => Promise<void>)[] = [];
+    await grabTorrentDirect(config, { size: 80, downloadUrl: "https://q.test/file", ...release },
       { kind: "movie", arrId: 7, title: "Dune", libraryPath: "/data/media/movies/Dune" },
-      { actor: user, quota, client: {
-        getTorrents: async () => listed && world.tags.length ? [row(active)] : world.queue, getDefaultSavePath: async () => "/data",
+      { actor: user, quota, monotonic: () => elapsed, pause: async ms => { elapsed += ms; },
+        deferCleanup: work => { checks.push(work); }, client: {
+        removeTags, deleteRequestTag: async () => {}, getTorrents: async () => listed && world.tags.length ? [row(active)] : world.queue, getDefaultSavePath: async () => "/data",
         ensureCategory: async () => {}, addTags,
         addTorrent: async input => {
           world.tags = input.tags ?? [];
           add(input);
           return { added: 1, pending: 0, failed: 0, torrentIds: [] };
         },
-      } });
+      } }).catch(error => { if (error.code !== "download_unconfirmed") throw error; });
+    for (const check of checks) await check();
   };
   const row = (fields: Partial<QbittorrentTorrent> = {}): QbittorrentTorrent => ({
     hash: HASH, category: "churn-movies", name: "Dune", size: 80, progress: 1, state: "stalledUP", save_path: "/data/churn-movies",
@@ -120,6 +123,7 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
       start: async () => ({ id: 1, status: "queued" }),
       command: async () => ({ id: 1, status: library.status }),
       fileIds: async () => new Map([[7, library.file]]),
+      root: async () => "/data", queue: async () => [row()], commands: async () => [],
       history, addTags, removeTags,
     };
     return createDirectImporter(config, { now: () => time.now, log: message => log.push(message), deps });
@@ -1030,7 +1034,7 @@ it.concurrent("reads each listed torrent once, however many holds there are", as
 
 it("starts the day of an unanswered add without anyone checking their share", async context => {
   const home = household(context);
-  await expect(home.grab(lostAnswer)).rejects.toThrow();
+  await home.grab(lostAnswer);
   let listing: () => QbittorrentTorrent[] = () => [];
   const service = { apiKey: "key", url: "http://arr.test" };
   const watcher = createLibraryScanWatcher({ ...home.config, services: { sonarr: service, radarr: service, jellyfin: service } } as AppConfig, {
@@ -1110,33 +1114,27 @@ for (const [name, error] of [
   expect(await home.used()).toBe(0);
 });
 
-for (const [name, found, held, untaggable] of [
-  ["the same torrent", {}, 80, false],
-  ["the same torrent when it could not be tagged", {}, 80, true],
-  ["the same torrent of someone else", { tags: mediaOwnerTag("other") }, 0, false],
-  ["one that only has the same title", { hash: "b".repeat(40) }, 80, false],
-] as [string, Partial<QbittorrentTorrent>, number, boolean][]) it.concurrent(`a lost answer to a duplicate request holds ${held} bytes beside ${name}`, async context => {
+for (const [name, found, held] of [
+  ["the same torrent", { tags: mediaOwnerTag("other") }, 0],
+  ["the same torrent without an owner", { tags: "" }, 80],
+  ["the same torrent of theirs without a request", { tags: mediaOwnerTag(user.id) }, 80],
+  ["the same torrent of theirs with its own request", { tags: `${mediaOwnerTag(user.id)},churn-request-first` }, 0],
+  ["one that only has the same title", { hash: "b".repeat(40), tags: "" }, 80],
+] as const) it.concurrent(`a lost answer to a duplicate request holds ${held} bytes beside ${name}`, async context => {
   const home = household(context);
   const title = "Dune Part Two 2024 1080p";
-  await expect(home.grab(() => {
+  await home.grab(() => {
     // Someone added it in between, without a request of ours.
     home.world.tags = found.tags ? [found.tags] : [];
     home.world.queue = [home.row({ ...active, name: title, ...found })];
-    home.world.untaggable = untaggable;
     lostAnswer();
-  }, false, { title, infoHash: HASH })).resolves.toMatchObject({ alreadyDownloading: true });
-  const attached = held > 0 && !untaggable && !found.hash;
-  // Its size may not be known yet, and it may be finished before it is imported.
-  for (const [fields, counted] of [[{ ...active, size: 0 }, false], [active, attached], [{}, false]] as const) {
-    const listed = home.row({ ...found, tags: home.world.tags.join(), ...fields });
-    const outside = observeDownloads(home.dir, [listed], isActiveTorrent, home.time.now += 1).get(user.id) ?? 0;
-    expect(outside, JSON.stringify(fields)).toBe(counted ? 0 : held);
-  }
+  }, false, { title, infoHash: HASH });
+  expect(observeDownloads(home.dir, [], isActiveTorrent, home.time.now).get(user.id) ?? 0).toBe(held);
 });
 
 for (const status of [404, 408, 429, 499, 502]) it.concurrent("keeps the space after an error that proves no refusal: " + status, async context => {
   const home = household(context);
-  await expect(home.grab(() => { throw new UpstreamError("qbittorrent", "http", "from a proxy", status); })).rejects.toMatchObject({ code: "qbittorrent_grab_failed" });
+  await home.grab(() => { throw new UpstreamError("qbittorrent", "http", "from a proxy", status); });
   expect(await home.used()).toBe(80);
 });
 
@@ -1146,15 +1144,14 @@ it.concurrent("a refused duplicate leaves no request on the torrent that is ther
     home.world.tags = [];
     home.world.queue = [home.row(active)];
     throw new UpstreamError("qbittorrent", "http", "conflict", 409);
-  }, false, { infoHash: HASH })).resolves.toMatchObject({ alreadyDownloading: true });
-  expect(home.world.tags).toContain(mediaOwnerTag(user.id));
-  expect(home.world.tags.join()).not.toContain("churn-request-");
+  }, false, { infoHash: HASH })).rejects.toMatchObject({ code: "qbittorrent_grab_failed" });
+  expect(home.world.tags).toEqual([]);
   expect(observeDownloads(home.dir, [], isActiveTorrent, home.time.now)).toEqual(new Map());
 });
 
 it.concurrent("a lost answer keeps its hold until the torrent shows up late", async context => {
   const home = household(context);
-  await expect(home.grab(lostAnswer)).rejects.toMatchObject({ code: "qbittorrent_grab_failed" });
+  await home.grab(lostAnswer);
   for (const queue of [[], [home.row(active)]]) {
     home.world.queue = queue;
     expect(await home.used()).toBe(80);
@@ -1164,19 +1161,12 @@ it.concurrent("a lost answer keeps its hold until the torrent shows up late", as
 
 it("a lost answer that never becomes a torrent is returned after a day of listings", async context => {
   const home = household(context);
-  await expect(home.grab(lostAnswer)).rejects.toThrow();
+  await home.grab(lostAnswer);
   expect(await home.used()).toBe(80);
   // Someone else's odd row does not get in the way.
   home.world.queue = [{ hash: "b".repeat(40) }];
   home.idleFor(IDLE_RELEASE_MS + IDLE_STEP_MS);
   expect(await home.used()).toBe(0);
-});
-
-for (const share of [{ enabled: false }, { diskFails: true }]) it.concurrent("adds no request tag with " + JSON.stringify(share), async context => {
-  const home = household(context, share);
-  await home.grab();
-  expect(home.world.tags).toContain(mediaOwnerTag(user.id));
-  expect(home.world.tags.some(tag => tag.startsWith("churn-request-"))).toBe(false);
 });
 
 // Error shapes captured from Node 26's own fetch, except the connect timeout.

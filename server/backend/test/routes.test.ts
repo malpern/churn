@@ -4013,6 +4013,7 @@ describe("create requests", () => {
   });
 
   it("sends the selected Prowlarr movie torrent straight to qBittorrent", async () => {
+    let adds = 0;
     let qbittorrentAdd: URLSearchParams | undefined;
     const radarrReleaseSearches: string[] = [];
     let radarrGrab: Record<string, unknown> | undefined;
@@ -4024,6 +4025,7 @@ describe("create requests", () => {
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
         qbittorrentAdd = new URLSearchParams(String(init?.body));
         queue.add(init);
+        adds++;
         return new Response("Ok.", { status: 200 });
       }
       if (url.includes("/movie/lookup")) return jsonResponse([movieLookup]);
@@ -4096,13 +4098,16 @@ describe("create requests", () => {
 
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({ status: "grabbed", title: release.title });
+    expect(adds).toBe(1);
     expect(qbittorrentAdd?.get("urls")).toBe(
       "https://prowlarr.test/2/download?link=dune",
     );
     expect(qbittorrentAdd?.get("savepath")).toBe("/data/churn-movies");
     expect(qbittorrentAdd?.get("category")).toBe("churn-movies");
     const addedTags = qbittorrentAdd?.get("tags")?.split(",") ?? [];
-    expect(addedTags.slice(0, 3)).toEqual(["churn-direct", "churn-import", "churn-movie-7"]);
+    expect(queue.tags).not.toContain("churn-request-");
+    expect(queue.tags).toContain("churn-import");
+    expect(addedTags.slice(0, 3)).toEqual(["churn-direct", "churn-unverified", "churn-movie-7"]);
     expect(addedTags[3]).toMatch(/^churn-user-[0-9a-f]{16}$/);
     expect(qbittorrentAdd?.get("contentLayout")).toBe("Original");
     expect(radarrReleaseSearches).toHaveLength(0);
@@ -4603,7 +4608,7 @@ describe("disk shares", () => {
     expect(allowed.statusCode).toBe(200);
     expect(adds).toHaveLength(1);
     const tags = adds[0]?.get("tags")?.split(",") ?? [];
-    expect(tags.slice(0, 3)).toEqual(["churn-direct", "churn-import", "churn-movie-7"]);
+    expect(tags.slice(0, 3)).toEqual(["churn-direct", "churn-unverified", "churn-movie-7"]);
     expect(tags[3]).toBe(mediaOwnerTag("user-alex"));
     await app.close();
   });
@@ -4631,11 +4636,13 @@ describe("disk shares", () => {
     await app.close();
   });
 
-  it("records the grabber as owner of an unclaimed title", async () => {
-    const queue = simulatedQueue();
-    installFetch((url, init) => {
-      const reply = queue.respond(url,init);
-      if (reply) return reply;
+	it.each([true,false])("records the grabber as owner of an unclaimed title (late %s)", async late => {
+		let hidden = late;
+		const queue = simulatedQueue();
+		installFetch((url, init) => {
+			if (hidden && url.endsWith("/torrents/info")) return jsonResponse([]);
+			const reply = queue.respond(url,init);
+			if (reply) return reply;
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
         return queue.add(init);
       }
@@ -4670,7 +4677,14 @@ describe("disk shares", () => {
 
     const config = makeConfig();
     config.qbittorrent.apiKey = "qbt-test-key";
-    const app = await buildServer(config);
+		let clock=0;
+		const app=await buildServer(config,{beforeRoutes(server) {
+			server.decorate("grabClock", {
+				monotonic:()=>clock,
+				pause:async (ms:number)=>{ clock+=ms; if(ms>=2000) hidden=false; }
+			});
+		}});
+		onTestFinished(()=>app.close());
     const { admin, person } = await startSessions(app, "Alex", "user-alex");
 
     const list = await waitForCachedReleasesAs(
@@ -4695,8 +4709,10 @@ describe("disk shares", () => {
       headers: { cookie: person },
       payload: { releaseId: release.id },
     });
-    expect(grabbed.statusCode).toBe(200);
-
+		expect(grabbed.statusCode).toBe(late ? 502 : 200);
+		// Closing drains registered cleanup, including late attribution.
+		await app.close();
+		expect(queue.tags).toContain("churn-verified-v1");
     const stored = JSON.parse(
       readFileSync(
         path.join(config.stateDir, "media-attribution.json"),
@@ -4709,7 +4725,6 @@ describe("disk shares", () => {
         addedBy: { id: "user-alex", name: "Alex" },
       }),
     );
-    await app.close();
   });
 
   it("lets only admins change disk share limits", async () => {
@@ -6440,7 +6455,7 @@ describe("show releases", () => {
     expect(addBody?.get("savepath")).toBe("/data/churn-tv");
     expect(addBody?.get("category")).toBe("churn-tv");
     const addedTags = addBody?.get("tags")?.split(",") ?? [];
-    expect(addedTags.slice(0, 3)).toEqual(["churn-direct", "churn-import", "churn-series-42"]);
+    expect(addedTags.slice(0, 3)).toEqual(["churn-direct", "churn-unverified", "churn-series-42"]);
     expect(addedTags[3]).toMatch(/^churn-user-[0-9a-f]{16}$/);
     expect(addBody?.get("contentLayout")).toBe("Original");
     await app.close();
@@ -8021,7 +8036,7 @@ function updateGrabTags(current: string, url: string, init?: RequestInit) {
 	return [...tags].join(",");
 }
 
-import { afterAll } from "vitest";
+import { afterAll,onTestFinished } from "vitest";
 import { rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";

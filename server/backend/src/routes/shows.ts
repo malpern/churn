@@ -12,6 +12,7 @@ import {
   grabTorrentDirect,
   removeTorrents,
   type DirectGrabOptions,
+  directGrabLifetime,
 } from "../direct-grab.js";
 import type { DiskShareService } from "../disk-shares.js";
 import {
@@ -85,6 +86,7 @@ export function registerShowRoutes(
   attribution: MediaAttributionStore,
 ): void {
   const api = app.withTypeProvider<TypeBoxTypeProvider>();
+  const lifetime = directGrabLifetime(app);
   const downloads = createLiveDownloadStore();
 
   api.get(
@@ -247,7 +249,7 @@ export function registerShowRoutes(
         introDb,
         seriesId,
         request.body,
-        { actor: auth.user, quota: diskShares },
+        { actor: auth.user, quota: diskShares, ...lifetime },
         attribution,
       );
     },
@@ -516,7 +518,7 @@ async function grabShowRelease(
         multiSeason: found.release.parsed.seasonNumbers.length > 1,
         coverage: found.release.parsed,
       },
-      options,
+      { ...options, onLateConfirmation: claim },
     );
     // Warm IntroDB while the torrent downloads. A season grab fetches every
     // episode of that season; an episode grab fetches only that episode.
@@ -525,7 +527,7 @@ async function grabShowRelease(
       input.seasonNumber,
       input.episodeNumber,
     );
-    await claim();
+    if(!result.otherOwner) await claim();
     return { status: "grabbed", title: result.title };
   } catch (error) {
     throw directGrabError(error);

@@ -1,3 +1,4 @@
+import { withImportStatus } from "./direct-grab.js";
 import type { AppConfig } from "./config.js";
 import { parseMediaDownloadTag } from "./direct-grab.js";
 import {
@@ -234,7 +235,7 @@ async function loadQbittorrent(config: AppConfig): Promise<{
       config.qbittorrent,
       Math.min(config.requestTimeoutMs, 2_000),
     );
-    const torrents = await client.getTorrents();
+    const torrents = withImportStatus(await client.getTorrents(), config.stateDir);
     return {
       torrents,
       status: {

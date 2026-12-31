@@ -504,9 +504,14 @@ it.concurrent("holds a real grab across service restarts and racing snapshots", 
       return { added: 0, pending: 1, failed: 0, torrentIds: [] };
     },
   };
-  await grabTorrentDirect(config, { size: 80, downloadUrl: "https://q.test/file" },
+  let elapsed = 0;
+  const pending: (() => Promise<void>)[] = [];
+  await expect(grabTorrentDirect(config, { size: 80, downloadUrl: "https://q.test/file" },
     { kind: "movie", arrId: 7, title: "Dune", libraryPath: "/data/media/movies/Dune" },
-    { actor: user, quota: a, client });
+    { actor: user, quota: a, client: { ...client, removeTags: async () => {}, deleteRequestTag: async () => {} },
+      monotonic: () => elapsed, pause: async ms => { elapsed += ms; }, deferCleanup: work => pending.push(work) }))
+    .rejects.toMatchObject({ code: "download_unconfirmed" });
+  for (const work of pending) await work();
   const ticket = tags.find(t => t.startsWith("churn-request-"));
   expect(ticket).toBeDefined();
   const restart = service(async () => 0);

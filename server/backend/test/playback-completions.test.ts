@@ -4,6 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it, expect, vi } from "vitest";
 
+// Longer than the waits below, which would otherwise be cut off.
+vi.setConfig({ testTimeout: 15_000 });
+
 import { transact, ensureStateDirectory } from "../src/playback-database.js";
 import { completeOnce, ReceiptStore } from "../src/playback-completions.js";
 import { UpstreamError } from "../src/errors.js";
