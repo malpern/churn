@@ -67,6 +67,10 @@ jobs:
         working-directory: server
         run: npm run typecheck
 
+      - name: Lint (new problems only)
+        working-directory: server
+        run: npm run lint
+
       - name: Test
         working-directory: server
         run: npm test
