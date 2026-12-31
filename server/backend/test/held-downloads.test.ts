@@ -65,11 +65,11 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
   const addTags = async (_: unknown, tags: string[]) => { world.tags.push(...tags); };
   const removeTags = async (_: unknown, tags: string[]) => { world.tags = world.tags.filter(tag => !tags.includes(tag)); };
   /** `listed` puts the torrent in the queue as soon as it is added. */
-  const grab = async (add: (input: QbittorrentAddTorrentInput) => void = () => {}, listed = false) => {
+  const grab = async (add: (input: QbittorrentAddTorrentInput) => void = () => {}, listed = false, release: { title?: string; infoHash?: string } = {}) => {
     await quota.setEnabled(share.enabled ?? true);
     // The movie route records who asked for a title nobody owned.
     await claimMediaAttribution(attribution, { kind: "movie", tmdbId: 70 }, { id: user.id, name: user.name });
-    return grabTorrentDirect(config, { size: 80, downloadUrl: "https://q.test/file" },
+    return grabTorrentDirect(config, { size: 80, downloadUrl: "https://q.test/file", ...release },
       { kind: "movie", arrId: 7, title: "Dune", libraryPath: "/data/media/movies/Dune" },
       { actor: user, quota, client: {
         getTorrents: async () => listed && world.tags.length ? [row(active)] : world.queue, getDefaultSavePath: async () => "/data",
@@ -603,6 +603,20 @@ for (const [name, error] of [
   const home = household(context);
   await expect(home.grab(() => { throw error; })).rejects.toMatchObject({ code: "qbittorrent_grab_failed" });
   expect(await home.used()).toBe(0);
+});
+
+for (const [name, found, held] of [
+  ["the same torrent", {}, 0],
+  ["one that only has the same title", { hash: "b".repeat(40) }, 80],
+] as const) it.concurrent(`a lost answer to a duplicate request holds ${held} bytes beside ${name}`, async context => {
+  const home = household(context);
+  const title = "Dune Part Two 2024 1080p";
+  await expect(home.grab(() => {
+    // Someone added it in between, without a request of ours.
+    home.world.queue = [home.row({ ...active, name: title, tags: "", ...found })];
+    lostAnswer();
+  }, false, { title, infoHash: HASH })).resolves.toMatchObject({ alreadyDownloading: true });
+  expect(observeDownloads(home.dir, [], isActiveTorrent, home.time.now).get(user.id) ?? 0).toBe(held);
 });
 
 it.concurrent("a lost answer keeps its hold until the torrent shows up late", async context => {

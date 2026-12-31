@@ -37,6 +37,22 @@ for (const operation of ["drop", "removal", "import", "partial import"]) {
   });
 }
 
+it.concurrent("a listing that was overtaken changes nothing", context => {
+  const holds = downloadHolds(folder(context));
+  holds.reserve("user", "ticket", 40, 0, () => {});
+  expect(holds.observe(() => ({ state: "counted", size: 90 }), 300, 200)).toEqual(new Map());
+  const revision = holds.revision("user");
+  // Requested earlier, answered later.
+  expect(holds.observe(() => ({ state: "counted", size: 40 }), 400, 100)).toEqual(new Map());
+  for (const late of ["duplicate", { state: "idle", size: 40 }] as const) {
+    expect(holds.observe(() => late, 400, 100)).toEqual(new Map([["user", 90]]));
+  }
+  expect(holds.revision("user")).toBe(revision);
+  expect(holds.observe(() => "idle", 500, 450)).toEqual(new Map([["user", 90]]));
+  // After the clock was set back, listings count again.
+  expect(holds.observe(() => ({ state: "waiting", size: 50 }), 20, 10)).toEqual(new Map([["user", 50]]));
+});
+
 it("returns held space only after a full day idle in the listings", context => {
   const dir = folder(context);
   const holds = downloadHolds(dir);

@@ -131,6 +131,7 @@ export function observeDownloads(
   rows: QbittorrentTorrent[] | undefined,
   active: (row: QbittorrentTorrent) => boolean,
   now = Date.now(),
+  asked = now,
 ): Map<string, number> {
   if (!hasHolds(dir)) return new Map();
   // Indexed before the transaction, which other downloads wait for.
@@ -157,7 +158,7 @@ export function observeDownloads(
     const counted = sized.find(active);
     if (counted) return { state: "counted", size: counted.size! };
     return { state: own.some(active) ? "waiting" : "idle", ...(sized[0] ? { size: sized[0].size! } : {}) };
-  }, now);
+  }, now, asked);
 }
 
 /** Return the space held for a download that qBittorrent confirmed it removed. */
@@ -420,6 +421,12 @@ export async function grabTorrentDirect(
     // failed add so a double click still behaves like the first click.
     const current = await findExistingTorrent(client, release, true);
     if (current) {
+      // A hash can be in the queue only once, so this torrent stands for the
+      // request, and it is charged by its own tags. A title alone proves nothing.
+      if (ticket && options.actor && !requestTickets(current).includes(ticket) &&
+          [current.hash, current.infohash_v1, current.infohash_v2].map(normalizeInfoHash).includes(normalizeInfoHash(release.infoHash) || "none")) {
+        options.quota?.release(options.actor.id, bytes, ticket);
+      }
       await tagExistingTorrent(client, current, missingTags(current, mediaTag, ownerTag, coversTag));
       return {
         title: release.title?.trim() || target.title,
