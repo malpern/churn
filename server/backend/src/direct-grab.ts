@@ -150,7 +150,7 @@ export function observeDownloads(
     if (typeof row?.tags !== "string") continue;
     for (const ticket of requestTickets(row)) byTicket.set(ticket, [...(byTicket.get(ticket) ?? []), row]);
   }
-  const held = new Set<string>();
+  const held = new Map<string, string>();
   return downloadHolds(dir).observe((ticket, owner) => {
     const own = byTicket.get(ticket);
     if (!own) return listed ? "idle" : "unknown";
@@ -159,12 +159,12 @@ export function observeDownloads(
       typeof id === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(id) && !/^0+$/.test(id));
     const known = own.filter(row => ownerTagMatches(row.tags, owner) && idOf(row));
     const same = known.map(row => `${owner} ${idOf(row)!.toLowerCase()}`);
-    if (same.some(key => held.has(key))) return "duplicate";
-    for (const key of same) held.add(key);
+    const older = same.map(key => held.get(key)).find(Boolean);
+    for (const key of same) if (!held.has(key)) held.set(key, ticket);
     const sized = known.filter(row => typeof row.size === "number" && Number.isFinite(row.size) && row.size > 0);
     const counted = sized.find(active);
-    if (counted) return { state: "counted", size: counted.size! };
-    return { state: own.some(active) ? "waiting" : "idle", ...(sized[0] ? { size: sized[0].size! } : {}) };
+    if (counted) return { state: "counted", size: counted.size!, ...(older ? { same: older } : {}) };
+    return { state: own.some(active) ? "waiting" : "idle", ...(sized[0] ? { size: sized[0].size! } : {}), ...(older ? { same: older } : {}) };
   }, now, asked);
 }
 

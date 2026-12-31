@@ -211,6 +211,21 @@ it.concurrent("needs the space of one torrent once when two requests ended up on
   expect(observeDownloads(home.dir, [], isActiveTorrent)).toEqual(new Map());
 });
 
+it.concurrent("settles neither of two downloads that one record could belong to", async context => {
+  const dir = importState(context);
+  const holds = downloadHolds(dir);
+  const since = "2026-01-02T03:04:05.000Z";
+  for (const [index, downloadId] of [HASH, "b".repeat(40)].entries()) {
+    holds.reserve(user.id, downloadId, 10, index, () => {});
+    holds.importing(downloadId, { service: "radarr", downloadId, files: [[7, "/same", since, 10]] });
+  }
+  const record = { eventType: "downloadFolderImported", movieId: 7, date: since, data: { droppedPath: "/same" } };
+  await settleImports(dir, async () => [record]);
+  expect(holds.observe(() => "waiting")).toEqual(new Map([[user.id, 20]]));
+  await settleImports(dir, async () => [record, { ...record, downloadId: HASH }]);
+  expect(holds.imports().map(([ticket]) => ticket)).toEqual(["b".repeat(40)]);
+});
+
 it.concurrent("gives back the space of each file as it lands", async context => {
   const home = household(context);
   await home.grab(undefined, true);

@@ -392,11 +392,11 @@ describe("library scan watcher", () => {
     await watcher.pollOnce();
     expect(getTorrentFiles).not.toHaveBeenCalled();
     expect(removeTorrent).not.toHaveBeenCalled();
-    expect(holds.observe(() => "waiting")).toEqual(new Map([["alex", 300]]));
+    expect(holds.observe(() => "waiting", nowMs)).toEqual(new Map([["alex", 300]]));
 
     hasMetadata = true;
     await watcher.pollOnce();
-    expect(holds.observe(() => "waiting")).toEqual(new Map());
+    expect(holds.observe(() => "waiting", nowMs)).toEqual(new Map());
     await watcher.pollOnce();
 
     // Inspected once; the torrent is removed with its files and not scanned.
