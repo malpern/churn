@@ -20,8 +20,9 @@ const IDLE_SAVE_MS = 60_000;
  * tell: that time does not count, and what came before it does. */
 export type HoldState = "counted" | "waiting" | "idle" | "unknown";
 /** With the torrent's real size, once that is known. `torrent` is its hash when it
- * is this person's, and `sent` says whether its import was sent already. */
-export interface HoldSighting { state: HoldState; size?: number; torrent?: string; sent?: boolean }
+ * is this person's, `sent` says whether its import was sent already, and `added` when
+ * this copy of it was added. */
+export interface HoldSighting { state: HoldState; size?: number; torrent?: string; sent?: boolean; added?: number }
 
 /** The import of a download, as the arr's history will name it. */
 export interface ImportEvidence {
@@ -49,6 +50,10 @@ function union(prior: ImportEvidence, next: ImportEvidence): ImportEvidence {
   const before = [...new Map([...next.before ?? [], ...prior.before ?? []])];
   return { ...next, ...(before.length ? { before } : {}), files: [...files.values()] };
 }
+
+/** What an answer about one movie or episode was asked for: from which files, since when. */
+const expected = ({ files }: ImportEvidence, id: number) =>
+  JSON.stringify(files.filter(file => file[0] === id).map(([, source, since]) => [source, since]).sort());
 
 /** The files that landed, by path. One file can hold several episodes. */
 const arrivals = ({ files }: ImportEvidence) => new Map(files.filter(file => file[4]).map(([, source, , size]) => [source, size ?? 0]));
@@ -204,17 +209,19 @@ export function downloadHolds(dir: string) {
       .map(row => [String(row.ticket), JSON.parse(String(row.import)) as ImportEvidence, String(row.owner)] as const)),
     /** The library's own size replaces the held space of the `files` that landed.
      * Each reading adds to what is known by now, since another may have ended, or
-     * another attempt begun, while it was made. Returns the owners for whom a
+     * another attempt begun, while it was made. What was asked for a file must be the
+     * same still, or the answer may be about another one. Returns the owners for whom a
      * landed file has no known size. */
     landed(imports: Iterable<readonly [ticket: string, evidence: ImportEvidence, files: ImportEvidence["files"]]>): string[] {
       return transaction(db => {
         const unsized: string[] = [];
-        for (const [ticket, { service, downloadId }, arrived] of imports) {
+        for (const [ticket, evidence, arrived] of imports) {
+          const { service, downloadId } = evidence;
           const row = db.prepare("SELECT ticket,owner,bytes,import,landed FROM holds WHERE ticket=? AND import IS NOT NULL").get(ticket);
           const now = row && JSON.parse(String(row.import)) as ImportEvidence;
           if (!now || now.service !== service || now.downloadId !== downloadId) continue;
           for (const file of now.files) {
-            if (arrived.some(([id, source]) => id === file[0] && source === file[1])) file[4] = true;
+            if (arrived.some(([id, source]) => id === file[0] && source === file[1]) && expected(now, file[0]) === expected(evidence, file[0])) file[4] = true;
           }
           const landed = now.files.filter(file => file[4]);
           const sizes = arrivals(now);
@@ -306,10 +313,7 @@ export function downloadHolds(dir: string) {
           changed(db, String(row.owner));
         }
         for (const { row, sight } of kept) {
-          const { state: seen, torrent: hash, sent } = sight;
-          // A torrent is never smaller than what is known to come from it.
-          const size = sight.size === undefined || !row.import ? sight.size
-            : Math.max(sight.size, needed(Number(row.landed), JSON.parse(String(row.import)) as ImportEvidence));
+          const { state: seen, torrent: hash, sent, added } = sight;
           const owner = String(row.owner);
           // The library counts what landed, and the listing an active torrent, which
           // can be less than is known. Together they can also count a part twice: nobody
@@ -329,6 +333,17 @@ export function downloadHolds(dir: string) {
             db.prepare("UPDATE holds SET landed=0, credit=NULL WHERE ticket=?").run(row.ticket!);
             changed(db, owner);
           }
+          const known = row.import ? JSON.parse(String(row.import)) as ImportEvidence : undefined;
+          const older = known?.files.filter(file => Date.parse(file[2]) < (added ?? 0)) ?? [];
+          if (known && older.length > 0) {
+            // Those were asked of a copy that was deleted, so this one brings them again.
+            for (const file of older) file.splice(2, 3, new Date(added!).toISOString(), file[3]);
+            row.landed = total(arrivals(known));
+            db.prepare("UPDATE holds SET import=?, landed=? WHERE ticket=?").run(JSON.stringify(known), row.landed, row.ticket!);
+            changed(db, owner);
+          }
+          // A torrent is never smaller than what is known to come from it.
+          const size = sight.size === undefined || !known ? sight.size : Math.max(sight.size, needed(Number(row.landed), known));
           if (row.asked !== asked) order.run(asked, row.ticket!);
           if (seen === "idle") {
             const since = row.checked === null ? undefined : now - Number(row.checked);

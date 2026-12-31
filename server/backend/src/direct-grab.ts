@@ -158,7 +158,8 @@ export function observeDownloads(
     const idOf = (row: QbittorrentTorrent) => [row.hash, row.infohash_v1, row.infohash_v2].find(id =>
       typeof id === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(id) && !/^0+$/.test(id));
     const known = own.filter(row => ownerTagMatches(row.tags, owner) && idOf(row));
-    const torrent = known[0] && { torrent: idOf(known[0])!.toLowerCase(), sent: splitTags(known[0].tags).includes(SENT) };
+    const torrent = known[0] && { torrent: idOf(known[0])!.toLowerCase(), sent: splitTags(known[0].tags).includes(SENT),
+      ...(known[0].added_on! > 0 && known[0].added_on! < 1e11 ? { added: known[0].added_on! * 1000 } : {}) };
     const sized = known.filter(row => typeof row.size === "number" && Number.isFinite(row.size) && row.size > 0);
     const counted = sized.find(active);
     if (counted) return { ...torrent, state: "counted", size: counted.size! };

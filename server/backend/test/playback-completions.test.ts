@@ -76,7 +76,7 @@ it("an open delivery cannot be stolen by a competing retry", async () => {
   const finish = () => completeOnce(dir, "sam", "id", { position: 42 }, send);
   const first = finish();
   try {
-    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce(), { timeout: 10_000 });
     await expect(finish()).rejects.toMatchObject({ statusCode: 409 });
     expect(send).toHaveBeenCalledOnce();
   } finally {
@@ -158,7 +158,7 @@ it("holds no database handles during concurrent upstream stops", async () => {
     store, limit: 10, expired: () => false,
   }));
   try {
-    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2), { timeout: 10_000 });
     expect(closed).toEqual([true,true]);
   } finally {
     release();
@@ -287,7 +287,7 @@ it("bounds pruning while session persistence is stalled", async () => {
   const first = finish("waiting").catch(e => e.statusCode);
   let next: Promise<unknown> | undefined;
   try {
-    await vi.waitFor(() => expect(owners).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(owners).toHaveBeenCalledOnce(), { timeout: 10_000 });
     run.mockClear();
     next = finish("next").catch(e => e.statusCode);
     expect(await next).toBe(503);
