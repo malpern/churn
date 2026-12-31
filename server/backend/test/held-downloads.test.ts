@@ -212,6 +212,33 @@ it.concurrent("needs the space of one torrent once when two requests ended up on
   expect(observeDownloads(home.dir, [], isActiveTorrent)).toEqual(new Map());
 });
 
+it.concurrent("a request that joins a torrent after its import landed holds nothing", async context => {
+  const home = household(context);
+  const importer = home.importer();
+  const holds = downloadHolds(home.dir);
+  await home.grab(undefined, true);
+  await home.poll(importer);
+  home.land();
+  expect(await home.used()).toBe(80);
+  const join = () => {
+    home.time.now += 1;
+    holds.reserve(user.id, "churn-request-late", 80, holds.revision(user.id), () => {});
+    home.world.queue = [home.row({ tags: [...home.world.tags, "churn-request-late"].join(",") })];
+  };
+  join();
+  expect(await home.used()).toBe(80);
+  await home.agrees();
+  // Deleted and added again: the same torrent is new, and its import is ahead.
+  home.deleteTitle();
+  home.world.tags = home.world.tags.filter(tag => tag !== "churn-imported");
+  join();
+  expect(await home.used()).toBe(80);
+  home.world.tags.push("churn-imported");
+  home.time.now += 1;
+  home.world.queue = [home.row({ tags: [...home.world.tags, "churn-request-late"].join(",") })];
+  expect(await home.used()).toBe(80);
+});
+
 it.concurrent("one import settles two downloads of the same file, past malformed records", async context => {
   const dir = importState(context);
   const holds = downloadHolds(dir);
