@@ -16,6 +16,7 @@ import {
   parseMediaDownloadTag,
   type GrabQuota,
 } from "./direct-grab.js";
+import { libraryFileIds, settleImports } from "./direct-import.js";
 import { downloadHolds } from "./download-holds.js";
 import { ApiError } from "./errors.js";
 import type { MediaAttributionStore } from "./media-attribution.js";
@@ -99,6 +100,7 @@ export interface UsageSources {
   series: ReturnType<typeof createArrClient>["listSeries"];
   movies: ReturnType<typeof createArrClient>["listMovies"];
   torrents: ReturnType<typeof createQbittorrentClient>["getTorrents"];
+  fileIds: ReturnType<typeof libraryFileIds>;
   /** Asks Sonarr or Radarr to scan the folder of a finished download. */
   scan: (service: "sonarr" | "radarr", command: Record<string, unknown> & { name: string }) => Promise<unknown>;
 }
@@ -158,6 +160,9 @@ export function createDiskShareService(
   }
 
   async function loadSnapshot(): Promise<UsageSnapshot> {
+    // Before the library is read: an import that lands in between is then
+    // counted twice in this one snapshot, never missed.
+    await settleImports(config.stateDir, sources.fileIds ?? libraryFileIds(config));
     const qbittorrent = createQbittorrentClient(
       config.qbittorrent,
       config.requestTimeoutMs,
