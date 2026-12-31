@@ -242,18 +242,16 @@ export function createLibraryScanWatcher(
    * downloads until Jellyfin exposes the media or the retry window runs out.
    */
   async function pollDirect(): Promise<void> {
-    let torrents: QbittorrentTorrent[];
+    let torrents = await getTorrents().catch(() => undefined);
     try {
-      torrents = await getTorrents();
-    } catch {
-      // qBittorrent may be restarting; the next poll can still catch the import.
-      return;
-    }
-    try {
-      // Starts and resets the idle clock of held space without anyone looking.
+      // Keeps the idle time of held space without anyone looking at their share.
       observeDownloads(config.stateDir, torrents, isActiveTorrent, now());
     } catch {
       // The holds database may be busy; the next poll looks again.
+    }
+    if (!torrents) {
+      // qBittorrent may be restarting; the next poll can still catch the import.
+      return;
     }
 
     const rejected = await rejectExecutableTorrents(torrents);
