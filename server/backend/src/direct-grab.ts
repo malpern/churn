@@ -162,7 +162,8 @@ export function observeDownloads(
     const counted = sized.find(active);
     if (counted) return { ...torrent, state: "counted", size: counted.size! };
     // An import that is still to come needs the space, however long Sonarr or Radarr is away.
-    const pending = (row: QbittorrentTorrent) => (row.progress ?? 0) >= 1 && splitTags(row.tags).includes(DIRECT_IMPORT_TAG) &&
+    const pending = (row: QbittorrentTorrent) => (row.progress ?? 0) >= 1 &&
+      (boundTicket(row) || [DIRECT_IMPORT_TAG, PENDING].some(tag => splitTags(row.tags).includes(tag))) &&
       ![SENT, FAILED].some(tag => splitTags(row.tags).includes(tag));
     return { ...torrent, state: own.some(row => active(row) || pending(row)) ? "waiting" : "idle", ...(sized[0] ? { size: sized[0].size! } : {}) };
   }, now, asked, check);

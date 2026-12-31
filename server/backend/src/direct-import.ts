@@ -257,7 +257,7 @@ export async function settleImports(dir: string, history: ImportHistory): Promis
   }
   const holds = downloadHolds(dir);
   const sent = holds.imports();
-  const landed: Parameters<typeof holds.landed>[0] & unknown[] = [];
+  const landed: [ticket: string, evidence: ImportEvidence, files: ImportEvidence["files"]][] = [];
   // One request per service, however many imports are outstanding.
   await Promise.all((["sonarr", "radarr"] as const).map(async (service) => {
     const own = sent.filter(([, evidence]) => evidence.service === service);
@@ -283,24 +283,12 @@ export async function settleImports(dir: string, history: ImportHistory): Promis
     for (const [ticket, evidence, owner] of own) {
       const arrived = evidence.files.filter((file) => file[4] ||
         imported.get(file[0])?.some((record) => isImportOf(record, evidence, file)));
-      if (arrived.length === 0) {
-        continue;
+      if (arrived.length > 0) {
+        landed.push([ticket, evidence, arrived]);
       }
-      if (arrived.length === evidence.files.length) {
-        landed.push([ticket, evidence]);
-        continue;
-      }
-      // One file can hold several episodes.
-      const sizes = [...new Map(arrived.map(([, source, , size]) => [source, size])).values()];
-      if (sizes.some((size) => !size)) {
-        unsettled.add(owner);
-      }
-      const now = evidence.files.map((file): typeof file => arrived.includes(file) ? [file[0], file[1], file[2], file[3], true] : file);
-      landed.push([ticket, evidence, sizes.reduce<number>((sum, size) => sum + (size ?? 0), 0), { ...evidence, files: now }]);
     }
   }));
   if (landed.length > 0) {
-    // A retry since then may have added files, so what landed is not settled yet.
     for (const owner of holds.landed(landed)) {
       unsettled.add(owner);
     }
@@ -637,7 +625,7 @@ export function createDirectImporter(
   }
 
   /** Save which import would return the space held for this download. */
-  function rememberImport(hash: string, torrent: QbittorrentTorrent, service: ArrServiceId, title: number, files: DirectImportFile[], sizes: Map<string, number>): void {
+  function rememberImport(hash: string, torrent: QbittorrentTorrent, service: ArrServiceId, title: number, before: DirectImportFileIds, files: DirectImportFile[], sizes: Map<string, number>): void {
     const tickets = requestTickets(torrent);
     if (!tickets.length || !hasHolds(config.stateDir)) {
       return;
@@ -648,6 +636,7 @@ export function createDirectImporter(
       service,
       downloadId: hash,
       title,
+      before: [...before].map(([id, file]) => [id, file ?? null]),
       files: files.flatMap((file) =>
         (file.episodeIds ?? (file.movieId ? [file.movieId] : [])).map((id): ImportEvidence["files"][number] =>
           [id, file.path, since, sizes.get(file.path)])),
@@ -928,7 +917,7 @@ export function createDirectImporter(
 					retryState(torrent).selection !== state.selection || (!state.selection && unresolved(torrent))) return false;
 			state.original = torrent;
 			try {
-				rememberImport(hash, torrent, service, target.arrId, files, sizes);
+				rememberImport(hash, torrent, service, target.arrId, before, files, sizes);
 			} catch (error) {
 				// Nothing is wrong with the download, so this does not use up an attempt.
 				log(`direct import: ${name} waits, could not save its import: ${errorMessage(error)}`);
@@ -1345,6 +1334,29 @@ export function createDirectImporter(
 export function completedNames(files: QbittorrentTorrentFile[]): string[] {
   return files.filter(file => typeof file.priority === "number" && file.priority > 0 && file.progress === 1)
     .map(file => file.name ?? "");
+}
+
+/** The library file that each movie or episode of a title has now. */
+export async function libraryFileIds(
+  arr: (service: ArrServiceId) => ReturnType<typeof createArrClient>,
+  target: Pick<DirectImportTarget, "service" | "arrId" | "episodeIds">,
+): Promise<DirectImportFileIds> {
+  const ids: DirectImportFileIds = new Map();
+  if (target.service === "radarr") {
+    const movie = await arr("radarr").getMovie(target.arrId);
+    ids.set(target.arrId, movie.hasFile ? (movie.movieFile?.id ?? -1) : undefined);
+    return ids;
+  }
+  const wanted = new Set(target.episodeIds);
+  for (const episode of await arr("sonarr").getEpisodes(target.arrId)) {
+    if (typeof episode.id === "number" && wanted.has(episode.id)) {
+      ids.set(
+        episode.id,
+        episode.hasFile ? (episode.episodeFileId ?? -1) : undefined,
+      );
+    }
+  }
+  return ids;
 }
 
 function defaultDeps(config: AppConfig): DirectImporterDeps {

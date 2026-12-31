@@ -57,6 +57,7 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
       if (library.offline.includes(service)) throw new Error("offline");
       return library.landed;
     },
+    fileIds: async () => new Map([[7, library.file]]),
     now: () => time.now,
     scan: async (service, command) => { scans.push([service, command]); },
   };
@@ -266,6 +267,11 @@ it.concurrent("asks to try again while a landed file may not be in the history y
   home.world.queue = [home.row()];
   await home.agrees();
   await home.poll(home.importer());
+  // An older file of the title is no sign of this import.
+  home.world.librarySize = 15;
+  expect(await home.used()).toBe(95);
+  await expect(home.quota.reserve(user, 20, "more")).rejects.toMatchObject({ code: "disk_share_exceeded" });
+  home.library.file = 9;
   home.world.librarySize = 80;
   const more = () => home.quota.reserve(user, 20, "more");
   expect(await home.quota.summary(user)).toMatchObject({ state: "unavailable" });
@@ -301,6 +307,26 @@ it.concurrent("keeps the space of an import that starts when the wait is almost 
   expect(await home.used()).toBe(80);
 });
 
+it.concurrent("two history readings at once add up", async context => {
+  const dir = importState(context);
+  const holds = downloadHolds(dir);
+  const since = "2026-01-02T03:04:05.000Z";
+  const files: ImportEvidence["files"] = [[1, "/1", since, 30], [2, "/2", since, 30], [3, "/3", since, 40]];
+  holds.reserve(user.id, "pack", 100, 0, () => {});
+  holds.importing("pack", { service: "sonarr", downloadId: HASH, files });
+  const read = (episodeId: number, wait: Promise<void>) => settleImports(dir, async () => {
+    await wait;
+    return [{ eventType: "downloadFolderImported", downloadId: HASH, episodeId, date: since }];
+  });
+  let release = () => {};
+  const slow = read(1, new Promise(resolve => { release = resolve; }));
+  await read(2, Promise.resolve());
+  release();
+  await slow;
+  await settleImports(dir, async () => []);
+  expect(holds.observe(() => "waiting", NOW)).toEqual(new Map([[user.id, 40]]));
+});
+
 it.concurrent("one import settles two downloads of the same file, past malformed records", async context => {
   const dir = importState(context);
   const holds = downloadHolds(dir);
@@ -314,7 +340,7 @@ it.concurrent("one import settles two downloads of the same file, past malformed
   expect(holds.imports().map(([ticket]) => ticket)).toEqual(["c".repeat(40)]);
 });
 
-it.concurrent("space whose import was retried during the check is not settled", async context => {
+it.concurrent("a retry during the check keeps what landed and what is still to come", async context => {
   const dir = importState(context);
   const holds = downloadHolds(dir);
   const since = "2026-01-02T03:04:05.000Z";
@@ -325,8 +351,8 @@ it.concurrent("space whose import was retried during the check is not settled", 
     attempt(2);
     return [{ eventType: "downloadFolderImported", downloadId: HASH, episodeId: 1, date: since }];
   });
-  expect(unsettled).toEqual(new Set([user.id]));
-  expect(holds.observe(() => "waiting", NOW)).toEqual(new Map([[user.id, 20]]));
+  expect(unsettled).toEqual(new Set());
+  expect(holds.observe(() => "waiting", NOW)).toEqual(new Map([[user.id, 10]]));
 });
 
 it.concurrent("gives back the space of each file as it lands", async context => {
@@ -746,6 +772,17 @@ for (const [name, found, held] of [
     lostAnswer();
   }, false, { title, infoHash: HASH });
   expect(observeDownloads(home.dir, [], isActiveTorrent, home.time.now).get(user.id) ?? 0).toBe(held);
+});
+
+it.concurrent("a refused duplicate leaves no request on the torrent that is there", async context => {
+  const home = household(context);
+  await expect(home.grab(() => {
+    home.world.tags = [];
+    home.world.queue = [home.row(active)];
+    throw new UpstreamError("qbittorrent", "http", "conflict", 409);
+  }, false, { infoHash: HASH })).rejects.toMatchObject({ code: "qbittorrent_grab_failed" });
+  expect(home.world.tags).toEqual([]);
+  expect(observeDownloads(home.dir, [], isActiveTorrent, home.time.now)).toEqual(new Map());
 });
 
 it.concurrent("a lost answer keeps its hold until the torrent shows up late", async context => {
