@@ -181,17 +181,19 @@ export function importLanded(
 /**
  * True when a history record is this download's own import of one file. The arr
  * leaves out the download id when it did not start the download itself; the
- * source path then names the file. Without a path, the record names a file only
- * when it is the only one expected for that movie or episode.
+ * source path then names the file, unless `shared`: another download waits for
+ * the same one. Without a path, the record names a file only when it is the only
+ * one expected for that movie or episode.
  */
 function isImportOf(
   record: ServarrHistoryRecord,
   sent: ImportEvidence,
   [id, source, since]: ImportEvidence["files"][number],
+  shared: boolean,
 ): boolean {
   const path = record.data?.droppedPath;
   return Date.parse(record.date ?? "") >= Date.parse(since) &&
-    (!record.downloadId || normalizeInfoHash(record.downloadId) === sent.downloadId) &&
+    (record.downloadId ? normalizeInfoHash(record.downloadId) === sent.downloadId : !shared) &&
     (path ? path === source : Boolean(record.downloadId) && sent.files.filter((file) => file[0] === id).length === 1);
 }
 
@@ -238,7 +240,8 @@ export async function settleImports(dir: string, history: ImportHistory): Promis
     }
     for (const [ticket, evidence, owner] of own) {
       const arrived = evidence.files.filter((file) =>
-        imported.get(file[0])?.some((record) => isImportOf(record, evidence, file)));
+        imported.get(file[0])?.some((record) => isImportOf(record, evidence, file,
+          own.some(([, other]) => other.downloadId !== evidence.downloadId && other.files.some(([id, source]) => id === file[0] && source === file[1])))));
       if (arrived.length === 0) {
         continue;
       }

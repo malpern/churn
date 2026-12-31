@@ -42,15 +42,26 @@ it.concurrent("a listing that was overtaken changes nothing", context => {
   holds.reserve("user", "ticket", 40, 0, () => {});
   expect(holds.observe(() => ({ state: "counted", size: 90 }), 300, 200)).toEqual(new Map());
   const revision = holds.revision("user");
-  // Requested earlier, answered later.
-  expect(holds.observe(() => ({ state: "counted", size: 40 }), 400, 100)).toEqual(new Map());
-  for (const late of ["duplicate", { state: "idle", size: 40 }] as const) {
-    expect(holds.observe(() => late, 400, 100)).toEqual(new Map([["user", 90]]));
-  }
+  // Requested earlier, answered later: its reader counts only 40 of the 90.
+  expect(holds.observe(() => ({ state: "counted", size: 40 }), 400, 100)).toEqual(new Map([["user", 50]]));
+  expect(holds.observe(() => ({ state: "idle", size: 40 }), 400, 100)).toEqual(new Map([["user", 90]]));
   expect(holds.revision("user")).toBe(revision);
   expect(holds.observe(() => "idle", 500, 450)).toEqual(new Map([["user", 90]]));
   // After the clock was set back, listings count again.
   expect(holds.observe(() => ({ state: "waiting", size: 50 }), 20, 10)).toEqual(new Map([["user", 50]]));
+});
+
+it("keeps one hold for a torrent that two requests share, as fresh as the newer", context => {
+  const holds = downloadHolds(folder(context));
+  let time = 0;
+  holds.reserve("user", "old", 40, 0, () => {});
+  for (; time < IDLE_RELEASE_MS; time += IDLE_STEP_MS) holds.observe(() => "idle", time);
+  holds.reserve("user", "new", 40, holds.revision("user"), () => {});
+  holds.importing("new", { service: "radarr", downloadId: "a", files: [] });
+  // Overdue by itself, but the same torrent was just asked for again.
+  const shared = (ticket: string) => ({ state: "idle", size: 40, ...(ticket === "new" ? { same: "old" } : {}) }) as const;
+  expect(holds.observe(shared, time)).toEqual(new Map([["user", 40]]));
+  expect(holds.imports()).toEqual([["old", { service: "radarr", downloadId: "a", files: [] }, "user"]]);
 });
 
 it("returns held space only after a full day idle in the listings", context => {
