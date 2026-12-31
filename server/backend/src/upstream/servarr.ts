@@ -311,7 +311,8 @@ export interface ServarrMediaCover {
  * them.
  */
 export interface ServarrHistoryRecord {
-  data?: { droppedPath?: string };
+  /** Every value is text, also the size in bytes. */
+  data?: { droppedPath?: string; size?: string };
   id?: number;
   eventType?: string;
   date?: string;
