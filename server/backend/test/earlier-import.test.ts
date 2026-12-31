@@ -102,7 +102,7 @@ function household(context: { onTestFinished: (done: () => void) => void }) {
   };
   const sent = () => world.commands.map(({ files }) => files[0]!.downloadId);
   const held = () => observeDownloads(stateDir, world.queue, () => false, time.now).get(user.id) ?? 0;
-  return { episodes, held, land, poll, request, sent, world };
+  return { stateDir, episodes, held, land, poll, request, sent, world };
 }
 
 it.concurrent("imports another release after the first one landed and was removed unseen", async context => {
@@ -177,6 +177,20 @@ for (const answered of [true, false]) it.concurrent("sends the next release once
   running.status = "failed";
   await home.poll(3);
   expect(home.sent()).toEqual(answered ? [A, B] : [B]);
+});
+
+it.concurrent("says that usage is unclear when an imported download runs again", async context => {
+  const home = household(context);
+  const row = await home.request(A);
+  await home.poll();
+  home.land(A, [1]);
+  home.world.commands[0]!.status = "completed";
+  await home.poll(2);
+  expect(home.held()).toBe(0);
+  row.progress = 0.5;
+  const doubled = new Set<string>();
+  observeDownloads(home.stateDir, [row], () => true, Date.now(), Date.now(), undefined, doubled);
+  expect(doubled).toEqual(new Set([user.id]));
 });
 
 it.concurrent("imports a show again that was deleted and has a new number", async context => {

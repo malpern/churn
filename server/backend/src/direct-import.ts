@@ -9,7 +9,7 @@ import {
   DIRECT_IMPORTED_TAG as SENT,
   DIRECT_IMPORT_FAILED_TAG as FAILED,
   requestTickets,
-  releaseRemoved as returnSpace,
+  returnSpace,
   addedAt,
   isDirectDownloadTorrent,
   ownerTagMatches,
@@ -570,7 +570,7 @@ export function createDirectImporter(
 			// Track the original dispatch. Preview replacements independently.
 			persist(row,{...entry,ticket,metadata:metadata(row),previewReplacement:!entry.completed && (!sameTarget || entry.target.service === "sonarr")});
 			// A new request for what the library already has.
-			if (entry.completed) returnSpace(dir,row);
+			if (entry.completed) returnSpace(dir,row,now());
 		}
 		return readJournal(row);
 	}
@@ -907,7 +907,7 @@ export function createDirectImporter(
 					persist(torrent,{...prior,previewReplacement:false,metadata:metadata(torrent),ticket:boundTicket(torrent),
 						target:{...target,episodeIds:service==="sonarr" ? required : []}});
 					rmSync(repair(torrent));
-					returnSpace(dir,torrent);
+					returnSpace(dir,torrent,now());
 					return false;
 				}
 				files=result.files;
@@ -1157,7 +1157,7 @@ export function createDirectImporter(
 				rmSync(checked(original),{force:true});
 				rmSync(budget(original),{force:true});
 				if(!remaining) {
-					returnSpace(dir,final);
+					returnSpace(dir,final,now());
 					log(`direct import: ${original.name ?? hash} is in the library`);
 				}
 				return;
