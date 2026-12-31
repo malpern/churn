@@ -250,7 +250,7 @@ export function createDiskShareService(
         // A file is in the library just before its history says so, and until then
         // it counts twice. If the history never says so, nobody can tell until the
         // hold idles out. Read after the sizes, so an unchanged file is not in them.
-        if (held.size) for (const owner of await possiblyLanded(holds.imports(), fileIds, timeUp)) settlement.add(owner);
+        for (const owner of await possiblyLanded(holds.imports(), fileIds, timeUp)) settlement.add(owner);
         unsettled = settlement;
         break;
       } catch {
