@@ -50,6 +50,15 @@ function union(prior: ImportEvidence, next: ImportEvidence): ImportEvidence {
   return { ...next, ...(before.length ? { before } : {}), files: [...files.values()] };
 }
 
+/** What a download needs once `landed` bytes of it arrived. One file can hold several episodes. */
+function needed(landed: number, { files }: ImportEvidence): number {
+  const ahead = new Map(files.filter(file => !file[4]).map(([, source, , size]) => [source, size ?? 0]));
+  return [...ahead.values()].reduce((sum, size) => sum + size, landed);
+}
+
+const credited = (saved: unknown) => new Map(saved ? JSON.parse(String(saved)) as [string, number][] : []);
+const total = (files: ReadonlyMap<string, number>) => [...files.values()].reduce((sum, size) => sum + size, 0);
+
 /** Reading must not create the file: most installs never hold anything. */
 export const hasHolds = (dir: string) => existsSync(path.join(dir, "download-holds.sqlite"));
 
@@ -65,7 +74,7 @@ export function downloadHolds(dir: string) {
       db.exec(`
         PRAGMA busy_timeout=50;
         BEGIN IMMEDIATE;
-        CREATE TABLE IF NOT EXISTS holds(ticket TEXT PRIMARY KEY, owner TEXT NOT NULL, bytes INTEGER NOT NULL CHECK(bytes>0), landed INTEGER NOT NULL DEFAULT 0, idle INTEGER NOT NULL DEFAULT 0, checked INTEGER, asked INTEGER, import TEXT);
+        CREATE TABLE IF NOT EXISTS holds(ticket TEXT PRIMARY KEY, owner TEXT NOT NULL, bytes INTEGER NOT NULL CHECK(bytes>0), landed INTEGER NOT NULL DEFAULT 0, idle INTEGER NOT NULL DEFAULT 0, checked INTEGER, asked INTEGER, import TEXT, credit TEXT);
         CREATE TABLE IF NOT EXISTS joined(ticket TEXT PRIMARY KEY, hold TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS landed(id INTEGER PRIMARY KEY, torrent TEXT NOT NULL, hold TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS landed_torrent ON landed(torrent);
@@ -101,20 +110,19 @@ export function downloadHolds(dir: string) {
       const { row, others } = JSON.parse(String(hold)) as { row: Record<"ticket" | "owner" | "import", string> & Record<"bytes" | "landed", number>; others: string[] };
       const ahead = union(JSON.parse(row.import) as ImportEvidence, evidence).files.filter(file => !file[4]);
       if (![row.ticket, ...others].includes(ticket) || ahead.length === 0) continue;
-      const files = [...new Map(ahead.map(([, source, , size]) => [source, size ?? 0])).values()];
       db.prepare("INSERT INTO holds(ticket,owner,bytes,landed,import) VALUES(?,?,?,?,?)")
-        .run(row.ticket, row.owner, Math.max(row.bytes, row.landed + files.reduce((sum, size) => sum + size, 0)), row.landed, row.import);
+        .run(row.ticket, row.owner, row.bytes, row.landed, row.import);
       for (const other of others) db.prepare("INSERT INTO joined(ticket,hold) VALUES(?,?)").run(other, row.ticket);
       db.prepare("DELETE FROM landed WHERE id=?").run(id!);
       changed(db, row.owner);
       return;
     }
   };
-  const total = (db: DatabaseSync) => Number(db.prepare("SELECT total(value) AS sum FROM revision").get()!.sum);
+  const generation = (db: DatabaseSync) => Number(db.prepare("SELECT total(value) AS sum FROM revision").get()!.sum);
   return {
     revision: (owner: string) => transaction(db => version(db, owner)),
     /** Changes whenever anyone's held space does. */
-    generation: () => transaction(total),
+    generation: () => transaction(generation),
     reserve(owner: string, ticket: string | undefined, bytes: number, expected: number, check: () => void) {
       return transaction(db => {
         if (version(db, owner) !== expected) return false;
@@ -149,23 +157,33 @@ export function downloadHolds(dir: string) {
       transaction(db => {
         reopen(db, ticket, evidence);
         const hold = holdOf(db, ticket);
-        const row = db.prepare("SELECT owner,landed,import FROM holds WHERE ticket=?").get(hold);
-        const saved = row?.import;
+        const row = db.prepare("SELECT owner,bytes,landed,import FROM holds WHERE ticket=?").get(hold);
+        if (!row) return;
+        const saved = row.import;
         // What came from the torrent before is no part of this import.
-        if (row && !saved && row.landed !== 0) changed(db, String(row.owner));
-        db.prepare("UPDATE holds SET import=?, landed=CASE WHEN import IS NULL THEN 0 ELSE landed END, idle=0, checked=NULL WHERE ticket=?")
-          .run(JSON.stringify(saved ? union(JSON.parse(String(saved)) as ImportEvidence, evidence) : evidence), hold);
+        const landed = saved ? Number(row.landed) : 0;
+        const known = saved ? union(JSON.parse(String(saved)) as ImportEvidence, evidence) : evidence;
+        const bytes = Math.max(Number(row.bytes), needed(landed, known));
+        db.prepare("UPDATE holds SET import=?, credit=NULL, landed=?, bytes=?, idle=0, checked=NULL WHERE ticket=?")
+          .run(JSON.stringify(known), landed, bytes, hold);
+        if (landed !== row.landed || bytes !== row.bytes) changed(db, String(row.owner));
       });
     },
     /** Requests without an import of their own, by owner. They may have joined a torrent that was imported before. */
     bare: () => transaction(db => new Map(db.prepare(`SELECT ticket,owner FROM holds WHERE import IS NULL AND landed<bytes
       UNION SELECT joined.ticket,owner FROM joined JOIN holds ON holds.ticket=hold WHERE import IS NULL AND landed<bytes`).all()
       .map(row => [String(row.ticket), String(row.owner)]))),
-    /** The library has this much, so far, of the torrent that a bare request joined. */
-    credit(ticket: string, bytes: number) {
+    /** The library has these files, by path and size, of the torrent that a bare request joined.
+     * They add to those that an earlier answer had. */
+    credit(ticket: string, files: ReadonlyMap<string, number>) {
       transaction(db => {
-        const owner = db.prepare("UPDATE holds SET landed=?1 WHERE ticket=?2 AND import IS NULL AND landed<?1 RETURNING owner").get(bytes, holdOf(db, ticket))?.owner;
-        if (owner !== undefined) changed(db, String(owner));
+        const hold = holdOf(db, ticket);
+        const row = db.prepare("SELECT owner,credit FROM holds WHERE ticket=? AND import IS NULL").get(hold);
+        if (!row) return;
+        const credit = JSON.stringify([...new Map([...credited(row.credit), ...files])].sort());
+        if (credit === row.credit) return;
+        db.prepare("UPDATE holds SET credit=?, landed=? WHERE ticket=?").run(credit, total(credited(credit)), hold);
+        changed(db, String(row.owner));
       });
     },
     /** Every import whose space is still held, read once however many torrents seed. */
@@ -219,10 +237,10 @@ export function downloadHolds(dir: string) {
      * generation first, and throws to leave everything as it is. */
     observe(sighting: (ticket: string, owner: string) => HoldSighting | HoldState, now: number, asked = now, check?: (generation: number) => void): Map<string, number> {
       return transaction(db => {
-        check?.(total(db));
+        check?.(generation(db));
         const order = db.prepare("UPDATE holds SET asked=? WHERE ticket=?");
         const mark = db.prepare("UPDATE holds SET idle=?, checked=? WHERE ticket=?");
-        const rows = db.prepare("SELECT ticket,owner,bytes,landed,idle,checked,asked,import FROM holds ORDER BY rowid").all();
+        const rows = db.prepare("SELECT ticket,owner,bytes,landed,idle,checked,asked,import,credit FROM holds ORDER BY rowid").all();
         const joined = Map.groupBy(db.prepare("SELECT ticket,hold FROM joined").all(), row => String(row.hold));
         const look = (row: (typeof rows)[number]): HoldSighting => {
           const owner = String(row.owner);
@@ -257,19 +275,24 @@ export function downloadHolds(dir: string) {
           const parse = (value: unknown) => JSON.parse(String(value)) as ImportEvidence;
           first.import = first.import && row.import ? JSON.stringify(union(parse(first.import), parse(row.import))) : first.import ?? row.import!;
           first.bytes = Math.max(Number(first.bytes), Number(row.bytes));
-          first.landed = Math.max(Number(first.landed), Number(row.landed));
+          const credit = new Map([...credited(first.credit), ...credited(row.credit)]);
+          first.credit = first.import || credit.size === 0 ? null : JSON.stringify([...credit].sort());
+          first.landed = first.import ? Math.max(Number(first.landed), Number(row.landed)) : total(credit);
           first.idle = Math.min(Number(first.idle), Number(row.idle));
           first.checked = null;
           first.asked = first.asked === null ? row.asked! : Math.max(Number(first.asked), Number(row.asked));
-          db.prepare("UPDATE holds SET import=?,bytes=?,landed=?,idle=?,checked=NULL,asked=? WHERE ticket=?")
-            .run(first.import, first.bytes, first.landed, first.idle, first.asked, first.ticket!);
+          db.prepare("UPDATE holds SET import=?,credit=?,bytes=?,landed=?,idle=?,checked=NULL,asked=? WHERE ticket=?")
+            .run(first.import, first.credit, first.bytes, first.landed, first.idle, first.asked, first.ticket!);
           db.prepare("DELETE FROM holds WHERE ticket=?").run(row.ticket!);
           db.prepare("UPDATE joined SET hold=? WHERE hold=?").run(first.ticket!, row.ticket!);
           db.prepare("INSERT INTO joined(ticket,hold) VALUES(?,?)").run(row.ticket!, first.ticket!);
           changed(db, String(row.owner));
         }
         for (const { row, sight } of kept) {
-          const { state: seen, size, torrent: hash, sent } = sight;
+          const { state: seen, torrent: hash, sent } = sight;
+          // A torrent is never smaller than what is known to come from it.
+          const size = sight.size === undefined || !row.import ? sight.size
+            : Math.max(sight.size, needed(Number(row.landed), JSON.parse(String(row.import)) as ImportEvidence));
           const owner = String(row.owner);
           // What the listing counts for an active torrent can be less than is known.
           const charge = (bytes: number) => {
@@ -283,7 +306,7 @@ export function downloadHolds(dir: string) {
           if (hash !== undefined && !sent && row.import === null && row.landed !== 0) {
             // Added again since: this one still has its import ahead.
             row.landed = 0;
-            db.prepare("UPDATE holds SET landed=0 WHERE ticket=?").run(row.ticket!);
+            db.prepare("UPDATE holds SET landed=0, credit=NULL WHERE ticket=?").run(row.ticket!);
             changed(db, owner);
           }
           if (row.asked !== asked) order.run(asked, row.ticket!);
