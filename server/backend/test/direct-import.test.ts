@@ -1,3 +1,4 @@
+import { UpstreamError } from "../src/errors.js";
 import { describe, expect, it } from "vitest";
 
 import { importState } from "./import-state.js";
@@ -11,7 +12,7 @@ import {
   type DirectImportFileIds,
   type DirectImporterDeps,
 } from "../src/direct-import.js";
-import type { QbittorrentTorrent } from "../src/upstream/qbittorrent.js";
+import type { QbittorrentTorrent as Torrent } from "../src/upstream/qbittorrent.js";
 import type { ServarrCommand, ServarrManualImportItem } from "../src/upstream/servarr.js";
 
 const HASH = "a".repeat(40);
@@ -28,7 +29,7 @@ function config(): AppConfig {
   } as unknown as AppConfig;
 }
 
-function torrent(overrides: Partial<QbittorrentTorrent> = {}): QbittorrentTorrent {
+function torrent(overrides: Partial<Torrent> = {}): Torrent {
   return {
     hash: HASH,
     name: "Show.S01E02.1080p",
@@ -72,7 +73,7 @@ function fakes(overrides: Partial<DirectImporterDeps> = {}) {
       return { id, status };
     },
     fileIds: async (target): Promise<DirectImportFileIds> =>
-      new Map(target.episodeIds.map((id) => [id, fileId])),
+      new Map((target.service === "radarr" ? [target.arrId] : target.episodeIds).map((id) => [id, fileId])),
     addTags: async (hash, tags) => {
       calls.push(`add ${hash.slice(0, 4)} ${tags.join(",")}`);
     },
@@ -231,7 +232,7 @@ describe("createDirectImporter", () => {
   it("removes the imported tag when the arr refuses the import", async () => {
     const fake = fakes({
       start: async () => {
-        throw new Error("400 bad request");
+        throw new UpstreamError("sonarr","http","400 bad request",400);
       },
     });
     const run = importer(fake.deps, { t: 0 });

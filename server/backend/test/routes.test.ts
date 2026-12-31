@@ -18,10 +18,11 @@ const contract = createContractChecker();
 const buildServer: typeof buildUncheckedServer = (config, options = {}) =>
   buildUncheckedServer(config, { ...options, onResponse: contract.check });
 
-let testServerCounter = 0;
+const root=path.join(tmpdir(),randomUUID());
+afterAll(()=>rmSync(root,{recursive:true,force:true}));
 
 function makeConfig(overrides: Partial<AppConfig["services"]> = {}): AppConfig {
-  const serverDir = `/tmp/churn-test-${process.pid}-${++testServerCounter}`;
+  const serverDir = path.join(root,randomUUID());
   return {
     host: "127.0.0.1",
     port: 4000,
@@ -206,7 +207,8 @@ async function waitForCachedReleases(
   app: Awaited<ReturnType<typeof buildServer>>,
   url: string,
 ): Promise<Record<string, any>> {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
+  // A search is ready once it is saved, which a busy disk can hold up.
+  for (const end = Date.now() + 4_000; Date.now() < end;) {
     const response = await app.inject({ method: "GET", url });
     const body = response.json() as Record<string, any>;
     if (body.state === "ready" || body.state === "error") {
@@ -222,7 +224,8 @@ async function waitForCachedReleasesAs(
   cookie: string,
   url: string,
 ): Promise<Record<string, any>> {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
+  // A search is ready once it is saved, which a busy disk can hold up.
+  for (const end = Date.now() + 4_000; Date.now() < end;) {
     const response = await app.inject({
       method: "GET",
       url,
@@ -4014,12 +4017,13 @@ describe("create requests", () => {
     const radarrReleaseSearches: string[] = [];
     let radarrGrab: Record<string, unknown> | undefined;
     let radarrUpdate: Record<string, unknown> | undefined;
+    const queue = simulatedQueue();
     installFetch((url, init) => {
-      if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
-        return jsonResponse([]);
-      }
+      const reply = queue.respond(url,init);
+      if (reply) return reply;
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
         qbittorrentAdd = new URLSearchParams(String(init?.body));
+        queue.add(init);
         return new Response("Ok.", { status: 200 });
       }
       if (url.includes("/movie/lookup")) return jsonResponse([movieLookup]);
@@ -4061,7 +4065,7 @@ describe("create requests", () => {
             indexerId: 2,
             indexer: "YTS",
             protocol: "torrent",
-            infoHash: "dune-info-hash",
+            infoHash: "a".repeat(40),
             downloadUrl: "https://prowlarr.test/2/download?link=dune",
           },
         ]);
@@ -4451,7 +4455,7 @@ describe("disk shares", () => {
         indexerId: 2,
         indexer: "YTS",
         protocol: "torrent",
-        infoHash: "dune-big-hash",
+        infoHash: "b".repeat(40),
         downloadUrl: "https://prowlarr.test/2/download?link=big",
       },
       {
@@ -4463,17 +4467,17 @@ describe("disk shares", () => {
         indexerId: 2,
         indexer: "YTS",
         protocol: "torrent",
-        infoHash: "dune-small-hash",
+        infoHash: "a".repeat(40),
         downloadUrl: "https://prowlarr.test/2/download?link=small",
       },
     ];
+    const queue = simulatedQueue();
     installFetch((url, init) => {
-      if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
-        return jsonResponse([]);
-      }
+      const reply = queue.respond(url,init);
+      if (reply) return reply;
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
         adds.push(new URLSearchParams(String(init?.body)));
-        return new Response("Ok.", { status: 200 });
+        return queue.add(init);
       }
       if (url.includes("sonarr.test") && url.endsWith("/api/v3/series")) {
         return jsonResponse([]);
@@ -4628,12 +4632,12 @@ describe("disk shares", () => {
   });
 
   it("records the grabber as owner of an unclaimed title", async () => {
-    installFetch((url) => {
-      if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
-        return jsonResponse([]);
-      }
+    const queue = simulatedQueue();
+    installFetch((url, init) => {
+      const reply = queue.respond(url,init);
+      if (reply) return reply;
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
-        return new Response("Ok.", { status: 200 });
+        return queue.add(init);
       }
       if (url.endsWith("/api/v3/movie/7")) {
         return jsonResponse({ ...movieLookup, id: 7 });
@@ -4655,7 +4659,7 @@ describe("disk shares", () => {
             indexerId: 2,
             indexer: "YTS",
             protocol: "torrent",
-            infoHash: "dune-small-hash",
+            infoHash: "a".repeat(40),
             downloadUrl: "https://prowlarr.test/2/download?link=small",
           },
         ]);
@@ -6240,7 +6244,7 @@ describe("show releases", () => {
       indexerId: 1,
       indexer: "EZTV",
       protocol: "torrent",
-      infoHash: "single-hash",
+      infoHash: "a".repeat(40),
       publishDate: "2026-01-01T00:00:00Z",
       ageHours: 12,
       downloadUrl: "https://prowlarr.test/1/download?link=single",
@@ -6254,7 +6258,6 @@ describe("show releases", () => {
       indexerId: 2,
       indexer: "The Pirate Bay",
       protocol: "torrent",
-      infoHash: "pack-hash",
       publishDate: "2026-01-01T00:00:00Z",
       ageHours: 24,
       downloadUrl: "https://prowlarr.test/2/download?link=pack",
@@ -6277,15 +6280,17 @@ describe("show releases", () => {
   function installShowReleaseFetch(
     handler: (url: string, init?: RequestInit) => Response | undefined,
   ) {
+    const queue = simulatedQueue();
     return installFetch((url, init) => {
       const handled = handler(url, init);
       if (handled) {
+        if (url.endsWith("/torrents/add") && handled.ok) queue.add(init);
         return handled;
       }
-      if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
-        return jsonResponse([]);
-      }
+      const reply = queue.respond(url,init);
+      if (reply) return reply;
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/add") {
+        queue.add(init);
         return new Response("Ok.", { status: 200 });
       }
       if (url.includes("sonarr.test") && url.endsWith("/api/v3/series/42") && init?.method !== "PUT" && init?.method !== "DELETE") {
@@ -8004,3 +8009,39 @@ describe("playback", () => {
     await app.close();
   });
 });
+
+function updateGrabTags(current: string, url: string, init?: RequestInit) {
+	const body = new URLSearchParams(String(init?.body));
+	if (!url.endsWith("/deleteTags") && body.get("hashes") !== "a".repeat(40)) return current;
+	const tags = new Set(current.split(","));
+	for (const tag of (body.get("tags") ?? "").split(",")) {
+		if (url.endsWith("/addTags")) tags.add(tag);
+		else tags.delete(tag);
+	}
+	return [...tags].join(",");
+}
+
+import { afterAll } from "vitest";
+import { rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { randomUUID } from "node:crypto";
+function simulatedQueue() {
+	let added = "";
+	return {
+		get tags() { return added; },
+		add(init?: RequestInit) {
+			added = new URLSearchParams(String(init?.body)).get("tags") ?? "";
+			return jsonResponse({ success_count: 1, pending_count: 0, failure_count: 0, added_torrent_ids: ["a".repeat(40)] });
+		},
+		respond(url:string, init?:RequestInit) {
+			if (url.endsWith("/torrents/addTags") || url.endsWith("/torrents/removeTags") || url.endsWith("/torrents/deleteTags")) {
+				added = updateGrabTags(added, url, init);
+				return new Response("");
+			}
+			if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
+				const category=added.includes("churn-series-")?"churn-tv":"churn-movies";
+				return jsonResponse(added ? [{ hash: "a".repeat(40), category, save_path:"/data/"+category, tags: added, size: 1000, state: "downloading" }] : []);
+			}
+		}
+	};
+}

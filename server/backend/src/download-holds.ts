@@ -237,6 +237,24 @@ export function downloadHolds(dir: string) {
         return unsized;
       });
     },
+    /** The library has all of these downloads. Like any import that landed, they stay
+     * known while their torrent is listed, in case it downloads again. */
+    finished(tickets: Iterable<string>, now: number) {
+      transaction(db => {
+        for (const ticket of tickets) {
+          const row = db.prepare("SELECT ticket,owner,landed,import FROM holds WHERE ticket=?").get(holdOf(db, ticket));
+          if (!row) continue;
+          const known: ImportEvidence = row.import ? JSON.parse(String(row.import)) : { service: "radarr", downloadId: "", files: [] };
+          // A request that joined later never saved which files it waits for.
+          if (known.files.length === 0) known.files.push([0, "", new Date(now).toISOString()]);
+          if (complete(known)) continue;
+          for (const file of known.files) file[4] = true;
+          db.prepare("UPDATE holds SET import=?, credit=NULL, landed=? WHERE ticket=?")
+            .run(JSON.stringify(known), Math.max(Number(row.landed), total(arrivals(known))), row.ticket!);
+          changed(db, String(row.owner));
+        }
+      });
+    },
     /** qBittorrent confirmed that these downloads are gone. */
     release(tickets: Iterable<string>) {
       transaction(db => {

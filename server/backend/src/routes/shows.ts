@@ -492,6 +492,18 @@ async function grabShowRelease(
   }
 
   try {
+		const claim = async () => {
+			if (!options.actor) return;
+			await claimMediaAttribution(
+				attribution,
+				{
+					kind: "series",
+					tvdbId: found.media.tvdbId,
+					tmdbId: found.media.tmdbId,
+				},
+				options.actor,
+			);
+		};
     const result = await grabTorrentDirect(
       config,
       found.release,
@@ -513,17 +525,7 @@ async function grabShowRelease(
       input.seasonNumber,
       input.episodeNumber,
     );
-    if (options.actor) {
-      await claimMediaAttribution(
-        attribution,
-        {
-          kind: "series",
-          tvdbId: found.media.tvdbId,
-          tmdbId: found.media.tmdbId,
-        },
-        options.actor,
-      );
-    }
+    await claim();
     return { status: "grabbed", title: result.title };
   } catch (error) {
     throw directGrabError(error);
