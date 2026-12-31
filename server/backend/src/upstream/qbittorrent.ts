@@ -100,7 +100,7 @@ export function normalizeInfoHash(value: string | undefined): string {
     .replace(/^urn:btih:/, "");
 }
 
-export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: number) {
+export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: number, send = fetchWithTimeout) {
   const authHeaders = (): Record<string, string> => {
     if (!config.apiKey) {
       throw new UpstreamError(
@@ -113,9 +113,20 @@ export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: nu
   };
 
   return {
-    async getTorrents(): Promise<QbittorrentTorrent[]> {
+		async deleteRequestTag(tag: string): Promise<void> {
+			if (!/^churn-request-[0-9a-f-]{36}$/.test(tag)) return;
+			const response = await send("qbittorrent", `${config.url}/api/v2/torrents/deleteTags`, {
+				method: "POST",
+				headers: { ...authHeaders(), "content-type": "application/x-www-form-urlencoded" },
+				body: new URLSearchParams({ tags: tag }).toString(),
+			}, Math.min(1000, timeoutMs));
+			if (!response.ok) throw await upstreamResponseError("qbittorrent", response);
+			await response.arrayBuffer();
+		},
+
+		async getTorrents(timeout = timeoutMs): Promise<QbittorrentTorrent[]> {
       return fetchJson<QbittorrentTorrent[]>("qbittorrent", `${config.url}/api/v2/torrents/info`, {
-        timeoutMs,
+        timeoutMs: timeout,
         headers: authHeaders(),
       });
     },
@@ -219,11 +230,11 @@ export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: nu
       const value = parsed as Record<string, unknown>;
       const added = integerCount(value.success_count);
       const pending = value.pending_count === undefined ? 0 : nonNegativeInteger(value.pending_count);
-      const failed = nonNegative(Number(value.failure_count)) ?? 0;
+      const failed = value.failure_count === undefined ? 0 : integerCount(value.failure_count);
       const torrentIds = Array.isArray(value.added_torrent_ids)
-        ? value.added_torrent_ids.filter((id): id is string => typeof id === "string")
-        : [];
-      if (added === undefined || pending === undefined || failed < 0) {
+        ? value.added_torrent_ids.map(id => typeof id === "string" ? id : "")
+        : value.added_torrent_ids === undefined ? [] : [""];
+      if (added === undefined || pending === undefined || failed === undefined) {
         throw new UpstreamError(
           "qbittorrent",
           "invalid_response",
@@ -243,7 +254,7 @@ export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: nu
     },
 
     /** Add tags to existing torrents without changing their download state. */
-    async addTags(hashes: string[], tags: string[]): Promise<void> {
+    async addTags(hashes: string[], tags: string[], timeout = timeoutMs): Promise<void> {
       const normalizedHashes = hashes
         .map(normalizeInfoHash)
         .filter((hash) => hash !== "");
@@ -266,7 +277,7 @@ export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: nu
           },
           body: body.toString(),
         },
-        timeoutMs,
+        timeout,
       );
       if (!response.ok) {
         throw await upstreamResponseError("qbittorrent", response);
@@ -274,7 +285,7 @@ export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: nu
       await response.arrayBuffer().catch(() => undefined);
     },
 
-    async removeTags(hashes: string[], tags: string[]): Promise<void> {
+    async removeTags(hashes: string[], tags: string[], timeout = timeoutMs): Promise<void> {
       const normalizedHashes = hashes
         .map(normalizeInfoHash)
         .filter((hash) => hash !== "");
@@ -297,7 +308,7 @@ export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: nu
           },
           body: body.toString(),
         },
-        timeoutMs,
+        timeout,
       );
       if (!response.ok) {
         throw await upstreamResponseError("qbittorrent", response);
@@ -405,8 +416,4 @@ function integerCount(value: unknown): number | undefined {
 
 function nonNegativeInteger(value: unknown): number | undefined {
   return integerCount(value);
-}
-
-function nonNegative(value: number): number | undefined {
-  return Number.isFinite(value) && value >= 0 ? value : undefined;
 }

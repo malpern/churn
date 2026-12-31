@@ -311,6 +311,7 @@ export interface ServarrMediaCover {
  * them.
  */
 export interface ServarrHistoryRecord {
+  data?: { droppedPath?: string };
   id?: number;
   eventType?: string;
   date?: string;
@@ -347,6 +348,8 @@ export interface ServarrManualImportItem {
 
 /** A queued or finished arr command. */
 export interface ServarrCommand {
+  queued?: string;
+  body?: { files?: {path?:string; downloadId?:string; movieId?:number; seriesId?:number; episodeIds?:number[]}[] };
   id?: number;
   name?: string;
   /** queued, started, completed, failed, aborted or cancelled. */
@@ -592,6 +595,10 @@ export function createArrClient(service: ArrServiceId, config: ServiceConfig, ti
         query.set("movieId", String(input.movieId));
       }
       return get<ServarrManualImportItem[]>(`/api/v3/manualimport?${query.toString()}`);
+    },
+
+    async getCommands(): Promise<ServarrCommand[]> {
+      return get<ServarrCommand[]>("/api/v3/command");
     },
 
     async getCommand(id: number): Promise<ServarrCommand> {
