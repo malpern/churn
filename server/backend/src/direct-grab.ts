@@ -133,7 +133,7 @@ export function observeDownloads(
   dir: string,
   rows: QbittorrentTorrent[] | undefined,
   active: (row: QbittorrentTorrent) => boolean,
-  now = Date.now(),
+  now: number,
   asked = now,
   check?: (generation: number) => void,
 ): Map<string, number> {
@@ -157,7 +157,10 @@ export function observeDownloads(
     const sized = known.filter(row => typeof row.size === "number" && Number.isFinite(row.size) && row.size > 0);
     const counted = sized.find(active);
     if (counted) return { ...torrent, state: "counted", size: counted.size! };
-    return { ...torrent, state: own.some(active) ? "waiting" : "idle", ...(sized[0] ? { size: sized[0].size! } : {}) };
+    // An import that is still to come needs the space, however long Sonarr or Radarr is away.
+    const pending = (row: QbittorrentTorrent) => (row.progress ?? 0) >= 1 && splitTags(row.tags).includes(DIRECT_IMPORT_TAG) &&
+      ![DIRECT_IMPORTED_TAG, DIRECT_IMPORT_FAILED_TAG].some(tag => splitTags(row.tags).includes(tag));
+    return { ...torrent, state: own.some(row => active(row) || pending(row)) ? "waiting" : "idle", ...(sized[0] ? { size: sized[0].size! } : {}) };
   }, now, asked, check);
 }
 
@@ -414,13 +417,17 @@ export async function grabTorrentDirect(
     // failed add so a double click still behaves like the first click.
     const current = await findExistingTorrent(client, release, true);
     if (current) {
-      const tagged = await tagExistingTorrent(client, current, missingTags(current, mediaTag, ownerTag, coversTag));
       // A hash can be in the queue only once, so this torrent stands for the
-      // request once it has an owner to charge. A title alone proves nothing.
-      if (tagged && ticket && options.actor && !requestTickets(current).includes(ticket) &&
-          [current.hash, current.infohash_v1, current.infohash_v2].map(normalizeInfoHash).includes(normalizeInfoHash(release.infoHash) || "none")) {
-        options.quota?.release(options.actor.id, bytes, ticket);
-      }
+      // request. A title alone proves nothing.
+      const same = ticket && options.actor &&
+        [current.hash, current.infohash_v1, current.infohash_v2].map(normalizeInfoHash).includes(normalizeInfoHash(release.infoHash) || "none");
+      // Somebody else's download is charged to them. Any other keeps this hold.
+      const theirs = same && hasOwnerTag(current.tags) && !ownerTagMatches(current.tags, options.actor!.id);
+      if (theirs) options.quota?.release(options.actor!.id, bytes, ticket);
+      await tagExistingTorrent(client, current, [
+        ...missingTags(current, mediaTag, ownerTag, coversTag),
+        ...(same && !theirs && !requestTickets(current).includes(ticket) ? [ticket] : []),
+      ]);
       return {
         title: release.title?.trim() || target.title,
         savePath,
@@ -528,28 +535,25 @@ function normalizeTitle(value: string | undefined): string {
   return (value ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "");
 }
 
-/** Returns whether the torrent has the tags now. */
 async function tagExistingTorrent(
   client: GrabClient,
   torrent: QbittorrentTorrent,
   tags: string[],
-): Promise<boolean> {
+): Promise<void> {
   if (tags.length === 0) {
-    return true;
+    return;
   }
   const hash = [torrent.hash, torrent.infohash_v1, torrent.infohash_v2]
     .map(normalizeInfoHash)
     .find((value) => value !== "");
   if (!hash) {
-    return false;
+    return;
   }
   try {
     await client.addTags([hash], tags);
-    return true;
   } catch {
     // The torrent already exists; a failed tag must not turn a duplicate grab
     // into an error. The normal title matcher still works for named torrents.
-    return false;
   }
 }
 
