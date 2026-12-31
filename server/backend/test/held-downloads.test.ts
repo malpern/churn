@@ -35,7 +35,7 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
   const time = { now: Date.parse("2026-01-02T03:04:05Z") };
   const world = { queue: [] as QbittorrentTorrent[], librarySize: 0, offline: false, tags: [] as string[] };
   const scans: unknown[] = [];
-  const library = { file: 4 as number | undefined, status: "started", landed: [] as ServarrHistoryRecord[] };
+  const library = { file: 4 as number | undefined, status: "started", landed: [] as ServarrHistoryRecord[] | undefined };
   // Typed in full, so a new upstream call cannot reach the network from here.
   const sources: UsageSources = {
     disk: async () => {
@@ -48,7 +48,10 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
       if (world.offline) throw new Error("offline");
       return world.queue;
     },
-    history: async () => library.landed,
+    history: async () => {
+      if (!library.landed) throw new Error("offline");
+      return library.landed;
+    },
     now: () => time.now,
     scan: async (service, command) => { scans.push([service, command]); },
   };
@@ -272,6 +275,34 @@ it("a failed settlement never counts a landed import twice", async context => {
   await home.agrees();
 });
 
+it.concurrent("does not present a total while it cannot tell whether an import landed", async context => {
+  const home = household(context);
+  await home.grab(undefined, true);
+  home.world.queue = [home.row()];
+  await home.poll(home.importer());
+  const { landed } = (home.land(), home.library);
+  home.library.landed = undefined;
+  expect(await home.quota.summary(user)).toMatchObject({ state: "unavailable", detail: "Could not read import history from Sonarr or Radarr" });
+  // Like any other outage of the arr, this does not block a download.
+  await expect(home.quota.reserve(user, 20, "during")).resolves.toBe(false);
+  home.library.landed = landed;
+  expect(await home.quota.summary(user)).toMatchObject({ state: "ok", usedBytes: 80 });
+});
+
+it.concurrent("keeps the space when another attempt starts while the history is read", async context => {
+  const dir = importState(context);
+  const holds = downloadHolds(dir);
+  const since = "2026-01-02T03:04:05.000Z";
+  const attempt = (id: number) => holds.importing("pack", { service: "sonarr", downloadId: HASH, files: [[id, `/${id}`, since]] });
+  holds.reserve(user.id, "pack", 10, 0, () => {});
+  attempt(1);
+  const records = [1, 2].map(episodeId => ({ eventType: "downloadFolderImported", downloadId: HASH, episodeId, date: since }));
+  await settleImports(dir, async () => { attempt(2); return records.slice(0, 1); });
+  expect(holds.observe(() => "waiting")).toEqual(new Map([[user.id, 10]]));
+  await settleImports(dir, async () => records);
+  expect(holds.observe(() => "waiting")).toEqual(new Map());
+});
+
 for (const [name, run] of [
   ["whose result was missed during a restart", async home => { await home.poll(home.importer()); }],
   ["that failed for good", async home => {
@@ -442,6 +473,8 @@ it("a lost answer that never becomes a torrent is returned after a day of listin
   const home = household(context);
   await home.grab(lostAnswer);
   expect(await home.used()).toBe(80);
+  // Someone else's odd row does not get in the way.
+  home.world.queue = [{ hash: "b".repeat(40) }];
   home.idleFor(IDLE_RELEASE_MS + IDLE_STEP_MS);
   expect(await home.used()).toBe(0);
 });
