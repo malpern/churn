@@ -16,7 +16,7 @@ import {
   parseMediaDownloadTag,
   type GrabQuota,
 } from "./direct-grab.js";
-import { importReader, settleImports, type ImportReader } from "./direct-import.js";
+import { settleImports, type ImportHistory } from "./direct-import.js";
 import { downloadHolds } from "./download-holds.js";
 import { ApiError } from "./errors.js";
 import type { MediaAttributionStore } from "./media-attribution.js";
@@ -100,7 +100,7 @@ export interface UsageSources {
   series: ReturnType<typeof createArrClient>["listSeries"];
   movies: ReturnType<typeof createArrClient>["listMovies"];
   torrents: ReturnType<typeof createQbittorrentClient>["getTorrents"];
-  imports: ImportReader;
+  history: ImportHistory;
   /** Asks Sonarr or Radarr to scan the folder of a finished download. */
   scan: (service: "sonarr" | "radarr", command: Record<string, unknown> & { name: string }) => Promise<unknown>;
 }
@@ -162,14 +162,6 @@ export function createDiskShareService(
   }
 
   async function loadSnapshot(): Promise<UsageSnapshot> {
-    // Before the library is read: an import that lands in between is then
-    // counted twice in this one snapshot, never missed.
-    let holdsReadable = true;
-    try {
-      await settleImports(config.stateDir, sources.imports ?? importReader(config));
-    } catch {
-      // Reading the holds below decides whether this snapshot can be used.
-    }
     const qbittorrent = createQbittorrentClient(
       config.qbittorrent,
       config.requestTimeoutMs,
@@ -184,6 +176,15 @@ export function createDiskShareService(
       config.services.radarr,
       config.requestTimeoutMs,
     );
+    // Before the library is read: an import that lands in between is then
+    // counted twice in this one snapshot, never missed.
+    let holdsReadable = true;
+    try {
+      await settleImports(config.stateDir, sources.history ?? ((service, since) =>
+        (service === "radarr" ? radarr : sonarr).getImportsSince(since)));
+    } catch {
+      // Reading the holds below decides whether this snapshot can be used.
+    }
     const [disk, series, movies, torrents] = await Promise.allSettled([
       (sources.disk ?? (() => loadDiskSource(config)))(),
       (sources.series ?? sonarr.listSeries)(),
@@ -343,6 +344,15 @@ export function createDiskShareService(
   }
 
   const holds = downloadHolds(config.stateDir);
+  const busy = () => new ApiError(409, "disk_share_busy", "Downloads changed during the space check. Try again.");
+  /** An unreadable database must not let a download through, nor look like a crash. */
+  function held<T>(use: () => T): T {
+    try {
+      return use();
+    } catch (error) {
+      throw error instanceof ApiError ? error : busy();
+    }
+  }
 
   async function reserve(actor: AuthUser, bytes: number, ticket?: string): Promise<boolean> {
     if (actor.isAdmin || !settings.enabled || bytes <= 0) {
@@ -350,9 +360,9 @@ export function createDiskShareService(
     }
     for (let attempt = 0; attempt < 5; attempt++) {
       // Unchanged holds make the held bytes in this snapshot exact.
-      const revision = holds.revision(actor.id);
+      const revision = held(() => holds.revision(actor.id));
       const snapshot = await loadSnapshot();
-      if (!snapshot.holdsReadable) break;
+      if (!snapshot.holdsReadable) throw busy();
       if (!snapshot.usable) {
         warnOnce(
           `Disk share check skipped (${snapshot.detail ?? "usage is unavailable"}); allowing the download`,
@@ -369,7 +379,7 @@ export function createDiskShareService(
         return false;
       }
       const usage = snapshot.byUser.get(actor.id);
-      const accepted = holds.reserve(actor.id, ticket, bytes, revision, () => {
+      const accepted = held(() => holds.reserve(actor.id, ticket, bytes, revision, () => {
         const used =
           (usage?.libraryBytes ?? 0) +
           (usage?.downloadBytes ?? 0) +
@@ -381,12 +391,12 @@ export function createDiskShareService(
             `This download is ${formatGigabytes(bytes)}, but your ${formatGigabytes(limit)} share only has ${formatGigabytes(Math.max(0, limit - used))} free. Remove something you have finished with, then try again.`,
           );
         }
-      });
+      }));
       if (!accepted) continue;
       if (ticket === undefined) reserved.set(actor.id, (reserved.get(actor.id) ?? 0) + bytes);
       return true;
     }
-    throw new ApiError(409, "disk_share_busy", "Downloads changed during the space check. Try again.");
+    throw busy();
   }
 
   function release(actorId: string, bytes: number, ticket?: string): void {

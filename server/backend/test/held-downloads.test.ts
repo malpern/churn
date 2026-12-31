@@ -14,6 +14,7 @@ import { fetchWithTimeout } from "../src/http.js";
 import { createLibraryScanWatcher } from "../src/library-scan.js";
 import { claimMediaAttribution, createMediaAttributionStore } from "../src/media-attribution.js";
 import { isActiveTorrent } from "../src/qbittorrent-activity.js";
+import type { ServarrHistoryRecord } from "../src/upstream/servarr.js";
 import type { QbittorrentAddTorrentInput, QbittorrentTorrent } from "../src/upstream/qbittorrent.js";
 
 const HASH = "a".repeat(40);
@@ -32,7 +33,7 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
   const attribution = createMediaAttributionStore({ stateDir: dir });
   const world = { queue: [] as QbittorrentTorrent[], librarySize: 0, offline: false, tags: [] as string[] };
   const scans: unknown[] = [];
-  const library = { file: 4 as number | undefined, status: "started" };
+  const library = { file: 4 as number | undefined, status: "started", landed: [] as ServarrHistoryRecord[] };
   // Typed in full, so a new upstream call cannot reach the network from here.
   const sources: UsageSources = {
     disk: async () => {
@@ -45,10 +46,7 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
       if (world.offline) throw new Error("offline");
       return world.queue;
     },
-    imports: {
-      command: async () => ({ id: 1, status: library.status }),
-      fileIds: async () => new Map([[7, library.file]]),
-    },
+    history: async () => library.landed,
     scan: async (service, command) => { scans.push([service, command]); },
   };
   const quota = createDiskShareService({
@@ -93,16 +91,23 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
   };
   const ticket = () => world.tags.find(tag => tag.startsWith("churn-request-"))!;
   /** An importer over a fake arr. A new one is what a restart leaves. */
-  const importer = (log: string[] = [], now = Date.now, reader = sources.imports) => {
+  const importer = (log: string[] = [], now = Date.now, history = sources.history) => {
     const deps: DirectImporterDeps = {
       fileNames: async () => ["Dune.mkv"],
       preview: async () => [{ path: "/data/churn-movies/Dune.mkv", movie: { id: 7 } }],
       start: async () => ({ id: 1, status: "queued" }),
-      ...reader, addTags, removeTags,
+      command: async () => ({ id: 1, status: library.status }),
+      fileIds: async () => new Map([[7, library.file]]),
+      history, addTags, removeTags,
     };
     return createDirectImporter(config, { now, log: message => log.push(message), deps });
   };
-  const land = () => { library.file = 9; library.status = "completed"; world.librarySize = 80; };
+  const land = () => {
+    library.file = 9;
+    library.status = "completed";
+    library.landed = [{ eventType: "downloadFolderImported", movieId: 7, data: { droppedPath: "/data/churn-movies/Dune.mkv" }, date: new Date().toISOString() }];
+    world.librarySize = 80;
+  };
   const poll = async (importer: DirectImporter) => { await importer.poll([row()]); world.queue = [row()]; };
   const deleteTitle = () => { library.file = undefined; world.librarySize = 0; };
   /** Another writer holds the database past the busy timeout. */
@@ -195,7 +200,7 @@ it("settles a landed import again after the write failed", async context => {
   await home.poll(importer);
   unlock();
   expect(log.join()).toContain("could not settle held space yet");
-  // What was seen stays true after the title is deleted.
+  // It still landed, even if the file is deleted before the next try.
   home.deleteTitle();
   await home.poll(importer);
   expect(await home.used()).toBe(0);
@@ -259,18 +264,17 @@ it("shows usage as unavailable, and allows nothing, while the holds cannot be re
   await home.grab();
   const unlock = home.lock();
   expect(await home.quota.summary(user)).toMatchObject({ state: "unavailable" });
-  await expect(home.quota.reserve(user, 1, "during")).rejects.toThrow();
+  await expect(home.quota.reserve(user, 1, "during")).rejects.toMatchObject({ statusCode: 409, code: "disk_share_busy" });
   unlock();
   expect(await home.quota.summary(user)).toMatchObject({ state: "ok", usedBytes: 80 });
-// Three real waits for the lock.
-}, 15_000);
+});
 
 it.concurrent("does no settlement work for torrents that only seed", async context => {
   const home = household(context);
   await home.grab();
   downloadHolds(home.dir).drop(user.id, home.ticket());
   let reads = 0;
-  const importer = home.importer([], undefined, { command: async () => { reads++; return {}; }, fileIds: async () => { reads++; return new Map(); } });
+  const importer = home.importer([], undefined, async () => { reads++; return []; });
   await importer.poll(Array.from({ length: 200 }, (_, index) => home.row({
     hash: index.toString(16).padStart(40, "a"), tags: `churn-direct,churn-import,churn-imported,churn-movie-7,churn-request-${index}`,
   })));
@@ -309,8 +313,12 @@ it("starts the day of an unanswered add without anyone checking their share", as
     }
   };
   await pollFor(IDLE_RELEASE_MS - IDLE_STEP_MS);
-  // Nobody can read the queue for a while, neither here nor for a summary.
-  listing = () => { throw new Error("offline"); };
+  // Unreadable listings do not count, even around single readable ones.
+  let polls = 0;
+  listing = () => {
+    if (polls++ % 2) return [];
+    throw new Error("offline");
+  };
   await pollFor(IDLE_RELEASE_MS);
   home.world.offline = true;
   expect(await home.used()).toBe(80);
@@ -321,36 +329,43 @@ it("starts the day of an unanswered add without anyone checking their share", as
   expect(await home.used()).toBe(0);
 });
 
-it.concurrent("settles only its own completed import, once every file changed", async context => {
+it.concurrent("settles only the download that the history names, once every file of it arrived", async context => {
   const dir = importState(context);
   const holds = downloadHolds(dir);
-  const importing = (ticket: string, commandId: number, before: [number, number | null][]) => {
+  const since = "2026-01-02T03:04:05.000Z";
+  const other = "b".repeat(40);
+  const source = (id: number, name = "pack") => `/data/churn-tv/${name}/${id}.mkv`;
+  for (const [ticket, service, downloadId, files] of [
+    ["season", "sonarr", HASH, [[11, source(11)], [12, source(12)]]], ["same episode", "sonarr", other, [[11, source(11, "other")]]],
+    ["movie", "radarr", HASH, [[11, source(11)]]], ["nothing expected", "sonarr", HASH, []],
+  ] as const) {
     holds.reserve(user.id, ticket, 10, holds.revision(user.id), () => {});
-    if (commandId) holds.importing(ticket, { service: "sonarr", arrId: 3, episodeIds: before.map(([id]) => id), before, commandId });
-  };
-  importing("season", 1, [[11, null], [12, 4]]);
-  importing("same-episode", 2, [[11, null]]);
-  importing("refused", 0, [[11, null]]);
-  importing("changed-nothing", 3, [[11, 8]]);
-  const status = new Map([[1, "started"], [2, "queued"], [3, "completed"]]);
-  let files = new Map<number, number | undefined>([[11, 8], [12, 9]]);
-  const settled = async () => {
-    await settleImports(dir, { command: async (_, id) => ({ id, status: status.get(id) }), fileIds: async () => files });
+    holds.importing(ticket, { service, downloadId, files: files.map(([id, path]) => [id, path]), since });
+  }
+  const requests: unknown[] = [];
+  const records: ServarrHistoryRecord[] = [];
+  const settled = async (add: Partial<ServarrHistoryRecord> = {}) => {
+    records.push({ eventType: "downloadFolderImported", downloadId: HASH.toUpperCase(), date: since, ...add });
+    requests.length = 0;
+    await settleImports(dir, async (service, from) => {
+      requests.push([service, from]);
+      if (service === "radarr") throw new Error("offline");
+      return records;
+    });
     return 40 - holds.observe(() => "waiting").get(user.id)!;
   };
-  expect(await settled()).toBe(0);
-  status.set(1, "completed");
-  files = new Map([[11, 8]]);
-  expect(await settled()).toBe(0);
-  files = new Map([[11, 8], [12, 9]]);
-  expect(await settled()).toBe(10);
-  // Another release of the same episode is still waiting for its own import.
-  expect(await settled()).toBe(10);
-  status.set(2, "completed");
-  expect(await settled()).toBe(20);
-  // Nor does a later release settle an import that finished without changing anything.
-  files = new Map([[11, 15], [12, 9]]);
-  expect(await settled()).toBe(20);
+  expect(await settled({ episodeId: 11 })).toBe(0);
+  expect(requests).toEqual([["sonarr", since], ["radarr", since]]);
+  // None of these is this download bringing in episode 12 after it was sent.
+  expect(await settled({ episodeId: 12, date: "2026-01-02T03:04:04Z" })).toBe(0);
+  expect(await settled({ episodeId: 12, eventType: "grabbed" })).toBe(0);
+  expect(await settled({ episodeId: 12, downloadId: undefined })).toBe(0);
+  expect(await settled({ episodeId: 12, downloadId: "c".repeat(40) })).toBe(0);
+  expect(await settled({ episodeId: 12, data: { droppedPath: source(12, "other") } })).toBe(0);
+  expect(await settled({ episodeId: 12 })).toBe(10);
+  // The other release of episode 11 waits for its own import.
+  // The arr did not start this download, so only the path names it.
+  expect(await settled({ episodeId: 11, downloadId: undefined, data: { droppedPath: source(11, "other") } })).toBe(20);
 });
 
 for (const [name, error] of [

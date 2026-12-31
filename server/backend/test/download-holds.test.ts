@@ -50,9 +50,14 @@ it("returns held space only after a full day idle in the listings", context => {
   expect(see("counted")).toBe(0);
   expect(see("idle")).toBe(42);
   idle(steps - 2);
-  // A listing that could not tell leaves the time as it was.
-  expect(see("unknown")).toBe(42);
-  // Neither an outage of days nor a clock set back counts as a day idle.
+  // Time around a listing that could not tell does not count, on either side.
+  for (let outage = 0; outage < 3; outage++) {
+    time += IDLE_STEP_MS;
+    expect(see("unknown")).toBe(42);
+    time += IDLE_STEP_MS;
+    expect(see("idle")).toBe(42);
+  }
+  // Neither days without any listing nor a clock set back counts as a day idle.
   time += 5 * IDLE_RELEASE_MS;
   expect(see("idle")).toBe(42);
   time -= IDLE_RELEASE_MS;
