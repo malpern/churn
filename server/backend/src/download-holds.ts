@@ -17,11 +17,11 @@ const IDLE_SAVE_MS = 60_000;
 /** What one complete queue listing says about a held download. "counted" means the
  * same listing already charges it to the owner as an active torrent; "idle" that
  * it is missing or no longer downloading; "unknown" that the listing could not
- * tell: that time does not count, and what came before it does; "duplicate" that
- * another hold already stands for the same torrent. */
-export type HoldState = "counted" | "waiting" | "idle" | "unknown" | "duplicate";
-/** With the torrent's real size, once that is known. */
-export interface HoldSighting { state: HoldState; size?: number }
+ * tell: that time does not count, and what came before it does. */
+export type HoldState = "counted" | "waiting" | "idle" | "unknown";
+/** With the torrent's real size, once that is known, and the older hold that
+ * already stands for the same torrent, if there is one. */
+export interface HoldSighting { state: HoldState; size?: number; same?: string }
 
 /** The import of a download, as the arr's history will name it. */
 export interface ImportEvidence {
@@ -134,21 +134,36 @@ export function downloadHolds(dir: string) {
         const remove = db.prepare("DELETE FROM holds WHERE ticket=?");
         const order = db.prepare("UPDATE holds SET asked=? WHERE ticket=?");
         const mark = db.prepare("UPDATE holds SET idle=?, checked=? WHERE ticket=?");
-        for (const row of db.prepare("SELECT ticket,owner,bytes,landed,idle,checked,asked FROM holds ORDER BY rowid").all()) {
+        const rows = db.prepare("SELECT ticket,owner,bytes,landed,idle,checked,asked,import FROM holds ORDER BY rowid").all();
+        const look = (row: (typeof rows)[number]): HoldSighting => {
+          const sighted = sighting(String(row.ticket), String(row.owner));
+          return typeof sighted === "string" ? { state: sighted } : sighted;
+        };
+        const overtaken = (row: (typeof rows)[number]) => row.asked !== null && asked < Number(row.asked) && now >= Number(row.asked);
+        const holds = new Map(rows.map(row => [String(row.ticket), { row, ...look(row) }]));
+        for (const [ticket, { row, same }] of holds) {
+          const older = same === undefined ? undefined : holds.get(same)?.row;
+          if (!older || overtaken(row) || overtaken(older)) continue;
+          // One torrent needs one hold: the older one, as fresh as the newer.
+          older.idle = Math.min(Number(older.idle), Number(row.idle));
+          older.import ??= row.import!;
+          db.prepare("UPDATE holds SET idle=?, import=? WHERE ticket=?").run(older.idle, older.import, same!);
+          remove.run(ticket);
+          changed(db, String(row.owner));
+          holds.delete(ticket);
+        }
+        for (const { row, state: seen, size } of holds.values()) {
           const owner = String(row.owner);
-          const sighted = sighting(String(row.ticket), owner);
-          const { state: seen, size } = typeof sighted === "string" ? { state: sighted, size: undefined } : sighted;
-          if (row.asked !== null && asked < Number(row.asked) && now >= Number(row.asked)) {
-            const left = Math.max(0, Number(row.bytes) - Number(row.landed));
-            if (seen !== "counted" && left > 0) outstanding.set(owner, (outstanding.get(owner) ?? 0) + left);
+          // What the listing counts for an active torrent can be less than is known.
+          const charge = (bytes: number) => {
+            const left = bytes - (seen === "counted" ? size ?? bytes : Number(row.landed));
+            if (left > 0) outstanding.set(owner, (outstanding.get(owner) ?? 0) + left);
+          };
+          if (overtaken(row)) {
+            charge(Number(row.bytes));
             continue;
           }
           if (row.asked !== asked) order.run(asked, row.ticket!);
-          if (seen === "duplicate") {
-            remove.run(row.ticket!);
-            changed(db, owner);
-            continue;
-          }
           if (seen === "idle") {
             const since = row.checked === null ? undefined : now - Number(row.checked);
             const idle = Number(row.idle) + Math.min(Math.max(since ?? 0, 0), IDLE_STEP_MS);
@@ -166,10 +181,7 @@ export function downloadHolds(dir: string) {
             db.prepare("UPDATE holds SET bytes=? WHERE ticket=?").run(size, row.ticket!);
             changed(db, owner);
           }
-          if (seen !== "counted") {
-            const left = Math.max(0, (size ?? Number(row.bytes)) - Number(row.landed));
-            if (left > 0) outstanding.set(owner, (outstanding.get(owner) ?? 0) + left);
-          }
+          charge(size ?? Number(row.bytes));
         }
         return outstanding;
       });
