@@ -119,6 +119,32 @@ it.concurrent("a joined hold knows what either import knew", context => {
   expect(holds.imports()[0]![1].files).toHaveLength(4);
 });
 
+it.concurrent("a joined hold adds up what landed and what is still to come of both", context => {
+  const holds = downloadHolds(folder(context));
+  const since = "2026-01-02T03:04:05.000Z";
+  const part = (...files: [number, number][]): ImportEvidence => ({ service: "sonarr", downloadId: "a", files: files.map(([id, size]) => [id, `/${id}`, since, size]) });
+  const parts = { old: part([1, 30], [2, 25]), new: part([3, 40], [4, 25]) };
+  for (const [index, [ticket, evidence]] of Object.entries(parts).entries()) {
+    holds.reserve("user", ticket, 80, holds.revision("user"), () => {});
+    holds.importing(ticket, evidence);
+    holds.landed([[ticket, evidence, evidence.files.slice(0, 1)]]);
+    expect(holds.imports()).toHaveLength(index + 1);
+  }
+  // Without a size from the queue, 30 and 40 landed, and twice 25 is to come.
+  expect(holds.observe(() => ({ state: "waiting", torrent: "a" }), NOW).get("user")).toBe(50);
+});
+
+it.concurrent("what landed of one download says nothing about another", context => {
+  const holds = downloadHolds(folder(context));
+  const evidence = (downloadId: string): ImportEvidence => ({ service: "sonarr", downloadId, files: [1, 2].map(id => [id, `/${id}`, "2026-01-02T03:04:05.000Z", 20]) });
+  holds.reserve("user", "ticket", 40, 0, () => {});
+  holds.importing("ticket", evidence("a"));
+  holds.landed([["ticket", evidence("a"), evidence("a").files.slice(0, 1)]]);
+  expect(holds.observe(() => "waiting", NOW).get("user")).toBe(20);
+  holds.importing("ticket", evidence("b"));
+  expect(holds.observe(() => "waiting", NOW + 1).get("user")).toBe(40);
+});
+
 it.concurrent("an overtaken listing joins no requests", context => {
   const holds = downloadHolds(folder(context));
   holds.reserve("user", "first", 40, 0, () => {});

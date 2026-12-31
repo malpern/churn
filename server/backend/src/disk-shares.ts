@@ -17,7 +17,7 @@ import {
   parseMediaDownloadTag,
   type GrabQuota,
 } from "./direct-grab.js";
-import { mapWithConcurrency } from "./concurrency.js";
+import { mapUntil } from "./concurrency.js";
 import { libraryFileIds, settleImports, settleJoined, type ImportHistory } from "./direct-import.js";
 import { downloadHolds, hasHolds } from "./download-holds.js";
 import { ApiError } from "./errors.js";
@@ -123,18 +123,10 @@ async function possiblyLanded(
     owner, service, title, before: new Map(before), key: `${service} ${title}`,
     ids: files.filter((file) => !file[4]).map(([id]) => id),
   })).filter(({ ids }) => ids.length > 0);
-  const read = new Map<string, Awaited<ReturnType<typeof fileIds>>>();
-  const done = new AbortController();
-  await Promise.race([
-    mapWithConcurrency([...Map.groupBy(pending, ({ key }) => key).values()], 6, async (same) => {
-      const { key, service, title } = same[0]!;
-      if (done.signal.aborted || title === undefined) return;
-      const ids = await fileIds({ service, arrId: title, episodeIds: [...new Set(same.flatMap((one) => one.ids))] }).catch(() => undefined);
-      if (ids) read.set(key, ids);
-    }),
-    timeUp(done.signal).catch(() => {}),
-  ]);
-  done.abort();
+  const titles = [...Map.groupBy(pending, ({ key }) => key).values()].filter(([one]) => one!.title !== undefined);
+  const found = await mapUntil(titles, 6, timeUp, (same) =>
+    fileIds({ service: same[0]!.service, arrId: same[0]!.title!, episodeIds: [...new Set(same.flatMap((one) => one.ids))] }));
+  const read = new Map(titles.map((same, index) => [same[0]!.key, found[index]]));
   return new Set(pending.filter(({ key, ids, before }) => {
     const now = read.get(key);
     return !now || ids.some((id) => now.get(id) !== undefined && now.get(id) !== before.get(id));
@@ -248,7 +240,7 @@ export function createDiskShareService(
       try {
         const settlement = await settleImports(config.stateDir, history);
         const listed = library[3].status === "fulfilled" && Array.isArray(library[3].value) ? library[3].value : [];
-        for (const owner of await settleJoined(config.stateDir, listed, history, sources.files ?? qbittorrent.getTorrentFiles)) settlement.add(owner);
+        for (const owner of await settleJoined(config.stateDir, listed, history, sources.files ?? qbittorrent.getTorrentFiles, timeUp)) settlement.add(owner);
         // Space held for a download that no other figure counts yet: not listed,
         // or finished and waiting for its import.
         held = observe(asked, now => { if (now !== before) throw new Error("Held space changed"); });
