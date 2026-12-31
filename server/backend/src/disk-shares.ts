@@ -17,7 +17,7 @@ import {
   type GrabQuota,
 } from "./direct-grab.js";
 import { settleImports, type ImportHistory } from "./direct-import.js";
-import { downloadHolds } from "./download-holds.js";
+import { downloadHolds, hasHolds } from "./download-holds.js";
 import { ApiError } from "./errors.js";
 import type { MediaAttributionStore } from "./media-attribution.js";
 import { isActiveTorrent } from "./qbittorrent-activity.js";
@@ -116,9 +116,9 @@ interface UserUsage {
 interface UsageSnapshot {
   /** False when held space is unknown, so no download may rely on this snapshot. */
   holdsReadable: boolean;
-  /** False when an import may have landed whose space is still held, so usage may
-   * be too high. That is safe to enforce, but not to show. */
-  settled: boolean;
+  /** Owners with an import that may have landed while its space is still held, so
+   * their usage may be too high. That is safe to enforce, but not to show. */
+  unsettled: Set<string>;
   usable: boolean;
   detail?: string;
   totalBytes?: number;
@@ -181,23 +181,34 @@ export function createDiskShareService(
       config.services.radarr,
       config.requestTimeoutMs,
     );
-    // Before the library is read: an import that lands in between is then
-    // counted twice in this one snapshot, never missed.
-    let holdsReadable = true;
-    let settled = true;
-    try {
-      settled = await settleImports(config.stateDir, sources.history ?? ((service, since) =>
-        (service === "radarr" ? radarr : sonarr).getImportsSince(since)));
-    } catch {
-      // An import may have landed. Reading the holds below decides the rest.
-      settled = false;
-    }
-    const [disk, series, movies, torrents] = await Promise.allSettled([
+    const readLibrary = () => Promise.allSettled([
       (sources.disk ?? (() => loadDiskSource(config)))(),
       (sources.series ?? sonarr.listSeries)(),
       (sources.movies ?? radarr.listMovies)(),
       (sources.torrents ?? qbittorrent.getTorrents)(),
     ]);
+    const history = sources.history ?? ((service, since) =>
+      (service === "radarr" ? radarr : sonarr).getImportsSince(since));
+    const holds = downloadHolds(config.stateDir);
+    const generation = () => hasHolds(config.stateDir) ? holds.generation() : 0;
+    let holdsReadable = true;
+    let library: Awaited<ReturnType<typeof readLibrary>>;
+    let unsettled: Set<string> | undefined;
+    // An import that lands while the library is read could count twice or not at
+    // all, so read again until no held space changed in between.
+    for (let attempt = 0; ; attempt++) {
+      let before: number | undefined;
+      try { before = generation(); } catch { /* It may be readable by the next attempt. */ }
+      library = await readLibrary();
+      try {
+        const settlement = await settleImports(config.stateDir, history);
+        if (generation() === before) unsettled = settlement;
+      } catch {
+        // Reading the holds below decides whether this snapshot can be used at all.
+      }
+      if (unsettled || attempt === 2) break;
+    }
+    const [disk, series, movies, torrents] = library;
 
     const userProfiles = profiles();
     const byUser = new Map<string, UserUsage>();
@@ -342,7 +353,7 @@ export function createDiskShareService(
 
     return {
       usable: detail === undefined,
-      settled,
+      unsettled: unsettled ?? new Set(byUser.keys()),
       holdsReadable,
       ...(detail !== undefined ? { detail } : {}),
       ...(totalBytes !== undefined ? { totalBytes } : {}),
@@ -393,7 +404,7 @@ export function createDiskShareService(
           (usage?.downloadBytes ?? 0) +
           (reserved.get(actor.id) ?? 0);
         if (used + bytes > limit) {
-          if (!snapshot.settled) throw busy();
+          if (snapshot.unsettled.has(actor.id)) throw busy();
           throw new ApiError(
             409,
             "disk_share_exceeded",
@@ -427,10 +438,11 @@ export function createDiskShareService(
     }
   }
 
-  /** A snapshot to show to people: exact, or marked as unavailable. */
-  async function loadUsage(): Promise<UsageSnapshot> {
+  /** A snapshot to show: exact for this person, or for everyone when nobody is
+   * given, and otherwise marked as unavailable. */
+  async function loadUsage(owner?: string): Promise<UsageSnapshot> {
     const snapshot = await loadSnapshot();
-    return snapshot.settled ? snapshot
+    return !(owner === undefined ? snapshot.unsettled.size : snapshot.unsettled.has(owner)) ? snapshot
       : { ...snapshot, usable: false, detail: snapshot.detail ?? "Could not check which downloads were imported" };
   }
 
@@ -469,7 +481,7 @@ export function createDiskShareService(
       };
     }
 
-    const snapshot = await loadUsage();
+    const snapshot = await loadUsage(actor.id);
     const limit = diskShareLimit(settings, actor.id, snapshot.totalBytes, userCount);
     const usage = snapshot.byUser.get(actor.id);
     const libraryBytes = usage?.libraryBytes ?? 0;
@@ -564,7 +576,7 @@ export function createDiskShareService(
     if (!settings.enabled || actor.isAdmin) {
       return { state: "ok", items: [] };
     }
-    const snapshot = await loadUsage();
+    const snapshot = await loadUsage(actor.id);
     if (!snapshot.usable) {
       return {
         state: "unavailable",
