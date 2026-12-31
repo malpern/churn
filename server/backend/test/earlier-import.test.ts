@@ -1,3 +1,5 @@
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { expect, it } from "vitest";
 
 import type { AuthUser } from "../src/auth.js";
@@ -31,6 +33,9 @@ function household(context: { onTestFinished: (done: () => void) => void }) {
     /** An import whose answer never came. */
     lost: { status: "completed" },
     series: 3,
+    /** No history can be read. */
+    offline: false,
+    checking: () => {},
   };
   const retag = (hash: string, change: (tags: string[]) => string[]) => {
     for (const row of world.queue) if (row.hash === hash) row.tags = change(row.tags!.split(",").filter(Boolean)).join(",");
@@ -39,10 +44,10 @@ function household(context: { onTestFinished: (done: () => void) => void }) {
   const removeTags = async (hash: string, tags: string[]) => retag(hash, old => old.filter(tag => !tags.includes(tag)));
   const getTorrents = async () => world.queue.map(row => ({ ...row }));
   const folder = (hash: string) => `/data/churn-tv/${hash[0]}`;
-  const request = async (hash: string, during: Partial<QbittorrentTorrent> = {}) => {
+  const request = async (hash: string, during: Partial<QbittorrentTorrent> = {}, kind: "series" | "movie" = "series") => {
     let elapsed = 0;
     await grabTorrentDirect(config, { title: "Show", size: 80, downloadUrl: "http://x.test/t", infoHash: hash },
-      { kind: "series", arrId: world.series, title: "Show" }, {
+      { kind, arrId: world.series, title: "Show" }, {
         actor: user, monotonic: () => elapsed, pause: async (ms: number) => { elapsed += ms; },
         quota: {
           reserve: async (actor, bytes, ticket) => {
@@ -70,7 +75,7 @@ function household(context: { onTestFinished: (done: () => void) => void }) {
   const episodes: Record<string, number[]> = { [A]: [1], [B]: [1] };
   const deps: Partial<DirectImporterDeps> = {
     root: async () => "/data", queue: getTorrents, commands: async () => [...world.commands, world.lost].map(({ status }) => ({ name: "ManualImport", status })), addTags, removeTags,
-    history: async () => world.history,
+    history: async (_, since) => { if (world.offline) throw new Error("offline"); return world.history.filter(({ date }) => Date.parse(date!) >= Date.parse(since)); },
     fileNames: async hash => episodes[hash]!.map(id => `${hash[0]}/${id}.mkv`),
     preview: async (_, input) => {
       const hash = [A, B].find(one => folder(one) === input.folder)!;
@@ -81,6 +86,7 @@ function household(context: { onTestFinished: (done: () => void) => void }) {
       return { id: world.commands.push({ files, queued: new Date(time.now).toISOString(), status: "started" }), status: "queued" };
     },
     command: async (_, id) => {
+      world.checking();
       const { files, queued, status } = world.commands[id - 1]!;
       return { id, name: "ManualImport", queued, status, body: { files } };
     },
@@ -143,7 +149,126 @@ it.concurrent("imports a missing episode by itself after a pack landed in part",
   await home.poll(2);
   await home.request(B);
   await home.poll();
+  // The pack tries the rest first. The other release waits until that is over.
+  expect(home.sent()).toEqual([A, A]);
+  home.world.commands[1]!.status = "completed";
+  await home.poll();
+  expect(home.sent()).toEqual([A, A, B]);
+});
+
+for (const outage of [false, true]) it.concurrent("sends only the episodes that a pack left out, history down at first: " + outage, async context => {
+  const home = household(context);
+  home.episodes[A] = [1, 2, 3];
+  const row = await home.request(A);
+  await home.poll();
+  home.land(A, [1]);
+  home.world.commands[0]!.status = "completed";
+  home.world.offline = outage;
+  await home.poll();
+  home.world.offline = false;
+  await home.poll(outage ? 6 : 3);
+  const asked = () => home.world.commands.map(({ files }) => files.flatMap(file => file.episodeIds));
+  expect(asked()).toEqual([[1, 2, 3], [2, 3]]);
+  // Another part, and then the last.
+  for (const id of [2, 3]) {
+    home.land(A, [id]);
+    home.world.commands.at(-1)!.status = "completed";
+    await home.poll(4);
+  }
+  expect(asked()).toEqual([[1, 2, 3], [2, 3], [3]]);
+  expect(row.tags).not.toContain("churn-import-failed");
+  expect(home.held()).toBe(0);
+});
+
+it.concurrent("sends the rest of a pack that took longer than the time limit", async context => {
+  const home = household(context);
+  home.episodes[A] = [1, 2];
+  const row = await home.request(A);
+  await home.poll();
+  home.land(A, [1]);
+  await home.poll(60);
+  expect(home.sent()).toEqual([A]);
+  home.world.commands[0]!.status = "completed";
+  await home.poll(20);
+  expect(home.sent()).toEqual([A, A]);
+  home.land(A, [2]);
+  home.world.commands[1]!.status = "completed";
+  await home.poll(20);
+  expect(row.tags).not.toContain("churn-import-failed");
+  expect(home.held()).toBe(0);
+});
+
+it.concurrent("stops after three attempts that bring in nothing more", async context => {
+  const home = household(context);
+  home.episodes[A] = [1, 2];
+  const row = await home.request(A);
+  await home.poll();
+  home.land(A, [1]);
+  for (let round = 0; round < 40; round++) {
+    for (const command of home.world.commands) command.status = "completed";
+    await home.poll();
+  }
+  expect(home.sent()).toEqual([A, A, A, A]);
+  expect(row.tags).toContain("churn-import-failed");
+});
+
+it.concurrent("does not send the rest of a pack while its import may still run", async context => {
+  const home = household(context);
+  home.episodes[A] = [1, 2];
+  await home.request(A);
+  await home.poll();
+  home.land(A, [1]);
+  await home.poll(60);
+  expect(home.sent()).toEqual([A]);
+});
+
+it.concurrent("another release goes on when the earlier one lands while its import is checked", async context => {
+  const home = household(context);
+  await home.request(A);
+  await home.poll();
+  home.world.queue = [];
+  await home.request(B);
+  home.world.checking = () => {
+    home.world.checking = () => {};
+    home.land(A, [1]);
+    home.world.commands[0]!.status = "completed";
+  };
+  await home.poll(3);
   expect(home.sent()).toEqual([A, B]);
+});
+
+it.concurrent("tries a failed import again after the history was down for a moment", async context => {
+  const home = household(context);
+  await home.request(A);
+  await home.poll();
+  home.world.commands[0]!.status = "failed";
+  home.world.offline = true;
+  await home.poll();
+  home.world.offline = false;
+  await home.poll(4);
+  expect(home.sent()).toEqual([A, A]);
+});
+
+it.concurrent("an unreadable record uses up no attempts", async context => {
+  const home = household(context);
+  const row = await home.request(A);
+  const file = path.join(home.stateDir, "import-journal", "9".repeat(64));
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, "{");
+  await home.poll(20);
+  expect(home.sent()).toEqual([]);
+  expect(row.tags).not.toContain("churn-import-failed");
+  rmSync(file);
+  await home.poll();
+  expect(home.sent()).toEqual([A]);
+});
+
+it.concurrent("refuses a copy whose folder was recorded for another kind before adding it", async context => {
+  const home = household(context);
+  await home.request(A);
+  home.world.queue = [];
+  await expect(home.request(A, {}, "movie")).rejects.toMatchObject({ code: "conflicting_transfer" });
+  expect(home.world.queue).toEqual([]);
 });
 
 it.concurrent("waits for an earlier import for as long as it runs", async context => {

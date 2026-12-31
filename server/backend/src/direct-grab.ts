@@ -523,11 +523,17 @@ export async function grabTorrentDirect(
 		...(coversTag ? [coversTag] : []),
 		ticket,
 	];
+	const supplied = [...topics, advertised].filter((id): id is string => !!id);
+	try {
+		for (const hash of supplied) checkLocation(config.stateDir, {hash}, {root:path.posix.resolve(savePath)}, false);
+	} catch {
+		// It could download, but never be imported from here.
+		throw new ApiError(409, "conflicting_transfer", "This copy was downloaded to another folder before, so it can’t be imported now. Choose another copy.");
+	}
 	let needsReconciliation = false;
 	let added: string | null | undefined;
 	let ambiguous = false;
 	const observedIDs = new Map<string, string>();
-	const supplied = [...topics, advertised].filter((id): id is string => !!id);
 	let authorizedHash: string | undefined;
 	let transitionAttempted = false;
 	let pinnedContent: string | undefined;

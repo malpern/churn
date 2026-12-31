@@ -890,6 +890,14 @@ export function createDirectImporter(
     let dispatch: string;
     let old:DirectImportTarget|undefined;
     let before: DirectImportFileIds;
+		try {
+			// Read the library only after this, or what the earlier import brings looks like a change.
+			if (!await earlierOver(target)) return false;
+		} catch {
+			// Nothing is wrong with this download, so it uses up no attempt.
+			log(`direct import: ${name} waits, cannot read the earlier imports`);
+			return false;
+		}
     try {
       before = await deps.fileIds(target);
 			if ([...before.values()].some(id=>id!==undefined && (!Number.isSafeInteger(id)||id<=0))) return false;
@@ -917,7 +925,6 @@ export function createDirectImporter(
 					return false;
 				}
 			}
-			if (!await earlierOver(target)) return false;
 			if (state.selection===metadata(torrent) && [...before.values()].every(id=>id===undefined)) {
 				state.selection=selectionKey(allowed,files);
 				saveBudget(state);
@@ -1119,31 +1126,36 @@ export function createDirectImporter(
 			const ids = aliases(original);
 			// Servarr truncates to seconds.
 			const since = Math.floor(saved.recorded / 1000) * 1000;
-			const history = after && importLanded(before, after) && deps.history
+			const history = after && [...after].some(([id,file]) => file !== undefined && file !== before.get(id)) && deps.history
 				? await deps.history(target.service,new Date(since).toISOString()).catch(() => []) : [];
 			const landed = history.filter(h => h.eventType === "downloadFolderImported" &&
 				Date.parse(h.date ?? "") >= since && (!h.downloadId || ids.includes(normalizeInfoHash(h.downloadId))) &&
 					(h.data?.droppedPath == null ? !!h.downloadId : typeof h.data.droppedPath === "string" && saved.sources?.some(([id,source]) =>
 							id === (target.service === "radarr" ? h.movieId : h.episodeId) && source === digest(h.data!.droppedPath!))));
-			const matches = target.service === "radarr" ? landed.some(h => h.movieId === target.arrId) :
-				target.episodeIds.length > 0 && target.episodeIds.every(id => landed.some(h =>
-					h.seriesId === target.arrId && h.episodeId === id));
+			const came = (id:number) => landed.some(h => target.service === "radarr" ? h.movieId === id : h.seriesId === target.arrId && h.episodeId === id);
+			// What an import that is over left out, as long as the library has no file for it.
+			const rest = target.service === "radarr" ? [] : target.episodeIds.filter(id => !came(id));
+			const arrived = (files:DirectImportFileIds) => new Map([...files].filter(([id]) => !rest.includes(id)));
+			const matches = after && targetIds(target).some(came) && importLanded(arrived(before),arrived(after)) &&
+				rest.every(id => after.has(id) && before.get(id) === undefined && after.get(id) === undefined) &&
+				(!rest.length || saved.finished || await isOver(saved));
 			rows = await snapshot();
 			if (!authorized(original, stripped())) return;
 			const current=matches && await deps.fileIds(target);
-			if (current && after && targetIds(target).every(id=>current.get(id)!=null && current.get(id)===after.get(id))) {
+			if (current && after && targetIds(target).every(id=>current.has(id) && (current.get(id)!=null)!==rest.includes(id) && current.get(id)===after.get(id))) {
 				if (marked(rows)) {
 					await deps.removeTags(hash,[FAILED]);
 					if (!authorized(original,await snapshot())) return;
 				}
-				let completedTarget = target, remaining=false;
+				// The next attempt brings only what is still missing.
+				let completedTarget = target, remaining=rest.length>0;
 				if (existsSync(repair(original))) {
 					const prior = readRecord(repair(original));
 					if (!prior.completed || !prior.target) throw new Error("invalid repair record");
 					if (target.service === "sonarr" && prior.target.service === target.service && prior.target.arrId === target.arrId) {
 						completedTarget = {...target,episodeIds:[...new Set([...prior.target.episodeIds,...target.episodeIds])]};
 						const combined = await deps.fileIds(completedTarget);
-						if(completedTarget.episodeIds.some(id=>!combined.has(id)) || target.episodeIds.some(id=>combined.get(id)===undefined)) return;
+						if(completedTarget.episodeIds.some(id=>!combined.has(id)) || target.episodeIds.some(id=>!rest.includes(id) && combined.get(id)===undefined)) return;
 						remaining=completedTarget.episodeIds.some(id=>combined.get(id)===undefined);
 					}
 				}
@@ -1230,7 +1242,8 @@ export function createDirectImporter(
       }
 			const history = saved && await deps.history?.(running.service,
 				new Date(Math.floor(saved.recorded/1000)*1000).toISOString()).catch(() => undefined);
-			if (!saved || !history || conflicts(running.original,saved,history)) {
+			if (!history) return reconcile();
+			if (!saved || conflicts(running.original,saved,history)) {
 				await reconcileUncertain(hash,running.original,ours);
 				return;
 			}
