@@ -6256,7 +6256,6 @@ describe("show releases", () => {
       indexerId: 2,
       indexer: "The Pirate Bay",
       protocol: "torrent",
-      infoHash: "pack-hash",
       publishDate: "2026-01-01T00:00:00Z",
       ageHours: 24,
       downloadUrl: "https://prowlarr.test/2/download?link=pack",
