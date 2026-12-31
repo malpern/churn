@@ -402,6 +402,22 @@ it.concurrent("a copy of a torrent that was added again brings everything again"
   expect(await home.quota.summary(user)).toMatchObject({ state: "ok", usedBytes: 80 });
 });
 
+it.concurrent("what the last copy brought in settles nothing of the next one", async context => {
+  const home = household(context);
+  await home.grab(undefined, true);
+  const since = new Date(home.time.now).toISOString();
+  downloadHolds(home.dir).importing(home.ticket(), { service: "radarr", downloadId: HASH, title: 7, before: [[7, null]], files: [[7, "/a", since, 80]] });
+  // The history answers for the old copy when the new one is first listed.
+  home.library.landed = [{ eventType: "downloadFolderImported", movieId: 7, downloadId: HASH, date: since, data: { droppedPath: "/a", size: "80" } }];
+  home.deleteTitle();
+  for (const fields of [active, {}]) {
+    home.time.now += 100_000;
+    home.world.queue = [home.row({ added_on: NOW / 1000 + 60, ...fields })];
+    expect(await home.quota.summary(user)).toMatchObject({ state: "ok", usedBytes: 80 });
+    await home.agrees();
+  }
+});
+
 it.concurrent("an impossible added time changes nothing", async context => {
   const dir = importState(context);
   const holds = downloadHolds(dir);
@@ -613,6 +629,15 @@ it.concurrent("a request on a torrent that was imported before any records needs
     expect(await home.quota.summary(user)).toMatchObject({ state: "unavailable" });
   }
   home.library.offline = [];
+  // It may be in the library, but the record does not say how much, or which file.
+  for (const [vague, used] of [[record({ downloadId: HASH }, { droppedPath: undefined })], [record({}, { droppedPath: undefined })],
+    [record({}, { size: undefined })], [record({ downloadId: HASH }, { droppedPath: "/elsewhere/a.mkv", size: undefined })]].map(records => [records, 155] as const)) {
+    home.library.landed = vague;
+    expect(await home.quota.summary(user)).toMatchObject({ state: "unavailable", usedBytes: used });
+    await expect(home.quota.reserve(user, 10, "too-big")).rejects.toMatchObject({ code: "disk_share_busy" });
+  }
+  // The torrent's own list has the size of a file that the record names.
+  home.library.landed = [record({ downloadId: HASH }, { size: undefined })];
   // Five bytes of extras are not in the library.
   expect(await home.used()).toBe(80);
   await home.agrees();
