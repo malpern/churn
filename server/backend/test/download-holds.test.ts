@@ -4,6 +4,9 @@ import path from "node:path";
 import { expect, it } from "vitest";
 import { IDLE_RELEASE_MS, IDLE_STEP_MS, JOINED_RELEASE_MS, downloadHolds, type HoldState, type ImportEvidence } from "../src/download-holds.js";
 
+/** For tests in which no time passes. */
+const NOW = Date.parse("2026-01-02T03:04:05Z");
+
 function folder(context: { onTestFinished: (done: () => void) => void }): string {
   const dir = mkdtempSync(path.join(tmpdir(), "quota-"));
   context.onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
@@ -32,7 +35,7 @@ for (const operation of ["drop", "removal", "import", "partial import"]) {
     else if (operation === "removal") a.release(["first"]);
     else a.landed([operation === "import" ? ["first", evidence] : ["first", evidence, 2]]);
     expect(add("second", stale)).toBe(false);
-    expect(a.observe(() => "waiting")).toEqual(new Map([...(operation === "partial import" ? [["user", 40]] as const : []), ["other", 1]]));
+    expect(a.observe(() => "waiting", NOW)).toEqual(new Map([...(operation === "partial import" ? [["user", 40]] as const : []), ["other", 1]]));
     expect(add("second", b.revision("user"))).toBe(true);
   });
 }
@@ -86,14 +89,14 @@ it.concurrent("two requests on one torrent become one hold, for good", context =
 it.concurrent("a refused later request leaves the hold it joined", context => {
   const holds = downloadHolds(folder(context));
   for (const [index, ticket] of ["a", "b", "c"].entries()) holds.reserve("user", ticket, 40, index, () => {});
-  holds.observe(() => ({ state: "waiting", torrent: "a" }));
+  holds.observe(() => ({ state: "waiting", torrent: "a" }), NOW);
   holds.drop("other", "a");
   for (const ticket of ["b", "a"]) {
     holds.drop("user", ticket);
-    expect(holds.observe(() => "idle")).toEqual(new Map([["user", 40]]));
+    expect(holds.observe(() => "idle", NOW)).toEqual(new Map([["user", 40]]));
   }
   holds.drop("user", "c");
-  expect(holds.observe(() => "idle")).toEqual(new Map());
+  expect(holds.observe(() => "idle", NOW)).toEqual(new Map());
 });
 
 it.concurrent("a joined hold knows what either import knew", context => {

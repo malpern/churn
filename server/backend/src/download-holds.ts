@@ -19,7 +19,7 @@ const IDLE_SAVE_MS = 60_000;
 
 /** What one complete queue listing says about a held download. "counted" means the
  * same listing already charges it to the owner as an active torrent; "idle" that
- * it is missing or no longer downloading; "unknown" that the listing could not
+ * it is missing, or neither downloading nor waiting for its import; "unknown" that the listing could not
  * tell: that time does not count, and what came before it does. */
 export type HoldState = "counted" | "waiting" | "idle" | "unknown";
 /** With the torrent's real size, once that is known. `torrent` is its hash when it
@@ -179,7 +179,7 @@ export function downloadHolds(dir: string) {
      * one changes nothing that the later one found. Two requested in the same
      * millisecond have no order, so the larger size stands. `check` gets the
      * generation first, and throws to leave everything as it is. */
-    observe(sighting: (ticket: string, owner: string) => HoldSighting | HoldState, now = Date.now(), asked = now, check?: (generation: number) => void): Map<string, number> {
+    observe(sighting: (ticket: string, owner: string) => HoldSighting | HoldState, now: number, asked = now, check?: (generation: number) => void): Map<string, number> {
       return transaction(db => {
         check?.(total(db));
         const order = db.prepare("UPDATE holds SET asked=? WHERE ticket=?");

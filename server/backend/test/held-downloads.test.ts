@@ -17,6 +17,9 @@ import { isActiveTorrent } from "../src/qbittorrent-activity.js";
 import type { ServarrHistoryRecord } from "../src/upstream/servarr.js";
 import type { QbittorrentAddTorrentInput, QbittorrentTorrent } from "../src/upstream/qbittorrent.js";
 
+/** For tests in which no time passes. */
+const NOW = Date.parse("2026-01-02T03:04:05Z");
+
 const HASH = "a".repeat(40);
 const active = { progress: 0.5, state: "downloading" };
 const user: AuthUser = { id: "alex", name: "alex", isAdmin: false };
@@ -209,9 +212,9 @@ it.concurrent("needs the space of one torrent once when two requests ended up on
   downloadHolds(home.dir).reserve("sam", "churn-request-third", 80, 0, () => {});
   const row = home.row({ tags: [...first, "churn-request-second", "churn-request-third"].join() });
   // Another person's request is not settled by a torrent that is not theirs.
-  expect(observeDownloads(home.dir, [row], isActiveTorrent)).toEqual(new Map([[user.id, 80], ["sam", 80]]));
+  expect(observeDownloads(home.dir, [row], isActiveTorrent, home.time.now)).toEqual(new Map([[user.id, 80], ["sam", 80]]));
   expect(await removeTorrents(home.dir, { removeTorrent: async () => {} }, [row], true)).toBe(1);
-  expect(observeDownloads(home.dir, [], isActiveTorrent)).toEqual(new Map());
+  expect(observeDownloads(home.dir, [], isActiveTorrent, home.time.now)).toEqual(new Map());
 });
 
 it.concurrent("a request that joins a torrent after its import landed holds nothing", async context => {
@@ -251,7 +254,7 @@ it.concurrent("adds up files that separate history answers show", async context 
   holds.importing("pack", evidence);
   for (const [episodeId, left] of [[1, 70], [2, 40], [2, 40], [3, 0]] as const) {
     await settleImports(dir, async () => [{ eventType: "downloadFolderImported", downloadId: HASH, episodeId, date: since }]);
-    expect(holds.observe(() => "waiting").get(user.id) ?? 0).toBe(left);
+    expect(holds.observe(() => "waiting", NOW).get(user.id) ?? 0).toBe(left);
     // Another attempt forgets nothing.
     holds.importing("pack", evidence);
   }
@@ -274,6 +277,18 @@ it.concurrent("asks to try again while a landed file may not be in the history y
   home.idleFor(IDLE_RELEASE_MS);
   expect(await home.used()).toBe(80);
   await expect(more()).resolves.toBe(true);
+});
+
+it.concurrent("keeps the space of a finished download for as long as its import is to come", async context => {
+  const home = household(context);
+  await home.grab(undefined, true);
+  home.world.queue = [home.row()];
+  home.idleFor(3 * IDLE_RELEASE_MS);
+  expect(await home.used()).toBe(80);
+  await home.agrees();
+  await home.poll(home.importer());
+  home.land();
+  expect(await home.used()).toBe(80);
 });
 
 it.concurrent("keeps the space of an import that starts when the wait is almost over", async context => {
@@ -311,7 +326,7 @@ it.concurrent("space whose import was retried during the check is not settled", 
     return [{ eventType: "downloadFolderImported", downloadId: HASH, episodeId: 1, date: since }];
   });
   expect(unsettled).toEqual(new Set([user.id]));
-  expect(holds.observe(() => "waiting")).toEqual(new Map([[user.id, 20]]));
+  expect(holds.observe(() => "waiting", NOW)).toEqual(new Map([[user.id, 20]]));
 });
 
 it.concurrent("gives back the space of each file as it lands", async context => {
@@ -356,7 +371,7 @@ it.concurrent("keeps the later of two history readings that finish out of order"
   await settleImports(dir, async () => records);
   answer(records.slice(0, 1));
   await older;
-  expect(holds.observe(() => "waiting")).toEqual(new Map([[user.id, 30]]));
+  expect(holds.observe(() => "waiting", NOW)).toEqual(new Map([[user.id, 30]]));
 });
 
 it.concurrent("tells torrents apart by whichever hash is usable", async context => {
@@ -366,7 +381,7 @@ it.concurrent("tells torrents apart by whichever hash is usable", async context 
     holds.reserve(user.id, `churn-request-${letter}`, 40, index, () => {});
     return { hash: "0".repeat(40), infohash_v1: letter.repeat(40), size: 40, tags: `churn-request-${letter},${mediaOwnerTag(user.id)}` };
   });
-  expect(observeDownloads(dir, rows, () => false)).toEqual(new Map([[user.id, 80]]));
+  expect(observeDownloads(dir, rows, () => false, NOW)).toEqual(new Map([[user.id, 80]]));
 });
 
 for (const moment of ["before the library is read", "after it"]) it.concurrent("counts an import once that lands " + moment, async context => {
@@ -497,7 +512,7 @@ it.concurrent("settles a download whose files arrived over several attempts", as
     const requests: string[] = [];
     await settleImports(dir, async (_, since) => { requests.push(since); return records; });
     expect(requests).toEqual([at(1)]);
-    return !holds.observe(() => "waiting").size;
+    return !holds.observe(() => "waiting", NOW).size;
   };
   holds.reserve(user.id, "pack", 10, 0, () => {});
   attempt(1, [1, "/a"], [2, "/b"], [2, "/b2"]);
@@ -554,9 +569,9 @@ it.concurrent("keeps the space when another attempt starts while the history is 
   attempt(1);
   const records = [1, 2].map(episodeId => ({ eventType: "downloadFolderImported", downloadId: HASH, episodeId, date: since }));
   await settleImports(dir, async () => { attempt(2); return records.slice(0, 1); });
-  expect(holds.observe(() => "waiting")).toEqual(new Map([[user.id, 10]]));
+  expect(holds.observe(() => "waiting", NOW)).toEqual(new Map([[user.id, 10]]));
   await settleImports(dir, async () => records);
-  expect(holds.observe(() => "waiting")).toEqual(new Map());
+  expect(holds.observe(() => "waiting", NOW)).toEqual(new Map());
 });
 
 for (const [name, run] of [
@@ -632,7 +647,7 @@ it.concurrent("reads each listed torrent once, however many holds there are", as
     holds.reserve(user.id, `churn-request-${index * 40}`, 1, index, () => {});
   }
   // Half of the holds are listed as active; the rest are nowhere.
-  expect(observeDownloads(dir, rows, () => true)).toEqual(new Map([[user.id, 50]]));
+  expect(observeDownloads(dir, rows, () => true, NOW)).toEqual(new Map([[user.id, 50]]));
   expect(reads).toBeLessThanOrEqual(3 * rows.length);
 });
 
@@ -691,7 +706,7 @@ it.concurrent("settles only the download that the history names, once every file
       if (service === "radarr") throw new Error("offline");
       return records;
     });
-    return 40 - holds.observe(() => "waiting").get(user.id)!;
+    return 40 - holds.observe(() => "waiting", NOW).get(user.id)!;
   };
   expect(await settled({ episodeId: 11 })).toBe(0);
   expect(requests).toEqual([["sonarr", since], ["radarr", since]]);

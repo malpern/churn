@@ -137,7 +137,7 @@ export function observeDownloads(
   dir: string,
   rows: Torrent[] | undefined,
   active: (row: Torrent) => boolean,
-  now = Date.now(),
+  now: number,
   asked = now,
   check?: (generation: number) => void,
 ): Map<string, number> {
@@ -161,7 +161,10 @@ export function observeDownloads(
     const sized = known.filter(row => typeof row.size === "number" && Number.isFinite(row.size) && row.size > 0);
     const counted = sized.find(active);
     if (counted) return { ...torrent, state: "counted", size: counted.size! };
-    return { ...torrent, state: own.some(active) ? "waiting" : "idle", ...(sized[0] ? { size: sized[0].size! } : {}) };
+    // An import that is still to come needs the space, however long Sonarr or Radarr is away.
+    const pending = (row: QbittorrentTorrent) => (row.progress ?? 0) >= 1 && splitTags(row.tags).includes(DIRECT_IMPORT_TAG) &&
+      ![SENT, FAILED].some(tag => splitTags(row.tags).includes(tag));
+    return { ...torrent, state: own.some(row => active(row) || pending(row)) ? "waiting" : "idle", ...(sized[0] ? { size: sized[0].size! } : {}) };
   }, now, asked, check);
 }
 
