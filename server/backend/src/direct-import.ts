@@ -429,6 +429,8 @@ export function createDirectImporter(
 			throw e;
 		});
 		const ids=targetIds(t);
+		// Sonarr answers with no episodes for a series that is gone.
+		if(switched && !files?.size) return null;
 		if(!ids.length || files && ids.some(id=>!files.has(id))) throw Error("missing target");
 		return files && ids.some(id=>files.get(id)!==undefined) ? files : null;
 	}
@@ -737,8 +739,7 @@ export function createDirectImporter(
 	const unresolved = (row:Torrent) => !existsSync(repair(row)) && legacyOutstanding(dir,row);
 	async function idle(service:ArrServiceId) {
 		const commands=await deps.commands?.(service);
-		return Array.isArray(commands) && commands.every(c=>c.name && (!c.name.toLowerCase().includes("manualimport") ||
-			["completed","failed","aborted","cancelled"].includes(c.status?.toLowerCase() ?? "")));
+		return Array.isArray(commands) && commands.every(c=>c.name && (!c.name.toLowerCase().includes("manualimport") || ended(c)));
 	}
 	const boundary = (saved:Journal) => Math.floor(saved.recorded/1000)*1000;
 	function retryable(row:Torrent,files:DirectImportFileIds,selection:string) {
@@ -788,37 +789,35 @@ export function createDirectImporter(
 	const isCommand = (command:ServarrCommand,{id,startedAt}:{id:number;startedAt:number}) => command.id===id &&
 		command.name?.toLowerCase()==="manualimport" && !!command.queued && Math.abs(Date.parse(command.queued)-startedAt)<=60000;
 
-	/** Whether an earlier import can still bring something in. Time alone never
-	 * proves that it cannot: only its own command or its own history does. */
-	async function outlook(entry:Journal): Promise<"over"|"running"|"unknown"> {
+	/** Whether an earlier import can bring nothing more in. Time alone never
+	 * proves that it cannot: its command, its history or an arr without imports does. */
+	async function isOver(entry:Journal): Promise<boolean> {
 		const {service}=entry.target!;
 		if (entry.command) {
 			const command=await deps.command(service,entry.command.id).catch(()=>undefined);
-			if (command && isCommand(command,entry.command)) return ended(command) ? "over" : "running";
+			if (command && isCommand(command,entry.command)) return ended(command);
 		}
 		const since=boundary(entry);
 		const history=await deps.history?.(service,new Date(since).toISOString()).catch(()=>undefined);
 		if (Array.isArray(history) && entry.sources?.length && entry.sources.every(([id,source])=>history.some(h=>
 				h.eventType==="downloadFolderImported" && Date.parse(h.date ?? "")>=since && id===(service==="radarr" ? h.movieId : h.episodeId) &&
-				typeof h.data?.droppedPath==="string" && digest(h.data.droppedPath)===source))) return "over";
-		return now()-entry.recorded<timeoutMs ? "running" : "unknown";
+				typeof h.data?.droppedPath==="string" && digest(h.data.droppedPath)===source))) return true;
+		return now()-entry.recorded>=timeoutMs && await idle(service).catch(()=>false);
 	}
 
 	// The scan lock covers this check through publication. Even an absent
 	// torrent can still have a queued command in Sonarr or Radarr.
-	async function earlier(target: DirectImportTarget): Promise<"over"|"running"|"unknown"> {
-		let result: "over"|"running" = "over";
+	async function earlierOver(target: DirectImportTarget): Promise<boolean> {
+		let over = true;
 		for (const key of existsSync(records) ? readdirSync(records) : []) {
 			if (!/^[a-f0-9]{64}$/.test(key)) continue;
 			const file=path.join(records,key), entry=readRecord(file), prior=entry.target;
 			if (entry.completed || entry.definitive || entry.finished || prior?.service!==target.service ||
 				prior.arrId!==target.arrId || !targetIds(prior).some(id=>targetIds(target).includes(id))) continue;
-			const state=await outlook(entry);
-			if (state==="unknown") return state;
-			if (state==="running") result=state;
-			else replace(file,JSON.stringify({...entry,finished:true}));
+			if (await isOver(entry)) replace(file,JSON.stringify({...entry,finished:true}));
+			else over=false;
 		}
-		return result;
+		return over;
 	}
 
   async function start(
@@ -912,9 +911,7 @@ export function createDirectImporter(
 					return false;
 				}
 			}
-			const prior=await earlier(target);
-			if (prior==="unknown") await fail(hash,name,state,"cannot tell whether an earlier import of this title is still running; check its import history");
-			if (prior!=="over") return false;
+			if (!await earlierOver(target)) return false;
 			if (state.selection===metadata(torrent) && [...before.values()].every(id=>id===undefined)) {
 				state.selection=selectionKey(allowed,files);
 				saveBudget(state);

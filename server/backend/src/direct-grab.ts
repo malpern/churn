@@ -478,7 +478,7 @@ export async function grabTorrentDirect(
 				const guard=claim(config.stateDir,"bind-"+hash);
 				if (!guard) throw refuse();
 				try {
-					const fresh=await findExistingTorrent(client,release,false,config.stateDir);
+					const fresh=await findExistingTorrent(client,release,config.stateDir);
 					if (!fresh || transferId(fresh.hash)!==hash) throw refuse();
 					return await validateExisting(fresh,true);
 				} finally { guard.close(); }
@@ -495,7 +495,7 @@ export async function grabTorrentDirect(
 			if(!grants.has(source)||statEntry(binding)) throw refuse();
 			if(!statEntry(pending)) publish(pending,[source]);
 			if(known) await client.addTags([hash],missing).catch(()=>{});
-			const updated=await findExistingTorrent(client,release,false);
+			const updated=await findExistingTorrent(client,release);
 			if(!updated||!valid(updated,[])||![legacyKey(updated),legacyKey({...updated,content_path:undefined})].includes(key)) throw refuse();
 			publish(binding,[key]);
 			if(!approved(dir,updated)) throw refuse();
@@ -503,7 +503,7 @@ export async function grabTorrentDirect(
 		return { title:release.title?.trim() || target.title,savePath,alreadyDownloading:true,
 			otherOwner:!!ownerTag && splitTags(torrent.tags).some(t=>OWNER_TAG_PATTERN.test(t)&&t!==ownerTag) };
 	};
-	const existing = await findExistingTorrent(client, release, false, config.stateDir);
+	const existing = await findExistingTorrent(client, release, config.stateDir);
 	if (existing) return validateExisting(existing);
 
 	const magnet = /^magnet:/i.test(url);
@@ -752,7 +752,7 @@ export async function grabTorrentDirect(
 		if (!magnet || !(error instanceof UpstreamError) || error.kind !== "http") throw directGrabError(error);
     // qBittorrent reports a duplicate add as a failure. Re-check after the
     // failed add so a double click still behaves like the first click.
-    const current = await findExistingTorrent(client, release, true);
+    const current = await findExistingTorrent(client, release);
     if (current) return await validateExisting(current);
     throw directGrabError(error);
   } finally {
@@ -859,7 +859,6 @@ async function resolveDownloadPath(
 async function findExistingTorrent(
   client: GrabClient,
   release: DirectReleaseSource,
-  allowTitleMatch: boolean,
 	migrationDir?:string,
 ): Promise<Torrent | undefined> {
 	const source = directDownloadSource(release) ?? "";
@@ -911,18 +910,7 @@ async function findExistingTorrent(
 		}
 		return unique(match);
   }
-  if (!allowTitleMatch || topics.length) return undefined;
-  const wantedTitle = normalizeTitle(release.title);
-  if (wantedTitle.length < 16) {
-    return undefined;
-  }
-  return unique(torrents.find((torrent) => normalizeTitle(torrent.name) === wantedTitle));
 }
-
-function normalizeTitle(value: string | undefined): string {
-  return (value ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "");
-}
-
 
 /** The part of the qBittorrent client the category migration needs. */
 export interface DirectCategoryClient {
