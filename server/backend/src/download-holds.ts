@@ -29,8 +29,9 @@ export interface ImportEvidence {
   service: "sonarr" | "radarr";
   downloadId: string;
   /** Every movie or episode it should import, from which file, when that was first
-   * asked for (earlier imports do not count), and the size of the file. */
-  files: [id: number, source: string, since: string, size?: number][];
+   * asked for (earlier imports do not count), the size of the file, and whether
+   * the history has shown it: a later answer may leave it out. */
+  files: [id: number, source: string, since: string, size?: number, landed?: boolean][];
 }
 
 /** Reading must not create the file: most installs never hold anything. */
@@ -94,9 +95,9 @@ export function downloadHolds(dir: string) {
         const prior = saved ? JSON.parse(String(saved)) as ImportEvidence : undefined;
         const files = new Map(evidence.files.map(file => [JSON.stringify(file.slice(0, 2)), file]));
         if (prior?.service === evidence.service && prior.downloadId === evidence.downloadId) {
-          for (const [id, source, since, size] of prior.files) {
+          for (const [id, source, since, size, landed] of prior.files) {
             const key = JSON.stringify([id, source]);
-            files.set(key, [id, source, since, files.get(key)?.[3] ?? size]);
+            files.set(key, [id, source, since, files.get(key)?.[3] ?? size, landed]);
           }
         }
         db.prepare("UPDATE holds SET import=? WHERE ticket=?").run(JSON.stringify({ ...evidence, files: [...files.values()] }), ticket);
@@ -106,17 +107,18 @@ export function downloadHolds(dir: string) {
     imports: () => transaction(db => db.prepare("SELECT ticket,import,owner FROM holds WHERE import IS NOT NULL").all()
       .map(row => [String(row.ticket), JSON.parse(String(row.import)) as ImportEvidence, String(row.owner)] as const)),
     /** The library's own size replaces the held space, of the whole download or of
-     * the `bytes` that landed so far. Does nothing when another attempt was
-     * remembered since the evidence was read, or a later reading saw more land.
+     * the `bytes` that landed so far, `now` known. Does nothing when another
+     * attempt was remembered since the evidence was read.
      * Returns the owners with another attempt. */
-    landed(imports: Iterable<readonly [ticket: string, evidence: ImportEvidence, bytes?: number]>): string[] {
+    landed(imports: Iterable<readonly [ticket: string, evidence: ImportEvidence, bytes?: number, now?: ImportEvidence]>): string[] {
       return transaction(db => {
         const retried: string[] = [];
-        for (const [ticket, evidence, bytes] of imports) {
+        for (const [ticket, evidence, bytes, now] of imports) {
           const seen = JSON.stringify(evidence);
           const owner = (bytes === undefined
             ? db.prepare("DELETE FROM holds WHERE ticket=? AND import=? RETURNING owner").get(ticket, seen)
-            : db.prepare("UPDATE holds SET landed=? WHERE ticket=? AND import=? AND landed<? RETURNING owner").get(bytes, ticket, seen, bytes))?.owner;
+            : db.prepare("UPDATE holds SET landed=max(landed,?1), import=?2 WHERE ticket=?3 AND import=?4 AND (landed<?1 OR import<>?2) RETURNING owner")
+              .get(bytes, JSON.stringify(now ?? evidence), ticket, seen))?.owner;
           if (owner !== undefined) {
             changed(db, String(owner));
             if (bytes === undefined) db.prepare("INSERT OR REPLACE INTO landed(torrent) VALUES(?)").run(evidence.downloadId);
@@ -151,7 +153,7 @@ export function downloadHolds(dir: string) {
         const order = db.prepare("UPDATE holds SET asked=? WHERE ticket=?");
         const landed = db.prepare("SELECT 1 FROM landed WHERE torrent=?");
         const forget = db.prepare("DELETE FROM landed WHERE torrent=?");
-        const join = db.prepare("UPDATE holds SET import=(SELECT import FROM holds WHERE ticket=?) WHERE ticket=?");
+        const join = db.prepare("UPDATE holds SET import=?, landed=? WHERE ticket=?");
         const mark = db.prepare("UPDATE holds SET idle=?, checked=? WHERE ticket=?");
         const rows = db.prepare("SELECT ticket,owner,bytes,landed,idle,checked,asked,import FROM holds ORDER BY rowid").all();
         const look = (row: (typeof rows)[number]): HoldSighting => {
@@ -159,8 +161,20 @@ export function downloadHolds(dir: string) {
           return typeof sighted === "string" ? { state: sighted } : sighted;
         };
         const charges = new Map<string, { owner: string; left: number }>();
-        for (const row of rows) {
-          const { state: seen, size, same, torrent: hash, sent } = look(row);
+        const seenRows = new Map(rows.map(row => [String(row.ticket), { row, sight: look(row) }]));
+        for (const { row, sight } of seenRows.values()) {
+          const first = sight.same === undefined ? undefined : seenRows.get(sight.same)?.row;
+          if (!first) continue;
+          // Requests that share a torrent share its import, whichever began it.
+          const both = [first.import ?? row.import!, Math.max(Number(first.landed), Number(row.landed))] as const;
+          for (const one of [first, row]) {
+            if (one.import === both[0] && Number(one.landed) === both[1]) continue;
+            [one.import, one.landed] = both;
+            join.run(...both, one.ticket!);
+          }
+        }
+        for (const { row, sight } of seenRows.values()) {
+          const { state: seen, size, same, torrent: hash, sent } = sight;
           const owner = String(row.owner);
           // What the listing counts for an active torrent can be less than is known.
           const charge = (bytes: number) => {
@@ -182,8 +196,6 @@ export function downloadHolds(dir: string) {
             changed(db, owner);
             continue;
           }
-          // A request that joined the torrent later ends with the same import.
-          if (same !== undefined && row.import === null) join.run(same, row.ticket!);
           if (row.asked !== asked) order.run(asked, row.ticket!);
           if (seen === "idle") {
             const since = row.checked === null ? undefined : now - Number(row.checked);
