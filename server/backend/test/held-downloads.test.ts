@@ -39,7 +39,7 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
   const world = { queue: [] as QbittorrentTorrent[], librarySize: 0, offline: false, tags: [] as string[], duringSnapshot: () => {} };
   const scans: unknown[] = [];
   const library = { file: 4 as number | undefined, status: "started", landed: [] as ServarrHistoryRecord[], offline: [] as string[], duringHistory: () => {},
-    fileIds: undefined as UsageSources["fileIds"] | undefined };
+    fileIds: undefined as UsageSources["fileIds"] | undefined, wait: (() => new Promise(() => {})) as UsageSources["wait"] };
   // Typed in full, so a new upstream call cannot reach the network from here.
   const sources: UsageSources = {
     disk: async () => {
@@ -60,6 +60,7 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
     },
     fileIds: async target => library.fileIds?.(target) ?? new Map([[7, library.file]]),
     now: () => time.now,
+    wait: (ms, signal) => library.wait(ms, signal),
     scan: async (service, command) => { scans.push([service, command]); },
   };
   const quota = createDiskShareService({
@@ -476,12 +477,15 @@ it.concurrent("many slow imports are looked up together, and only for so long", 
   }
   home.library.fileIds = async ({ arrId, episodeIds }) => {
     asked.push(episodeIds);
-    await new Promise(resolve => arrId === 24 ? undefined : setTimeout(resolve, 5));
+    // The time is up once everything else has been answered.
+    if (arrId === 24) await new Promise(() => setImmediate(expire));
     return new Map(episodeIds.map(id => [id, undefined]));
   };
-  const started = performance.now();
+  let expire = () => {};
+  const limits: number[] = [];
+  home.library.wait = ms => new Promise<void>(resolve => { limits.push(ms); expire = resolve; });
   expect(await home.quota.summary(user)).toMatchObject({ state: "ok", usedBytes: 23 });
-  expect(performance.now() - started).toBeLessThan(2000);
+  expect(limits).toEqual([500]);
   expect(asked).toHaveLength(13);
   expect(asked[0]).toHaveLength(12);
   expect(await home.quota.summary({ id: "sam", name: "sam", isAdmin: false })).toMatchObject({ state: "unavailable" });
@@ -797,6 +801,7 @@ for (const [name, error] of [
   ["refused connection", new UpstreamError("qbittorrent", "unreachable", "down", undefined, true)],
   ["explicit rejection", new UpstreamError("qbittorrent", "http", "rejected")],
   ["bad key", new UpstreamError("qbittorrent", "unauthorized", "key", 403)],
+  ["bad torrent", new UpstreamError("qbittorrent", "http", "invalid", 415)],
 ] as const) it.concurrent("returns the space at once after a " + name, async context => {
   const home = household(context);
   await expect(home.grab(() => { throw error; })).rejects.toMatchObject({ code: "qbittorrent_grab_failed" });
@@ -819,6 +824,12 @@ for (const [name, found, held] of [
     lostAnswer();
   }, false, { title, infoHash: HASH });
   expect(observeDownloads(home.dir, [], isActiveTorrent, home.time.now).get(user.id) ?? 0).toBe(held);
+});
+
+for (const status of [404, 408, 429, 499, 502]) it.concurrent("keeps the space after an error that proves no refusal: " + status, async context => {
+  const home = household(context);
+  await expect(home.grab(() => { throw new UpstreamError("qbittorrent", "http", "from a proxy", status); })).rejects.toMatchObject({ code: "qbittorrent_grab_failed" });
+  expect(await home.used()).toBe(80);
 });
 
 it.concurrent("a refused duplicate leaves no request on the torrent that is there", async context => {

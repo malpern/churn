@@ -206,10 +206,14 @@ export async function removeTorrents(
   return removed.filter(Boolean).length;
 }
 
-/** True when qBittorrent said no or was never reached. A lost answer proves neither. */
+/** What qBittorrent itself answers when it does not take a torrent. */
+const REFUSALS = [undefined, 400, 409, 415];
+
+/** True when qBittorrent said no or was never reached. A lost answer proves neither,
+ * nor does an error that something in between could have made up. */
 export function refusedAdd(error: unknown): boolean {
   return error instanceof UpstreamError && (error.undelivered || error.kind === "unauthorized" ||
-    (error.kind === "http" && (error.status ?? 400) < 500 && error.status !== 408));
+    (error.kind === "http" && REFUSALS.includes(error.status)));
 }
 
 type GrabClient = Pick<ReturnType<typeof createQbittorrentClient>,
