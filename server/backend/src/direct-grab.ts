@@ -1,8 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import path from "node:path";
 
 import type { AuthUser } from "./auth.js";
 import type { AppConfig } from "./config.js";
+import { downloadHolds } from "./download-holds.js";
 import { ApiError, UpstreamError } from "./errors.js";
 import {
   createQbittorrentClient,
@@ -107,8 +109,44 @@ export function ownerTagMatches(tags: string | undefined, userId: string): boole
 
 /** Implemented by the disk-share service; throws ApiError when over the limit. */
 export interface GrabQuota {
-  reserve(actor: AuthUser, bytes: number, ticket?: string): Promise<void>;
+  /** False when no limit applies, so nothing was held. */
+  reserve(actor: AuthUser, bytes: number, ticket?: string): Promise<boolean>;
   release(actorId: string, bytes: number, ticket?: string): void;
+}
+
+/** Names one submission, so its held space can be matched to its torrent. */
+const REQUEST_TAG_PREFIX = "churn-request-";
+
+/** Match held space against one complete queue listing. */
+export function observeDownloads(
+  dir: string,
+  rows: QbittorrentTorrent[],
+  active: (row: QbittorrentTorrent) => boolean,
+): void {
+  if (!Array.isArray(rows) || !existsSync(path.join(dir, "download-holds.sqlite"))) return;
+  downloadHolds(dir).observe((ticket, owner) => {
+    const own = rows.filter(row => typeof row?.tags !== "string" || splitTags(row.tags).includes(ticket));
+    // Unreadable tags might belong to this download, so they never count as absence.
+    if (own.length === 0) return "absent";
+    return own.some(row => typeof row?.tags === "string" && ownerTagMatches(row.tags, owner) &&
+      [row.hash, row.infohash_v1, row.infohash_v2].some(id =>
+        typeof id === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(id) && !/^0+$/.test(id)) &&
+      typeof row.size === "number" && Number.isFinite(row.size) && row.size > 0 &&
+      active(row)) ? "accounted" : "present";
+  });
+}
+
+/** The import landed, so the library's own size replaces the held space. */
+export function settleImportedDownload(dir: string, torrent: QbittorrentTorrent): void {
+  for (const tag of splitTags(torrent.tags)) {
+    if (tag.startsWith(REQUEST_TAG_PREFIX)) downloadHolds(dir).landed(tag);
+  }
+}
+
+/** True when qBittorrent said no or was never reached. A lost answer proves neither. */
+export function refusedAdd(error: unknown): boolean {
+  return error instanceof UpstreamError && (error.undelivered || error.kind === "unauthorized" ||
+    (error.kind === "http" && (error.status ?? 400) < 500 && error.status !== 408));
 }
 
 type GrabClient = Pick<ReturnType<typeof createQbittorrentClient>,
@@ -295,11 +333,9 @@ export async function grabTorrentDirect(
   }
 
   const bytes = release.size ?? 0;
-  const ticket = options.quota && options.actor && !options.actor.isAdmin && bytes > 0
-    ? "churn-request-" + randomUUID() : undefined;
-  if (options.quota && options.actor) {
-    await options.quota.reserve(options.actor, bytes, ticket);
-  }
+  const request = REQUEST_TAG_PREFIX + randomUUID();
+  const ticket = options.quota && options.actor &&
+    await options.quota.reserve(options.actor, bytes, request) ? request : undefined;
   try {
     // qBittorrent creates a missing category on add as well; creating it
     // first just makes that explicit, so a failure here must not stop the grab.
@@ -324,10 +360,8 @@ export async function grabTorrentDirect(
       autoTMM: false,
     });
   } catch (error) {
-    // A lost response may still result in a charge. Release only on explicit rejection.
-    if (ticket && options.actor && error instanceof UpstreamError &&
-        (error.kind === "unauthorized" || (error.kind === "http" &&
-          (error.status ?? 400) < 500 && error.status !== 408))) {
+    // After a lost answer the hold stays until the queue settles it (download-holds.ts).
+    if (ticket && options.actor && refusedAdd(error)) {
       options.quota?.release(options.actor.id, bytes, ticket);
     }
     // qBittorrent reports a duplicate add as a failure. Re-check after the
@@ -342,7 +376,6 @@ export async function grabTorrentDirect(
       };
     }
     throw directGrabError(error);
-
   }
 
   return {

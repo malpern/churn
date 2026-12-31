@@ -14,13 +14,16 @@ export class UpstreamError extends Error {
   readonly service: UpstreamServiceId;
   readonly kind: UpstreamErrorKind;
   readonly status?: number;
+  /** No connection was made, so the service cannot have acted on the request. */
+  readonly undelivered: boolean;
 
-  constructor(service: UpstreamServiceId, kind: UpstreamErrorKind, message: string, status?: number) {
+  constructor(service: UpstreamServiceId, kind: UpstreamErrorKind, message: string, status?: number, undelivered = false) {
     super(message);
     this.name = "UpstreamError";
     this.service = service;
     this.kind = kind;
     this.status = status;
+    this.undelivered = undelivered;
   }
 }
 

@@ -6,6 +6,7 @@ import {
   DIRECT_IMPORT_TAG,
   isDirectDownloadTorrent,
   parseMediaDownloadTag,
+  settleImportedDownload,
 } from "./direct-grab.js";
 import { isCompletedTorrent } from "./download-import.js";
 import {
@@ -360,6 +361,8 @@ export function createDirectImporter(
       }
       state.running = undefined;
       if (importLanded(running.before, after)) {
+        try { settleImportedDownload(config.stateDir, torrent); }
+        catch { log(`direct import: could not return the space held for ${name} yet`); }
         states.delete(hash);
         log(`direct import: ${name} is in the library`);
         return;

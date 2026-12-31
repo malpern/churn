@@ -11,6 +11,7 @@ import {
   type OwnedTitle,
 } from "./delete-suggestions.js";
 import {
+  observeDownloads,
   ownerTagMatches,
   parseMediaDownloadTag,
   type GrabQuota,
@@ -88,8 +89,16 @@ export interface DiskShareServiceOptions {
   config: AppConfig;
   attribution: MediaAttributionStore;
   profiles: () => ProfileRecord[];
-  readUsage?: () => Promise<UsageSnapshot>;
+  /** Replaces what the usage snapshot reads from the other services. */
+  sources?: Partial<UsageSources>;
   onWarning: (message: string) => void;
+}
+
+interface UsageSources {
+  disk: () => ReturnType<typeof loadDiskSource>;
+  series: ReturnType<typeof createArrClient>["listSeries"];
+  movies: ReturnType<typeof createArrClient>["listMovies"];
+  torrents: ReturnType<typeof createQbittorrentClient>["getTorrents"];
 }
 
 interface UserUsage {
@@ -111,7 +120,7 @@ interface UsageSnapshot {
 export function createDiskShareService(
   options: DiskShareServiceOptions,
 ): DiskShareService {
-  const { config, attribution, profiles, onWarning } = options;
+  const { config, attribution, profiles, onWarning, sources = {} } = options;
   const filePath = path.join(config.stateDir, DISK_SHARES_FILENAME);
   const settings = loadSettings(filePath, onWarning);
   const reserved = new Map<string, number>();
@@ -162,10 +171,10 @@ export function createDiskShareService(
       config.requestTimeoutMs,
     );
     const [disk, series, movies, torrents] = await Promise.allSettled([
-      loadDiskSource(config),
-      sonarr.listSeries(),
-      radarr.listMovies(),
-      qbittorrent.getTorrents(),
+      (sources.disk ?? (() => loadDiskSource(config)))(),
+      (sources.series ?? sonarr.listSeries)(),
+      (sources.movies ?? radarr.listMovies)(),
+      (sources.torrents ?? qbittorrent.getTorrents)(),
     ]);
 
     const userProfiles = profiles();
@@ -255,10 +264,7 @@ export function createDiskShareService(
 
     const downloading = new Set<string>();
     if (torrents.status === "fulfilled") {
-      holds.observe((ticket, owner) => torrents.value.some(row =>
-        row.tags?.split(",").some(tag => tag.trim() === ticket) && ownerTagMatches(row.tags, owner) &&
-        [row.hash, row.infohash_v1, row.infohash_v2].some(id => id && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(id) && !/^0+$/.test(id)) &&
-        bytesOf(row.size) > 0 && isActiveTorrent(row)));
+      observeDownloads(config.stateDir, torrents.value, isActiveTorrent);
       for (const torrent of torrents.value) {
         if (isActiveTorrent(torrent)) {
           const active = parseMediaDownloadTag(torrent.tags);
@@ -307,18 +313,18 @@ export function createDiskShareService(
 
   const holds = downloadHolds(config.stateDir);
 
-  async function reserve(actor: AuthUser, bytes: number, ticket?: string): Promise<void> {
+  async function reserve(actor: AuthUser, bytes: number, ticket?: string): Promise<boolean> {
     if (actor.isAdmin || !settings.enabled || bytes <= 0) {
-      return;
+      return false;
     }
     for (let attempt = 0; attempt < 5; attempt++) {
       const revision = holds.revision(actor.id);
-      const snapshot = await (options.readUsage ?? loadSnapshot)();
+      const snapshot = await loadSnapshot();
       if (!snapshot.usable) {
         warnOnce(
           `Disk share check skipped (${snapshot.detail ?? "usage is unavailable"}); allowing the download`,
         );
-        return;
+        return false;
       }
       const limit = diskShareLimit(
         settings,
@@ -327,7 +333,7 @@ export function createDiskShareService(
         profiles().length,
       );
       if (limit === undefined) {
-        return;
+        return false;
       }
       const usage = snapshot.byUser.get(actor.id);
       const accepted = holds.reserve(actor.id, ticket, bytes, revision, held => {
@@ -345,13 +351,18 @@ export function createDiskShareService(
       });
       if (!accepted) continue;
       if (ticket === undefined) reserved.set(actor.id, (reserved.get(actor.id) ?? 0) + bytes);
-      return;
+      return true;
     }
     throw new ApiError(409, "disk_share_busy", "Downloads changed during the space check. Try again.");
   }
 
   function release(actorId: string, bytes: number, ticket?: string): void {
-    if (ticket !== undefined) return holds.drop(actorId, ticket);
+    if (ticket !== undefined) {
+      // A failure here must not replace the outcome of the grab itself.
+      try { holds.drop(actorId, ticket); }
+      catch { warnOnce("Could not return reserved download space yet"); }
+      return;
+    }
     const current = reserved.get(actorId);
     if (current === undefined) {
       return;
