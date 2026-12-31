@@ -1,0 +1,206 @@
+import { expect, it } from "vitest";
+
+import type { AuthUser } from "../src/auth.js";
+import type { AppConfig } from "../src/config.js";
+import { grabTorrentDirect, observeDownloads } from "../src/direct-grab.js";
+import { createDirectImporter, type DirectImporterDeps, type DirectImportFile } from "../src/direct-import.js";
+import { downloadHolds } from "../src/download-holds.js";
+import { UpstreamError } from "../src/errors.js";
+import type { ServarrHistoryRecord } from "../src/upstream/servarr.js";
+import type { QbittorrentTorrent } from "../src/upstream/qbittorrent.js";
+import { importState } from "./import-state.js";
+
+const A = "a".repeat(40);
+const B = "b".repeat(40);
+const MINUTE = 60_000;
+const user: AuthUser = { id: "alex", name: "alex", isAdmin: false };
+
+/** One series, from the request to the library, over a fake qBittorrent and Sonarr. */
+function household(context: { onTestFinished: (done: () => void) => void }) {
+  const stateDir = importState(context);
+  const service = { url: "http://arr.test", apiKey: "key" };
+  const config = { stateDir, requestTimeoutMs: 500, services: { sonarr: service, radarr: service, jellyfin: service },
+    qbittorrent: { url: "http://q.test", apiKey: "key" } } as unknown as AppConfig;
+  const time = { now: Date.parse("2026-01-02T03:04:05Z") };
+  const world = {
+    queue: [] as QbittorrentTorrent[],
+    library: new Map<number, number>(),
+    history: [] as ServarrHistoryRecord[],
+    commands: [] as { files: DirectImportFile[]; queued: string; status: string }[],
+    starting: () => {},
+  };
+  const retag = (hash: string, change: (tags: string[]) => string[]) => {
+    for (const row of world.queue) if (row.hash === hash) row.tags = change(row.tags!.split(",").filter(Boolean)).join(",");
+  };
+  const addTags = async (hash: string, tags: string[]) => retag(hash, old => [...new Set([...old, ...tags])]);
+  const removeTags = async (hash: string, tags: string[]) => retag(hash, old => old.filter(tag => !tags.includes(tag)));
+  const getTorrents = async () => world.queue.map(row => ({ ...row }));
+  const folder = (hash: string) => `/data/churn-tv/${hash[0]}`;
+  const request = async (hash: string, during: Partial<QbittorrentTorrent> = {}) => {
+    let elapsed = 0;
+    await grabTorrentDirect(config, { title: "Show", size: 80, downloadUrl: "http://x.test/t", infoHash: hash },
+      { kind: "series", arrId: 3, title: "Show" }, {
+        actor: user, monotonic: () => elapsed, pause: async (ms: number) => { elapsed += ms; },
+        quota: {
+          reserve: async (actor, bytes, ticket) => {
+            const holds = downloadHolds(stateDir);
+            return holds.reserve(actor.id, ticket, bytes, holds.revision(actor.id), () => {});
+          },
+          release: () => {},
+        },
+        client: {
+          getTorrents, getDefaultSavePath: async () => "/data", ensureCategory: async () => {}, deleteRequestTag: async () => {},
+          addTags: async (hashes: string[], tags: string[]) => { for (const one of hashes) await addTags(one, tags); },
+          removeTags: async (hashes: string[], tags: string[]) => { for (const one of hashes) await removeTags(one, tags); },
+          addTorrent: async input => {
+            world.queue.push({ hash, infohash_v1: hash, name: "Show " + hash[0], size: 80, progress: 0.1, state: "downloading",
+              save_path: input.savePath, category: input.category, tags: input.tags!.join(","), content_path: folder(hash), ...during });
+            return { added: 1, pending: 0, failed: 0, torrentIds: [] };
+          },
+        } as NonNullable<Parameters<typeof grabTorrentDirect>[3]>["client"],
+      });
+    const row = world.queue.find(one => one.hash === hash)!;
+    Object.assign(row, { progress: 1, state: "uploading", content_path: folder(hash) });
+    return row;
+  };
+  /** Which episodes each release brings. */
+  const episodes: Record<string, number[]> = { [A]: [1], [B]: [1] };
+  const deps: Partial<DirectImporterDeps> = {
+    root: async () => "/data", queue: getTorrents, commands: async () => [], addTags, removeTags,
+    history: async () => world.history,
+    fileNames: async hash => episodes[hash]!.map(id => `${hash[0]}/${id}.mkv`),
+    preview: async (_, input) => {
+      const hash = [A, B].find(one => folder(one) === input.folder)!;
+      return episodes[hash]!.map(id => ({ path: `${folder(hash)}/${id}.mkv`, size: 40, series: { id: 3 }, episodes: [{ id }] }));
+    },
+    start: async (_, files) => {
+      world.starting();
+      return { id: world.commands.push({ files, queued: new Date(time.now).toISOString(), status: "started" }), status: "queued" };
+    },
+    command: async (_, id) => {
+      const { files, queued, status } = world.commands[id - 1]!;
+      return { id, name: "ManualImport", queued, status, body: { files } };
+    },
+    fileIds: async target => new Map(target.episodeIds.map(id => [id, world.library.get(id)])),
+  };
+  /** Each poll uses a new importer, so nothing depends on what one remembers. */
+  const poll = async (times = 1) => {
+    for (let index = 0; index < times; index++) {
+      time.now += MINUTE / 2;
+      await createDirectImporter(config, { deps, now: () => time.now, retryMs: MINUTE, timeoutMs: 10 * MINUTE }).poll(await getTorrents());
+    }
+  };
+  const land = (hash: string, ids: number[]) => {
+    for (const id of ids) {
+      world.library.set(id, 50 + id);
+      world.history.push({ eventType: "downloadFolderImported", seriesId: 3, episodeId: id, downloadId: hash,
+        date: new Date(time.now).toISOString(), data: { droppedPath: `${folder(hash)}/${id}.mkv` } });
+    }
+  };
+  const sent = () => world.commands.map(({ files }) => files[0]!.downloadId);
+  const held = () => observeDownloads(stateDir, world.queue, () => false, time.now).get(user.id) ?? 0;
+  return { episodes, held, land, poll, request, sent, world };
+}
+
+it.concurrent("imports another release after the first one landed and was removed unseen", async context => {
+  const home = household(context);
+  await home.request(A);
+  await home.poll();
+  home.land(A, [1]);
+  home.world.commands[0]!.status = "completed";
+  home.world.queue = [];
+  home.world.library.clear();
+  await home.request(B);
+  await home.poll();
+  expect(home.sent()).toEqual([A, B]);
+});
+
+it.concurrent("the history alone also shows that an earlier import is over", async context => {
+  const home = household(context);
+  await home.request(A);
+  await home.poll();
+  home.land(A, [1]);
+  // Sonarr forgot the command and gave its number to something else.
+  home.world.commands[0]!.queued = "2020-01-01T00:00:00Z";
+  home.world.queue = [];
+  home.world.library.clear();
+  await home.request(B);
+  await home.poll();
+  expect(home.sent()).toEqual([A, B]);
+});
+
+it.concurrent("imports a missing episode by itself after a pack landed in part", async context => {
+  const home = household(context);
+  home.episodes[A] = [1, 2];
+  home.episodes[B] = [2];
+  await home.request(A);
+  await home.poll();
+  home.land(A, [1]);
+  home.world.commands[0]!.status = "completed";
+  await home.poll(2);
+  await home.request(B);
+  await home.poll();
+  expect(home.sent()).toEqual([A, B]);
+});
+
+it.concurrent("waits for an earlier import for as long as it runs", async context => {
+  const home = household(context);
+  await home.request(A);
+  await home.poll();
+  home.world.queue = [];
+  const row = await home.request(B);
+  await home.poll(100);
+  expect(home.sent()).toEqual([A]);
+  expect(row.tags).not.toContain("churn-import-failed");
+  home.world.commands[0]!.status = "failed";
+  await home.poll();
+  expect(home.sent()).toEqual([A, B]);
+});
+
+it.concurrent("says so when nothing shows how an earlier import ended", async context => {
+  const home = household(context);
+  await home.request(A);
+  home.world.starting = () => { throw new UpstreamError("sonarr", "unreachable", "no answer"); };
+  await home.poll();
+  home.world.starting = () => {};
+  home.world.queue = [];
+  const row = await home.request(B);
+  await home.poll(5);
+  expect(row.tags).not.toContain("churn-import-failed");
+  await home.poll(100);
+  expect(home.sent()).toEqual([]);
+  expect(row.tags).toContain("churn-import-failed");
+});
+
+it.concurrent("tries again after a connection that Sonarr refused", async context => {
+  const home = household(context);
+  await home.request(A);
+  home.world.starting = () => { throw new UpstreamError("sonarr", "unreachable", "refused", undefined, true); };
+  await home.poll();
+  home.world.starting = () => {};
+  await home.poll(3);
+  expect(home.sent()).toEqual([A]);
+});
+
+it.concurrent("counts a download once when it is requested again during its import", async context => {
+  const home = household(context);
+  await home.request(A);
+  await home.poll();
+  expect(home.held()).toBe(80);
+  const [first] = home.world.queue;
+  home.world.queue = [];
+  const row = await home.request(A);
+  expect(row.tags).not.toBe(first!.tags);
+  home.land(A, [1]);
+  home.world.commands[0]!.status = "completed";
+  await home.poll(3);
+  expect(home.sent()).toEqual([A]);
+  expect(home.held()).toBe(0);
+});
+
+it.concurrent("imports a download that kept its unfinished files in another folder", async context => {
+  const home = household(context);
+  await home.request(A, { content_path: "/data/incomplete/a" });
+  await home.poll();
+  expect(home.sent()).toEqual([A]);
+});

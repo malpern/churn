@@ -8,6 +8,7 @@ import {
   DIRECT_IMPORTED_TAG as SENT,
   DIRECT_IMPORT_FAILED_TAG as FAILED,
   requestTickets,
+  releaseRemoved as returnSpace,
   isDirectDownloadTorrent,
   parseMediaDownloadTag,
 } from "./direct-grab.js";
@@ -328,6 +329,8 @@ export function createDirectImporter(
 		delay?:number;
 		target?: DirectImportTarget;
 		definitive?:boolean;
+		/** The arr is done with it, whatever it brought in. */
+		finished?:boolean;
 		before?: [number,number|null][];
 		sources?: [number,string][];
 	}
@@ -475,6 +478,8 @@ export function createDirectImporter(
 			}
 			// Track the original dispatch. Preview replacements independently.
 			persist(row,{...entry,ticket,metadata:metadata(row),previewReplacement:!entry.completed && (!sameTarget || entry.target.service === "sonarr")});
+			// A new request for what the library already has.
+			if (entry.completed) returnSpace(dir,row);
 		}
 		return readJournal(row);
 	}
@@ -693,16 +698,42 @@ export function createDirectImporter(
 		return {prior,same,missing,required,files,before,selected};
 	}
 
+	const ended = (command:ServarrCommand) => ["completed","failed","aborted","cancelled","orphaned"].includes((command.status ?? "").toLowerCase());
+	/** An arr can reuse a command number after its database was reset. */
+	const isCommand = (command:ServarrCommand,{id,startedAt}:{id:number;startedAt:number}) => command.id===id &&
+		command.name?.toLowerCase()==="manualimport" && !!command.queued && Math.abs(Date.parse(command.queued)-startedAt)<=60000;
+
+	/** Whether an earlier import can still bring something in. Time alone never
+	 * proves that it cannot: only its own command or its own history does. */
+	async function outlook(entry:Journal): Promise<"over"|"running"|"unknown"> {
+		const {service}=entry.target!;
+		if (entry.command) {
+			const command=await deps.command(service,entry.command.id).catch(()=>undefined);
+			if (command && isCommand(command,entry.command)) return ended(command) ? "over" : "running";
+		}
+		const since=boundary(entry);
+		const history=await deps.history?.(service,new Date(since).toISOString()).catch(()=>undefined);
+		if (Array.isArray(history) && entry.sources?.length && entry.sources.every(([id,source])=>history.some(h=>
+				h.eventType==="downloadFolderImported" && Date.parse(h.date ?? "")>=since && id===(service==="radarr" ? h.movieId : h.episodeId) &&
+				typeof h.data?.droppedPath==="string" && digest(h.data.droppedPath)===source))) return "over";
+		return now()-entry.recorded<timeoutMs ? "running" : "unknown";
+	}
+
 	// The scan lock covers this check through publication. Even an absent
 	// torrent can still have a queued command in Sonarr or Radarr.
-	function busy(target: DirectImportTarget) {
-		if (!existsSync(records)) return false;
-		return readdirSync(records).some(key=>{
-			if (!/^[a-f0-9]{64}$/.test(key)) return false;
-			const {target: prior,completed,definitive}=readRecord(path.join(records,key));
-			return !completed && !definitive && prior?.service===target.service &&
-				prior.arrId===target.arrId && targetIds(prior).some(id=>targetIds(target).includes(id));
-		});
+	async function earlier(target: DirectImportTarget): Promise<"over"|"running"|"unknown"> {
+		let result: "over"|"running" = "over";
+		for (const key of existsSync(records) ? readdirSync(records) : []) {
+			if (!/^[a-f0-9]{64}$/.test(key)) continue;
+			const file=path.join(records,key), entry=readRecord(file), prior=entry.target;
+			if (entry.completed || entry.definitive || entry.finished || prior?.service!==target.service ||
+				prior.arrId!==target.arrId || !targetIds(prior).some(id=>targetIds(target).includes(id))) continue;
+			const state=await outlook(entry);
+			if (state==="unknown") return state;
+			if (state==="running") result=state;
+			else replace(file,JSON.stringify({...entry,finished:true}));
+		}
+		return result;
 	}
 
   async function start(
@@ -786,6 +817,7 @@ export function createDirectImporter(
 					persist(torrent,{...prior,previewReplacement:false,metadata:metadata(torrent),ticket:boundTicket(torrent),
 						target:{...target,episodeIds:service==="sonarr" ? required : []}});
 					rmSync(repair(torrent));
+					returnSpace(dir,torrent);
 					return false;
 				}
 				files=result.files;
@@ -795,7 +827,9 @@ export function createDirectImporter(
 					return false;
 				}
 			}
-			if (busy(target)) return false;
+			const prior=await earlier(target);
+			if (prior==="unknown") await fail(hash,name,state,"cannot tell whether an earlier import of this title is still running; check its import history");
+			if (prior!=="over") return false;
 			if (state.selection===metadata(torrent) && [...before.values()].every(id=>id===undefined)) {
 				state.selection=selectionKey(allowed,files);
 				saveBudget(state);
@@ -893,7 +927,7 @@ export function createDirectImporter(
 		try {
 			command = await deps.start(service, files.map(file => ({...file,downloadId:hash})));
 		} catch (error) {
-			const rejected = error instanceof UpstreamError && (error.kind === "unauthorized" || (error.kind === "http" &&
+			const rejected = error instanceof UpstreamError && (error.undelivered || error.kind === "unauthorized" || (error.kind === "http" &&
 					[400, 401, 403, 404, 405, 413, 415, 422].includes(error.status ?? 0)));
 			if (!rejected) {
 				// Keep markers on ambiguity.
@@ -948,9 +982,9 @@ export function createDirectImporter(
     return (await deps.preview(service, { folder: root })).filter(selected);
   }
 
-	async function reconcileUncertain(hash: string, original: Torrent): Promise<void> {
+	async function reconcileUncertain(hash: string, original: Torrent, finished=false): Promise<void> {
 		const record = readJournal(original);
-		if (record) persist(original,{...record,command:undefined,reviewAt:now()});
+		if (record) persist(original,{...record,command:undefined,finished:finished||record.finished,reviewAt:now()});
 		await retryStatus(hash, original);
 	}
 
@@ -1025,7 +1059,10 @@ export function createDirectImporter(
 				rmSync(checked(original)+".prior",{force:true});
 				rmSync(checked(original),{force:true});
 				rmSync(budget(original),{force:true});
-				if(!remaining) log(`direct import: ${original.name ?? hash} is in the library`);
+				if(!remaining) {
+					returnSpace(dir,final);
+					log(`direct import: ${original.name ?? hash} is in the library`);
+				}
 				return;
 			}
 			if (!marked(rows) && authorized(original, rows)) {
@@ -1066,21 +1103,21 @@ export function createDirectImporter(
     }
 
     const status = (command.status ?? "").toLowerCase();
-		if (["completed", "failed", "aborted", "cancelled", "orphaned"].includes(status)) {
+		if (ended(command)) {
+			const ours = isCommand(command,{id:running.commandId,startedAt:running.startedAt});
 			const after = await deps.fileIds(running.target).catch(() => undefined);
 			if (!after) return reconcile();
 			// Packs can fail partially.
 			if (!after.size || [...after.values(),...running.before.values()].some(id => id !== undefined && id <= 0) || after.size !== running.before.size || [...running.before].some(([id,old]) =>
 					!after.has(id) || after.get(id) !== old)) {
-				await reconcileUncertain(hash,running.original);
+				await reconcileUncertain(hash,running.original,ours);
         return;
       }
 			const saved = readJournal(running.original);
 			const members = command.body?.files;
 			const expected = new Set(saved?.sources?.map(([,source])=>source));
 			if (!Array.isArray(members) || !expected.size || members.length !== expected.size ||
-					new Set(members.map(file=>file.path)).size !== expected.size || command.id !== running.commandId || command.name?.toLowerCase() !== "manualimport" ||
-					!command.queued || !(Math.abs(Date.parse(command.queued)-running.startedAt) <= 60000) ||
+					new Set(members.map(file=>file.path)).size !== expected.size || !ours ||
 					members.some(file => {
 						if (typeof file.path !== "string" || typeof file.downloadId !== "string" ||
 								!aliases(running.original).includes(normalizeInfoHash(file.downloadId))) return true;
@@ -1091,13 +1128,13 @@ export function createDirectImporter(
 						return file.seriesId !== running.target.arrId || !Array.isArray(file.episodeIds) ||
 							file.episodeIds.length !== ids.length || ids.some(id=>!file.episodeIds!.includes(id));
 					})) {
-				await reconcileUncertain(hash,running.original);
+				await reconcileUncertain(hash,running.original,ours);
         return;
       }
 			const history = saved && await deps.history?.(running.service,
 				new Date(Math.floor(saved.recorded/1000)*1000).toISOString()).catch(() => undefined);
 			if (!saved || !history || conflicts(running.original,saved,history)) {
-				await reconcileUncertain(hash,running.original);
+				await reconcileUncertain(hash,running.original,ours);
 				return;
 			}
 			keepEvidence(running.original,{...saved,definitive:true});

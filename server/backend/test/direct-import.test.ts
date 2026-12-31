@@ -1672,7 +1672,7 @@ it.each(["tv",TV])("never imports while in a watched category after %s",async ca
 	fake.expectStarts(0);
 });
 
-it.each([{},torrent({hash:undefined}),torrent({category:""}),torrent({save_path:""}),...["tv","movies",TV].map(category=>torrent({category,tags:undefined}))])("waits for complete legacy rows %j",async row=>{
+it.each([{},torrent({hash:undefined}),torrent({category:undefined}),torrent({save_path:""}),...["tv","movies",TV].map(category=>torrent({category,tags:undefined}))])("waits for complete legacy rows %j",async row=>{
 	const cfg=config();
 	expect(()=>migrate(cfg.stateDir,[row])).toThrow();
 	migrate(cfg.stateDir,[torrent()]);
