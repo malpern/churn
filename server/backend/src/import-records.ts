@@ -6,7 +6,8 @@ import path from "node:path";
 import { identities } from "./transfer-identity.js";
 import { normalizeInfoHash, type QbittorrentTorrent as Torrent } from "./upstream/qbittorrent.js";
 
-/** Only one process scans or binds at a time. Undefined when another holds the claim. */
+/** Only one process scans or binds at a time. Undefined when another holds the claim.
+ * A crash releases it but keeps the journal. */
 export function claim(dir:string,name="import-scan") {
 	mkdirSync(dir,{recursive:true});
 	const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");

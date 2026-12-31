@@ -29,17 +29,19 @@ export const DIRECT_DOWNLOAD_TAG = "churn-direct";
  *   try again.
  */
 export const DIRECT_IMPORT_TAG = "churn-import";
+/** Added, but not yet confirmed to be what was asked for. */
+export const DIRECT_PENDING_TAG = "churn-unverified";
 export const DIRECT_IMPORTED_TAG = "churn-imported";
 export const DIRECT_IMPORT_FAILED_TAG = "churn-import-failed";
 
 const OWNER_TAG_PREFIX = "churn-user-";
-const OWNER_TAG_PATTERN = /^churn-user-([0-9a-f]{16})$/;
+export const OWNER_TAG_PATTERN = /^churn-user-([0-9a-f]{16})$/;
 
-const MEDIA_TAG_PATTERN = /^churn-(movie|series)-(\d+)$/;
-const COVERAGE_TAG_PATTERN = /^churn-covers-s(\d+(?:\+\d+)*)(?:-e(\d+(?:\+\d+)*))?$/;
+export const MEDIA_TAG_PATTERN = /^churn-(movie|series)-(\d+)$/;
+export const COVERAGE_TAG_PATTERN = /^churn-covers-s(\d+(?:\+\d+)*)(?:-e(\d+(?:\+\d+)*))?$/;
 
 /** qBittorrent's download folder as the installer sets it up (qbittorrent-init.sh). */
-const DEFAULT_DOWNLOAD_ROOT = "/data";
+export const DEFAULT_DOWNLOAD_ROOT = "/data";
 
 /**
  * qBittorrent categories for direct downloads. They must differ from the
@@ -56,7 +58,7 @@ export function directDownloadCategory(kind: "movie" | "series"): string {
 }
 
 /** Arr categories older churn versions filed direct downloads under. */
-const LEGACY_DIRECT_CATEGORIES: Record<string, string> = {
+export const LEGACY_DIRECT_CATEGORIES: Record<string, string> = {
   tv: DIRECT_TV_CATEGORY,
   movies: DIRECT_MOVIE_CATEGORY,
 };
