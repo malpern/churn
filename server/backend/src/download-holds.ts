@@ -20,14 +20,13 @@ const IDLE_SAVE_MS = 60_000;
  * could not tell: that time does not count, and what came before it does. */
 export type HoldSighting = "counted" | "waiting" | "idle" | "unknown";
 
-/** The import sent for a download, as the arr's history will name it. */
+/** The import of a download, as the arr's history will name it. */
 export interface ImportEvidence {
   service: "sonarr" | "radarr";
   downloadId: string;
-  /** Every movie or episode it should import, and from which file. */
-  files: [id: number, source: string][];
-  /** When it was sent. Earlier imports of the same download do not count. */
-  since: string;
+  /** Every movie or episode it should import, from which file, and when that was
+   * first asked for. Earlier imports do not count. */
+  files: [id: number, source: string, since: string][];
 }
 
 /** Reading must not create the file: most installs never hold anything. */
@@ -79,10 +78,17 @@ export function downloadHolds(dir: string) {
         if (db.prepare("DELETE FROM holds WHERE ticket=? AND owner=?").run(ticket, owner).changes) changed(db, owner);
       });
     },
-    /** Remember the import sent for a download. */
+    /** Remember an import before it is sent. A retry adds to the attempts before
+     * it, since each may bring in a part of the download. */
     importing(ticket: string, evidence: ImportEvidence) {
       transaction(db => {
-        db.prepare("UPDATE holds SET import=? WHERE ticket=?").run(JSON.stringify(evidence), ticket);
+        const saved = db.prepare("SELECT import FROM holds WHERE ticket=?").get(ticket)?.import;
+        const prior = saved ? JSON.parse(String(saved)) as ImportEvidence : undefined;
+        const files = new Map(evidence.files.map(file => [JSON.stringify(file.slice(0, 2)), file]));
+        if (prior?.service === evidence.service && prior.downloadId === evidence.downloadId) {
+          for (const file of prior.files) files.set(JSON.stringify(file.slice(0, 2)), file);
+        }
+        db.prepare("UPDATE holds SET import=? WHERE ticket=?").run(JSON.stringify({ ...evidence, files: [...files.values()] }), ticket);
       });
     },
     /** Every import whose space is still held, read once however many torrents seed. */
