@@ -1,7 +1,17 @@
 import { importState } from "./import-state.js";
 import Fastify from "fastify";
 import { claim } from "../src/import-records.js";
-import { approved, grabTorrentDirect, recoverPendingImport, migrateLegacyImports, directGrabLifetime, withImportStatus, finishedDirectDownloadMessage } from "../src/direct-grab.js";
+import {
+  grabTorrentDirect,
+  recoverPendingImport,
+  directGrabLifetime,
+  withImportStatus,
+  finishedDirectDownloadMessage,
+} from "../src/direct-grab.js";
+import {
+  approved,
+  migrateLegacyImports,
+} from "../src/import-permission.js";
 import { UpstreamError } from "../src/errors.js";
 import { awaitsDirectImport } from "../src/direct-import.js";
 import { expect, it } from "vitest";

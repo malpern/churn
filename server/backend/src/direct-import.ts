@@ -4,14 +4,28 @@ import { readdirSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, w
 import path from "node:path";
 import type { AppConfig } from "./config.js";
 import {
-	DIRECT_PENDING_TAG as PENDING,
-	DIRECT_IMPORTED_TAG as SENT,
-	DIRECT_IMPORT_FAILED_TAG as FAILED,
-	withGrants, hasImportMarker, markUncertain,
-	canRecoverLegacy, failureReceipt, legacyOutstanding, recordLegacyRetry, snapshot, validImportPermission, stillAuthorized as authorized, approved, importMetadata, boundTicket, requestTicket,
+  DIRECT_PENDING_TAG as PENDING,
+  DIRECT_IMPORTED_TAG as SENT,
+  DIRECT_IMPORT_FAILED_TAG as FAILED,
+  requestTicket,
   isDirectDownloadTorrent,
   parseMediaDownloadTag,
 } from "./direct-grab.js";
+import {
+  withGrants,
+  hasImportMarker,
+  markUncertain,
+  canRecoverLegacy,
+  failureReceipt,
+  legacyOutstanding,
+  recordLegacyRetry,
+  snapshot,
+  validImportPermission,
+  stillAuthorized as authorized,
+  approved,
+  importMetadata,
+  boundTicket,
+} from "./import-permission.js";
 import { downloadHolds, hasHolds } from "./download-holds.js";
 import { isCompletedTorrent } from "./download-import.js";
 import {

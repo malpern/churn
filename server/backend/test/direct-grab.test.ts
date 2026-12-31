@@ -5,7 +5,6 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { AppConfig } from "../src/config.js";
 import {
-  approved, boundTicket,
   DIRECT_MOVIE_CATEGORY,
   DIRECT_TV_CATEGORY,
   grabTorrentDirect,
@@ -18,6 +17,10 @@ import {
   parseMediaDownloadTag,
   type GrabQuota,
 } from "../src/direct-grab.js";
+import {
+  approved,
+  boundTicket,
+} from "../src/import-permission.js";
 import { ApiError } from "../src/errors.js";
 import type { AuthUser } from "../src/auth.js";
 
