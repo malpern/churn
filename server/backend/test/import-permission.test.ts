@@ -140,6 +140,23 @@ it.each(["save_path","content_path","category"])("isolates invalid %s",field=>{
 	expect(approved(dir,torrent())).toBe(true);
 });
 
+it("grants a download once its unfinished files move into place",()=>{
+	const dir=importState();
+	migrate(dir,[torrent({content_path:"/data/incomplete/"+VIDEO,progress:0.5,state:"downloading"})]);
+	expect(approved(dir,torrent(),true)).toBe(true);
+	expect(approved(dir,torrent({content_path:"/data/churn-tv/other.mkv"}),true)).toBe(false);
+	expect(approved(dir,torrent({content_path:"/data/incomplete/"+VIDEO}))).toBe(false);
+});
+
+it("a cleared category costs only that download its grant",()=>{
+	const dir=importState(),other=torrent({hash:"b".repeat(40),category:""});
+	migrate(dir,[other,torrent()]);
+	expect(approved(dir,other)).toBe(false);
+	expect(approved(dir,{...other,category:TV})).toBe(false);
+	expect(approved(dir,torrent())).toBe(true);
+	expect(()=>migrate(importState(),[torrent({category:undefined})])).toThrow();
+});
+
 it("rejects grants inside the library",()=>{
 	const d=importState(),r=torrent({save_path:"/library",content_path:"/library/"+VIDEO});
 	migrate(d,[r]);

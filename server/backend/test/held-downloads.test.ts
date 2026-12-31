@@ -5,7 +5,7 @@ import { expect, it } from "vitest";
 import { importState } from "./import-state.js";
 import type { AuthUser, ProfileRecord } from "../src/auth.js";
 import type { AppConfig } from "../src/config.js";
-import { grabTorrentDirect, mediaOwnerTag, observeDownloads, removeTorrents } from "../src/direct-grab.js";
+import { grabTorrentDirect, mediaOwnerTag, observeDownloads, removeTorrents, requestTickets } from "../src/direct-grab.js";
 import { createDirectImporter, DEFAULT_IMPORT_RETRY_MS, DIRECT_IMPORT_MAX_ATTEMPTS, settleImports, type DirectImporter, type DirectImporterDeps } from "../src/direct-import.js";
 import { createDiskShareService, type UsageSources } from "../src/disk-shares.js";
 import { downloadHolds, IDLE_RELEASE_MS, IDLE_STEP_MS } from "../src/download-holds.js";
@@ -100,7 +100,7 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
     await expect(quota.reserve(user, remainingBytes, "fits")).resolves.toBe(true);
     quota.release(user.id, remainingBytes, "fits");
   };
-  const ticket = () => world.tags.find(tag => tag.startsWith("churn-request-"))!;
+  const ticket = () => requestTickets(row())[0]!;
   /** An importer over a fake arr. A new one is what a restart leaves. */
   const importer = (log: string[] = [], history = sources.history) => {
     const deps: DirectImporterDeps = {
@@ -228,8 +228,7 @@ it.concurrent("gives back the space of each file as it lands", async context => 
   // Without a size, nobody can tell how much is counted twice.
   expect(await home.quota.summary(user)).toMatchObject({ state: "unavailable" });
   await expect(home.quota.reserve(user, 15, "during")).rejects.toMatchObject({ code: "disk_share_busy" });
-  holds.release([home.ticket()]);
-  holds.reserve(user.id, home.ticket(), 80, holds.revision(user.id), () => {});
+  // The next attempt knows the sizes.
   holds.importing(home.ticket(), { service: "sonarr", downloadId: HASH, files: files(true) });
   for (let again = 0; again < 2; again++) {
     expect(await home.used()).toBe(80);
@@ -239,6 +238,31 @@ it.concurrent("gives back the space of each file as it lands", async context => 
   home.world.librarySize = 70;
   expect(await home.used()).toBe(70);
   await home.agrees();
+});
+
+it.concurrent("keeps the later of two history readings that finish out of order", async context => {
+  const dir = importState(context);
+  const holds = downloadHolds(dir);
+  const since = "2026-01-02T03:04:05.000Z";
+  holds.reserve(user.id, "pack", 100, 0, () => {});
+  holds.importing("pack", { service: "sonarr", downloadId: HASH, files: [[1, "/1", since, 30], [2, "/2", since, 40], [3, "/3", since, 30]] });
+  const records = [1, 2].map(episodeId => ({ eventType: "downloadFolderImported", downloadId: HASH, episodeId, date: since }));
+  let answer = (_: ServarrHistoryRecord[]) => {};
+  const older = settleImports(dir, () => new Promise(resolve => { answer = resolve; }));
+  await settleImports(dir, async () => records);
+  answer(records.slice(0, 1));
+  await older;
+  expect(holds.observe(() => "waiting")).toEqual(new Map([[user.id, 30]]));
+});
+
+it.concurrent("tells torrents apart by whichever hash is usable", async context => {
+  const dir = importState(context);
+  const holds = downloadHolds(dir);
+  const rows = ["a", "b"].map((letter, index) => {
+    holds.reserve(user.id, `churn-request-${letter}`, 40, index, () => {});
+    return { hash: "0".repeat(40), infohash_v1: letter.repeat(40), size: 40, tags: `churn-request-${letter},${mediaOwnerTag(user.id)}` };
+  });
+  expect(observeDownloads(dir, rows, () => false)).toEqual(new Map([[user.id, 80]]));
 });
 
 it("does not present a total when settling failed but the holds could be read", async context => {

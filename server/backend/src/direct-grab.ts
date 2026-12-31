@@ -154,10 +154,10 @@ export function observeDownloads(
     const own = byTicket.get(ticket);
     if (!own) return listed ? "idle" : "unknown";
     // Two requests of one person for the same torrent need its space once.
-    const known = own.filter(row => ownerTagMatches(row.tags, owner) &&
-      [row.hash, row.infohash_v1, row.infohash_v2].some(id =>
-        typeof id === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(id) && !/^0+$/.test(id)));
-    const same = known.map(row => JSON.stringify([owner, row.hash ?? row.infohash_v1 ?? row.infohash_v2]));
+    const idOf = (row: QbittorrentTorrent) => [row.hash, row.infohash_v1, row.infohash_v2].find(id =>
+      typeof id === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(id) && !/^0+$/.test(id));
+    const known = own.filter(row => ownerTagMatches(row.tags, owner) && idOf(row));
+    const same = known.map(row => `${owner} ${idOf(row)!.toLowerCase()}`);
     if (same.some(key => held.has(key))) return "duplicate";
     for (const key of same) held.add(key);
     const sized = known.filter(row => typeof row.size === "number" && Number.isFinite(row.size) && row.size > 0);

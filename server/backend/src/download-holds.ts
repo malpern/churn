@@ -89,7 +89,10 @@ export function downloadHolds(dir: string) {
         const prior = saved ? JSON.parse(String(saved)) as ImportEvidence : undefined;
         const files = new Map(evidence.files.map(file => [JSON.stringify(file.slice(0, 2)), file]));
         if (prior?.service === evidence.service && prior.downloadId === evidence.downloadId) {
-          for (const file of prior.files) files.set(JSON.stringify(file.slice(0, 2)), file);
+          for (const [id, source, since, size] of prior.files) {
+            const key = JSON.stringify([id, source]);
+            files.set(key, [id, source, since, files.get(key)?.[3] ?? size]);
+          }
         }
         db.prepare("UPDATE holds SET import=? WHERE ticket=?").run(JSON.stringify({ ...evidence, files: [...files.values()] }), ticket);
       });
@@ -99,14 +102,14 @@ export function downloadHolds(dir: string) {
       .map(row => [String(row.ticket), JSON.parse(String(row.import)) as ImportEvidence] as const)),
     /** The library's own size replaces the held space, of the whole download or of
      * the `bytes` that landed so far. Does nothing when another attempt was
-     * remembered since the evidence was read. */
+     * remembered since the evidence was read, or a later reading saw more land. */
     landed(imports: Iterable<readonly [ticket: string, evidence: ImportEvidence, bytes?: number]>) {
       transaction(db => {
         for (const [ticket, evidence, bytes] of imports) {
           const seen = JSON.stringify(evidence);
           const owner = (bytes === undefined
             ? db.prepare("DELETE FROM holds WHERE ticket=? AND import=? RETURNING owner").get(ticket, seen)
-            : db.prepare("UPDATE holds SET landed=? WHERE ticket=? AND import=? AND landed<>? RETURNING owner").get(bytes, ticket, seen, bytes))?.owner;
+            : db.prepare("UPDATE holds SET landed=? WHERE ticket=? AND import=? AND landed<? RETURNING owner").get(bytes, ticket, seen, bytes))?.owner;
           if (owner !== undefined) changed(db, String(owner));
         }
       });

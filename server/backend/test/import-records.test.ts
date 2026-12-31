@@ -48,6 +48,13 @@ it.concurrent("accepts only content inside the save folder", () => {
     { content_path: "/data/churn-tv-other/Show.mkv" }, { content_path: ROOT + "/../x" }, { content_path: "Show.mkv" }]) {
     expect(verifiedLocation({ ...row, ...wrong }, ROOT)).toBeUndefined();
   }
+  // Unfinished files can be elsewhere, or have another name, until they are complete.
+  for (const content_path of ["/data/incomplete/Show.mkv", ROOT + "/Show.mkv.!qB"]) {
+    expect(verifiedLocation({ ...row, content_path, progress: 0.5 }, ROOT)).toEqual({ root: ROOT });
+  }
+  expect(verifiedLocation({ ...row, content_path: "/data/incomplete/Show.mkv", progress: 1 }, ROOT)).toBeUndefined();
+  expect(verifiedLocation({ ...row, content_path: "/data/../x", progress: 0.5 }, ROOT)).toBeUndefined();
+  expect(verifiedLocation({ ...row, progress: 0.5 }, ROOT)).toEqual({ root: ROOT, content: ROOT + "/Show.mkv" });
   expect(["/", "data", "/data/../etc", ROOT].map(validRoot)).toEqual([false, false, false, true]);
 });
 
