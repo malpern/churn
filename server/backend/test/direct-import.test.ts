@@ -375,7 +375,7 @@ describe("createDirectImporter", () => {
       }),
     ]);
     expect(fake.calls).toEqual(["preview radarr undefined", "add aaaa churn-imported", "start radarr"]);
-    expect(fake.started[0]).toEqual([{ path: "/data/churn-movies/Dune/Dune.mkv", movieId: 7, downloadId:HASH }]);
+    expect(fake.started[0]).toEqual([{ path: "/data/churn-movies/Dune/Dune.mkv", movieId: 7, downloadId: HASH }]);
   });
 });
 

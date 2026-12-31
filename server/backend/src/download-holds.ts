@@ -17,17 +17,17 @@ const IDLE_SAVE_MS = 60_000;
 /** What one complete queue listing says about a held download. "counted" means
  * the same listing already charges its size to the owner as an active torrent;
  * "idle" that it is missing or no longer downloading; "unknown" that the listing
- * could not tell, which leaves the idle time as it was. */
+ * could not tell: that time does not count, and what came before it does. */
 export type HoldSighting = "counted" | "waiting" | "idle" | "unknown";
 
-/** The import command sent for a download and what it should change. */
+/** The import sent for a download, as the arr's history will name it. */
 export interface ImportEvidence {
   service: "sonarr" | "radarr";
-  arrId: number;
-  episodeIds: number[];
-  commandId: number;
-  /** Library file per expected movie or episode before the import; null when it had none. */
-  before: [id: number, fileId: number | null][];
+  downloadId: string;
+  /** Every movie or episode it should import, and from which file. */
+  files: [id: number, source: string][];
+  /** When it was sent. Earlier imports of the same download do not count. */
+  since: string;
 }
 
 /** Reading must not create the file: most installs never hold anything. */
@@ -36,13 +36,14 @@ export const hasHolds = (dir: string) => existsSync(path.join(dir, "download-hol
 /** A change between reading queue usage and spending the remaining space
  * invalidates the snapshot. Never wait on network I/O inside a transaction. */
 export function downloadHolds(dir: string) {
+  // The wait for another process is short because it stops the whole server.
   function transaction<T>(fn: (db: DatabaseSync) => T): T {
     mkdirSync(dir, { recursive: true });
     const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
     const db = new DatabaseSync(path.join(dir, "download-holds.sqlite"));
     try {
       db.exec(`
-        PRAGMA busy_timeout=500;
+        PRAGMA busy_timeout=50;
         BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS holds(ticket TEXT PRIMARY KEY, owner TEXT NOT NULL, bytes INTEGER NOT NULL CHECK(bytes>0), idle INTEGER NOT NULL DEFAULT 0, checked INTEGER, import TEXT);
         CREATE TABLE IF NOT EXISTS revision(owner TEXT PRIMARY KEY, value INTEGER NOT NULL);
@@ -84,12 +85,6 @@ export function downloadHolds(dir: string) {
         db.prepare("UPDATE holds SET import=? WHERE ticket=?").run(JSON.stringify(evidence), ticket);
       });
     },
-    /** Forget an import that finished without changing the library, unless a newer one was sent. */
-    importFailed(ticket: string, evidence: ImportEvidence) {
-      transaction(db => {
-        db.prepare("UPDATE holds SET import=NULL WHERE ticket=? AND import=?").run(ticket, JSON.stringify(evidence));
-      });
-    },
     /** Every import whose space is still held, read once however many torrents seed. */
     imports: () => transaction(db => db.prepare("SELECT ticket,import FROM holds WHERE import IS NOT NULL").all()
       .map(row => [String(row.ticket), JSON.parse(String(row.import)) as ImportEvidence] as const)),
@@ -120,8 +115,8 @@ export function downloadHolds(dir: string) {
               continue;
             }
             if (since === undefined || since < 0 || since >= IDLE_SAVE_MS) mark.run(idle, now, row.ticket!);
-          } else if (seen !== "unknown" && row.checked !== null) {
-            mark.run(0, null, row.ticket!);
+          } else if (row.checked !== null || (seen !== "unknown" && row.idle !== 0)) {
+            mark.run(seen === "unknown" ? row.idle! : 0, null, row.ticket!);
           }
           if (seen !== "counted") outstanding.set(owner, (outstanding.get(owner) ?? 0) + Number(row.bytes));
         }
