@@ -1945,9 +1945,34 @@ describe("cancel requested title", () => {
 });
 
 describe("library images", () => {
-  it("reuses tagged posters across logins only for the same user", async () => {
+  // Starting an arr import scan would send unrelated requests through the same
+  // fetch mock while the image assertions run. Only Jellyfin is needed here.
+  function libraryImageConfig() {
     const config = makeConfig();
     config.services.jellyfin.apiKey = "test";
+    delete config.services.sonarr.apiKey;
+    delete config.services.radarr.apiKey;
+    return config;
+  }
+
+  it("loads current artwork on each untagged request", async () => {
+    const images = installFetch(() => new Response(new Uint8Array([42]), {
+      headers: { "content-type": "image/png" },
+    }));
+    const app = await buildAuthedServer(libraryImageConfig());
+    try {
+      for (let i = 0; i < 2; i++) {
+        const response = await app.inject({ method: "GET", url: "/api/library/images/movie-1" });
+        expect(response.statusCode).toBe(200);
+      }
+      expect(images).toHaveBeenCalledTimes(2);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("reuses tagged posters across logins only for the same user", async () => {
+    const config = libraryImageConfig();
     const images = installFetch(() => new Response(new Uint8Array([42]), {
       headers: { "content-type": "image/png" },
     }));
@@ -1995,14 +2020,7 @@ describe("library images", () => {
   });
 
   it("proxies the image with cache headers", async () => {
-    const config = makeConfig({
-      jellyfin: {
-        id: "jellyfin",
-        name: "Jellyfin",
-        url: "http://jellyfin.test:8096",
-        apiKey: "jellyfin-key",
-      },
-    });
+    const config = libraryImageConfig();
 
     const mock = installFetch((url) => {
       expect(url).toContain("/Items/movie-1/Images/Primary");
