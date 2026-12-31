@@ -738,8 +738,8 @@ for (const [name, found, held, untaggable] of [
   const title = "Dune Part Two 2024 1080p";
   await expect(home.grab(() => {
     // Someone added it in between, without a request of ours.
-    home.world.queue = [home.row({ ...active, name: title, ...found })];
     home.world.tags = [];
+    home.world.queue = [home.row({ ...active, name: title, ...found })];
     home.world.untaggable = untaggable;
     lostAnswer();
   }, false, { title, infoHash: HASH })).resolves.toMatchObject({ alreadyDownloading: true });
