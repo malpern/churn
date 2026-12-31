@@ -237,7 +237,7 @@ describe("direct grab media tags", () => {
 		const size = 11 * 1024 ** 3;
 		await expect(grabTorrentDirect(config(), {...release, size}, movie, {actor, quota, client: test.client}))
 			.rejects.toMatchObject({statusCode: 409, code: "disk_share_exceeded"});
-		expect(quota.reserve).toHaveBeenCalledWith(actor, size);
+		expect(quota.reserve).toHaveBeenCalledWith(actor, size, expect.stringMatching(/^churn-request-/));
 		expect(test.client.addTorrent).not.toHaveBeenCalled();
 		expect(quota.release).not.toHaveBeenCalled();
   });

@@ -11,10 +11,12 @@ import {
   type OwnedTitle,
 } from "./delete-suggestions.js";
 import {
+  observeDownloads,
   ownerTagMatches,
   parseMediaDownloadTag,
   type GrabQuota,
 } from "./direct-grab.js";
+import { downloadHolds } from "./download-holds.js";
 import { ApiError } from "./errors.js";
 import type { MediaAttributionStore } from "./media-attribution.js";
 import { isActiveTorrent } from "./qbittorrent-activity.js";
@@ -87,6 +89,7 @@ export interface DiskShareServiceOptions {
   config: AppConfig;
   attribution: MediaAttributionStore;
   profiles: () => ProfileRecord[];
+  readUsage?: () => Promise<UsageSnapshot>;
   onWarning: (message: string) => void;
 }
 
@@ -253,6 +256,7 @@ export function createDiskShareService(
 
     const downloading = new Set<string>();
     if (torrents.status === "fulfilled") {
+      observeDownloads(config.stateDir, torrents.value, isActiveTorrent);
       for (const torrent of torrents.value) {
         if (isActiveTorrent(torrent)) {
           const active = parseMediaDownloadTag(torrent.tags);
@@ -299,42 +303,53 @@ export function createDiskShareService(
     };
   }
 
-  async function reserve(actor: AuthUser, bytes: number): Promise<void> {
+  const holds = downloadHolds(config.stateDir);
+
+  async function reserve(actor: AuthUser, bytes: number, ticket?: string): Promise<void> {
     if (actor.isAdmin || !settings.enabled || bytes <= 0) {
       return;
     }
-    const snapshot = await loadSnapshot();
-    if (!snapshot.usable) {
-      warnOnce(
-        `Disk share check skipped (${snapshot.detail ?? "usage is unavailable"}); allowing the download`,
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const revision = holds.revision(actor.id);
+      const snapshot = await (options.readUsage ?? loadSnapshot)();
+      if (!snapshot.usable) {
+        warnOnce(
+          `Disk share check skipped (${snapshot.detail ?? "usage is unavailable"}); allowing the download`,
+        );
+        return;
+      }
+      const limit = diskShareLimit(
+        settings,
+        actor.id,
+        snapshot.totalBytes,
+        profiles().length,
       );
+      if (limit === undefined) {
+        return;
+      }
+      const usage = snapshot.byUser.get(actor.id);
+      const accepted = holds.reserve(actor.id, ticket, bytes, revision, held => {
+        const used =
+          (usage?.libraryBytes ?? 0) +
+          (usage?.downloadBytes ?? 0) +
+          (reserved.get(actor.id) ?? 0) + held;
+        if (used + bytes > limit) {
+          throw new ApiError(
+            409,
+            "disk_share_exceeded",
+            `This download is ${formatGigabytes(bytes)}, but your ${formatGigabytes(limit)} share only has ${formatGigabytes(Math.max(0, limit - used))} free. Remove something you have finished with, then try again.`,
+          );
+        }
+      });
+      if (!accepted) continue;
+      if (ticket === undefined) reserved.set(actor.id, (reserved.get(actor.id) ?? 0) + bytes);
       return;
     }
-    const limit = diskShareLimit(
-      settings,
-      actor.id,
-      snapshot.totalBytes,
-      profiles().length,
-    );
-    if (limit === undefined) {
-      return;
-    }
-    const usage = snapshot.byUser.get(actor.id);
-    const used =
-      (usage?.libraryBytes ?? 0) +
-      (usage?.downloadBytes ?? 0) +
-      (reserved.get(actor.id) ?? 0);
-    if (used + bytes > limit) {
-      throw new ApiError(
-        409,
-        "disk_share_exceeded",
-        `This download is ${formatGigabytes(bytes)}, but your ${formatGigabytes(limit)} share only has ${formatGigabytes(Math.max(0, limit - used))} free. Remove something you have finished with, then try again.`,
-      );
-    }
-    reserved.set(actor.id, (reserved.get(actor.id) ?? 0) + bytes);
+    throw new ApiError(409, "disk_share_busy", "Downloads changed during the space check. Try again.");
   }
 
-  function release(actorId: string, bytes: number): void {
+  function release(actorId: string, bytes: number, ticket?: string): void {
+    if (ticket !== undefined) return holds.drop(actorId, ticket);
     const current = reserved.get(actorId);
     if (current === undefined) {
       return;

@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { mkdir, rename, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import type { FastifyRequest } from "fastify";
@@ -103,11 +103,14 @@ export interface SessionStore {
   get(cookieValue: string): SessionRecord | undefined;
   /** The session of the device with this id, if it is still signed in. */
   getByDevice(deviceId: string): SessionRecord | undefined;
+  /** Only for pruning when the bounded playback receipt store is full. */
+  receiptOwners(): Promise<ReadonlySet<string> | undefined>;
   destroy(cookieValue: string): SessionRecord | undefined;
   destroyAllForUser(userId: string): number;
   destroyAllForProfile(profileId: string): number;
   /** Paired-device sessions, oldest first. */
   listDevices(): SessionRecord[];
+  sessionOwners(): Map<string, string>;
   /** Revoke a paired device by its device id. */
   destroyDevice(deviceId: string): SessionRecord | undefined;
   /** How long a session stays valid without being used. */
@@ -132,7 +135,13 @@ export interface SessionStore {
   close(): Promise<void>;
 }
 
+async function syncReceiptState(file: string) {
+  const handle = await open(file, "r");
+  try { await handle.sync(); } finally { await handle.close(); }
+}
+
 interface MemorySessionStoreOptions {
+  syncReceiptState?: typeof syncReceiptState;
   ttlMs: number;
   /** Persist profiles and sessions under this directory. */
   stateDir?: string;
@@ -502,6 +511,27 @@ export function createMemorySessionStore(options: MemorySessionStoreOptions): Se
       return record;
     },
 
+    async receiptOwners() {
+      if (!stateFile) return undefined;
+      // Order this read between flushes. A pairing revoked while an
+      // earlier snapshot is being published must keep its receipts.
+      const owners = new Set(sessions.keys());
+      const read = writeChain.then(async () => {
+        const saved = parsePersistedAuthState(JSON.parse(await readFile(stateFile, "utf8")));
+        if (!saved) return undefined;
+        // Make the snapshot and its rename durable before forgetting a
+        // receipt. On any sync failure we retain every session's history.
+        const sync = options.syncReceiptState ?? syncReceiptState;
+        await sync(stateFile);
+        await sync(path.dirname(stateFile));
+        for (const record of saved.sessions) owners.add(record.idHash);
+        for (const id of sessions.keys()) owners.add(id);
+        return owners;
+      }).catch(() => undefined);
+      writeChain = read.then(() => {});
+      return read;
+    },
+
     getByDevice(deviceId) {
       if (removeExpired(now())) scheduleFlush();
       return [...sessions.values()].find((record) => record.deviceId === deviceId);
@@ -531,7 +561,13 @@ export function createMemorySessionStore(options: MemorySessionStoreOptions): Se
       return removed;
     },
 
+    sessionOwners() {
+      if (removeExpired(now())) scheduleFlush();
+      return new Map([...sessions.values()].map(record => [record.deviceId, record.user.id]));
+    },
+
     listDevices() {
+      if (removeExpired(now())) scheduleFlush();
       return [...sessions.values()]
         .filter((record) => record.kind === "device")
         .sort((a, b) => a.createdAt - b.createdAt);

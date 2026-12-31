@@ -1,3 +1,4 @@
+import { ensureStateDirectory } from "./playback-database.js";
 import { createVpnAlerts } from "./vpn-alerts.js";
 import { createReadyAlerts, READY_CHECK_MS } from "./ready-alerts.js";
 import { createJellyfinClient, mapJellyfinItem } from "./upstream/jellyfin.js";
@@ -67,6 +68,7 @@ import { createFavoriteStore } from "./recommendation-favorites.js";
 import { createYourRatingStore } from "./your-ratings.js";
 import { householdQuality, registerDownloadQuality } from "./download-quality.js";
 import { registerYourRatingRoutes } from "./routes/your-ratings.js";
+import { registerIPhoneDownloads } from "./routes/iphone-downloads.js";
 import { registerWatchLaterRoutes } from "./routes/watch-later.js";
 import { createWatchLaterStore } from "./watch-later.js";
 import { createTmdbKeyStore } from "./tmdb-key.js";
@@ -104,6 +106,8 @@ export interface ServedResponse {
 }
 
 export interface BuildServerOptions {
+  inboxStaged?: () => Promise<void>;
+  inboxClock?: () => number;
   /** Tests never fetch from YouTube. */
   fetchTrailer?: FetchTrailer;
   logger?: boolean;
@@ -171,7 +175,7 @@ export async function buildServer(
       return payload;
     });
   }
-  mkdirSync(config.stateDir, { recursive: true });
+  ensureStateDirectory(config.stateDir);
   const passkeyStore = createPasskeyStore(config.stateDir);
   const passkeyOriginStore = createPasskeyOriginStore(config.stateDir, config.passkeyOrigin);
   const sessionStore = createMemorySessionStore({
@@ -312,6 +316,11 @@ export async function buildServer(
   })();
   app.decorate("liveActivityPusher", liveActivityPusher);
   const signInAlertStore = createSignInAlertStore({
+    guardRestarts: true,
+    onRecoveryRequired: message => app.log.error(message),
+    oldestPairing: () => sessionStore.listDevices()[0]?.createdAt ?? Infinity,
+    ownerOf: id => sessionStore.getByDevice(id)?.user.id,
+    pairedAt: id => sessionStore.getByDevice(id)?.createdAt,
     stateDir: config.stateDir,
     onWarning: (message) => app.log.warn(message),
   });
@@ -333,6 +342,7 @@ export async function buildServer(
         stateDir: config.stateDir,
         store: signInAlertStore,
         sender: apns.sender,
+        sessionOwners: () => sessionStore.sessionOwners(),
         devices: () => sessionStore.listDevices().map((device) => ({
           deviceId: device.deviceId,
           userId: device.user.id,
@@ -383,6 +393,7 @@ export async function buildServer(
     apnsSender?.close();
     libraryScan.stop();
     await sessionStore.close();
+    signInAlertStore.close();
   });
 
   app.setErrorHandler<FastifyError>((error, request, reply) => {
@@ -485,6 +496,15 @@ export async function buildServer(
       });
     }
 
+    // The Mac can be VPN-only and never make a ready claim. Include the
+    // renewal hint on startup checks, only for an authenticated device.
+    if (signInAlerts && request.method === "GET" &&
+        (pathname === "/api/meta" || pathname === "/api/auth/session")) {
+      const credential = sessionCredential(request);
+      const device = credential && sessionStore.get(credential.value);
+      if (device?.kind === "device" && (device.deviceKind === "computer" || device.deviceKind === "phone") &&
+          !signInAlertStore.get(device.deviceId)) reply.header("churn-registration-required","true");
+    }
     if (isPublicApi(request.method, pathname)) {
       return;
     }
@@ -546,6 +566,7 @@ export async function buildServer(
   registerRecommendationRoutes(app, config, favorites, yourRatings);
   registerYourRatingRoutes(app, yourRatings);
   registerDownloadQuality(app, config, quality);
+  registerIPhoneDownloads(app, sessionStore, config.stateDir, options.inboxClock, options.inboxStaged);
   registerWatchLaterRoutes(app, config, watchLater);
   registerPersonRoutes(app, config, tmdbKey, stories);
   registerRatingsRoutes(app, config, { ratings, ideas, notes, connections });

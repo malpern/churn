@@ -725,6 +725,7 @@ describe("library scan watcher", () => {
     const getImports = vi.fn(async () => [] as ImportEvent[]);
     const watcher = createLibraryScanWatcher(makeConfig(), {
       intervalMs: 1_000,
+      importer: { poll: async () => undefined },
       getImports,
       getTorrents: async () => [],
       refresh: async () => undefined,

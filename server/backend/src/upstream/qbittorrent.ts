@@ -100,7 +100,7 @@ export function normalizeInfoHash(value: string | undefined): string {
     .replace(/^urn:btih:/, "");
 }
 
-export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: number, send = fetchWithTimeout) {
+export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: number, send = fetchWithTimeout, read = fetchJson) {
   const authHeaders = (): Record<string, string> => {
     if (!config.apiKey) {
       throw new UpstreamError(
@@ -113,19 +113,20 @@ export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: nu
   };
 
   return {
-		async deleteRequestTag(tag: string): Promise<void> {
-			if (!/^churn-request-[0-9a-f-]{36}$/.test(tag)) return;
-			const response = await send("qbittorrent", `${config.url}/api/v2/torrents/deleteTags`, {
-				method: "POST",
-				headers: { ...authHeaders(), "content-type": "application/x-www-form-urlencoded" },
-				body: new URLSearchParams({ tags: tag }).toString(),
-			}, Math.min(1000, timeoutMs));
-			if (!response.ok) throw await upstreamResponseError("qbittorrent", response);
-			await response.arrayBuffer();
-		},
+    // Best-effort cleanup should delay a confirmed grab by at most one second.
+    async deleteRequestTag(tag: string): Promise<void> {
+      if (!/^churn-request-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(tag)) throw new Error("Invalid request tag");
+      const response = await send("qbittorrent", `${config.url}/api/v2/torrents/deleteTags`, {
+        method: "POST",
+        headers: { ...authHeaders(), "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ tags: tag }).toString(),
+      }, Math.min(1000, timeoutMs));
+      if (!response.ok) throw await upstreamResponseError("qbittorrent", response);
+      await response.arrayBuffer();
+    },
 
-		async getTorrents(timeout = timeoutMs): Promise<QbittorrentTorrent[]> {
-      return fetchJson<QbittorrentTorrent[]>("qbittorrent", `${config.url}/api/v2/torrents/info`, {
+    async getTorrents(timeout = timeoutMs): Promise<QbittorrentTorrent[]> {
+      return read<QbittorrentTorrent[]>("qbittorrent", `${config.url}/api/v2/torrents/info`, {
         timeoutMs: timeout,
         headers: authHeaders(),
       });
@@ -133,7 +134,7 @@ export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: nu
 
     /** qBittorrent's default download folder, as seen inside its container. */
     async getDefaultSavePath(): Promise<string> {
-      const response = await fetchWithTimeout(
+      const response = await send(
         "qbittorrent",
         `${config.url}/api/v2/app/defaultSavePath`,
         { headers: authHeaders() },
@@ -148,7 +149,7 @@ export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: nu
     /** Files inside one torrent; empty until qBittorrent has its metadata. */
     async getTorrentFiles(hash: string): Promise<QbittorrentTorrentFile[]> {
       const query = new URLSearchParams({ hash: normalizeInfoHash(hash) }).toString();
-      return fetchJson<QbittorrentTorrentFile[]>(
+      return read<QbittorrentTorrentFile[]>(
         "qbittorrent",
         `${config.url}/api/v2/torrents/files?${query}`,
         { timeoutMs, headers: authHeaders() },
@@ -157,7 +158,7 @@ export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: nu
 
     /** Full sync payload; `server_state` carries the all-time totals and free space. */
     async getMainData(): Promise<QbittorrentMainData> {
-      return fetchJson<QbittorrentMainData>("qbittorrent", `${config.url}/api/v2/sync/maindata`, {
+      return read<QbittorrentMainData>("qbittorrent", `${config.url}/api/v2/sync/maindata`, {
         timeoutMs,
         headers: authHeaders(),
       });
@@ -181,7 +182,7 @@ export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: nu
         body.set("contentLayout", input.contentLayout);
       }
 
-      const response = await fetchWithTimeout(
+      const response = await send(
         "qbittorrent",
         `${config.url}/api/v2/torrents/add`,
         {
@@ -231,10 +232,13 @@ export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: nu
       const added = integerCount(value.success_count);
       const pending = value.pending_count === undefined ? 0 : nonNegativeInteger(value.pending_count);
       const failed = value.failure_count === undefined ? 0 : integerCount(value.failure_count);
-      const torrentIds = Array.isArray(value.added_torrent_ids)
-        ? value.added_torrent_ids.map(id => typeof id === "string" ? id : "")
-        : value.added_torrent_ids === undefined ? [] : [""];
-      if (added === undefined || pending === undefined || failed === undefined) {
+      // Malformed counts or IDs cannot prove success or rejection. The confirmation
+      // flow reconciles invalid_response against the queue without repeating the add.
+      const torrentIds = value.added_torrent_ids === undefined ? [] : value.added_torrent_ids;
+      if (added === undefined || pending === undefined || failed === undefined ||
+          added + pending + failed > 1 || !Array.isArray(torrentIds) ||
+          torrentIds.length > added + pending || torrentIds.some(id => typeof id !== "string" ||
+            !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(id) || /^0+$/.test(id))) {
         throw new UpstreamError(
           "qbittorrent",
           "invalid_response",
@@ -266,7 +270,7 @@ export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: nu
         hashes: normalizedHashes.join("|"),
         tags: normalizedTags.join(","),
       });
-      const response = await fetchWithTimeout(
+      const response = await send(
         "qbittorrent",
         `${config.url}/api/v2/torrents/addTags`,
         {
@@ -297,7 +301,7 @@ export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: nu
         hashes: normalizedHashes.join("|"),
         tags: normalizedTags.join(","),
       });
-      const response = await fetchWithTimeout(
+      const response = await send(
         "qbittorrent",
         `${config.url}/api/v2/torrents/removeTags`,
         {
@@ -326,7 +330,7 @@ export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: nu
         return;
       }
       const body = new URLSearchParams({ category: name, savePath: "" });
-      const response = await fetchWithTimeout(
+      const response = await send(
         "qbittorrent",
         `${config.url}/api/v2/torrents/createCategory`,
         {
@@ -360,7 +364,7 @@ export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: nu
         hashes: normalizedHashes.join("|"),
         category: category.trim(),
       });
-      const response = await fetchWithTimeout(
+      const response = await send(
         "qbittorrent",
         `${config.url}/api/v2/torrents/setCategory`,
         {
@@ -385,7 +389,7 @@ export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: nu
         hashes: normalizeInfoHash(hash),
         deleteFiles: String(deleteFiles),
       });
-      const response = await fetchWithTimeout(
+      const response = await send(
         "qbittorrent",
         `${config.url}/api/v2/torrents/delete`,
         {

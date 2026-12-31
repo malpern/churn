@@ -198,6 +198,7 @@ function torrentDownload(
     download.seasonPack = true;
   }
   if (failed) {
+    download.failed = true;
     download.statusMessages = [`qBittorrent reports ${torrent.state}.`];
   } else if (awaitingMetadata) {
     download.statusMessages = [metadataStatusMessage(torrent, now)];

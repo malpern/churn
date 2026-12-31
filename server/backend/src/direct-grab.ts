@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createRequire } from "node:module";
-import { lstatSync, readFileSync, linkSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, linkSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 
@@ -27,6 +27,28 @@ export function claim(dir:string,name="import-scan") {
 		if ((error as {errcode?:number}).errcode === 5) return;
 		throw error;
 	}
+}
+
+import { downloadHolds } from "./download-holds.js";
+
+function importedTicket(dir:string,row:Torrent,ticket:string) {
+	try {
+		const file=importRecords(dir).journal(row);
+		if(!statEntry(file)) return false;
+		const entry=JSON.parse(readFileSync(file,"utf8"));
+		return entry.completed===true && entry.ticket===ticket;
+	} catch { return false; }
+}
+
+// SENT means dispatched, not necessarily imported.
+export function observeDownloads(dir:string,rows:Torrent[],active:(row:Torrent)=>boolean) {
+	if(!existsSync(path.join(dir,"download-holds.sqlite"))) return;
+	const queue=queueEntries(rows);
+	downloadHolds(dir).observe((ticket,owner)=>queue.some(row=>
+		(splitTags(row.tags).includes(ticket)||boundTicket(row)===ticket) &&
+		ownerTagMatches(row.tags,owner) && [row.hash,row.infohash_v1,row.infohash_v2].some(transferId) &&
+		typeof row.size==="number" && Number.isFinite(row.size) && row.size>0 &&
+		(active(row)||importedTicket(dir,row,ticket))));
 }
 
 /** Applied to every download churn sends straight to qBittorrent. */
@@ -124,8 +146,8 @@ export function ownerTagMatches(tags: string | undefined, userId: string): boole
 
 /** Implemented by the disk-share service; throws ApiError when over the limit. */
 export interface GrabQuota {
-  reserve(actor: AuthUser, bytes: number): Promise<void>;
-  release(actorId: string, bytes: number): void;
+  reserve(actor: AuthUser, bytes: number, ticket?: string): Promise<void>;
+  release(actorId: string, bytes: number, ticket?: string): void;
 }
 
 type GrabClient = Pick<ReturnType<typeof createQbittorrentClient>,
@@ -228,6 +250,38 @@ function mapped(row:Torrent,category=row.category) {
 	const media=parseMediaDownloadTag(row.tags);
 	return media && directDownloadCategory(media.kind)===category;
 }
+export function importRecords(dir:string) {
+	const digest = (value:string) => createHash("sha256").update(value).digest("hex");
+	const records = path.join(dir,"import-journal");
+	const aliasFile = (id:string) => path.join(records,"alias-"+digest(id));
+	const aliases = (row:Torrent) => [...new Set([row.hash,row.infohash_v1,row.infohash_v2]
+		.map(normalizeInfoHash).filter(id => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(id) && !/^0+$/.test(id)))];
+
+	// Publish aliases first. Ignore orphan links without a journal.
+	function recordId(row:Torrent) {
+		const found = new Set<string>();
+		for (const id of aliases(row)) {
+			for (const candidate of [digest(id),existsSync(aliasFile(id)) ? readFileSync(aliasFile(id),"utf8") : null]) {
+				if (!candidate) continue;
+				if (!/^[0-9a-f]{64}$/.test(candidate)) throw new Error("invalid import index");
+				if (["checked-","","repair-"].some(prefix=>existsSync(path.join(records,prefix+candidate)))) found.add(candidate);
+			}
+		}
+		if (found.size > 1) throw new Error("conflicting import identities");
+		return [...found][0] ?? digest(normalizeInfoHash(row.hash));
+	}
+	const journal = (row: Torrent) => path.join(records,recordId(row));
+	return {records,aliases,digest,aliasFile,recordId,journal};
+}
+
+function uncertainDispatch(dir:string,row:Torrent) {
+	try {
+		const file=importRecords(dir).journal(row);
+		if (!statEntry(file)) return false;
+		const entry=JSON.parse(readFileSync(file,"utf8"));
+		return entry.target && !entry.completed && !entry.command && !(entry.acceptedUntil>Date.now());
+	} catch { return true; }
+}
 export function withImportStatus(torrents: Torrent[], dir: string): Torrent[] {
 	const {counts,tickets}=queueIndex(torrents);
 	return withGrants(()=>queueEntries(torrents).map(row => {
@@ -235,7 +289,7 @@ export function withImportStatus(torrents: Torrent[], dir: string): Torrent[] {
 		if (!ticket && !hasImportMarker(row)) return row;
 		const ids = identities(row);
 		const verified = !!mapped(row) && (!ticket || !tickets.has(ticket)) && ids.length > 0 && ids.every(id => counts.get(id) === 1) && approved(dir,row);
-		return {...row,[receiptPresent]:verified && uncertain(dir,row) ? "check" as const : verified};
+		return {...row,[receiptPresent]:verified && (uncertain(dir,row)||uncertainDispatch(dir,row)) ? "check" as const : verified};
 	}));
 }
 
@@ -486,6 +540,7 @@ function legacyKey(row:Torrent) {
 }
 export const failureReceipt=(dir:string,row:Torrent)=>receipt(dir,"failed-"+legacyKey(row));
 export async function snapshot(dir:string,rows:Torrent[],root?:()=>Promise<string>){
+	observeDownloads(dir,rows,(await import("./qbittorrent-activity.js")).isActiveTorrent);
 	if(!statEntry(legacyFile(dir))) migrateLegacyImports(dir,rows,true,queueEntries(rows).some(isDirectDownloadTorrent)?await root?.():undefined);
 }
 export function migrateLegacyImports(dir:string,rows:Torrent[],initialOnly=false,root=DEFAULT_DOWNLOAD_ROOT) {
@@ -938,19 +993,18 @@ export async function grabTorrentDirect(
 		if (!options.quota || !ownerTag || bytes <= 0) return true;
 		const tags = splitTags(t.tags);
 		if (!tags.includes(ownerTag) || typeof t.size !== "number" || !Number.isFinite(t.size) || t.size <= 0) return false;
-		return isActiveTorrent(t) || (t.progress === 1 && tags.includes(SENT) &&
-			!tags.includes(FAILED));
+		return isActiveTorrent(t) || importedTicket(config.stateDir,t,ticket);
 	};
 	const charged = (queue: unknown) => queueEntries(queue).some(t =>
 		(splitTags(t.tags).includes(ticket) || (enabled && transferId(t.hash) === authorizedHash)) && [t.hash, t.infohash_v1, t.infohash_v2].some(transferId) && accounted(t));
 	let released = false;
 	const releaseStorage = () => {
-		if (!released && options.quota && options.actor) options.quota.release(options.actor.id, bytes);
+		if (!released && options.quota && options.actor) options.quota.release(options.actor.id, bytes, ticket);
 		released = true;
 	};
   const bytes = release.size ?? 0;
   if (options.quota && options.actor) {
-    await options.quota.reserve(options.actor, bytes);
+    await options.quota.reserve(options.actor, bytes, ticket);
   }
   try {
     // qBittorrent creates a missing category on add as well; creating it
@@ -1031,7 +1085,7 @@ export async function grabTorrentDirect(
     throw directGrabError(error);
   } finally {
 		const cleanup = async () => {
-			releaseStorage();
+			if (!needsReconciliation) releaseStorage();
 			// Keep tickets on uncertain transfers.
 			if (!enabled || ambiguous || options.signal?.aborted) return;
 			const raw = await client.getTorrents(Math.min(1200, config.requestTimeoutMs)).catch(() => undefined);
@@ -1041,7 +1095,7 @@ export async function grabTorrentDirect(
 			});
 		};
 		if (needsReconciliation) {
-			// Reserve for 67s plus bounded reads. Never resubmit a pending URL.
+			// Unresolved reservations survive the bounded checks. Never resubmit a pending URL.
 			const reconcile = async () => {
 				try {
 					const pause = options.pause ?? (async (ms: number) => {

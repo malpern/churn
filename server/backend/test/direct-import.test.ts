@@ -338,7 +338,7 @@ describe("createDirectImporter", () => {
   });
 
   it("starts at most two imports per poll", async () => {
-    const fake = fakes();
+    const fake = fakes(separateEpisodes());
     const run = importer(fake.deps, { t: 0 });
     await run.poll(
       ["b", "c", "d"].map((c) => torrent({ hash: c.repeat(40) })),
@@ -637,6 +637,13 @@ it("tracks hybrid aliases",async () => {
 	expect(fake.calls.at(-1)).toBe(undoCall);
 });
 
+function separateEpisodes() {
+	let id=0;
+	return {
+		preview:async()=>[{...episodeItem,episodes:[{id:++id}]}],
+		fileIds:async({episodeIds:[episode]}:{episodeIds:number[]})=>new Map([[episode!,undefined]])
+	};
+}
 it("budgets uncertain checks separately",async()=>{
 	const cfg=config();
 	const all=Array.from("abcdef12",c=>torrent({hash:c.repeat(40)}));
@@ -649,7 +656,7 @@ it("budgets uncertain checks separately",async()=>{
 			const i=rows.findIndex(r=>r.hash===hash);
 			rows[i]=adding(rows[i]!,tags);
 		},
-		fileIds:async()=>{reads++;return new Map([[12,undefined]]);},
+		...separateEpisodes(),
 		start:async()=>{sends++;throw Error("lost");}
 	});
 	const poll=()=>restart(cfg,fake,()=>t).poll(rows);
@@ -663,7 +670,7 @@ it("budgets uncertain checks separately",async()=>{
 	await poll();
 	t+=60000;
 	rows.push(...all.slice(6));
-	fake.deps.fileIds=async()=>{reads++;return new Map([[12,77]])};
+	fake.deps.fileIds=async t=>{reads++;return new Map([[t.episodeIds[0]!,77]])};
 	const checked:string[]=[];
 	fake.deps.history=async(_,since)=>{checked.push(since);return []};
 	await poll();
@@ -686,6 +693,7 @@ it("retries status without redispatch", async () => {
 	const make = () => restart(cfg,fake);
 	await make().poll([row]);
 	outage = false;
+	for (const sample of [row,torrent()]) expect(message(withImportStatus([sample],cfg.stateDir)[0]!,"Sonarr")).toContain("Check the library");
 	await make().poll([row]);
 	expect(row.tags).toContain(FAILED);
 	let reads=0;
@@ -740,7 +748,7 @@ it.each(["rollback","late","beforeSend"])("resumes import journal after restart 
 
 it("limits lost sends to two", async () => {
 	let sends = 0;
-	const fake = fakes({start:async () => { sends++; throw new Error("response lost"); }});
+	const fake = fakes({...separateEpisodes(),start:async () => { sends++; throw new Error("response lost"); }});
 	await importer(fake.deps,{t:0}).poll(["a","b","c"].map(c => torrent({hash:c.repeat(40)})));
 	expect(sends).toBe(2);
 });
@@ -1447,13 +1455,24 @@ it.each([true,false])("preserves uncertain dispatch after restart (alias only in
 	expect(sends).toBe(1);
 });
 
-it.each([false,true])("protects unknown file IDs %s",async history => {
-	const fake = fakes({history:history?firstImport:async()=>[],fileIds:async () => new Map([[12,-1]]),command:async () => ({id:77,status:"completed"})});
-	const run = importer(fake.deps,{t:0});
-	await run.poll([torrent()]);
-	await run.poll([adding(torrent(),[SENT])]);
-	expect(fake.calls).not.toContain(undoCall);
-	expect(fake.calls).toContain(failureCall);
+it.each([-1,0,1.5,NaN,Infinity])("defers an unknown baseline %s",async id=>{
+	const fake=fakes({fileIds:async()=>new Map([[12,id]])});
+	await importer(fake.deps,{t:0}).poll([torrent()]);
+	fake.expectStarts(0);
+	expect(fake.calls).not.toContain("add aaaa "+SENT);
+});
+
+it.each([SERIES,"churn-movie-7"])("serializes different hashes for %s across restart",async tag=>{
+	const cfg=config(), tags="churn-direct,churn-import,"+tag;
+	const save_path=tag===SERIES?"/data/churn-tv":"/data/churn-movies", path=save_path+"/"+VIDEO;
+	const rows=["a","b"].map(c=>torrent({tags,hash:c.repeat(40),save_path,content_path:path}));
+	const fake=fakes({queue:async()=>rows,preview:async()=>[{...episodeItem,path,movie:{id:7}}],
+		addTags:async(hash,added)=>{const i=rows.findIndex(r=>r.hash===hash);rows[i]=adding(rows[i]!,added);}});
+	await restart(cfg,fake).poll(rows);
+	fake.expectStarts(1);
+	rows.shift();
+	await restart(cfg,fake).poll(rows);
+	fake.expectStarts(1);
 });
 
 it("protects newly arrived files",async()=>{

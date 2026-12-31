@@ -7877,6 +7877,36 @@ describe("playback", () => {
     await app.close();
   });
 
+  it.each(["PUT", "POST"] as const)("records one completion per viewing and refuses a conflicting retry %s", async (method) => {
+    let calls = 0;
+    installFetch((url) => {
+      if (url.includes("/Items/item-1?")) return jsonResponse({ Id: "item-1", UserData: { Played: true } });
+      if (!url.endsWith("/Sessions/Playing/Stopped")) throw new Error("unexpected call");
+      calls++;
+      return new Response(null, { status: 204 });
+    });
+    const config = makeConfig();
+    let app = await buildServer(config);
+    try {
+      const cookie = await login(app);
+      const send = (positionTicks: number, viewing = "d8533440-7e83-4474-995d-3dee132a87ab", verb = method) =>
+        app.inject({ method: verb, headers: { cookie }, url: "/api/v1/playback/items/item-1/stop?viewing=" + viewing,
+          payload: { positionTicks, playSessionId: "session-1" } });
+      expect((await send(500)).statusCode).toBe(204);
+      await app.close();
+      app = await buildServer(config);
+      expect((await send(500, undefined, method === "PUT" ? "POST" : "PUT")).statusCode).toBe(204);
+      expect((await send(500)).statusCode).toBe(204);
+      expect((await send(600)).statusCode).toBe(409);
+      expect((await send(500, "bad")).statusCode).toBe(400);
+      expect(calls).toBe(1);
+      expect((await send(500, "e8533440-7e83-4474-995d-3dee132a87ab")).statusCode).toBe(204);
+      expect(calls).toBe(2);
+    } finally {
+      await app.close();
+    }
+  });
+
   it("posts start, progress and stop reports with the session token", async () => {
     const posted: Array<{ url: string; body: unknown }> = [];
     installFetch((url, init) => {

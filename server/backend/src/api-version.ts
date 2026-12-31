@@ -77,6 +77,7 @@ export const API_FEATURES: readonly string[] = [
   "vpn-check",
   // `/api/watch-later`: what the signed-in person means to watch.
   "watch-later",
+  "iphone-downloads",
   // `/api/your-ratings`: what the signed-in person thought of what they watched.
   "your-ratings",
 ];

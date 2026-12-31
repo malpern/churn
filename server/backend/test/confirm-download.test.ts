@@ -261,11 +261,11 @@ it.each(["error", "missingFiles"])("checks even a structured success in %s", asy
 	await unconfirmed(scenario(1, 0, state));
 });
 
-it.each(["cleanup","malformed","invalid"])("settles %s reservations once",async mode=>{
+it.each(["cleanup","malformed","invalid"])("accounts for %s reservations once",async mode=>{
 	const test = await unconfirmed(mode==="invalid"?scenario(1,0,mode):scenario(Infinity,1,mode));
 	expect(test.accounting).toEqual([42]);
 	await expect(test.settle()).resolves.toBeUndefined();
-	test.released();
+	if(mode==="invalid") test.released(); else expect(test.accounting).toEqual([42]);
 	if(mode!=="invalid") expect(test.removed).toEqual([]);
 });
 
@@ -292,6 +292,12 @@ it("requires the ticket despite a hash match", async () => {
 
 it("ignores zero v2 aliases", async () => {
 	await unconfirmed(scenario(1, 0, "zero"));
+});
+
+it("retains an unresolved URL reservation past the last poll",async()=>{
+	const test=await unconfirmed(scenario(Infinity));
+	await test.settle();
+	expect(test.accounting).toEqual([42]);
 });
 
 it("holds quota for unresolved tickets", async () => {
@@ -361,9 +367,9 @@ it.each(["magnet:mismatch","magnet:btmh","fragment","magnet:conflict", "magnet:c
 	test.added();
 });
 
-it("releases completed imports", async () => {
+it("keeps quota when only dispatch is known", async () => {
 	const test = await rejected("complete");
-	test.released();
+	expect(test.accounting).toEqual([42]);
 });
 
 it("pins the confirmed identity", async () => {
@@ -617,4 +623,29 @@ it("ignores invalid intermediate paths", async () => {
 	const row = {hash:PRIMARY,save_path:ROOT,state:"uploading",category:TV,progress:1,tags:sample.tags(),content_path:"/data/churn-tv/show.mkv"};
 	expect(approved(sample.stateDir,{...row,tags:row.tags+",churn-series-4",content_path:"/data/churn-tv/other.mkv"},true)).toBe(false);
 	expect(approved(sample.stateDir,row,true)).toBe(true);
+});
+
+import { importRecords, observeDownloads, mediaOwnerTag } from "../src/direct-grab.js";
+import { downloadHolds } from "../src/download-holds.js";
+import { mkdirSync, writeFileSync } from "node:fs";
+
+for (const active of [true,false]) it.concurrent("recovers outstanding quota, active="+active, ctx=>{
+	const dir=importState(ctx), ticket="churn-request-"+crypto.randomUUID();
+	const row={hash:PRIMARY,tags:ticket+","+mediaOwnerTag("u")+",churn-imported",size:42};
+	const a=downloadHolds(dir);
+	a.reserve("u",ticket,42,a.revision("u"),()=>{});
+	const b=downloadHolds(dir), revision=b.revision("u");
+	for(const rows of [[],[{...row,size:0}],[{...row,tags:ticket}],[{...row,hash:""}]]){
+		observeDownloads(dir,rows,()=>true);
+		expect(b.revision("u")).toBe(revision);
+	}
+	observeDownloads(dir,[row],()=>active);
+	if(!active){
+		expect(b.revision("u")).toBe(revision);
+		const {records,journal}=importRecords(dir);
+		mkdirSync(records);
+		writeFileSync(journal(row),JSON.stringify({ticket,completed:true}));
+		observeDownloads(dir,[row],()=>false);
+	}
+	expect(b.revision("u")).toBeGreaterThan(revision);
 });

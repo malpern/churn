@@ -200,6 +200,16 @@ describe("qBittorrent fallback for show downloads", () => {
     ]);
     expect(detail.seasons[0]?.downloadingCount).toBe(2);
   });
+  it.each(["error", "missingFiles"])("marks %s as a download failure", (state) => {
+    const detail = buildShowDetail({
+      source: "sonarr",
+      series,
+      sonarrEpisodes: [episode(1, 1, 1)],
+      qbittorrentTorrents: [torrent({ state })],
+    });
+    expect(detail.episodes[0]?.download).toMatchObject({ status: "warning", failed: true });
+  });
+
   it("warns when a claimed download has no torrent metadata after five seconds", () => {
     const episodes = [{ key: "s01e01", seasonNumber: 1, episodeNumber: 1 }];
     const downloads = mapShowTorrentDownloads(
@@ -218,6 +228,7 @@ describe("qBittorrent fallback for show downloads", () => {
       { now: () => 100_000 },
     );
 
+    expect(downloads.get("s01e01")).not.toHaveProperty("failed");
     expect(downloads.get("s01e01")).toMatchObject({
       status: "warning",
       statusMessages: [expect.stringContaining("has not received torrent metadata")],

@@ -1,13 +1,13 @@
 import { ApiError, UpstreamError } from "./errors.js";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { readdirSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { AppConfig } from "./config.js";
 import {
 	DIRECT_PENDING_TAG as PENDING,
 	DIRECT_IMPORTED_TAG as SENT,
 	DIRECT_IMPORT_FAILED_TAG as FAILED,
-	withGrants, claim, hasImportMarker, markUncertain,
+	withGrants, importRecords, claim, hasImportMarker, markUncertain,
 	canRecoverLegacy, failureReceipt, queueEntries, legacyOutstanding, recordLegacyRetry, snapshot, validImportPermission, stillAuthorized as authorized, approved, importMetadata, boundTicket,
   isDirectDownloadTorrent,
   parseMediaDownloadTag,
@@ -21,6 +21,7 @@ import {
 } from "./upstream/qbittorrent.js";
 import {
   createArrClient,
+  libraryFileId,
   type ArrServiceId,
   type ServarrCommand, type ServarrHistoryRecord,
   type ServarrManualImportItem,
@@ -236,27 +237,8 @@ export function createDirectImporter(
 		before?: [number,number|null][];
 		sources?: [number,string][];
 	}
-	const digest = (value:string) => createHash("sha256").update(value).digest("hex");
 	const dir=config.stateDir;
-	const records = path.join(dir,"import-journal");
-	const aliasFile = (id:string) => path.join(records,"alias-"+digest(id));
-	const aliases = (row:Torrent) => [...new Set([row.hash,row.infohash_v1,row.infohash_v2]
-		.map(normalizeInfoHash).filter(id => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(id) && !/^0+$/.test(id)))];
-
-	// Publish aliases first. Ignore orphan links without a journal.
-	function recordId(row:Torrent) {
-		const found = new Set<string>();
-		for (const id of aliases(row)) {
-			for (const candidate of [digest(id),existsSync(aliasFile(id)) ? readFileSync(aliasFile(id),"utf8") : null]) {
-				if (!candidate) continue;
-				if (!/^[0-9a-f]{64}$/.test(candidate)) throw new Error("invalid import index");
-				if (["checked-","","repair-"].some(prefix=>existsSync(path.join(records,prefix+candidate)))) found.add(candidate);
-			}
-		}
-		if (found.size > 1) throw new Error("conflicting import identities");
-		return [...found][0] ?? digest(normalizeInfoHash(row.hash));
-	}
-	const journal = (row: Torrent) => path.join(records,recordId(row));
+	const {records,aliases,digest,aliasFile,recordId,journal}=importRecords(dir);
 	const metadata = (row:Torrent) => transferKey({...row,infohash_v1:undefined,infohash_v2:undefined});
 
 	// Retry budgets survive preparation rollback and restart.
@@ -590,6 +572,18 @@ export function createDirectImporter(
 		return {prior,same,missing,required,files,before,selected};
 	}
 
+	// The scan lock covers this check through publication. Even an absent
+	// torrent can still have a queued command in Sonarr or Radarr.
+	function busy(target: DirectImportTarget) {
+		if (!existsSync(records)) return false;
+		return readdirSync(records).some(key=>{
+			if (!/^[a-f0-9]{64}$/.test(key)) return false;
+			const {target: prior,completed,definitive}=readRecord(path.join(records,key));
+			return !completed && !definitive && prior?.service===target.service &&
+				prior.arrId===target.arrId && targetIds(prior).some(id=>targetIds(target).includes(id));
+		});
+	}
+
   async function start(
     hash: string,
     torrent: Torrent,
@@ -654,7 +648,8 @@ export function createDirectImporter(
     let before: DirectImportFileIds;
     try {
       before = await deps.fileIds(target);
-			const baseline = service === "radarr" ? [target.arrId] : target.episodeIds;
+			if ([...before.values()].some(id=>id!==undefined && (!Number.isSafeInteger(id)||id<=0))) return false;
+			const baseline = targetIds(target);
 			if (!baseline.length || baseline.length !== before.size || baseline.some(id => !before.has(id))) {
 				throw new Error("incomplete file IDs for selected targets");
 			}
@@ -677,6 +672,7 @@ export function createDirectImporter(
 					return false;
 				}
 			}
+			if (busy(target)) return false;
 			if (state.selection===metadata(torrent) && [...before.values()].every(id=>id===undefined)) {
 				state.selection=selectionKey(allowed,files);
 				saveBudget(state);
@@ -1196,16 +1192,15 @@ function defaultDeps(config: AppConfig): DirectImporterDeps {
       const ids: DirectImportFileIds = new Map();
       if (target.service === "radarr") {
         const movie = await arr("radarr").getMovie(target.arrId);
-        ids.set(target.arrId, movie.hasFile ? (movie.movieFile?.id ?? -1) : undefined);
+        if (movie.id !== target.arrId) throw new Error("Unexpected library movie");
+        ids.set(target.arrId, libraryFileId(movie.hasFile, movie.movieFile?.id));
         return ids;
       }
       const wanted = new Set(target.episodeIds);
       for (const episode of await arr("sonarr").getEpisodes(target.arrId)) {
         if (typeof episode.id === "number" && wanted.has(episode.id)) {
-          ids.set(
-            episode.id,
-            episode.hasFile ? (episode.episodeFileId ?? -1) : undefined,
-          );
+          if (ids.has(episode.id) || episode.seriesId !== target.arrId) throw new Error("Unexpected library episode");
+          ids.set(episode.id, libraryFileId(episode.hasFile, episode.episodeFileId));
         }
       }
       return ids;

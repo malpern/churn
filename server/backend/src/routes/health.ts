@@ -21,7 +21,7 @@ export function registerHealthRoutes(
   const features = [
     ...API_FEATURES,
     ...(options.liveActivityPush ? [LIVE_ACTIVITY_PUSH_FEATURE] : []),
-    ...(options.signInAlerts ? [SIGN_IN_ALERTS_FEATURE, READY_ALERTS_FEATURE] : []),
+    ...(options.signInAlerts ? [SIGN_IN_ALERTS_FEATURE, READY_ALERTS_FEATURE, "ready-claim-replay"] : []),
   ];
   app.withTypeProvider<TypeBoxTypeProvider>().get("/api/health", {
     schema: {

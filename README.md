@@ -958,3 +958,21 @@ ordering, and the per-provider credential questions are covered by
 `vendor/cliclack` is a local patch for path autocomplete: the first suggestion
 is selected automatically, Tab completes it without submitting, and Enter only
 submits the typed value.
+
+### Recovering push alerts
+
+Clean server restarts preserve device registrations. An unclean shutdown
+intentionally pauses **all sign-in, ready and VPN alerts**. The server logs
+an error with the affected device count. After a crash, open Churn
+on each phone or computer to renew alerts. A crash can leave an apparently
+valid snapshot for a previous account when all writes failed during a switch.
+Churn therefore keeps the pairing order but suspends push delivery until
+devices register again. Authenticated metadata, session and ready claim requests from an unregistered phone or computer return
+the `Churn-Registration-Required: true` response header. On reopening, the iPhone,
+iPad and Mac clients should renew through the normal sign-in alert
+registration endpoint even if they missed this header. This also applies
+to Macs registered only for VPN warnings.
+
+If ready-alert history is malformed, the server moves the original aside
+as `ready-alerts.json.corrupt-<id>` and logs a warning. Some notices may
+repeat. If the file cannot be read or moved, restore access and restart.
