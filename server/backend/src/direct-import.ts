@@ -310,7 +310,7 @@ export async function settleJoined(dir: string, torrents: QbittorrentTorrent[], 
   const holds = downloadHolds(dir);
   const bare = hasHolds(dir) ? holds.bare() : new Map<string, string>();
   const joined = (bare.size ? torrents : []).flatMap((torrent) => {
-    if (typeof torrent?.tags !== "string" || !torrent.tags.split(",").some((tag) => tag.trim() === DIRECT_IMPORTED_TAG)) return [];
+    if (typeof torrent?.tags !== "string" || !torrent.tags.split(",").some((tag) => tag.trim() === SENT)) return [];
     const link = parseMediaDownloadTag(torrent.tags);
     const { added_on: added, content_path: folder } = torrent;
     const tickets = requestTickets(torrent).filter((ticket) => bare.has(ticket) && ownerTagMatches(torrent.tags, bare.get(ticket)!));
