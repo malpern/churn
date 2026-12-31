@@ -31,15 +31,6 @@ export function claim(dir:string,name="import-scan") {
 }
 
 
-function importedTicket(dir:string,row:Torrent,ticket:string) {
-	try {
-		const file=importRecords(dir).journal(row);
-		if(!statEntry(file)) return false;
-		const entry=JSON.parse(readFileSync(file,"utf8"));
-		return entry.completed===true && entry.ticket===ticket;
-	} catch { return false; }
-}
-
 /** Applied to every download churn sends straight to qBittorrent. */
 export const DIRECT_DOWNLOAD_TAG = "churn-direct";
 
@@ -143,21 +134,32 @@ export interface GrabQuota {
 /** Names one submission, so its held space can be matched to its torrent. */
 const REQUEST_TAG_PREFIX = "churn-request-";
 
-/** Match held space against one complete queue listing. */
+/** The request tag on a torrent, when space was held for it. */
+export function requestTicket(torrent: Torrent): string | undefined {
+  return splitTags(torrent.tags).find(tag => tag.startsWith(REQUEST_TAG_PREFIX)) ?? boundTicket(torrent);
+}
+
+/**
+ * Match held space against one complete queue listing, or against none when it
+ * could not be read. Returns the held bytes per owner id that the listing does
+ * not already count as an active download.
+ */
 export function observeDownloads(
   dir: string,
-  rows: Torrent[],
+  rows: Torrent[] | undefined,
   active: (row: Torrent) => boolean,
-): void {
-  if (!Array.isArray(rows) || !existsSync(path.join(dir, "download-holds.sqlite"))) return;
-  downloadHolds(dir).observe((ticket, owner) => {
-    const own = rows.filter(row => typeof row?.tags !== "string" || splitTags(row.tags).includes(ticket) || boundTicket(row) === ticket);
+): Map<string, number> {
+  if (!existsSync(path.join(dir, "download-holds.sqlite"))) return new Map();
+  return downloadHolds(dir).observe((ticket, owner) => {
+    if (!Array.isArray(rows)) return "present";
+    const own = rows.filter(row => typeof row?.tags !== "string" || requestTicket(row) === ticket);
     // Unreadable tags might belong to this download, so they never count as absence.
     if (own.length === 0) return "absent";
     return own.some(row => typeof row?.tags === "string" && ownerTagMatches(row.tags, owner) &&
-      [row.hash, row.infohash_v1, row.infohash_v2].some(transferId) &&
+      [row.hash, row.infohash_v1, row.infohash_v2].some(id =>
+        typeof id === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(id) && !/^0+$/.test(id)) &&
       typeof row.size === "number" && Number.isFinite(row.size) && row.size > 0 &&
-      (active(row) || importedTicket(dir, row, ticket))) ? "accounted" : "present";
+      active(row)) ? "counted" : "present";
   });
 }
 
@@ -959,7 +961,6 @@ export async function grabTorrentDirect(
 			const verify = async (staged: boolean, committed = false) => {
 				const current = identify(await client.getTorrents(budget()));
 				if (!current || transferId(current.hash) !== hash) return false;
-				if (accounted(current)) releaseStorage();
 				if (clock() > end || options.signal?.aborted) return false;
 				latest = current;
 				const observed = splitTags(current.tags);
@@ -1003,21 +1004,6 @@ export async function grabTorrentDirect(
 		} catch {
 			return false;
 		} finally { lock.close(); }
-	};
-	// Avoid a tag-parser import cycle.
-	const {isActiveTorrent} = await import("./qbittorrent-activity.js");
-	const accounted = (t: Torrent) => {
-		if (!options.quota || !ownerTag || bytes <= 0) return true;
-		const tags = splitTags(t.tags);
-		if (!tags.includes(ownerTag) || typeof t.size !== "number" || !Number.isFinite(t.size) || t.size <= 0) return false;
-		return isActiveTorrent(t) || importedTicket(config.stateDir,t,ticket);
-	};
-	const charged = (queue: unknown) => queueEntries(queue).some(t =>
-		(splitTags(t.tags).includes(ticket) || (enabled && transferId(t.hash) === authorizedHash)) && [t.hash, t.infohash_v1, t.infohash_v2].some(transferId) && accounted(t));
-	let released = false;
-	const releaseStorage = () => {
-		if (!released && options.quota && options.actor) options.quota.release(options.actor.id, bytes, ticket);
-		released = true;
 	};
   const bytes = release.size ?? 0;
   if (options.quota && options.actor) {
@@ -1078,10 +1064,8 @@ export async function grabTorrentDirect(
 				} catch {
 					continue;
 				}
-				if (charged(queue)) releaseStorage();
 				const exact = identify(queue);
 				if (exact && await enableImport(exact, Math.floor(deadline - now()))) {
-					needsReconciliation = !released;
 					found = true;
 					break;
 				}
@@ -1092,6 +1076,8 @@ export async function grabTorrentDirect(
 		}
   } catch (error) {
 		if (error instanceof ApiError && error.code === "download_unconfirmed") throw error;
+		// After a lost answer the hold stays until its outcome is known (download-holds.ts).
+		if (options.actor && refusedAdd(error)) options.quota?.release(options.actor.id, bytes, ticket);
 		// Only magnets identify content after a rejected add.
 		if (!magnet || !(error instanceof UpstreamError) || error.kind !== "http") throw directGrabError(error);
     // qBittorrent reports a duplicate add as a failure. Re-check after the
@@ -1101,7 +1087,6 @@ export async function grabTorrentDirect(
     throw directGrabError(error);
   } finally {
 		const cleanup = async () => {
-			if (!needsReconciliation) releaseStorage();
 			// Keep tickets on uncertain transfers.
 			if (!enabled || ambiguous || options.signal?.aborted) return;
 			const raw = await client.getTorrents(Math.min(1200, config.requestTimeoutMs)).catch(() => undefined);
@@ -1125,12 +1110,10 @@ export async function grabTorrentDirect(
 						await pause(delay);
 						if (options.signal?.aborted) return;
 						const queue = await client.getTorrents(Math.min(1200, config.requestTimeoutMs)).catch(() => []);
-						// Even conflicting IDs may count against quota.
 						if (options.signal?.aborted) return;
-						const exact = !enabled && identify(queue);
-						if (charged(queue)) releaseStorage();
+						const exact = identify(queue);
 						if (exact && await enableImport(exact)) await options.onLateConfirmation?.();
-						if (released && enabled) break;
+						if (enabled) break;
 					}
 				} finally {
 					await cleanup();

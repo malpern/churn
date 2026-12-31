@@ -8,10 +8,11 @@ import {
 	DIRECT_IMPORTED_TAG as SENT,
 	DIRECT_IMPORT_FAILED_TAG as FAILED,
 	withGrants, importRecords, claim, hasImportMarker, markUncertain,
-	canRecoverLegacy, failureReceipt, queueEntries, legacyOutstanding, recordLegacyRetry, snapshot, validImportPermission, stillAuthorized as authorized, approved, importMetadata, boundTicket,
+	canRecoverLegacy, failureReceipt, queueEntries, legacyOutstanding, recordLegacyRetry, snapshot, validImportPermission, stillAuthorized as authorized, approved, importMetadata, boundTicket, requestTicket,
   isDirectDownloadTorrent,
   parseMediaDownloadTag,
 } from "./direct-grab.js";
+import { downloadHolds } from "./download-holds.js";
 import { isCompletedTorrent } from "./download-import.js";
 import {
   createQbittorrentClient,
@@ -435,6 +436,7 @@ export function createDirectImporter(
 			const media = parseMediaDownloadTag(torrent.tags);
 			if (!media || torrent.category !== (media.kind === "movie" ? "churn-movies" : "churn-tv")) continue;
 			if (!approved(dir,torrent)) continue;
+      await settle(torrent);
 			let state: ImportState;
 			try {
 				state = retryState(torrent);
@@ -521,6 +523,30 @@ export function createDirectImporter(
 		return (await deps.fileNames(hash)).filter(name => name && !path.posix.isAbsolute(name)
 			&& !name.split("/").some(part => !part || part === "." || part === ".."));
 	}
+
+  /**
+   * Return the space held for an import once the library shows its files. It
+   * works from the saved evidence, so a restart or a failed write only delays it.
+   */
+  async function settle(torrent: Torrent): Promise<void> {
+    const ticket = requestTicket(torrent);
+    if (!ticket || !splitTags(torrent.tags).includes(SENT)) {
+      return;
+    }
+    try {
+      const holds = downloadHolds(config.stateDir);
+      const sent = holds.evidence(ticket);
+      if (!sent) {
+        return;
+      }
+      const before = new Map(sent.before.map(([id, fileId]) => [id, fileId ?? undefined]));
+      if (importLanded(before, await deps.fileIds(sent))) {
+        holds.landed(ticket);
+      }
+    } catch (error) {
+      log(`direct import: could not settle held space yet: ${errorMessage(error)}`);
+    }
+  }
 
   /** Returns true when an import was sent to the arr. */
 	const unresolved = (row:Torrent) => !existsSync(repair(row)) && legacyOutstanding(dir,row);
@@ -761,6 +787,12 @@ export function createDirectImporter(
 			if (!approved(dir,torrent,true) || readJournal(torrent)?.dispatch !== preparation ||
 					retryState(torrent).selection !== state.selection || (!state.selection && unresolved(torrent))) return false;
 			state.original = torrent;
+			const ticket = requestTicket(torrent);
+			// Only the files being sent can change, even when others were restored earlier.
+			const sent = new Set(files.flatMap(file => file.episodeIds ?? [file.movieId!]));
+			if (ticket) downloadHolds(dir).importing(ticket, {...target,
+				before: [...before].filter(([id]) => sent.has(id)).map(([id,old]) => [id,old ?? null]),
+				episodeIds: target.episodeIds.filter(id => sent.has(id))});
 			dispatch = remember(torrent, target, before, files,selectionKey(allowed,files));
 		} catch {
 			await fail(hash,name,state,"verification unavailable",true);
