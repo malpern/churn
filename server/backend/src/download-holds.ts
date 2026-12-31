@@ -60,7 +60,12 @@ function needed(landed: number, evidence: ImportEvidence): number {
   return [...ahead.values()].reduce((sum, size) => sum + size, landed);
 }
 
-const credited = (saved: unknown) => new Map(saved ? JSON.parse(String(saved)) as [string, number][] : []);
+/** Files, by path and size, that the library has from one copy of a torrent. */
+interface Credit { copy: string; files: [string, number][] }
+const credited = (saved: unknown) => saved ? JSON.parse(String(saved)) as Credit : undefined;
+/** Two answers about one copy add up. Of another copy, nothing is known to have landed. */
+const addCredit = (prior: Credit | undefined, next: Credit): Credit =>
+  ({ copy: next.copy, files: [...new Map([...prior?.copy === next.copy ? prior.files : [], ...next.files])].sort() });
 const total = (files: ReadonlyMap<string, number>) => [...files.values()].reduce((sum, size) => sum + size, 0);
 
 /** Reading must not create the file: most installs never hold anything. */
@@ -174,20 +179,24 @@ export function downloadHolds(dir: string) {
       });
     },
     /** Requests without an import of their own, by owner. They may have joined a torrent that was imported before. */
-    bare: () => transaction(db => new Map(db.prepare(`SELECT ticket,owner FROM holds WHERE import IS NULL AND landed<bytes
-      UNION SELECT joined.ticket,owner FROM joined JOIN holds ON holds.ticket=hold WHERE import IS NULL AND landed<bytes`).all()
+    bare: () => transaction(db => new Map(db.prepare(`SELECT ticket,owner FROM holds WHERE import IS NULL
+      UNION SELECT joined.ticket,owner FROM joined JOIN holds ON holds.ticket=hold WHERE import IS NULL`).all()
       .map(row => [String(row.ticket), String(row.owner)]))),
     /** The library has these files, by path and size, of the torrent that a bare request joined.
-     * They add to those that an earlier answer had. */
-    credit(ticket: string, files: ReadonlyMap<string, number>) {
-      transaction(db => {
+     * `copy` names that copy of the torrent, since it can be deleted and added again. Returns false
+     * when the queue was listed again since `asked`, so nobody knows if it is still the same one. */
+    credit(ticket: string, copy: string, files: ReadonlyMap<string, number>, asked: number) {
+      return transaction(db => {
         const hold = holdOf(db, ticket);
-        const row = db.prepare("SELECT owner,credit FROM holds WHERE ticket=? AND import IS NULL").get(hold);
-        if (!row) return;
-        const credit = JSON.stringify([...new Map([...credited(row.credit), ...files])].sort());
-        if (credit === row.credit) return;
-        db.prepare("UPDATE holds SET credit=?, landed=? WHERE ticket=?").run(credit, total(credited(credit)), hold);
+        const row = db.prepare("SELECT owner,credit,asked FROM holds WHERE ticket=? AND import IS NULL").get(hold);
+        if (!row) return true;
+        if (row.asked !== null && asked < Number(row.asked)) return false;
+        const known = addCredit(credited(row.credit), { copy, files: [...files] });
+        const credit = known.files.length ? JSON.stringify(known) : null;
+        if (credit === row.credit) return true;
+        db.prepare("UPDATE holds SET credit=?, landed=? WHERE ticket=?").run(credit, total(new Map(known.files)), hold);
         changed(db, String(row.owner));
+        return true;
       });
     },
     /** Every import whose space is still held, read once however many torrents seed. */
@@ -233,7 +242,8 @@ export function downloadHolds(dir: string) {
         for (const ticket of tickets) end(db, holdOf(db, ticket));
       });
     },
-    /** Records a listing and returns the bytes per owner that it does not count.
+    /** Records a listing and returns the bytes per owner that it does not count,
+     * less those that both it and the library count.
      * `asked` is when the listing was requested: one that was overtaken by a later
      * one changes nothing that the later one found. Two requested in the same
      * millisecond have no order, so the larger size stands. `check` gets the
@@ -279,9 +289,10 @@ export function downloadHolds(dir: string) {
           const known = first.import && row.import ? union(parse(first.import), parse(row.import))
             : first.import || row.import ? parse(first.import ?? row.import) : undefined;
           first.import = known ? JSON.stringify(known) : null;
-          const credit = new Map([...credited(first.credit), ...credited(row.credit)]);
-          first.credit = known || credit.size === 0 ? null : JSON.stringify([...credit].sort());
-          first.landed = known ? Math.max(Number(first.landed), Number(row.landed), total(arrivals(known))) : total(credit);
+          const [one, other] = [credited(first.credit), credited(row.credit)];
+          const credit = known ? undefined : other ? addCredit(one, other) : one;
+          first.credit = credit ? JSON.stringify(credit) : null;
+          first.landed = known ? Math.max(Number(first.landed), Number(row.landed), total(arrivals(known))) : total(new Map(credit?.files));
           first.bytes = Math.max(Number(first.bytes), Number(row.bytes), known ? needed(first.landed, known) : 0);
           first.idle = Math.min(Number(first.idle), Number(row.idle));
           first.checked = null;
@@ -300,10 +311,11 @@ export function downloadHolds(dir: string) {
             : Math.max(sight.size, needed(Number(row.landed), JSON.parse(String(row.import)) as ImportEvidence));
           const owner = String(row.owner);
           // The library counts what landed, and the listing an active torrent, which
-          // can be less than is known.
+          // can be less than is known. Together they can also count a part twice, which
+          // this takes off again.
           const charge = (bytes: number) => {
             const left = bytes - Number(row.landed) - (seen === "counted" ? sight.size ?? bytes : 0);
-            if (left > 0) outstanding.set(owner, (outstanding.get(owner) ?? 0) + left);
+            if (left > 0 || (left < 0 && seen === "counted")) outstanding.set(owner, (outstanding.get(owner) ?? 0) + left);
           };
           if (overtaken(row, sight)) {
             charge(Number(row.bytes));
