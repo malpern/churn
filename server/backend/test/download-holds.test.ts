@@ -68,7 +68,7 @@ it.concurrent("two requests on one torrent become one hold, for good", context =
   holds.reserve("user", "new", 50, holds.revision("user"), () => {});
   holds.reserve("other", "third", 40, 0, () => {});
   const all = (left: number) => new Map([["user", left], ["other", 40]]);
-  expect(holds.observe(() => "waiting", time)).toEqual(new Map([["user", 90], ["other", 40]]));
+  expect(holds.observe(() => "unknown", time)).toEqual(new Map([["user", 90], ["other", 40]]));
   // The first was almost overdue by itself. Each person needs the space.
   expect(holds.observe(() => ({ state: "idle", torrent: "a" }), time)).toEqual(all(50));
   // The torrent is gone, also after a restart.
