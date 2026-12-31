@@ -119,9 +119,6 @@ interface UsageSnapshot {
   /** Owners with an import that may have landed while its space is still held, so
    * their usage may be too high. That is safe to enforce, but not to show. */
   unsettled: Set<string>;
-  /** Owners with an import under way. A file is in the library just before its
-   * history says so, and until then it counts twice. */
-  importing: Set<string>;
   usable: boolean;
   detail?: string;
   totalBytes?: number;
@@ -199,7 +196,6 @@ export function createDiskShareService(
     let holdsReadable = true;
     let library: Awaited<ReturnType<typeof readLibrary>>;
     let unsettled: Set<string> | undefined;
-    let importing = new Set<string>();
     let held = new Map<string, number>();
     // An import that lands while the library is read could count twice or not at
     // all, so read again until no held space changed in between. Both arrs save
@@ -215,9 +211,15 @@ export function createDiskShareService(
         // Space held for a download that no other figure counts yet: not listed,
         // or finished and waiting for its import.
         held = observe(asked, now => { if (now !== before) throw new Error("Held space changed"); });
+        // A file is in the library just before its history says so, and until then
+        // it counts twice. That is possible once the title is large enough.
         const late = clock() - DEFAULT_IMPORT_TIMEOUT_MS;
-        if (held.size) importing = new Set(holds.imports().flatMap(([, { files }, owner]) =>
-          files.some(([, , since, , landed]) => !landed && Date.parse(since) > late) ? [owner] : []));
+        if (held.size) for (const [, { service, title, files }, owner] of holds.imports()) {
+          const listed = library[service === "radarr" ? 2 : 1];
+          const all: { id?: number; statistics?: { sizeOnDisk?: number } }[] = listed.status === "fulfilled" ? listed.value : [];
+          const bytes = title === undefined ? Infinity : all.find(({ id }) => id === title)?.statistics?.sizeOnDisk ?? 0;
+          if (files.some(([, , since, size, landed]) => !landed && Date.parse(since) > late && bytes >= (size || 1))) settlement.add(owner);
+        }
         unsettled = settlement;
         break;
       } catch {
@@ -366,7 +368,6 @@ export function createDiskShareService(
     return {
       usable: detail === undefined,
       unsettled: unsettled ?? new Set(byUser.keys()),
-      importing,
       holdsReadable,
       ...(detail !== undefined ? { detail } : {}),
       ...(totalBytes !== undefined ? { totalBytes } : {}),
@@ -417,7 +418,7 @@ export function createDiskShareService(
           (usage?.downloadBytes ?? 0) +
           (reserved.get(actor.id) ?? 0);
         if (used + bytes > limit) {
-          if (snapshot.unsettled.has(actor.id) || snapshot.importing.has(actor.id)) throw busy();
+          if (snapshot.unsettled.has(actor.id)) throw busy();
           throw new ApiError(
             409,
             "disk_share_exceeded",
