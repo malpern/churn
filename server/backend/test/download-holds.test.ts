@@ -59,33 +59,62 @@ it.concurrent("the larger size stands when two listings were asked for at once",
   expect(holds.observe(() => "idle", 400, 350)).toEqual(new Map([["user", 90]]));
 });
 
-it("charges a torrent that two requests share once, until the last one ends", context => {
-  const holds = downloadHolds(folder(context));
+it.concurrent("two requests on one torrent become one hold, for good", context => {
+  const dir = folder(context);
+  const holds = downloadHolds(dir);
   let time = 0;
   holds.reserve("user", "old", 40, 0, () => {});
   for (; time < IDLE_RELEASE_MS; time += IDLE_STEP_MS) holds.observe(() => "idle", time);
-  holds.reserve("user", "new", 40, holds.revision("user"), () => {});
-  const evidence = { service: "radarr", downloadId: "a", files: [] } as const;
-  holds.importing("old", { ...evidence, files: [] });
-  const shared = (state: "idle" | "waiting") => (ticket: string) => ({ state, size: 40, ...(ticket === "new" ? { same: "old" } : {}) });
-  expect(holds.observe(shared("waiting"), time)).toEqual(new Map([["user", 40]]));
-  // The later request waits for the same import, and outlives the first one.
-  expect(holds.imports().map(([ticket, sent]) => [ticket, sent])).toEqual([["old", evidence], ["new", evidence]]);
+  holds.reserve("user", "new", 50, holds.revision("user"), () => {});
+  holds.reserve("other", "third", 40, 0, () => {});
+  const all = (left: number) => new Map([["user", left], ["other", 40]]);
+  expect(holds.observe(() => "waiting", time)).toEqual(new Map([["user", 90], ["other", 40]]));
+  // The first was almost overdue by itself. Each person needs the space.
+  expect(holds.observe(() => ({ state: "idle", torrent: "a" }), time)).toEqual(all(50));
+  // The torrent is gone, also after a restart.
+  expect(downloadHolds(dir).observe(() => "idle", time)).toEqual(all(50));
+  // It counts while it carries either tag.
+  expect(holds.observe(ticket => ticket === "new" ? { state: "counted", size: 60 } : "idle", time)).toEqual(new Map([["other", 40]]));
+  // One request got nothing after all; the other still needs the space.
   holds.drop("user", "old");
-  expect(holds.observe(() => "idle", time)).toEqual(new Map([["user", 40]]));
+  expect(holds.observe(() => "idle", time)).toEqual(all(60));
+  holds.release(["new"]);
+  expect(holds.observe(() => "idle", time)).toEqual(new Map([["other", 40]]));
 });
 
-it.concurrent("requests that share a torrent share its import, whichever began it", context => {
+it.concurrent("a refused later request leaves the hold it joined", context => {
   const holds = downloadHolds(folder(context));
-  const since = "2026-01-02T03:04:05.000Z";
-  const evidence = (landed: boolean): ImportEvidence => ({ service: "sonarr", downloadId: "a", files: [[1, "/1", since, 30, landed], [2, "/2", since, 70]] });
-  holds.reserve("user", "old", 100, 0, () => {});
-  holds.reserve("user", "new", 100, 1, () => {});
-  // The newer request reached qBittorrent first, and part of it has landed.
-  holds.importing("new", evidence(false));
-  holds.landed([["new", evidence(false), 30, evidence(true)]]);
-  expect(holds.observe(ticket => ({ state: "waiting", ...(ticket === "new" ? { same: "old" } : {}) }))).toEqual(new Map([["user", 70]]));
-  expect(holds.imports().map(([ticket, sent]) => [ticket, sent])).toEqual([["old", evidence(true)], ["new", evidence(true)]]);
+  for (const [index, ticket] of ["a", "b", "c"].entries()) holds.reserve("user", ticket, 40, index, () => {});
+  holds.observe(() => ({ state: "waiting", torrent: "a" }));
+  holds.drop("other", "a");
+  for (const ticket of ["b", "a"]) {
+    holds.drop("user", ticket);
+    expect(holds.observe(() => "idle")).toEqual(new Map([["user", 40]]));
+  }
+  holds.drop("user", "c");
+  expect(holds.observe(() => "idle")).toEqual(new Map());
+});
+
+it.concurrent("a joined hold knows what either import knew", context => {
+  const holds = downloadHolds(folder(context));
+  const [early, late] = ["2026-01-02T03:04:05.000Z", "2026-01-02T03:05:05.000Z"] as const;
+  const evidence = (...files: ImportEvidence["files"]): ImportEvidence => ({ service: "sonarr", downloadId: "a", files });
+  for (const [index, ticket] of ["old", "new"].entries()) holds.reserve("user", ticket, 100, index, () => {});
+  holds.importing("old", evidence([1, "/1", late], [2, "/2", late, 30]));
+  const part = evidence([1, "/1", early, 30], [3, "/3", early, 40]);
+  holds.importing("new", part);
+  holds.landed([["new", part, 30, evidence([1, "/1", early, 30, true], [3, "/3", early, 40])]]);
+  // Even a listing that was overtaken proves that they share a torrent.
+  holds.observe(() => "waiting", 300, 200);
+  expect(holds.observe(() => ({ state: "waiting", torrent: "a" }), 300, 100)).toEqual(new Map([["user", 70]]));
+  const [ticket, joined] = holds.imports()[0]!;
+  expect(ticket).toBe("old");
+  expect(joined.files.map(([id, , since, size, landed]) => [id, since, size, Boolean(landed)]).sort())
+    .toEqual([[1, early, 30, true], [2, late, 30, false], [3, early, 40, false]]);
+  // A retry under the later ticket reaches the same hold.
+  holds.importing("new", evidence([4, "/4", late, 10]));
+  expect(holds.imports()).toHaveLength(1);
+  expect(holds.imports()[0]![1].files).toHaveLength(4);
 });
 
 it.concurrent("a refused check leaves the listing unrecorded", context => {

@@ -151,22 +151,17 @@ export function observeDownloads(
     if (typeof row?.tags !== "string") continue;
     for (const ticket of requestTickets(row)) byTicket.set(ticket, [...(byTicket.get(ticket) ?? []), row]);
   }
-  const held = new Map<string, string>();
   return downloadHolds(dir).observe((ticket, owner) => {
     const own = byTicket.get(ticket);
     if (!own) return listed ? "idle" : "unknown";
-    // Two requests of one person for the same torrent need its space once.
     const idOf = (row: QbittorrentTorrent) => [row.hash, row.infohash_v1, row.infohash_v2].find(id =>
       typeof id === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(id) && !/^0+$/.test(id));
     const known = own.filter(row => ownerTagMatches(row.tags, owner) && idOf(row));
-    const same = known.map(row => `${owner} ${idOf(row)!.toLowerCase()}`);
-    const older = same.map(key => held.get(key)).find(Boolean);
-    for (const key of same) if (!held.has(key)) held.set(key, ticket);
     const torrent = known[0] && { torrent: idOf(known[0])!.toLowerCase(), sent: splitTags(known[0].tags).includes(SENT) };
     const sized = known.filter(row => typeof row.size === "number" && Number.isFinite(row.size) && row.size > 0);
     const counted = sized.find(active);
-    if (counted) return { ...torrent, state: "counted", size: counted.size!, ...(older ? { same: older } : {}) };
-    return { ...torrent, state: own.some(active) ? "waiting" : "idle", ...(sized[0] ? { size: sized[0].size! } : {}), ...(older ? { same: older } : {}) };
+    if (counted) return { ...torrent, state: "counted", size: counted.size! };
+    return { ...torrent, state: own.some(active) ? "waiting" : "idle", ...(sized[0] ? { size: sized[0].size! } : {}) };
   }, now, asked, check);
 }
 
