@@ -180,7 +180,7 @@ function scenario(confirmAt: number, pending = 1, mode = "normal") {
 		{ size: 42, infoHash: is("lateAlias") ? "c".repeat(64) : is("magnet:badV2") ? "e".repeat(64) : is("magnet:mismatch") ? PRIMARY : is("badListing") ? "xyz" : is("zeroListing") ? "0".repeat(40) : is("magnet:zeros") ? undefined : is("lost","swapped") || mode.startsWith("brief") ? undefined : mode.startsWith("magnet:") || is("incomplete", "different") ? OTHER : PRIMARY, title: "South.Park.S28E01.1080p.WEB-DL", downloadUrl: is("provisional","earlySize") ? magnet + PRIMARY + "#title" : is("fragment") ? "magnet:?dn=Example#&xt=urn:btih:" + PRIMARY : is("magnet:zeros") ? magnet + PRIMARY : is("ftp") ? "ftp://test.invalid/release" : mode.startsWith("invalidTopic:") ? "magnet:?xt=" + mode.slice(13) : mode.startsWith("magnet:conflict") ? magnet + "a".repeat(40) + "&xt=urn:btih:" + PRIMARY : is("magnet:btmh", "magnet:badV1", "magnet:split", "magnet:split-reverse") ? hybrid + hybridId : mode.startsWith("magnet:") ? magnet + OTHER : "https://prowlarr.test/1/download?link=example" },
 		{ kind: "series", arrId: 1, title: "South Park", coverage: { seasonNumbers: [28], episodeNumbers: [1] } },
 		{ client, signal: controller.signal, actor: { id: "sam", name: "Sam", isAdmin: false },
-			quota: { reserve: async (_, n) => { accounting.push(n); }, release: (_, n) => { accounting.push(-n); } },
+			quota: { reserve: async (_, n) => { accounting.push(n); return true; }, release: (_, n) => { accounting.push(-n); } },
 			deferCleanup: work => { deferred.push(work); }, monotonic: () => elapsed, pause: async ms => { elapsed += is("slow") ? 7000 : ms; } });
 	const released = () => expect(accounting).toEqual([42,-42]);
 	const quarantined = () => expect(importable()).toBe(false);

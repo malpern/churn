@@ -6,6 +6,7 @@ import path from "node:path";
 
 import type { AuthUser } from "./auth.js";
 import type { AppConfig } from "./config.js";
+import { downloadHolds } from "./download-holds.js";
 import { ApiError, UpstreamError } from "./errors.js";
 import {
   createQbittorrentClient,
@@ -29,7 +30,6 @@ export function claim(dir:string,name="import-scan") {
 	}
 }
 
-import { downloadHolds } from "./download-holds.js";
 
 function importedTicket(dir:string,row:Torrent,ticket:string) {
 	try {
@@ -38,17 +38,6 @@ function importedTicket(dir:string,row:Torrent,ticket:string) {
 		const entry=JSON.parse(readFileSync(file,"utf8"));
 		return entry.completed===true && entry.ticket===ticket;
 	} catch { return false; }
-}
-
-// SENT means dispatched, not necessarily imported.
-export function observeDownloads(dir:string,rows:Torrent[],active:(row:Torrent)=>boolean) {
-	if(!existsSync(path.join(dir,"download-holds.sqlite"))) return;
-	const queue=queueEntries(rows);
-	downloadHolds(dir).observe((ticket,owner)=>queue.some(row=>
-		(splitTags(row.tags).includes(ticket)||boundTicket(row)===ticket) &&
-		ownerTagMatches(row.tags,owner) && [row.hash,row.infohash_v1,row.infohash_v2].some(transferId) &&
-		typeof row.size==="number" && Number.isFinite(row.size) && row.size>0 &&
-		(active(row)||importedTicket(dir,row,ticket))));
 }
 
 /** Applied to every download churn sends straight to qBittorrent. */
@@ -146,8 +135,36 @@ export function ownerTagMatches(tags: string | undefined, userId: string): boole
 
 /** Implemented by the disk-share service; throws ApiError when over the limit. */
 export interface GrabQuota {
-  reserve(actor: AuthUser, bytes: number, ticket?: string): Promise<void>;
+  /** False when no limit applies, so nothing was held. */
+  reserve(actor: AuthUser, bytes: number, ticket?: string): Promise<boolean>;
   release(actorId: string, bytes: number, ticket?: string): void;
+}
+
+/** Names one submission, so its held space can be matched to its torrent. */
+const REQUEST_TAG_PREFIX = "churn-request-";
+
+/** Match held space against one complete queue listing. */
+export function observeDownloads(
+  dir: string,
+  rows: Torrent[],
+  active: (row: Torrent) => boolean,
+): void {
+  if (!Array.isArray(rows) || !existsSync(path.join(dir, "download-holds.sqlite"))) return;
+  downloadHolds(dir).observe((ticket, owner) => {
+    const own = rows.filter(row => typeof row?.tags !== "string" || splitTags(row.tags).includes(ticket) || boundTicket(row) === ticket);
+    // Unreadable tags might belong to this download, so they never count as absence.
+    if (own.length === 0) return "absent";
+    return own.some(row => typeof row?.tags === "string" && ownerTagMatches(row.tags, owner) &&
+      [row.hash, row.infohash_v1, row.infohash_v2].some(transferId) &&
+      typeof row.size === "number" && Number.isFinite(row.size) && row.size > 0 &&
+      (active(row) || importedTicket(dir, row, ticket))) ? "accounted" : "present";
+  });
+}
+
+/** True when qBittorrent said no or was never reached. A lost answer proves neither. */
+export function refusedAdd(error: unknown): boolean {
+  return error instanceof UpstreamError && (error.undelivered || error.kind === "unauthorized" ||
+    (error.kind === "http" && (error.status ?? 400) < 500 && error.status !== 408));
 }
 
 type GrabClient = Pick<ReturnType<typeof createQbittorrentClient>,
@@ -827,7 +844,7 @@ export async function grabTorrentDirect(
 
 	const magnet = /^magnet:/i.test(url);
 	const topics = magnet ? new URL(url).searchParams.getAll("xt").map(magnetTopic) : [];
-	const ticket = "churn-request-" + randomUUID();
+	const ticket = REQUEST_TAG_PREFIX + randomUUID();
 	const requestTags = [
 		DIRECT_DOWNLOAD_TAG, PENDING, mediaTag,
 		...(ownerTag ? [ownerTag] : []),
@@ -1031,8 +1048,7 @@ export async function grabTorrentDirect(
 				throw new ApiError(502, "download_unconfirmed",
 					"Churn couldn’t confirm this download. Check Downloads before trying another copy.");
 			}
-			if (error instanceof UpstreamError && (error.kind === "unauthorized" ||
-					(error.kind === "http" && (error.status ?? 400) < 500 && error.status !== 408))) throw error;
+			if (refusedAdd(error)) throw error;
 			return undefined;
     });
 		{

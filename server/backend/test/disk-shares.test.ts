@@ -288,9 +288,9 @@ describe("disk share service", () => {
       code: "disk_share_exceeded",
     } satisfies Partial<ApiError>);
 
-    await expect(service.reserve(alex, 10 * GIGABYTE)).resolves.toBeUndefined();
+    await expect(service.reserve(alex, 10 * GIGABYTE)).resolves.toBe(true);
     service.release("user-alex", 10 * GIGABYTE);
-    await expect(service.reserve(alex, 10 * GIGABYTE)).resolves.toBeUndefined();
+    await expect(service.reserve(alex, 10 * GIGABYTE)).resolves.toBe(true);
     service.release("user-alex", 10 * GIGABYTE);
     expect(warnings).toEqual([]);
   });
@@ -308,10 +308,10 @@ describe("disk share service", () => {
 
     await expect(
       service.reserve(actor("admin-id", true), 10 * GIGABYTE),
-    ).resolves.toBeUndefined();
+    ).resolves.toBe(false);
     await expect(
       service.reserve(actor("user-a"), 10 * GIGABYTE),
-    ).resolves.toBeUndefined();
+    ).resolves.toBe(false);
     const summary = await service.summary(actor("user-a"));
     expect(summary.enabled).toBe(false);
     expect(summary.limitBytes).toBeNull();
@@ -356,7 +356,7 @@ describe("disk share service", () => {
 
     await expect(
       service.reserve(actor("user-a"), 10 * GIGABYTE),
-    ).resolves.toBeUndefined();
+    ).resolves.toBe(false);
     const summary = await service.summary(actor("user-a"));
     expect(summary.state).toBe("unavailable");
     expect(summary.detail).toBe("Could not read qBittorrent downloads");
@@ -482,10 +482,14 @@ it.concurrent("holds a real grab across service restarts and racing snapshots", 
   const service = (read: () => Promise<number>) => createDiskShareService({
     config, attribution: createMediaAttributionStore({ stateDir: dir }),
     profiles: () => [profile("p", user.id)], onWarning: () => {},
-    readUsage: async () => ({
-      usable: true, totalBytes: 100, downloading: new Set<string>(),
-      byUser: new Map([[user.id, { libraryBytes: 0, downloadBytes: await read(), titles: [] }]]),
-    }),
+    sources: {
+      disk: async () => ({ diskSpace: [{ path: "/data", totalSpace: 100, freeSpace: 100 }], rootFolders: [{ path: "/data/media", accessible: true }] }),
+      series: async () => [], movies: async () => [],
+      torrents: async () => {
+        const size = await read();
+        return size ? [{ hash: "b".repeat(40), size, progress: 0.5, state: "downloading", tags: mediaOwnerTag(user.id) }] : [];
+      },
+    },
   });
   const a = service(async () => 0);
   await a.setEnabled(true);
