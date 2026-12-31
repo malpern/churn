@@ -16,7 +16,7 @@ import {
   parseMediaDownloadTag,
   type GrabQuota,
 } from "./direct-grab.js";
-import { settleImports, type ImportHistory } from "./direct-import.js";
+import { libraryFileIds, settleImports, type ImportHistory } from "./direct-import.js";
 import { downloadHolds, hasHolds } from "./download-holds.js";
 import { ApiError } from "./errors.js";
 import type { MediaAttributionStore } from "./media-attribution.js";
@@ -101,6 +101,7 @@ export interface UsageSources {
   movies: ReturnType<typeof createArrClient>["listMovies"];
   torrents: ReturnType<typeof createQbittorrentClient>["getTorrents"];
   history: ImportHistory;
+  fileIds: (target: Parameters<typeof libraryFileIds>[1]) => ReturnType<typeof libraryFileIds>;
   now: () => number;
   /** Asks Sonarr or Radarr to scan the folder of a finished download. */
   scan: (service: "sonarr" | "radarr", command: Record<string, unknown> & { name: string }) => Promise<unknown>;
@@ -189,6 +190,8 @@ export function createDiskShareService(
     ]);
     const history = sources.history ?? ((service, since) =>
       (service === "radarr" ? radarr : sonarr).getImportsSince(since));
+    const fileIds = sources.fileIds ?? ((target) =>
+      libraryFileIds((service) => service === "radarr" ? radarr : sonarr, target));
     const holds = downloadHolds(config.stateDir);
     const observe = (asked: number, check?: (generation: number) => void) => observeDownloads(config.stateDir,
       library[3].status === "fulfilled" ? library[3].value : undefined, isActiveTorrent, clock(), asked, check);
@@ -212,13 +215,14 @@ export function createDiskShareService(
         // or finished and waiting for its import.
         held = observe(asked, now => { if (now !== before) throw new Error("Held space changed"); });
         // A file is in the library just before its history says so, and until then
-        // it counts twice. That is possible once the title is large enough. If the
-        // history never says so, nobody can tell until the hold idles out.
-        if (held.size) for (const [, { service, title, files }, owner] of holds.imports()) {
-          const listed = library[service === "radarr" ? 2 : 1];
-          const all: { id?: number; statistics?: { sizeOnDisk?: number } }[] = listed.status === "fulfilled" ? listed.value : [];
-          const bytes = title === undefined ? Infinity : all.find(({ id }) => id === title)?.statistics?.sizeOnDisk ?? 0;
-          if (files.some(([, , , size, landed]) => !landed && bytes >= (size || 1))) settlement.add(owner);
+        // it counts twice. If the history never says so, nobody can tell until the
+        // hold idles out. Read after the sizes, so an unchanged file is not in them.
+        if (held.size) for (const [, { service, title, before = [], files }, owner] of holds.imports()) {
+          const pending = files.filter((file) => !file[4]).map(([id]) => id);
+          const now = title === undefined || pending.length === 0 ? undefined
+            : await fileIds({ service, arrId: title, episodeIds: pending }).catch(() => undefined);
+          const had = new Map(before);
+          if (pending.some((id) => !now || (now.get(id) !== undefined && now.get(id) !== had.get(id)))) settlement.add(owner);
         }
         unsettled = settlement;
         break;

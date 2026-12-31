@@ -26,14 +26,14 @@ for (const operation of ["drop", "removal", "import", "partial import"]) {
     b.drop("other", "first");
     expect(b.revision("user")).toBe(stale);
     expect(() => b.reserve("user", "second", 8, stale, () => { throw new Error("over limit"); })).toThrow("over limit");
-    const evidence: ImportEvidence = { service: "radarr", downloadId: "a", files: [[7, "/7", "2026-01-02T03:04:05Z", 2]] };
+    const evidence: ImportEvidence = { service: "radarr", downloadId: "a", files: [[7, "/7", "2026-01-02T03:04:05Z", 2], [7, "/7b", "2026-01-02T03:04:05Z", 40]] };
     a.importing("first", evidence);
     // Remembering an import, or settling other evidence, changes no usage.
-    a.landed([["first", { ...evidence, downloadId: "b" }], ["first", { ...evidence, downloadId: "b" }, 1]]);
+    a.landed([["first", { ...evidence, downloadId: "b" }, evidence.files], ["first", { ...evidence, service: "sonarr" }, evidence.files], ["first", evidence, []]]);
     expect(b.revision("user")).toBe(stale);
     if (operation === "drop") a.drop("user", "first");
     else if (operation === "removal") a.release(["first"]);
-    else a.landed([operation === "import" ? ["first", evidence] : ["first", evidence, 2]]);
+    else a.landed([operation === "import" ? ["first", evidence, evidence.files] : ["first", evidence, evidence.files.slice(0, 1)]]);
     expect(add("second", stale)).toBe(false);
     expect(a.observe(() => "waiting", NOW)).toEqual(new Map([...(operation === "partial import" ? [["user", 40]] as const : []), ["other", 1]]));
     expect(add("second", b.revision("user"))).toBe(true);
@@ -107,7 +107,7 @@ it.concurrent("a joined hold knows what either import knew", context => {
   holds.importing("old", evidence([1, "/1", late], [2, "/2", late, 30]));
   const part = evidence([1, "/1", early, 30], [3, "/3", early, 40]);
   holds.importing("new", part);
-  holds.landed([["new", part, 30, evidence([1, "/1", early, 30, true], [3, "/3", early, 40])]]);
+  holds.landed([["new", part, part.files.slice(0, 1)]]);
   // Even a listing that was overtaken proves that they share a torrent.
   holds.observe(() => "waiting", 300, 200);
   expect(holds.observe(() => ({ state: "waiting", torrent: "a" }), 300, 100)).toEqual(new Map([["user", 70]]));
