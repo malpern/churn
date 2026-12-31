@@ -12,12 +12,13 @@ for (const operation of ["release", "observe"]) {
     const a = downloadHolds(dir);
     const ticket = randomUUID();
     const owner = "user";
-    const add = (id: string) => a.reserve(owner, id, 42, a.revision(), () => {});
+    const add = (id: string) => a.reserve(owner, id, 42, a.revision(owner), () => {});
     expect(add(ticket)).toBe(true);
     const b = downloadHolds(dir);
-    const stale = b.revision();
+    const stale = b.revision(owner);
+    b.reserve("other", randomUUID(), 1, b.revision("other"), () => {});
     b.drop("other", ticket);
-    expect(b.revision()).toBe(stale);
+    expect(b.revision(owner)).toBe(stale);
     expect(() => b.reserve(owner, randomUUID(), 8, stale, held => {
       expect(held).toBe(42);
       throw new Error("over limit");
@@ -26,6 +27,6 @@ for (const operation of ["release", "observe"]) {
     else a.observe((id, user) => id === ticket && user === owner);
     expect(b.reserve(owner, randomUUID(), 8, stale, () => {})).toBe(false);
     a.drop(owner, ticket);
-    expect(b.reserve(owner, randomUUID(), 8, b.revision(), held => expect(held).toBe(0))).toBe(true);
+    expect(b.reserve(owner, randomUUID(), 8, b.revision(owner), held => expect(held).toBe(0))).toBe(true);
   });
 }

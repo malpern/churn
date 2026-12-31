@@ -88,6 +88,7 @@ export interface DiskShareServiceOptions {
   config: AppConfig;
   attribution: MediaAttributionStore;
   profiles: () => ProfileRecord[];
+  readUsage?: () => Promise<UsageSnapshot>;
   onWarning: (message: string) => void;
 }
 
@@ -254,6 +255,10 @@ export function createDiskShareService(
 
     const downloading = new Set<string>();
     if (torrents.status === "fulfilled") {
+      holds.observe((ticket, owner) => torrents.value.some(row =>
+        row.tags?.split(",").some(tag => tag.trim() === ticket) && ownerTagMatches(row.tags, owner) &&
+        [row.hash, row.infohash_v1, row.infohash_v2].some(id => id && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(id) && !/^0+$/.test(id)) &&
+        bytesOf(row.size) > 0 && isActiveTorrent(row)));
       for (const torrent of torrents.value) {
         if (isActiveTorrent(torrent)) {
           const active = parseMediaDownloadTag(torrent.tags);
@@ -307,8 +312,8 @@ export function createDiskShareService(
       return;
     }
     for (let attempt = 0; attempt < 5; attempt++) {
-      const revision = holds.revision();
-      const snapshot = await loadSnapshot();
+      const revision = holds.revision(actor.id);
+      const snapshot = await (options.readUsage ?? loadSnapshot)();
       if (!snapshot.usable) {
         warnOnce(
           `Disk share check skipped (${snapshot.detail ?? "usage is unavailable"}); allowing the download`,

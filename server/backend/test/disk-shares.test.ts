@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { rmSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -13,6 +13,7 @@ import {
   type DiskShareSettings,
 } from "../src/disk-shares.js";
 import {
+  grabTorrentDirect,
   hasOwnerTag,
   mediaOwnerTag,
   ownerTagMatches,
@@ -471,4 +472,45 @@ describe("delete suggestions", () => {
     expect((await service.suggestions(actor("user-a"))).items).toEqual([]);
     expect(requests).toEqual([]);
   });
+});
+
+it.concurrent("holds a real grab across service restarts and racing snapshots", async ({ onTestFinished }) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "churn-usage-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const config = makeConfig(dir);
+  const user = actor("alex");
+  const service = (read: () => Promise<number>) => createDiskShareService({
+    config, attribution: createMediaAttributionStore({ stateDir: dir }),
+    profiles: () => [profile("p", user.id)], onWarning: () => {},
+    readUsage: async () => ({
+      usable: true, totalBytes: 100, downloading: new Set<string>(),
+      byUser: new Map([[user.id, { libraryBytes: 0, downloadBytes: await read(), titles: [] }]]),
+    }),
+  });
+  const a = service(async () => 0);
+  await a.setEnabled(true);
+  let tags: string[] = [];
+  const client = {
+    getTorrents: async () => [], getDefaultSavePath: async () => "/data",
+    ensureCategory: async () => {}, addTags: async () => {},
+    addTorrent: async (input: { tags?: string[] }) => {
+      tags = input.tags ?? [];
+      return { added: 0, pending: 1, failed: 0, torrentIds: [] };
+    },
+  };
+  await grabTorrentDirect(config, { size: 80, downloadUrl: "https://q.test/file" },
+    { kind: "movie", arrId: 7, title: "Dune", libraryPath: "/data/media/movies/Dune" },
+    { actor: user, quota: a, client });
+  const ticket = tags.find(t => t.startsWith("churn-request-"));
+  expect(ticket).toBeDefined();
+  const restart = service(async () => 0);
+  await expect(restart.reserve(user, 30, crypto.randomUUID())).rejects.toMatchObject({ code: "disk_share_exceeded" });
+  let reads = 0;
+  const b = service(async () => {
+    if (reads++ > 0) return 80;
+    a.release(user.id, 80, ticket);
+    return 0;
+  });
+  await expect(b.reserve(user, 30, crypto.randomUUID())).rejects.toMatchObject({ code: "disk_share_exceeded" });
+  expect(reads).toBe(2);
 });

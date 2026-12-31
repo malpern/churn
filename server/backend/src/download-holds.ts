@@ -15,8 +15,7 @@ export function downloadHolds(dir: string) {
         PRAGMA busy_timeout=500;
         BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS holds(ticket TEXT PRIMARY KEY, owner TEXT NOT NULL, bytes INTEGER NOT NULL CHECK(bytes>0));
-        CREATE TABLE IF NOT EXISTS revision(id INTEGER PRIMARY KEY, value INTEGER NOT NULL);
-        INSERT OR IGNORE INTO revision VALUES(1,0);
+        CREATE TABLE IF NOT EXISTS revision(owner TEXT PRIMARY KEY, value INTEGER NOT NULL);
       `);
       const result = fn(db);
       db.exec("COMMIT");
@@ -26,25 +25,28 @@ export function downloadHolds(dir: string) {
     }
   }
 
-  const version = (db: DatabaseSync) => Number(db.prepare("SELECT value FROM revision WHERE id=1").get()!.value);
-  const changed = (db: DatabaseSync) => db.exec("UPDATE revision SET value=value+1 WHERE id=1");
+  const version = (db: DatabaseSync, owner: string) =>
+    Number(db.prepare("SELECT value FROM revision WHERE owner=?").get(owner)?.value ?? 0);
+  const changed = (db: DatabaseSync, owner: string) => db.prepare(
+    "INSERT INTO revision VALUES(?,1) ON CONFLICT(owner) DO UPDATE SET value=value+1",
+  ).run(owner);
   return {
-    revision: () => transaction(version),
+    revision: (owner: string) => transaction(db => version(db, owner)),
     reserve(owner: string, ticket: string | undefined, bytes: number, expected: number, check: (held: number) => void) {
       return transaction(db => {
-        if (version(db) !== expected) return false;
+        if (version(db, owner) !== expected) return false;
         const row = db.prepare("SELECT COALESCE(SUM(bytes),0) AS held FROM holds WHERE owner=?").get(owner)!;
         check(Number(row.held));
         if (ticket !== undefined) {
           db.prepare("INSERT INTO holds VALUES(?,?,?)").run(ticket, owner, bytes);
-          changed(db);
+          changed(db, owner);
         }
         return true;
       });
     },
     drop(owner: string, ticket: string) {
       transaction(db => {
-        if (db.prepare("DELETE FROM holds WHERE ticket=? AND owner=?").run(ticket, owner).changes) changed(db);
+        if (db.prepare("DELETE FROM holds WHERE ticket=? AND owner=?").run(ticket, owner).changes) changed(db, owner);
       });
     },
     observe(accounted: (ticket: string, owner: string) => boolean) {
@@ -53,7 +55,7 @@ export function downloadHolds(dir: string) {
         for (const row of db.prepare("SELECT ticket,owner FROM holds").all()) {
           if (accounted(String(row.ticket), String(row.owner))) {
             remove.run(row.ticket!);
-            changed(db);
+            changed(db, String(row.owner));
           }
         }
       });

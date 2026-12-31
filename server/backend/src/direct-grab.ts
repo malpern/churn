@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 
 import type { AuthUser } from "./auth.js";
@@ -111,7 +111,11 @@ export interface GrabQuota {
   release(actorId: string, bytes: number, ticket?: string): void;
 }
 
+type GrabClient = Pick<ReturnType<typeof createQbittorrentClient>,
+  "getDefaultSavePath" | "ensureCategory" | "getTorrents" | "addTorrent" | "addTags">;
+
 export interface DirectGrabOptions {
+  client?: GrabClient;
   actor?: AuthUser;
   quota?: GrabQuota;
 }
@@ -274,7 +278,7 @@ export async function grabTorrentDirect(
     );
   }
 
-  const client = createQbittorrentClient(config.qbittorrent, config.requestTimeoutMs);
+  const client = options.client ?? createQbittorrentClient(config.qbittorrent, config.requestTimeoutMs);
   const category = directDownloadCategory(target.kind);
   const savePath = await resolveDownloadPath(client, category);
   const mediaTag = mediaDownloadTag(target.kind, target.arrId);
@@ -291,8 +295,10 @@ export async function grabTorrentDirect(
   }
 
   const bytes = release.size ?? 0;
+  const ticket = options.quota && options.actor && !options.actor.isAdmin && bytes > 0
+    ? "churn-request-" + randomUUID() : undefined;
   if (options.quota && options.actor) {
-    await options.quota.reserve(options.actor, bytes);
+    await options.quota.reserve(options.actor, bytes, ticket);
   }
   try {
     // qBittorrent creates a missing category on add as well; creating it
@@ -308,6 +314,7 @@ export async function grabTorrentDirect(
         mediaTag,
         ...(ownerTag ? [ownerTag] : []),
         ...(coversTag ? [coversTag] : []),
+        ...(ticket ? [ticket] : []),
       ],
       // The torrent downloads and seeds in the download folder, like an arr
       // grab. Once it finishes, churn has the arr import a copy into the
@@ -317,6 +324,12 @@ export async function grabTorrentDirect(
       autoTMM: false,
     });
   } catch (error) {
+    // A lost response may still result in a charge. Release only on explicit rejection.
+    if (ticket && options.actor && error instanceof UpstreamError &&
+        (error.kind === "unauthorized" || (error.kind === "http" &&
+          (error.status ?? 400) < 500 && error.status !== 408))) {
+      options.quota?.release(options.actor.id, bytes, ticket);
+    }
     // qBittorrent reports a duplicate add as a failure. Re-check after the
     // failed add so a double click still behaves like the first click.
     const current = await findExistingTorrent(client, release, true);
@@ -329,10 +342,7 @@ export async function grabTorrentDirect(
       };
     }
     throw directGrabError(error);
-  } finally {
-    if (options.quota && options.actor) {
-      options.quota.release(options.actor.id, bytes);
-    }
+
   }
 
   return {
@@ -396,7 +406,7 @@ async function resolveDownloadPath(
 }
 
 async function findExistingTorrent(
-  client: ReturnType<typeof createQbittorrentClient>,
+  client: GrabClient,
   release: DirectReleaseSource,
   allowTitleMatch: boolean,
 ): Promise<QbittorrentTorrent | undefined> {
@@ -434,7 +444,7 @@ function normalizeTitle(value: string | undefined): string {
 }
 
 async function tagExistingTorrent(
-  client: ReturnType<typeof createQbittorrentClient>,
+  client: GrabClient,
   torrent: QbittorrentTorrent,
   tags: string[],
 ): Promise<void> {
