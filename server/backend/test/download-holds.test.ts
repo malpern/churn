@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
-import { IDLE_RELEASE_MS, IDLE_STEP_MS, downloadHolds } from "../src/download-holds.js";
+import { IDLE_RELEASE_MS, IDLE_STEP_MS, downloadHolds, type HoldState } from "../src/download-holds.js";
 
 function folder(context: { onTestFinished: (done: () => void) => void }): string {
   const dir = mkdtempSync(path.join(tmpdir(), "quota-"));
@@ -36,7 +36,7 @@ it("returns held space only after a full day idle in the listings", context => {
   const holds = downloadHolds(dir);
   holds.reserve("user", "ticket", 42, 0, () => {});
   let time = 1_000;
-  const see = (sighting: "waiting" | "idle" | "counted" | "unknown") => holds.observe(() => sighting, time).get("user") ?? 0;
+  const see = (sighting: HoldState) => holds.observe(() => sighting, time).get("user") ?? 0;
   const steps = IDLE_RELEASE_MS / IDLE_STEP_MS;
   const idle = (count: number) => {
     for (let step = 0; step < count; step++) {
