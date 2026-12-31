@@ -410,7 +410,8 @@ export async function grabTorrentDirect(
     });
   } catch (error) {
     // After a lost answer the hold stays until its outcome is known (download-holds.ts).
-    if (ticket && options.actor && refusedAdd(error)) {
+    const refused = refusedAdd(error);
+    if (ticket && options.actor && refused) {
       options.quota?.release(options.actor.id, bytes, ticket);
     }
     // qBittorrent reports a duplicate add as a failure. Re-check after the
@@ -419,7 +420,7 @@ export async function grabTorrentDirect(
     if (current) {
       // A hash can be in the queue only once, so this torrent stands for the
       // request. A title alone proves nothing.
-      const same = ticket && options.actor &&
+      const same = ticket && !refused && options.actor &&
         [current.hash, current.infohash_v1, current.infohash_v2].map(normalizeInfoHash).includes(normalizeInfoHash(release.infoHash) || "none");
       // Somebody else's download is charged to them. Any other keeps this hold.
       const theirs = same && hasOwnerTag(current.tags) && !ownerTagMatches(current.tags, options.actor!.id);

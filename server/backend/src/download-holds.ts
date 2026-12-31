@@ -32,6 +32,8 @@ export interface ImportEvidence {
   downloadId: string;
   /** The movie or series, as the library lists it. */
   title?: number;
+  /** The library file each movie or episode had before, if any. */
+  before?: [id: number, file: number | null][];
   /** Every movie or episode it should import, from which file, when that was first
    * asked for (earlier imports do not count), the size of the file, and whether
    * the history has shown it: a later answer may leave it out. */
@@ -47,7 +49,8 @@ function union(prior: ImportEvidence, next: ImportEvidence): ImportEvidence {
     const other = files.get(key);
     files.set(key, [id, source, other && other[2] < since ? other[2] : since, other?.[3] ?? size, landed || other?.[4]]);
   }
-  return { ...next, files: [...files.values()] };
+  const before = [...new Map([...next.before ?? [], ...prior.before ?? []])];
+  return { ...next, ...(before.length ? { before } : {}), files: [...files.values()] };
 }
 
 /** Reading must not create the file: most installs never hold anything. */
@@ -86,13 +89,12 @@ export function downloadHolds(dir: string) {
   /** Requests of one person that ended up on one torrent share one hold. */
   const holdOf = (db: DatabaseSync, ticket: string) =>
     String(db.prepare("SELECT hold FROM joined WHERE ticket=?").get(ticket)?.hold ?? ticket);
-  /** Ends a hold with all its requests, unless its import is not `seen` any more. */
-  const end = (db: DatabaseSync, hold: string, seen?: string) => {
-    const owner = db.prepare("DELETE FROM holds WHERE ticket=?1 AND (?2 IS NULL OR import=?2) RETURNING owner").get(hold, seen ?? null)?.owner;
-    if (owner === undefined) return false;
+  /** Ends a hold with all its requests. */
+  const end = (db: DatabaseSync, hold: string) => {
+    const owner = db.prepare("DELETE FROM holds WHERE ticket=? RETURNING owner").get(hold)?.owner;
+    if (owner === undefined) return;
     db.prepare("DELETE FROM joined WHERE hold=?").run(hold);
     changed(db, String(owner));
-    return true;
   };
   const total = (db: DatabaseSync) => Number(db.prepare("SELECT total(value) AS sum FROM revision").get()!.sum);
   return {
@@ -140,32 +142,38 @@ export function downloadHolds(dir: string) {
     /** Every import whose space is still held, read once however many torrents seed. */
     imports: () => transaction(db => db.prepare("SELECT ticket,import,owner FROM holds WHERE import IS NOT NULL").all()
       .map(row => [String(row.ticket), JSON.parse(String(row.import)) as ImportEvidence, String(row.owner)] as const)),
-    /** The library's own size replaces the held space, of the whole download or of
-     * the `bytes` that landed so far, `now` known. Does nothing when another
-     * attempt was remembered since the evidence was read.
-     * Returns the owners with another attempt. */
-    landed(imports: Iterable<readonly [ticket: string, evidence: ImportEvidence, bytes?: number, now?: ImportEvidence]>): string[] {
+    /** The library's own size replaces the held space of the `files` that landed.
+     * Each reading adds to what is known by now, since another may have ended, or
+     * another attempt begun, while it was made. Returns the owners for whom a
+     * landed file has no known size. */
+    landed(imports: Iterable<readonly [ticket: string, evidence: ImportEvidence, files: ImportEvidence["files"]]>): string[] {
       return transaction(db => {
-        const retried: string[] = [];
-        for (const [ticket, evidence, bytes, now] of imports) {
-          const seen = JSON.stringify(evidence);
-          if (bytes === undefined ? end(db, ticket, seen) : false) {
-            db.prepare("INSERT OR REPLACE INTO landed(torrent) VALUES(?)").run(evidence.downloadId);
+        const unsized: string[] = [];
+        for (const [ticket, { service, downloadId }, arrived] of imports) {
+          const row = db.prepare("SELECT owner,import,landed FROM holds WHERE ticket=? AND import IS NOT NULL").get(ticket);
+          const now = row && JSON.parse(String(row.import)) as ImportEvidence;
+          if (!now || now.service !== service || now.downloadId !== downloadId) continue;
+          for (const file of now.files) {
+            if (arrived.some(([id, source]) => id === file[0] && source === file[1])) file[4] = true;
+          }
+          const landed = now.files.filter(file => file[4]);
+          if (landed.length === now.files.length) {
+            end(db, ticket);
+            db.prepare("INSERT OR REPLACE INTO landed(torrent) VALUES(?)").run(downloadId);
             continue;
           }
-          const owner = bytes === undefined ? undefined
-            : db.prepare("UPDATE holds SET landed=max(landed,?1), import=?2 WHERE ticket=?3 AND import=?4 AND (landed<?1 OR import<>?2) RETURNING owner")
-              .get(bytes, JSON.stringify(now ?? evidence), ticket, seen)?.owner;
-          if (owner !== undefined) {
-            changed(db, String(owner));
-          } else {
-            const other = db.prepare("SELECT owner FROM holds WHERE ticket=? AND import<>?").get(ticket, seen);
-            if (other) retried.push(String(other.owner));
-          }
+          // One file can hold several episodes.
+          const sizes = [...new Map(landed.map(([, source, , size]) => [source, size])).values()];
+          if (sizes.some(size => !size)) unsized.push(String(row.owner));
+          const bytes = Math.max(Number(row.landed), sizes.reduce<number>((sum, size) => sum + (size ?? 0), 0));
+          const known = JSON.stringify(now);
+          if (known === row.import && bytes === row.landed) continue;
+          db.prepare("UPDATE holds SET landed=?, import=? WHERE ticket=?").run(bytes, known, ticket);
+          changed(db, String(row.owner));
         }
         // Only a request made around the time of the import needs this.
         db.exec("DELETE FROM landed WHERE id <= (SELECT max(id) FROM landed) - 1000");
-        return retried;
+        return unsized;
       });
     },
     /** qBittorrent confirmed that these downloads are gone. */
