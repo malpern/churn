@@ -8,7 +8,7 @@ import {
   parseMediaDownloadTag,
   requestTicket,
 } from "./direct-grab.js";
-import { downloadHolds, IMPORT_RELEASE_MS } from "./download-holds.js";
+import { downloadHolds, hasHolds } from "./download-holds.js";
 import { isCompletedTorrent } from "./download-import.js";
 import {
   createQbittorrentClient,
@@ -175,6 +175,34 @@ export function importLanded(
   return true;
 }
 
+/**
+ * Return the space held for every import the library already shows. It works
+ * from the evidence saved with each hold, so a restart or a failed write only
+ * delays it. `seen` adds tickets whose files were there earlier, in case they
+ * have been deleted since.
+ */
+export async function settleImports(
+  dir: string,
+  fileIds: DirectImporterDeps["fileIds"],
+  seen: Iterable<string> = [],
+): Promise<void> {
+  if (!hasHolds(dir)) {
+    return;
+  }
+  const holds = downloadHolds(dir);
+  const landed = new Set(seen);
+  await Promise.all(holds.imports().map(async ([ticket, sent]) => {
+    const before = new Map(sent.before.map(([id, fileId]) => [id, fileId ?? undefined]));
+    const after = await fileIds(sent).catch(() => undefined);
+    if (after && importLanded(before, after)) {
+      landed.add(ticket);
+    }
+  }));
+  if (landed.size > 0) {
+    holds.landed(landed);
+  }
+}
+
 export function createDirectImporter(
   config: AppConfig,
   options: DirectImporterOptions = {},
@@ -202,7 +230,6 @@ export function createDirectImporter(
         await follow(hash, torrent, state);
         continue;
       }
-      await settle(torrent);
       if (!awaitsDirectImport(torrent) || starts >= STARTS_PER_POLL) {
         continue;
       }
@@ -218,32 +245,9 @@ export function createDirectImporter(
         states.delete(hash);
       }
     }
-  }
-
-  /**
-   * Return the space held for an import once the library shows its files. What
-   * `follow` saw stays true if the files are deleted before a failed write is
-   * retried. After a restart the saved evidence answers instead.
-   */
-  async function settle(torrent: QbittorrentTorrent): Promise<void> {
-    const ticket = requestTicket(torrent);
-    if (!ticket || !(landed.has(ticket) || splitTags(torrent.tags).includes(DIRECT_IMPORTED_TAG))) {
-      return;
-    }
     try {
-      const holds = downloadHolds(config.stateDir);
-      if (!landed.has(ticket)) {
-        const sent = holds.evidence(ticket);
-        if (!sent) {
-          return;
-        }
-        const before = new Map(sent.before.map(([id, fileId]) => [id, fileId ?? undefined]));
-        if (!importLanded(before, await deps.fileIds(sent)) && now() - sent.sentAt < IMPORT_RELEASE_MS) {
-          return;
-        }
-      }
-      holds.landed(ticket);
-      landed.delete(ticket);
+      await settleImports(config.stateDir, deps.fileIds, landed);
+      landed.clear();
     } catch (error) {
       log(`direct import: could not settle held space yet: ${errorMessage(error)}`);
     }
@@ -316,7 +320,6 @@ export function createDirectImporter(
         downloadHolds(config.stateDir).importing(ticket, {
           ...target,
           before: [...before].map(([id, fileId]) => [id, fileId ?? null]),
-          sentAt: now(),
         });
       }
       // Tag first: if churn stops between sending the import and tagging it,
@@ -407,7 +410,6 @@ export function createDirectImporter(
         const ticket = requestTicket(torrent);
         if (ticket) {
           landed.add(ticket);
-          await settle(torrent);
         }
         return;
       }
@@ -467,9 +469,32 @@ export function completedNames(files: QbittorrentTorrentFile[]): string[] {
     .map(file => file.name ?? "");
 }
 
+/** Reads which library files a title has now. */
+export function libraryFileIds(config: AppConfig, timeoutMs = config.requestTimeoutMs): DirectImporterDeps["fileIds"] {
+  const arr = (service: ArrServiceId) => createArrClient(service, config.services[service], timeoutMs);
+  return async (target) => {
+    const ids: DirectImportFileIds = new Map();
+    if (target.service === "radarr") {
+      const movie = await arr("radarr").getMovie(target.arrId);
+      ids.set(target.arrId, movie.hasFile ? (movie.movieFile?.id ?? -1) : undefined);
+      return ids;
+    }
+    const wanted = new Set(target.episodeIds);
+    for (const episode of await arr("sonarr").getEpisodes(target.arrId)) {
+      if (typeof episode.id === "number" && wanted.has(episode.id)) {
+        ids.set(
+          episode.id,
+          episode.hasFile ? (episode.episodeFileId ?? -1) : undefined,
+        );
+      }
+    }
+    return ids;
+  };
+}
+
 function defaultDeps(config: AppConfig): DirectImporterDeps {
-  const arr = (service: ArrServiceId) =>
-    createArrClient(service, config.services[service], Math.max(config.requestTimeoutMs, 10_000));
+  const timeoutMs = Math.max(config.requestTimeoutMs, 10_000);
+  const arr = (service: ArrServiceId) => createArrClient(service, config.services[service], timeoutMs);
   const qbittorrent = () => createQbittorrentClient(config.qbittorrent, config.requestTimeoutMs);
   return {
     fileNames: async hash => completedNames(await qbittorrent().getTorrentFiles(hash)),
@@ -483,24 +508,7 @@ function defaultDeps(config: AppConfig): DirectImporterDeps {
         files,
       })) as ServarrCommand,
     command: (service, id) => arr(service).getCommand(id),
-    fileIds: async (target) => {
-      const ids: DirectImportFileIds = new Map();
-      if (target.service === "radarr") {
-        const movie = await arr("radarr").getMovie(target.arrId);
-        ids.set(target.arrId, movie.hasFile ? (movie.movieFile?.id ?? -1) : undefined);
-        return ids;
-      }
-      const wanted = new Set(target.episodeIds);
-      for (const episode of await arr("sonarr").getEpisodes(target.arrId)) {
-        if (typeof episode.id === "number" && wanted.has(episode.id)) {
-          ids.set(
-            episode.id,
-            episode.hasFile ? (episode.episodeFileId ?? -1) : undefined,
-          );
-        }
-      }
-      return ids;
-    },
+    fileIds: libraryFileIds(config, timeoutMs),
     addTags: (hash, tags) => qbittorrent().addTags([hash], tags),
     removeTags: (hash, tags) => qbittorrent().removeTags([hash], tags),
   };

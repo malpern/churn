@@ -1,16 +1,19 @@
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 
-/** How long a held download must stay out of every queue listing before its
- * space is returned. One missing listing never proves that an add was refused.
- * A download that appears later still counts through its owner tag. */
-export const ABSENT_RELEASE_MS = 24 * 60 * 60_000;
+/** How long a held download may be idle in every queue listing before its space
+ * is returned. One listing never proves that an add was refused or an import
+ * failed. The limit also ends holds whose import failed for good or whose result
+ * was missed, so a seeding torrent cannot charge its owner forever. Later
+ * progress still counts, through the owner tag or the library. */
+export const IDLE_RELEASE_MS = 24 * 60 * 60_000;
 
 /** What one complete queue listing says about a held download. "counted" means
- * the same listing already charges its size to the owner as an active torrent. */
-export type HoldSighting = "counted" | "present" | "absent";
+ * the same listing already charges its size to the owner as an active torrent;
+ * "idle" that it is missing or no longer downloading. */
+export type HoldSighting = "counted" | "waiting" | "idle";
 
 /** What a sent import should change, kept so a restart can still recognise it. */
 export interface ImportEvidence {
@@ -19,13 +22,10 @@ export interface ImportEvidence {
   episodeIds: number[];
   /** Library file per movie or episode before the import; null when it had none. */
   before: [id: number, fileId: number | null][];
-  /** When it was sent, in epoch milliseconds. */
-  sentAt: number;
 }
 
-/** No import is still running this long after it was sent. Without this limit, a
- * result missed during a restart would charge its owner for as long as it seeds. */
-export const IMPORT_RELEASE_MS = 24 * 60 * 60_000;
+/** Reading must not create the file: most installs never hold anything. */
+export const hasHolds = (dir: string) => existsSync(path.join(dir, "download-holds.sqlite"));
 
 /** A change between reading queue usage and spending the remaining space
  * invalidates the snapshot. Never wait on network I/O inside a transaction. */
@@ -38,7 +38,7 @@ export function downloadHolds(dir: string) {
       db.exec(`
         PRAGMA busy_timeout=500;
         BEGIN IMMEDIATE;
-        CREATE TABLE IF NOT EXISTS holds(ticket TEXT PRIMARY KEY, owner TEXT NOT NULL, bytes INTEGER NOT NULL CHECK(bytes>0), absent INTEGER, import TEXT);
+        CREATE TABLE IF NOT EXISTS holds(ticket TEXT PRIMARY KEY, owner TEXT NOT NULL, bytes INTEGER NOT NULL CHECK(bytes>0), idle INTEGER, import TEXT);
         CREATE TABLE IF NOT EXISTS revision(owner TEXT PRIMARY KEY, value INTEGER NOT NULL);
       `);
       const result = fn(db);
@@ -78,17 +78,16 @@ export function downloadHolds(dir: string) {
         db.prepare("UPDATE holds SET import=? WHERE ticket=?").run(JSON.stringify(evidence), ticket);
       });
     },
-    evidence: (ticket: string) => transaction(db => {
-      const saved = db.prepare("SELECT import FROM holds WHERE ticket=?").get(ticket)?.import;
-      return typeof saved === "string" ? JSON.parse(saved) as ImportEvidence : undefined;
-    }),
+    /** Every import whose space is still held, read once however many torrents seed. */
+    imports: () => transaction(db => db.prepare("SELECT ticket,import FROM holds WHERE import IS NOT NULL").all()
+      .map(row => [String(row.ticket), JSON.parse(String(row.import)) as ImportEvidence] as const)),
     /** The library's own size replaces the held space. */
-    landed(ticket: string) {
+    landed(tickets: Iterable<string>) {
       transaction(db => {
-        const owner = db.prepare("SELECT owner FROM holds WHERE ticket=?").get(ticket)?.owner;
-        if (owner === undefined) return;
-        db.prepare("DELETE FROM holds WHERE ticket=?").run(ticket);
-        changed(db, String(owner));
+        for (const ticket of tickets) {
+          const owner = db.prepare("DELETE FROM holds WHERE ticket=? RETURNING owner").get(ticket)?.owner;
+          if (owner !== undefined) changed(db, String(owner));
+        }
       });
     },
     /** Records a listing and returns the bytes per owner that it does not count. */
@@ -96,16 +95,16 @@ export function downloadHolds(dir: string) {
       return transaction(db => {
         const outstanding = new Map<string, number>();
         const remove = db.prepare("DELETE FROM holds WHERE ticket=?");
-        const mark = db.prepare("UPDATE holds SET absent=? WHERE ticket=?");
-        for (const row of db.prepare("SELECT ticket,owner,bytes,absent FROM holds").all()) {
+        const mark = db.prepare("UPDATE holds SET idle=? WHERE ticket=?");
+        for (const row of db.prepare("SELECT ticket,owner,bytes,idle FROM holds").all()) {
           const owner = String(row.owner);
           const seen = sighting(String(row.ticket), owner);
-          if (seen === "absent" && row.absent !== null && now - Number(row.absent) >= ABSENT_RELEASE_MS) {
+          if (seen === "idle" && row.idle !== null && now - Number(row.idle) >= IDLE_RELEASE_MS) {
             remove.run(row.ticket!);
             changed(db, owner);
             continue;
           }
-          if ((seen === "absent") !== (row.absent !== null)) mark.run(seen === "absent" ? now : null, row.ticket!);
+          if ((seen === "idle") !== (row.idle !== null)) mark.run(seen === "idle" ? now : null, row.ticket!);
           if (seen !== "counted") outstanding.set(owner, (outstanding.get(owner) ?? 0) + Number(row.bytes));
         }
         return outstanding;

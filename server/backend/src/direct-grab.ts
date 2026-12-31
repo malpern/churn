@@ -1,10 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
 import path from "node:path";
 
 import type { AuthUser } from "./auth.js";
 import type { AppConfig } from "./config.js";
-import { downloadHolds } from "./download-holds.js";
+import { downloadHolds, hasHolds } from "./download-holds.js";
 import { ApiError, UpstreamError } from "./errors.js";
 import {
   createQbittorrentClient,
@@ -131,11 +130,12 @@ export function observeDownloads(
   dir: string,
   rows: QbittorrentTorrent[] | undefined,
   active: (row: QbittorrentTorrent) => boolean,
+  now = Date.now(),
 ): Map<string, number> {
-  if (!existsSync(path.join(dir, "download-holds.sqlite"))) return new Map();
+  if (!hasHolds(dir)) return new Map();
   // Indexed before the transaction, which other downloads wait for.
   const byTicket = new Map<string, QbittorrentTorrent[]>();
-  // Unreadable tags might belong to any download, so they never count as absence.
+  // Unreadable tags might belong to any download, so they never count as missing.
   let unreadable = !Array.isArray(rows);
   for (const row of Array.isArray(rows) ? rows : []) {
     if (typeof row?.tags !== "string") {
@@ -147,13 +147,14 @@ export function observeDownloads(
   }
   return downloadHolds(dir).observe((ticket, owner) => {
     const own = byTicket.get(ticket);
-    if (!own) return unreadable ? "present" : "absent";
+    if (!own) return unreadable ? "waiting" : "idle";
+    if (!own.some(active)) return "idle";
     return own.some(row => ownerTagMatches(row.tags, owner) &&
       [row.hash, row.infohash_v1, row.infohash_v2].some(id =>
         typeof id === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(id) && !/^0+$/.test(id)) &&
       typeof row.size === "number" && Number.isFinite(row.size) && row.size > 0 &&
-      active(row)) ? "counted" : "present";
-  });
+      active(row)) ? "counted" : "waiting";
+  }, now);
 }
 
 /** True when qBittorrent said no or was never reached. A lost answer proves neither. */

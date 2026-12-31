@@ -17,6 +17,7 @@ const HASH = "a".repeat(40);
 
 function config(): AppConfig {
   return {
+    stateDir: "/nonexistent/churn-direct-import",
     requestTimeoutMs: 500,
     services: {
       jellyfin: { id: "jellyfin", name: "Jellyfin", url: "http://jellyfin.test", apiKey: "j" },
