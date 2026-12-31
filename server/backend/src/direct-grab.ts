@@ -1,8 +1,10 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 
 import type { AuthUser } from "./auth.js";
 import type { AppConfig } from "./config.js";
+import { downloadHolds, hasHolds } from "./download-holds.js";
+import { isCompletedTorrent } from "./download-import.js";
 import { ApiError, UpstreamError } from "./errors.js";
 import {
   createQbittorrentClient,
@@ -107,11 +109,117 @@ export function ownerTagMatches(tags: string | undefined, userId: string): boole
 
 /** Implemented by the disk-share service; throws ApiError when over the limit. */
 export interface GrabQuota {
-  reserve(actor: AuthUser, bytes: number): Promise<void>;
-  release(actorId: string, bytes: number): void;
+  /** False when no limit applies, so nothing was held. */
+  reserve(actor: AuthUser, bytes: number, ticket?: string): Promise<boolean>;
+  release(actorId: string, bytes: number, ticket?: string): void;
 }
 
+/** Names one submission, so its held space can be matched to its torrent. */
+const REQUEST_TAG_PREFIX = "churn-request-";
+
+/** The request tags on a torrent. qBittorrent merges those of duplicate requests. */
+export function requestTickets(torrent: QbittorrentTorrent): string[] {
+  return splitTags(torrent.tags).filter(tag => tag.startsWith(REQUEST_TAG_PREFIX));
+}
+
+/** When this copy of a torrent was added, in milliseconds. An odd time is no time. */
+export const addedAt = ({ added_on: added }: QbittorrentTorrent): number | undefined =>
+  added && added > 0 && added < 1e11 ? added * 1000 : undefined;
+
+/**
+ * Match held space against one complete queue listing, or against none when it
+ * could not be read. Returns the held bytes per owner id that the listing does
+ * not already count as an active download.
+ */
+export function observeDownloads(
+  dir: string,
+  rows: QbittorrentTorrent[] | undefined,
+  active: (row: QbittorrentTorrent) => boolean,
+  now: number,
+  asked = now,
+  check?: (generation: number) => void,
+  doubled?: Set<string>,
+): Map<string, number> {
+  if (!hasHolds(dir)) return new Map();
+  // Indexed before the transaction, which other downloads wait for.
+  const byTicket = new Map<string, QbittorrentTorrent[]>();
+  // A row without tags is not a held download. One odd row must not keep others
+  // from ever counting as missing.
+  const listed = Array.isArray(rows);
+  for (const row of listed ? rows : []) {
+    if (typeof row?.tags !== "string") continue;
+    for (const ticket of requestTickets(row)) byTicket.set(ticket, [...(byTicket.get(ticket) ?? []), row]);
+  }
+  return downloadHolds(dir).observe((ticket, owner) => {
+    const own = byTicket.get(ticket);
+    if (!own) return listed ? "idle" : "unknown";
+    const idOf = (row: QbittorrentTorrent) => [row.hash, row.infohash_v1, row.infohash_v2].find(id =>
+      typeof id === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(id) && !/^0+$/.test(id));
+    const known = own.filter(row => ownerTagMatches(row.tags, owner) && idOf(row));
+    const torrent = known[0] && { torrent: idOf(known[0])!.toLowerCase(),
+      ...(addedAt(known[0]) ? { added: addedAt(known[0]) } : {}) };
+    const sized = known.filter(row => typeof row.size === "number" && Number.isFinite(row.size) && row.size > 0);
+    const counted = sized.find(active);
+    if (counted) return { ...torrent, state: "counted", size: counted.size! };
+    // Somebody else's torrent is charged to them, so this request only waits out its time.
+    const others = (row: QbittorrentTorrent) => hasOwnerTag(row.tags) && !ownerTagMatches(row.tags, owner);
+    // An import that is still to come needs the space, however long Sonarr or Radarr is away.
+    const pending = (row: QbittorrentTorrent) => isCompletedTorrent(row) && splitTags(row.tags).includes(DIRECT_IMPORT_TAG) &&
+      ![DIRECT_IMPORTED_TAG, DIRECT_IMPORT_FAILED_TAG].some(tag => splitTags(row.tags).includes(tag));
+    return { ...torrent, state: own.some(row => !others(row) && (active(row) || pending(row))) ? "waiting" : "idle", ...(sized[0] ? { size: sized[0].size! } : {}) };
+  }, now, asked, check, doubled);
+}
+
+/** Return the space held for a download that qBittorrent confirmed it removed. */
+export function releaseRemoved(dir: string, torrent: QbittorrentTorrent): void {
+  const tickets = requestTickets(torrent);
+  if (!tickets.length || !hasHolds(dir)) return;
+  try {
+    downloadHolds(dir).release(tickets);
+  } catch {
+    // The removal itself succeeded. A missing download's space returns within a day.
+  }
+}
+
+/** Removes each torrent once. Returns how many qBittorrent confirmed. */
+export async function removeTorrents(
+  dir: string,
+  client: Pick<ReturnType<typeof createQbittorrentClient>, "removeTorrent">,
+  torrents: QbittorrentTorrent[],
+  deleteFiles: boolean,
+): Promise<number> {
+  const byHash = new Map<string, QbittorrentTorrent>();
+  for (const torrent of torrents) {
+    const hash = torrent.hash ?? torrent.infohash_v1 ?? torrent.infohash_v2;
+    if (hash?.trim()) byHash.set(hash, torrent);
+  }
+  const removed = await Promise.all([...byHash].map(async ([hash, torrent]) => {
+    try {
+      await client.removeTorrent(hash, deleteFiles);
+    } catch {
+      return false;
+    }
+    releaseRemoved(dir, torrent);
+    return true;
+  }));
+  return removed.filter(Boolean).length;
+}
+
+/** What qBittorrent itself answers when it does not take a torrent. */
+const REFUSALS = [undefined, 400, 409, 415];
+
+/** True when qBittorrent said no or was never reached. A lost answer proves neither,
+ * nor does an error that something in between could have made up. */
+export function refusedAdd(error: unknown): boolean {
+  return error instanceof UpstreamError && (error.undelivered || error.kind === "unauthorized" ||
+    (error.kind === "http" && REFUSALS.includes(error.status)));
+}
+
+type GrabClient = Pick<ReturnType<typeof createQbittorrentClient>,
+  "getDefaultSavePath" | "ensureCategory" | "getTorrents" | "addTorrent" | "addTags">;
+
 export interface DirectGrabOptions {
+  client?: GrabClient;
   actor?: AuthUser;
   quota?: GrabQuota;
 }
@@ -274,7 +382,7 @@ export async function grabTorrentDirect(
     );
   }
 
-  const client = createQbittorrentClient(config.qbittorrent, config.requestTimeoutMs);
+  const client = options.client ?? createQbittorrentClient(config.qbittorrent, config.requestTimeoutMs);
   const category = directDownloadCategory(target.kind);
   const savePath = await resolveDownloadPath(client, category);
   const mediaTag = mediaDownloadTag(target.kind, target.arrId);
@@ -291,9 +399,9 @@ export async function grabTorrentDirect(
   }
 
   const bytes = release.size ?? 0;
-  if (options.quota && options.actor) {
-    await options.quota.reserve(options.actor, bytes);
-  }
+  const request = REQUEST_TAG_PREFIX + randomUUID();
+  const ticket = options.quota && options.actor &&
+    await options.quota.reserve(options.actor, bytes, request) ? request : undefined;
   try {
     // qBittorrent creates a missing category on add as well; creating it
     // first just makes that explicit, so a failure here must not stop the grab.
@@ -308,6 +416,7 @@ export async function grabTorrentDirect(
         mediaTag,
         ...(ownerTag ? [ownerTag] : []),
         ...(coversTag ? [coversTag] : []),
+        ...(ticket ? [ticket] : []),
       ],
       // The torrent downloads and seeds in the download folder, like an arr
       // grab. Once it finishes, churn has the arr import a copy into the
@@ -317,11 +426,26 @@ export async function grabTorrentDirect(
       autoTMM: false,
     });
   } catch (error) {
+    // After a lost answer the hold stays until its outcome is known (download-holds.ts).
+    const refused = refusedAdd(error);
+    if (ticket && options.actor && refused) {
+      options.quota?.release(options.actor.id, bytes, ticket);
+    }
     // qBittorrent reports a duplicate add as a failure. Re-check after the
     // failed add so a double click still behaves like the first click.
     const current = await findExistingTorrent(client, release, true);
     if (current) {
-      await tagExistingTorrent(client, current, missingTags(current, mediaTag, ownerTag, coversTag));
+      // A hash can be in the queue only once, so this torrent stands for the
+      // request. A title alone proves nothing.
+      const same = ticket && !refused && options.actor &&
+        [current.hash, current.infohash_v1, current.infohash_v2].map(normalizeInfoHash).includes(normalizeInfoHash(release.infoHash) || "none");
+      // Somebody else's download is charged to them. Any other keeps this hold.
+      const theirs = same && hasOwnerTag(current.tags) && !ownerTagMatches(current.tags, options.actor!.id);
+      if (theirs) options.quota?.release(options.actor!.id, bytes, ticket);
+      await tagExistingTorrent(client, current, [
+        ...missingTags(current, mediaTag, ownerTag, coversTag),
+        ...(same && !theirs && !requestTickets(current).includes(ticket) ? [ticket] : []),
+      ]);
       return {
         title: release.title?.trim() || target.title,
         savePath,
@@ -329,10 +453,6 @@ export async function grabTorrentDirect(
       };
     }
     throw directGrabError(error);
-  } finally {
-    if (options.quota && options.actor) {
-      options.quota.release(options.actor.id, bytes);
-    }
   }
 
   return {
@@ -396,7 +516,7 @@ async function resolveDownloadPath(
 }
 
 async function findExistingTorrent(
-  client: ReturnType<typeof createQbittorrentClient>,
+  client: GrabClient,
   release: DirectReleaseSource,
   allowTitleMatch: boolean,
 ): Promise<QbittorrentTorrent | undefined> {
@@ -434,7 +554,7 @@ function normalizeTitle(value: string | undefined): string {
 }
 
 async function tagExistingTorrent(
-  client: ReturnType<typeof createQbittorrentClient>,
+  client: GrabClient,
   torrent: QbittorrentTorrent,
   tags: string[],
 ): Promise<void> {

@@ -14,16 +14,25 @@ export async function fetchWithTimeout(
   url: string,
   init: RequestInit,
   timeoutMs: number,
+  send: typeof fetch = fetch,
 ): Promise<Response> {
   try {
-    return await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+    return await send(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
   } catch (error) {
     const name = error instanceof Error ? error.name : "";
     if (name === "TimeoutError" || name === "AbortError") {
       throw new UpstreamError(service, "unreachable", `${service} did not respond in time`);
     }
-    throw new UpstreamError(service, "unreachable", `${service} is unreachable`);
+    throw new UpstreamError(service, "unreachable", `${service} is unreachable`, undefined,
+      neverConnected(error instanceof Error ? error.cause : undefined));
   }
+}
+
+/** A reset or a timeout can follow delivery. Only a failed connection proves the request never left. */
+function neverConnected(cause: unknown): boolean {
+  const { code, syscall, errors } = (cause ?? {}) as { code?: string; syscall?: string; errors?: unknown[] };
+  return code === "UND_ERR_CONNECT_TIMEOUT" || syscall === "connect" || syscall === "getaddrinfo" ||
+    (Array.isArray(errors) && errors.length > 0 && errors.every(neverConnected));
 }
 
 export async function fetchJson<T>(

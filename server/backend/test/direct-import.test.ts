@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { importState } from "./import-state.js";
 import type { AppConfig } from "../src/config.js";
 import {
   createDirectImporter,
@@ -17,7 +18,7 @@ const HASH = "a".repeat(40);
 
 function config(): AppConfig {
   return {
-    requestTimeoutMs: 500,
+    stateDir: importState(), requestTimeoutMs: 500,
     services: {
       jellyfin: { id: "jellyfin", name: "Jellyfin", url: "http://jellyfin.test", apiKey: "j" },
       sonarr: { id: "sonarr", name: "Sonarr", url: "http://sonarr.test", apiKey: "s" },
@@ -323,7 +324,7 @@ describe("createDirectImporter", () => {
       }),
     ]);
     expect(fake.calls).toEqual(["preview radarr undefined", "add aaaa churn-imported", "start radarr"]);
-    expect(fake.started[0]).toEqual([{ path: "/data/churn-movies/Dune/Dune.mkv", movieId: 7 }]);
+    expect(fake.started[0]).toEqual([{ path: "/data/churn-movies/Dune/Dune.mkv", movieId: 7, downloadId: HASH }]);
   });
 });
 

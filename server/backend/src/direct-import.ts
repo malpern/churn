@@ -1,12 +1,17 @@
 import path from "node:path";
+import { mapUntil } from "./concurrency.js";
 import type { AppConfig } from "./config.js";
 import {
   DIRECT_IMPORTED_TAG,
   DIRECT_IMPORT_FAILED_TAG,
   DIRECT_IMPORT_TAG,
+  addedAt,
   isDirectDownloadTorrent,
+  ownerTagMatches,
   parseMediaDownloadTag,
+  requestTickets,
 } from "./direct-grab.js";
+import { copyOf, downloadHolds, hasHolds, type ImportEvidence } from "./download-holds.js";
 import { isCompletedTorrent } from "./download-import.js";
 import {
   createQbittorrentClient,
@@ -18,6 +23,7 @@ import {
   createArrClient,
   type ArrServiceId,
   type ServarrCommand,
+  type ServarrHistoryRecord,
   type ServarrManualImportItem,
 } from "./upstream/servarr.js";
 import { errorMessage } from "./upstream/states.js";
@@ -68,6 +74,8 @@ export interface DirectImporterDeps {
   start(service: ArrServiceId, files: DirectImportFile[]): Promise<ServarrCommand>;
   command(service: ArrServiceId, id: number): Promise<ServarrCommand>;
   fileIds(target: DirectImportTarget): Promise<DirectImportFileIds>;
+  /** Without it, held space is returned only when a download stays idle. */
+  history?: ImportHistory;
   addTags(hash: string, tags: string[]): Promise<void>;
   removeTags(hash: string, tags: string[]): Promise<void>;
 }
@@ -173,6 +181,173 @@ export function importLanded(
   return true;
 }
 
+/**
+ * True when a history record is this download's own import of one file. The arr
+ * leaves out the download id when it did not start the download itself; the
+ * source path and the size then name the file: a path can be used again, but it
+ * holds one file at a time. So downloads that wait for the same path, movie or
+ * episode, and size have one file between them, and one record settles them all.
+ * Without a path, the record names a file only when it is the only one expected
+ * for that movie or episode.
+ */
+function isImportOf(
+  record: ServarrHistoryRecord,
+  sent: ImportEvidence,
+  [id, source, since, size]: ImportEvidence["files"][number],
+): boolean {
+  const path = record.data?.droppedPath;
+  const known = typeof record.downloadId === "string" ? record.downloadId : "";
+  return Date.parse(record.date ?? "") >= Date.parse(since) &&
+    (!known || normalizeInfoHash(known) === sent.downloadId) &&
+    (known !== "" || (size !== undefined && Number(record.data?.size) === size)) &&
+    (path ? path === source : Boolean(known) && sent.files.filter((file) => file[0] === id).length === 1);
+}
+
+/** Reads what an arr imported since a time. */
+export type ImportHistory = (service: ArrServiceId, since: string) => Promise<ServarrHistoryRecord[]>;
+
+/**
+ * Return the space held for what the arr has imported, file by file. Only
+ * its history says which download a library file came from: another release of
+ * the same title settles nothing. It works from what was saved with each hold,
+ * so a restart or a failed write only delays it. Returns the owners
+ * whose held space may be in the library already, because a history could not be
+ * read or a landed file has no known size.
+ */
+export async function settleImports(dir: string, history: ImportHistory): Promise<Set<string>> {
+  const unsettled = new Set<string>();
+  if (!hasHolds(dir)) {
+    return unsettled;
+  }
+  const holds = downloadHolds(dir);
+  const sent = holds.imports();
+  const landed: [ticket: string, evidence: ImportEvidence, files: ImportEvidence["files"]][] = [];
+  // One request per service, however many imports are outstanding.
+  await Promise.all((["sonarr", "radarr"] as const).map(async (service) => {
+    const own = sent.filter(([, evidence]) => evidence.service === service);
+    const since = own.flatMap(([, evidence]) => evidence.files.map((file) => file[2])).sort()[0];
+    if (!since) {
+      return;
+    }
+    const records = await history(service, since).catch(() => undefined);
+    if (!Array.isArray(records)) {
+      // The arr may be restarting. The hold stays until it answers or idles out.
+      for (const [, , owner] of own) {
+        unsettled.add(owner);
+      }
+      return;
+    }
+    const imported = new Map<number | undefined, ServarrHistoryRecord[]>();
+    for (const record of records) {
+      if (record?.eventType === "downloadFolderImported") {
+        const id = service === "radarr" ? record.movieId : record.episodeId;
+        imported.set(id, [...(imported.get(id) ?? []), record]);
+      }
+    }
+    for (const [ticket, evidence, owner] of own) {
+      const arrived = evidence.files.filter((file) => file[4] ||
+        imported.get(file[0])?.some((record) => isImportOf(record, evidence, file)));
+      if (arrived.length > 0) {
+        landed.push([ticket, evidence, arrived]);
+      }
+    }
+  }));
+  if (landed.length > 0) {
+    for (const owner of holds.landed(landed)) {
+      unsettled.add(owner);
+    }
+  }
+  return unsettled;
+}
+
+/**
+ * Return the space of requests that joined a torrent whose import was sent before
+ * them, for which nothing was saved: it can be older than these records. The
+ * history says how much came from that torrent since it was added. `asked` is when
+ * the torrents were listed. Returns the owners for whom it could not be told.
+ */
+export async function settleJoined(dir: string, torrents: QbittorrentTorrent[], asked: number, history: ImportHistory,
+  files: (hash: string) => Promise<QbittorrentTorrentFile[]>, timeUp: (signal: AbortSignal) => Promise<unknown>): Promise<Set<string>> {
+  const unsettled = new Set<string>();
+  const holds = downloadHolds(dir);
+  const bare = hasHolds(dir) ? holds.bare() : new Map<string, string>();
+  const joined = (bare.size ? torrents : []).flatMap((torrent) => {
+    if (typeof torrent?.tags !== "string") return [];
+    const sent = torrent.tags.split(",").some((tag) => tag.trim() === DIRECT_IMPORTED_TAG);
+    // A failed attempt loses its mark, but may have brought in a part.
+    if (!sent && !isCompletedTorrent(torrent)) return [];
+    const link = parseMediaDownloadTag(torrent.tags);
+    const { save_path: folder } = torrent;
+    const since = addedAt(torrent);
+    const tickets = requestTickets(torrent).filter((ticket) => bare.has(ticket) && ownerTagMatches(torrent.tags, bare.get(ticket)!));
+    const hashes = [torrent.hash, torrent.infohash_v1, torrent.infohash_v2].map(normalizeInfoHash).filter(Boolean);
+    return link && since && folder && tickets.length ? [{ hashes, link, since, folder, tickets, sent }] : [];
+  });
+  await Promise.all((["sonarr", "radarr"] as const).map(async (service) => {
+    const own = joined.filter(({ link }) => (link.kind === "movie") === (service === "radarr"));
+    if (own.length === 0) return;
+    const credit = ({ hashes, since, tickets }: (typeof own)[number], landed: ReadonlyMap<string, number>) => {
+      for (const ticket of tickets) {
+        if (!holds.credit(ticket, copyOf(hashes[0]!, since), landed, asked)) unsettled.add(bare.get(ticket)!);
+      }
+    };
+    const records = await history(service, new Date(Math.min(...own.map(({ since }) => since))).toISOString()).catch(() => undefined);
+    if (!Array.isArray(records)) {
+      for (const one of own) {
+        // What another copy brought in is no longer true, whatever this one did.
+        credit(one, new Map());
+        for (const ticket of one.tickets) unsettled.add(bare.get(ticket)!);
+      }
+      return;
+    }
+    const imports = own.map((one) => {
+      const { hashes, link, since, folder, tickets, sent } = one;
+      const landed = new Map<string, number>();
+      const unnamed = new Map<string, number>();
+      const unsized = new Map<string, boolean>();
+      let vague = false;
+      for (const record of records) {
+        if (record?.eventType !== "downloadFolderImported" || !(Date.parse(record.date ?? "") >= since)) continue;
+        const known = typeof record.downloadId === "string" ? record.downloadId : "";
+        const named = hashes.includes(normalizeInfoHash(known) || "none");
+        // A torrent can have the tags of two titles. Its own id is enough.
+        if (known ? !named : (service === "radarr" ? record.movieId : record.seriesId) !== link.arrId) continue;
+        const source = record.data?.droppedPath;
+        const size = Number(record.data?.size);
+        if (!source) vague = true;
+        else if (!(size > 0)) unsized.set(source, named || unsized.get(source) === true);
+        else (named ? landed : unnamed).set(source, size);
+      }
+      return { one, hash: hashes[0]!, folder, tickets, sent, landed, unnamed, unsized, vague };
+    });
+    // Releases can share a folder, so without a download id only the torrent's own
+    // list says which files are its own. It also has the size that a record lacks.
+    const unclear = imports.filter(({ unnamed, unsized }) => unnamed.size + unsized.size > 0);
+    const lists = await mapUntil(unclear, 6, timeUp, ({ hash }) => files(hash));
+    for (const [index, one] of unclear.entries()) {
+      const members = lists[index];
+      if (!Array.isArray(members)) {
+        one.vague = true;
+        continue;
+      }
+      const { folder, landed, unnamed, unsized } = one;
+      for (const { name, size } of members) {
+        const source = name ? path.posix.join(folder, name) : "";
+        if (size !== undefined && (unnamed.get(source) === size || (size > 0 && unsized.get(source)))) landed.set(source, size);
+        // It may be this file, or one that had its path before.
+        else if (unsized.get(source) === false) one.vague = true;
+      }
+      if ([...unsized].some(([source, named]) => named && !landed.has(source))) one.vague = true;
+    }
+    for (const { tickets, vague, sent, landed } of imports) {
+      // The library has a file just before the history says so.
+      if (vague || (sent && landed.size === 0)) for (const ticket of tickets) unsettled.add(bare.get(ticket)!);
+    }
+    for (const { one, landed } of imports) credit(one, landed);
+  }));
+  return unsettled;
+}
+
 export function createDirectImporter(
   config: AppConfig,
   options: DirectImporterOptions = {},
@@ -213,6 +388,35 @@ export function createDirectImporter(
         states.delete(hash);
       }
     }
+    try {
+      if (deps.history) {
+        await settleImports(config.stateDir, deps.history);
+      }
+    } catch (error) {
+      log(`direct import: could not settle held space yet: ${errorMessage(error)}`);
+    }
+  }
+
+  /** Save which import would return the space held for this download. */
+  function rememberImport(hash: string, torrent: QbittorrentTorrent, service: ArrServiceId, title: number, before: DirectImportFileIds, files: DirectImportFile[], sizes: Map<string, number>): void {
+    const tickets = requestTickets(torrent);
+    if (!tickets.length || !hasHolds(config.stateDir)) {
+      return;
+    }
+    // The history keeps whole seconds.
+    const since = new Date(Math.floor(now() / 1000) * 1000).toISOString();
+    const evidence: ImportEvidence = {
+      service,
+      downloadId: hash,
+      title,
+      before: [...before].map(([id, file]) => [id, file ?? null]),
+      files: files.flatMap((file) =>
+        (file.episodeIds ?? (file.movieId ? [file.movieId] : [])).map((id): ImportEvidence["files"][number] =>
+          [id, file.path, since, sizes.get(file.path)])),
+    };
+    for (const ticket of tickets) {
+      downloadHolds(config.stateDir).importing(ticket, evidence);
+    }
   }
 
   /** Returns true when an import was sent to the arr. */
@@ -242,6 +446,7 @@ export function createDirectImporter(
     }
 
     let files: DirectImportFile[];
+    let sizes: Map<string, number>;
     try {
       const names = (await deps.fileNames(hash)).filter(name => name && !path.posix.isAbsolute(name)
         && !name.split("/").some(part => !part || part === "." || part === ".."));
@@ -255,6 +460,7 @@ export function createDirectImporter(
       const items = (await previewFor(service, location, single))
         .filter(item => item.path && allowed.has(item.path));
       files = importableFiles(items, link.kind, link.arrId);
+      sizes = new Map(items.flatMap((item) => item.path && item.size && item.size > 0 ? [[item.path, item.size]] : []));
       if (files.length === 0) {
         const reasons = items
           .flatMap((item) => (item.rejections ?? []).map((r) => r.reason))
@@ -277,6 +483,15 @@ export function createDirectImporter(
     let before: DirectImportFileIds;
     try {
       before = await deps.fileIds(target);
+      try {
+        // Without it, nothing could tell that this import landed.
+        rememberImport(hash, torrent, service, target.arrId, before, files, sizes);
+      } catch (error) {
+        // Nothing is wrong with the download, so this does not use up an attempt.
+        log(`direct import: ${name} waits, could not save its import: ${errorMessage(error)}`);
+        states.set(hash, { ...state, nextTryAt: now() + retryMs });
+        return false;
+      }
       // Tag first: if churn stops between sending the import and tagging it,
       // the next start must not send the same import again.
       await deps.addTags(hash, [DIRECT_IMPORTED_TAG]);
@@ -287,7 +502,8 @@ export function createDirectImporter(
 
     let command: ServarrCommand;
     try {
-      command = await deps.start(service, files);
+      // The history then says which download each file came from.
+      command = await deps.start(service, files.map((file) => ({ ...file, downloadId: hash })));
     } catch (error) {
       await untag(hash);
       await fail(hash, name, state, `${service} refused the import: ${errorMessage(error)}`);
@@ -420,6 +636,29 @@ export function completedNames(files: QbittorrentTorrentFile[]): string[] {
     .map(file => file.name ?? "");
 }
 
+/** The library file that each movie or episode of a title has now. */
+export async function libraryFileIds(
+  arr: (service: ArrServiceId) => ReturnType<typeof createArrClient>,
+  target: Pick<DirectImportTarget, "service" | "arrId" | "episodeIds">,
+): Promise<DirectImportFileIds> {
+  const ids: DirectImportFileIds = new Map();
+  if (target.service === "radarr") {
+    const movie = await arr("radarr").getMovie(target.arrId);
+    ids.set(target.arrId, movie.hasFile ? (movie.movieFile?.id ?? -1) : undefined);
+    return ids;
+  }
+  const wanted = new Set(target.episodeIds);
+  for (const episode of await arr("sonarr").getEpisodes(target.arrId)) {
+    if (typeof episode.id === "number" && wanted.has(episode.id)) {
+      ids.set(
+        episode.id,
+        episode.hasFile ? (episode.episodeFileId ?? -1) : undefined,
+      );
+    }
+  }
+  return ids;
+}
+
 function defaultDeps(config: AppConfig): DirectImporterDeps {
   const arr = (service: ArrServiceId) =>
     createArrClient(service, config.services[service], Math.max(config.requestTimeoutMs, 10_000));
@@ -436,24 +675,8 @@ function defaultDeps(config: AppConfig): DirectImporterDeps {
         files,
       })) as ServarrCommand,
     command: (service, id) => arr(service).getCommand(id),
-    fileIds: async (target) => {
-      const ids: DirectImportFileIds = new Map();
-      if (target.service === "radarr") {
-        const movie = await arr("radarr").getMovie(target.arrId);
-        ids.set(target.arrId, movie.hasFile ? (movie.movieFile?.id ?? -1) : undefined);
-        return ids;
-      }
-      const wanted = new Set(target.episodeIds);
-      for (const episode of await arr("sonarr").getEpisodes(target.arrId)) {
-        if (typeof episode.id === "number" && wanted.has(episode.id)) {
-          ids.set(
-            episode.id,
-            episode.hasFile ? (episode.episodeFileId ?? -1) : undefined,
-          );
-        }
-      }
-      return ids;
-    },
+    fileIds: (target) => libraryFileIds(arr, target),
+    history: (service, since) => arr(service).getImportsSince(since),
     addTags: (hash, tags) => qbittorrent().addTags([hash], tags),
     removeTags: (hash, tags) => qbittorrent().removeTags([hash], tags),
   };

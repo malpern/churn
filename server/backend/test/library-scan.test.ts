@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { downloadHolds } from "../src/download-holds.js";
+import { importState } from "./import-state.js";
 import type { AppConfig } from "../src/config.js";
 import {
   createLibraryScanWatcher,
@@ -28,7 +30,7 @@ function makeConfig(
     releaseTimeoutMs: 500,
     searchTimeoutMs: 2_000,
     sessionTtlMs: 12 * 60 * 60 * 1000,
-    stateDir: "/tmp/churn-test/.churn-state",
+    stateDir: importState(),
     cookieSecure: "auto",
     services: {
       jellyfin: {
@@ -366,7 +368,7 @@ describe("library scan watcher", () => {
       name: "Avengers Doomsday 2026 1080p WEB h264-GRACE",
       progress: 0.5,
       has_metadata: false,
-      tags: "churn-direct,churn-movie-34",
+      tags: "churn-direct,churn-movie-34,churn-request-1",
     };
     const getTorrentFiles = vi.fn(async () => [
       { name: "Avengers.Doomsday.2026.1080p.WEB.h264-GRACE.exe", size: 100 },
@@ -374,7 +376,11 @@ describe("library scan watcher", () => {
     ]);
     const removeTorrent = vi.fn(async () => undefined);
     const warnings: string[] = [];
+    const config = makeConfig();
+    const holds = downloadHolds(config.stateDir);
+    holds.reserve("alex", "churn-request-1", 300, 0, () => {});
     const { watcher, refresh, resolveDirect } = watcherFor([], {
+      config,
       now: () => nowMs,
       getTorrents: async () => [{ ...torrent, has_metadata: hasMetadata }],
       getTorrentFiles,
@@ -386,9 +392,11 @@ describe("library scan watcher", () => {
     await watcher.pollOnce();
     expect(getTorrentFiles).not.toHaveBeenCalled();
     expect(removeTorrent).not.toHaveBeenCalled();
+    expect(holds.observe(() => "waiting", nowMs)).toEqual(new Map([["alex", 300]]));
 
     hasMetadata = true;
     await watcher.pollOnce();
+    expect(holds.observe(() => "waiting", nowMs)).toEqual(new Map());
     await watcher.pollOnce();
 
     // Inspected once; the torrent is removed with its files and not scanned.

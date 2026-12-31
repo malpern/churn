@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { refusedAdd } from "../src/direct-grab.js";
 import { UpstreamError } from "../src/errors.js";
 import { fetchWithTimeout } from "../src/http.js";
 import { createQbittorrentClient } from "../src/upstream/qbittorrent.js";
@@ -384,5 +385,16 @@ describe("qBittorrent client", () => {
       server.closeAllConnections();
       await new Promise(resolve => server.close(resolve));
     }
+  });
+
+  it("follows no redirect after an add, which may have been accepted", async () => {
+    const send = vi.fn(async (..._: Parameters<typeof fetchWithTimeout>) =>
+      new Response(null, { status: 302, headers: { location: "http://elsewhere.test/" } }));
+    const client = createQbittorrentClient({ url: "http://qbittorrent.test", apiKey: "qbt_test-key" }, 500, send);
+    const error = await client.addTorrent({ url: "magnet:?x", savePath: "/data" }).catch((caught: unknown) => caught);
+    expect(error).toMatchObject({ kind: "http", status: 302 });
+    expect(refusedAdd(error)).toBe(false);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]![2]).toMatchObject({ method: "POST", redirect: "manual" });
   });
 });

@@ -187,6 +187,8 @@ export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: nu
         `${config.url}/api/v2/torrents/add`,
         {
           method: "POST",
+          // The add may have been accepted, whatever a redirect leads to.
+          redirect: "manual",
           headers: {
             ...authHeaders(),
             "content-type": "application/x-www-form-urlencoded",

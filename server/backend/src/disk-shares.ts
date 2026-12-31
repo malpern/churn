@@ -1,3 +1,4 @@
+import { setTimeout } from "node:timers/promises";
 import { readFileSync } from "node:fs";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -11,10 +12,14 @@ import {
   type OwnedTitle,
 } from "./delete-suggestions.js";
 import {
+  observeDownloads,
   ownerTagMatches,
   parseMediaDownloadTag,
   type GrabQuota,
 } from "./direct-grab.js";
+import { mapUntil } from "./concurrency.js";
+import { libraryFileIds, settleImports, settleJoined, type ImportHistory } from "./direct-import.js";
+import { downloadHolds, hasHolds } from "./download-holds.js";
 import { ApiError } from "./errors.js";
 import type { MediaAttributionStore } from "./media-attribution.js";
 import { isActiveTorrent } from "./qbittorrent-activity.js";
@@ -87,7 +92,45 @@ export interface DiskShareServiceOptions {
   config: AppConfig;
   attribution: MediaAttributionStore;
   profiles: () => ProfileRecord[];
+  /** Replaces every call the usage snapshot makes to the other services. */
+  sources?: Partial<UsageSources>;
   onWarning: (message: string) => void;
+}
+
+export interface UsageSources {
+  disk: () => ReturnType<typeof loadDiskSource>;
+  series: ReturnType<typeof createArrClient>["listSeries"];
+  movies: ReturnType<typeof createArrClient>["listMovies"];
+  torrents: ReturnType<typeof createQbittorrentClient>["getTorrents"];
+  history: ImportHistory;
+  files: ReturnType<typeof createQbittorrentClient>["getTorrentFiles"];
+  fileIds: (target: Parameters<typeof libraryFileIds>[1]) => ReturnType<typeof libraryFileIds>;
+  now: () => number;
+  /** Resolves after `ms`, unless it is stopped. */
+  wait: (ms: number, signal: AbortSignal) => Promise<unknown>;
+  /** Asks Sonarr or Radarr to scan the folder of a finished download. */
+  scan: (service: "sonarr" | "radarr", command: Record<string, unknown> & { name: string }) => Promise<unknown>;
+}
+
+/** Owners with an import whose file may be in the library although its history
+ * does not say so yet: the file changed, or could not be read before `timeUp`. */
+async function possiblyLanded(
+  imports: ReturnType<ReturnType<typeof downloadHolds>["imports"]>,
+  fileIds: UsageSources["fileIds"],
+  timeUp: (signal: AbortSignal) => Promise<unknown>,
+): Promise<Set<string>> {
+  const pending = imports.map(([, { service, title, before = [], files }, owner]) => ({
+    owner, service, title, before: new Map(before), key: `${service} ${title}`,
+    ids: files.filter((file) => !file[4]).map(([id]) => id),
+  })).filter(({ ids }) => ids.length > 0);
+  const titles = [...Map.groupBy(pending, ({ key }) => key).values()].filter(([one]) => one!.title !== undefined);
+  const found = await mapUntil(titles, 6, timeUp, (same) =>
+    fileIds({ service: same[0]!.service, arrId: same[0]!.title!, episodeIds: [...new Set(same.flatMap((one) => one.ids))] }));
+  const read = new Map(titles.map((same, index) => [same[0]!.key, found[index]]));
+  return new Set(pending.filter(({ key, ids, before }) => {
+    const now = read.get(key);
+    return !now || ids.some((id) => now.get(id) !== undefined && now.get(id) !== before.get(id));
+  }).map(({ owner }) => owner));
 }
 
 interface UserUsage {
@@ -98,6 +141,11 @@ interface UserUsage {
 }
 
 interface UsageSnapshot {
+  /** False when held space is unknown, so no download may rely on this snapshot. */
+  holdsReadable: boolean;
+  /** Owners with an import that may have landed while its space is still held, so
+   * their usage may be too high. That is safe to enforce, but not to show. */
+  unsettled: Set<string>;
   usable: boolean;
   detail?: string;
   totalBytes?: number;
@@ -109,9 +157,10 @@ interface UsageSnapshot {
 export function createDiskShareService(
   options: DiskShareServiceOptions,
 ): DiskShareService {
-  const { config, attribution, profiles, onWarning } = options;
+  const { config, attribution, profiles, onWarning, sources = {} } = options;
   const filePath = path.join(config.stateDir, DISK_SHARES_FILENAME);
   const settings = loadSettings(filePath, onWarning);
+  const clock = sources.now ?? Date.now;
   const reserved = new Map<string, number>();
   const scanRequests = new Map<string, number>();
   const warned = new Set<string>();
@@ -159,12 +208,61 @@ export function createDiskShareService(
       config.services.radarr,
       config.requestTimeoutMs,
     );
-    const [disk, series, movies, torrents] = await Promise.allSettled([
-      loadDiskSource(config),
-      sonarr.listSeries(),
-      radarr.listMovies(),
-      qbittorrent.getTorrents(),
+    const readLibrary = () => Promise.allSettled([
+      (sources.disk ?? (() => loadDiskSource(config)))(),
+      (sources.series ?? sonarr.listSeries)(),
+      (sources.movies ?? radarr.listMovies)(),
+      (sources.torrents ?? qbittorrent.getTorrents)(),
     ]);
+    const history = sources.history ?? ((service, since) =>
+      (service === "radarr" ? radarr : sonarr).getImportsSince(since));
+    const fileIds = sources.fileIds ?? ((target) =>
+      libraryFileIds((service) => service === "radarr" ? radarr : sonarr, target));
+    const timeUp = (signal: AbortSignal) =>
+      (sources.wait ?? ((ms) => setTimeout(ms, undefined, { signal })))(config.requestTimeoutMs, signal);
+    const holds = downloadHolds(config.stateDir);
+    const observe = (asked: number, check?: (generation: number) => void, doubled?: Set<string>) => observeDownloads(config.stateDir,
+      library[3].status === "fulfilled" ? library[3].value : undefined, isActiveTorrent, clock(), asked, check, doubled);
+    const generation = () => hasHolds(config.stateDir) ? holds.generation() : 0;
+    let holdsReadable = true;
+    let library: Awaited<ReturnType<typeof readLibrary>>;
+    let unsettled: Set<string> | undefined;
+    let held = new Map<string, number>();
+    // An import that lands while the library is read could count twice or not at
+    // all, so read again until no held space changed in between. Both arrs save
+    // the file before they write its history and add sizes up from the saved
+    // files on every request, so a library read after the history has the file.
+    for (let attempt = 0; ; attempt++) {
+      let before: number | undefined;
+      try { before = generation(); } catch { /* It may be readable by the next attempt. */ }
+      const asked = clock();
+      library = await readLibrary();
+      try {
+        // A torrent that was added again must be known before the history is read: what
+        // the last copy brought in would settle this one.
+        observe(asked);
+        const settlement = await settleImports(config.stateDir, history);
+        const listed = library[3].status === "fulfilled" && Array.isArray(library[3].value) ? library[3].value : [];
+        for (const owner of await settleJoined(config.stateDir, listed, asked, history, sources.files ?? qbittorrent.getTorrentFiles, timeUp)) settlement.add(owner);
+        // Space held for a download that no other figure counts yet: not listed,
+        // or finished and waiting for its import.
+        held = observe(asked, now => { if (now !== before) throw new Error("Held space changed"); }, settlement);
+        // A file is in the library just before its history says so, and until then
+        // it counts twice. If the history never says so, nobody can tell until the
+        // hold idles out. Read after the sizes, so an unchanged file is not in them.
+        for (const owner of await possiblyLanded(hasHolds(config.stateDir) ? holds.imports() : [], fileIds, timeUp)) settlement.add(owner);
+        unsettled = settlement;
+        break;
+      } catch {
+        if (attempt < 2) continue;
+      }
+      try { held = observe(asked); } catch {
+        holdsReadable = false;
+        warnOnce("Could not read the space held for downloads");
+      }
+      break;
+    }
+    const [disk, series, movies, torrents] = library;
 
     const userProfiles = profiles();
     const byUser = new Map<string, UserUsage>();
@@ -182,7 +280,7 @@ export function createDiskShareService(
       scanKey: string,
     ): void => {
       const last = scanRequests.get(scanKey);
-      const now = Date.now();
+      const now = clock();
       if (last !== undefined && now - last < SCAN_RETRY_MS) {
         return;
       }
@@ -191,8 +289,9 @@ export function createDiskShareService(
         media.kind === "movie"
           ? { name: "RescanMovie", movieId: media.arrId }
           : { name: "RescanSeries", seriesId: media.arrId };
-      const client = media.kind === "movie" ? radarr : sonarr;
-      void client.runCommand(command).catch(() => {
+      const service = media.kind === "movie" ? "radarr" : "sonarr";
+      const scan = sources.scan ?? ((_, body) => (service === "radarr" ? radarr : sonarr).runCommand(body));
+      void scan(service, command).catch(() => {
         warnOnce("Could not ask Radarr or Sonarr to scan a finished download");
       });
     };
@@ -290,8 +389,17 @@ export function createDiskShareService(
       }
     }
 
+    if (!holdsReadable) detail ??= "Could not read the space held for downloads";
+    for (const [owner, bytes] of held) {
+      const usage = byUser.get(owner) ?? { libraryBytes: 0, downloadBytes: 0, titles: [] };
+      usage.downloadBytes += bytes;
+      byUser.set(owner, usage);
+    }
+
     return {
       usable: detail === undefined,
+      unsettled: unsettled ?? new Set(byUser.keys()),
+      holdsReadable,
       ...(detail !== undefined ? { detail } : {}),
       ...(totalBytes !== undefined ? { totalBytes } : {}),
       byUser,
@@ -299,42 +407,70 @@ export function createDiskShareService(
     };
   }
 
-  async function reserve(actor: AuthUser, bytes: number): Promise<void> {
-    if (actor.isAdmin || !settings.enabled || bytes <= 0) {
-      return;
+  const holds = downloadHolds(config.stateDir);
+  const busy = () => new ApiError(409, "disk_share_busy", "Downloads changed during the space check. Try again.");
+  /** An unreadable database must not let a download through, nor look like a crash. */
+  function held<T>(use: () => T): T {
+    try {
+      return use();
+    } catch (error) {
+      throw error instanceof ApiError ? error : busy();
     }
-    const snapshot = await loadSnapshot();
-    if (!snapshot.usable) {
-      warnOnce(
-        `Disk share check skipped (${snapshot.detail ?? "usage is unavailable"}); allowing the download`,
-      );
-      return;
-    }
-    const limit = diskShareLimit(
-      settings,
-      actor.id,
-      snapshot.totalBytes,
-      profiles().length,
-    );
-    if (limit === undefined) {
-      return;
-    }
-    const usage = snapshot.byUser.get(actor.id);
-    const used =
-      (usage?.libraryBytes ?? 0) +
-      (usage?.downloadBytes ?? 0) +
-      (reserved.get(actor.id) ?? 0);
-    if (used + bytes > limit) {
-      throw new ApiError(
-        409,
-        "disk_share_exceeded",
-        `This download is ${formatGigabytes(bytes)}, but your ${formatGigabytes(limit)} share only has ${formatGigabytes(Math.max(0, limit - used))} free. Remove something you have finished with, then try again.`,
-      );
-    }
-    reserved.set(actor.id, (reserved.get(actor.id) ?? 0) + bytes);
   }
 
-  function release(actorId: string, bytes: number): void {
+  async function reserve(actor: AuthUser, bytes: number, ticket?: string): Promise<boolean> {
+    if (actor.isAdmin || !settings.enabled || bytes <= 0) {
+      return false;
+    }
+    for (let attempt = 0; attempt < 5; attempt++) {
+      // Unchanged holds make the held bytes in this snapshot exact.
+      const revision = held(() => holds.revision(actor.id));
+      const snapshot = await loadSnapshot();
+      if (!snapshot.holdsReadable) throw busy();
+      if (!snapshot.usable) {
+        warnOnce(
+          `Disk share check skipped (${snapshot.detail ?? "usage is unavailable"}); allowing the download`,
+        );
+        return false;
+      }
+      const limit = diskShareLimit(
+        settings,
+        actor.id,
+        snapshot.totalBytes,
+        profiles().length,
+      );
+      if (limit === undefined) {
+        return false;
+      }
+      const usage = snapshot.byUser.get(actor.id);
+      const accepted = held(() => holds.reserve(actor.id, ticket, bytes, revision, () => {
+        const used =
+          (usage?.libraryBytes ?? 0) +
+          (usage?.downloadBytes ?? 0) +
+          (reserved.get(actor.id) ?? 0);
+        if (used + bytes > limit) {
+          if (snapshot.unsettled.has(actor.id)) throw busy();
+          throw new ApiError(
+            409,
+            "disk_share_exceeded",
+            `This download is ${formatGigabytes(bytes)}, but your ${formatGigabytes(limit)} share only has ${formatGigabytes(Math.max(0, limit - used))} free. Remove something you have finished with, then try again.`,
+          );
+        }
+      }));
+      if (!accepted) continue;
+      if (ticket === undefined) reserved.set(actor.id, (reserved.get(actor.id) ?? 0) + bytes);
+      return true;
+    }
+    throw busy();
+  }
+
+  function release(actorId: string, bytes: number, ticket?: string): void {
+    if (ticket !== undefined) {
+      // A failure here must not replace the outcome of the grab itself.
+      try { holds.drop(actorId, ticket); }
+      catch { warnOnce("Could not return reserved download space yet"); }
+      return;
+    }
     const current = reserved.get(actorId);
     if (current === undefined) {
       return;
@@ -345,6 +481,14 @@ export function createDiskShareService(
     } else {
       reserved.set(actorId, next);
     }
+  }
+
+  /** A snapshot to show: exact for this person, or for everyone when nobody is
+   * given, and otherwise marked as unavailable. */
+  async function loadUsage(owner?: string): Promise<UsageSnapshot> {
+    const snapshot = await loadSnapshot();
+    return !(owner === undefined ? snapshot.unsettled.size : snapshot.unsettled.has(owner)) ? snapshot
+      : { ...snapshot, usable: false, detail: snapshot.detail ?? "Could not check which downloads were imported" };
   }
 
   async function summary(actor: AuthUser): Promise<DiskShareSummary> {
@@ -382,7 +526,7 @@ export function createDiskShareService(
       };
     }
 
-    const snapshot = await loadSnapshot();
+    const snapshot = await loadUsage(actor.id);
     const limit = diskShareLimit(settings, actor.id, snapshot.totalBytes, userCount);
     const usage = snapshot.byUser.get(actor.id);
     const libraryBytes = usage?.libraryBytes ?? 0;
@@ -403,6 +547,7 @@ export function createDiskShareService(
           ? null
           : Math.round((usedBytes / limit) * 1000) / 10,
       nearLimit:
+        snapshot.usable &&
         limit !== undefined &&
         limit > 0 &&
         usedBytes >= (limit * NEAR_LIMIT_USED_PERCENT) / 100,
@@ -430,7 +575,7 @@ export function createDiskShareService(
       };
     }
 
-    const snapshot = await loadSnapshot();
+    const snapshot = await loadUsage();
     const equalShareBytes =
       snapshot.totalBytes !== undefined && userCount > 0
         ? Math.floor(snapshot.totalBytes / userCount)
@@ -461,6 +606,7 @@ export function createDiskShareService(
           customLimit: settings.overrides[profile.jellyfinUserId] !== undefined,
           usedBytes,
           nearLimit:
+            snapshot.usable &&
             limit !== undefined &&
             limit > 0 &&
             usedBytes >= (limit * NEAR_LIMIT_USED_PERCENT) / 100,
@@ -477,7 +623,7 @@ export function createDiskShareService(
     if (!settings.enabled || actor.isAdmin) {
       return { state: "ok", items: [] };
     }
-    const snapshot = await loadSnapshot();
+    const snapshot = await loadUsage(actor.id);
     if (!snapshot.usable) {
       return {
         state: "unavailable",
