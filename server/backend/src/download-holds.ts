@@ -20,9 +20,8 @@ const IDLE_SAVE_MS = 60_000;
  * tell: that time does not count, and what came before it does. */
 export type HoldState = "counted" | "waiting" | "idle" | "unknown";
 /** With the torrent's real size, once that is known. `torrent` is its hash when it
- * is this person's, `sent` says whether its import was sent already, and `added` when
- * this copy of it was added. */
-export interface HoldSighting { state: HoldState; size?: number; torrent?: string; sent?: boolean; added?: number }
+ * is this person's, and `added` when this copy of it was added. */
+export interface HoldSighting { state: HoldState; size?: number; torrent?: string; added?: number }
 
 /** The import of a download, as the arr's history will name it. */
 export interface ImportEvidence {
@@ -38,11 +37,19 @@ export interface ImportEvidence {
   files: [id: number, source: string, since: string, size?: number, landed?: boolean][];
 }
 
-/** Everything two records of one import know. Each attempt may bring in a part. */
+/** Everything two records of one import know. Each attempt may bring in a part.
+ * The torrent may have been moved in between: the same file then has another path. */
 function union(prior: ImportEvidence, next: ImportEvidence): ImportEvidence {
   if (prior.service !== next.service || prior.downloadId !== next.downloadId) return next;
   const files = new Map(next.files.map(file => [JSON.stringify(file.slice(0, 2)), file]));
-  for (const [id, source, since, size, landed] of prior.files) {
+  const moved = ([id, source, , size]: ImportEvidence["files"][number]) => {
+    const same = (file: ImportEvidence["files"][number]) => file[0] === id && file[3] === size && path.posix.basename(file[1]) === path.posix.basename(source);
+    const [now, another] = next.files.filter(same);
+    return size && now && !another && prior.files.filter(same).length === 1 ? now[1] : source;
+  };
+  for (const file of prior.files) {
+    const [id, , since, size, landed] = file;
+    const source = moved(file);
     const key = JSON.stringify([id, source]);
     const other = files.get(key);
     files.set(key, [id, source, other && other[2] < since ? other[2] : since, other?.[3] ?? size, landed || other?.[4]]);
@@ -67,10 +74,24 @@ function needed(landed: number, evidence: ImportEvidence): number {
 
 /** Files, by path and size, that the library has from one copy of a torrent. */
 interface Credit { copy: string; files: [string, number][] }
+/** Names one copy of a torrent, which can be deleted and added again. */
+export const copyOf = (hash: string, added: number | undefined) => `${hash} ${added}`;
 const credited = (saved: unknown) => saved ? JSON.parse(String(saved)) as Credit : undefined;
 /** Two answers about one copy add up. Of another copy, nothing is known to have landed. */
 const addCredit = (prior: Credit | undefined, next: Credit): Credit =>
   ({ copy: next.copy, files: [...new Map([...prior?.copy === next.copy ? prior.files : [], ...next.files])].sort() });
+/** An import after a bare request was credited: what the library had from this copy stays landed. */
+function withCredit(evidence: ImportEvidence, credit: Credit | undefined): ImportEvidence {
+  if (!credit) return evidence;
+  const since = new Date(Number(credit.copy.split(" ")[1])).toISOString();
+  const files = evidence.files.map((file): ImportEvidence["files"][number] =>
+    credit.files.some(([source, size]) => source === file[1] && size === file[3]) ? [file[0], file[1], since, file[3], true] : file);
+  // This attempt may leave out what landed before. Nothing waits for these, so they need no id.
+  const rest = credit.files.filter(([source]) => !files.some(file => file[1] === source));
+  return { ...evidence, files: [...files, ...rest.map(([source, size]): ImportEvidence["files"][number] => [0, source, since, size, true])] };
+}
+/** Whether all that was asked for landed. */
+const complete = (evidence: ImportEvidence | undefined) => !!evidence?.files.length && evidence.files.every(file => file[4]);
 const total = (files: ReadonlyMap<string, number>) => [...files.values()].reduce((sum, size) => sum + size, 0);
 
 /** Reading must not create the file: most installs never hold anything. */
@@ -90,8 +111,6 @@ export function downloadHolds(dir: string) {
         BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS holds(ticket TEXT PRIMARY KEY, owner TEXT NOT NULL, bytes INTEGER NOT NULL CHECK(bytes>0), landed INTEGER NOT NULL DEFAULT 0, idle INTEGER NOT NULL DEFAULT 0, checked INTEGER, asked INTEGER, import TEXT, credit TEXT);
         CREATE TABLE IF NOT EXISTS joined(ticket TEXT PRIMARY KEY, hold TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS landed(id INTEGER PRIMARY KEY, torrent TEXT NOT NULL, hold TEXT NOT NULL);
-        CREATE INDEX IF NOT EXISTS landed_torrent ON landed(torrent);
         CREATE TABLE IF NOT EXISTS revision(owner TEXT PRIMARY KEY, value INTEGER NOT NULL);
       `);
       const result = fn(db);
@@ -116,21 +135,6 @@ export function downloadHolds(dir: string) {
     if (owner === undefined) return;
     db.prepare("DELETE FROM joined WHERE hold=?").run(hold);
     changed(db, String(owner));
-  };
-  /** Holds the rest of a download again when a retry finds more files in it. */
-  const reopen = (db: DatabaseSync, ticket: string, evidence: ImportEvidence) => {
-    if (db.prepare("SELECT 1 FROM holds WHERE ticket=?").get(holdOf(db, ticket))) return;
-    for (const { id, hold } of db.prepare("SELECT id,hold FROM landed WHERE torrent=?").all(evidence.downloadId)) {
-      const { row, others } = JSON.parse(String(hold)) as { row: Record<"ticket" | "owner" | "import", string> & Record<"bytes" | "landed", number>; others: string[] };
-      const ahead = union(JSON.parse(row.import) as ImportEvidence, evidence).files.filter(file => !file[4]);
-      if (![row.ticket, ...others].includes(ticket) || ahead.length === 0) continue;
-      db.prepare("INSERT INTO holds(ticket,owner,bytes,landed,import) VALUES(?,?,?,?,?)")
-        .run(row.ticket, row.owner, row.bytes, row.landed, row.import);
-      for (const other of others) db.prepare("INSERT INTO joined(ticket,hold) VALUES(?,?)").run(other, row.ticket);
-      db.prepare("DELETE FROM landed WHERE id=?").run(id!);
-      changed(db, row.owner);
-      return;
-    }
   };
   const generation = (db: DatabaseSync) => Number(db.prepare("SELECT total(value) AS sum FROM revision").get()!.sum);
   return {
@@ -169,14 +173,12 @@ export function downloadHolds(dir: string) {
      * it, since each may bring in a part of the download, even once the part that was known has landed. */
     importing(ticket: string, evidence: ImportEvidence) {
       transaction(db => {
-        reopen(db, ticket, evidence);
         const hold = holdOf(db, ticket);
-        const row = db.prepare("SELECT owner,bytes,landed,import FROM holds WHERE ticket=?").get(hold);
+        const row = db.prepare("SELECT owner,bytes,landed,import,credit FROM holds WHERE ticket=?").get(hold);
         if (!row) return;
         const saved = row.import;
-        const known = saved ? union(JSON.parse(String(saved)) as ImportEvidence, evidence) : evidence;
-        // What came from the torrent before, or from another one, is no part of this import.
-        const landed = known === evidence ? 0 : Number(row.landed);
+        const known = saved ? union(JSON.parse(String(saved)) as ImportEvidence, evidence) : withCredit(evidence, credited(row.credit));
+        const landed = total(arrivals(known));
         const bytes = Math.max(Number(row.bytes), needed(landed, known));
         db.prepare("UPDATE holds SET import=?, credit=NULL, landed=?, bytes=?, idle=0, checked=NULL WHERE ticket=?")
           .run(JSON.stringify(known), landed, bytes, hold);
@@ -188,7 +190,7 @@ export function downloadHolds(dir: string) {
       UNION SELECT joined.ticket,owner FROM joined JOIN holds ON holds.ticket=hold WHERE import IS NULL`).all()
       .map(row => [String(row.ticket), String(row.owner)]))),
     /** The library has these files, by path and size, of the torrent that a bare request joined.
-     * `copy` names that copy of the torrent, since it can be deleted and added again. Returns false
+     * `copy` names that copy of the torrent. Returns false
      * when the queue was listed again since `asked`, so nobody knows if it is still the same one. */
     credit(ticket: string, copy: string, files: ReadonlyMap<string, number>, asked: number) {
       return transaction(db => {
@@ -204,9 +206,10 @@ export function downloadHolds(dir: string) {
         return true;
       });
     },
-    /** Every import whose space is still held, read once however many torrents seed. */
+    /** Every import that still has something to bring in, read once however many torrents seed. */
     imports: () => transaction(db => db.prepare("SELECT ticket,import,owner FROM holds WHERE import IS NOT NULL").all()
-      .map(row => [String(row.ticket), JSON.parse(String(row.import)) as ImportEvidence, String(row.owner)] as const)),
+      .map(row => [String(row.ticket), JSON.parse(String(row.import)) as ImportEvidence, String(row.owner)] as const)
+      .filter(([, evidence]) => !complete(evidence))),
     /** The library's own size replaces the held space of the `files` that landed.
      * Each reading adds to what is known by now, since another may have ended, or
      * another attempt begun, while it was made. What was asked for a file must be the
@@ -223,23 +226,14 @@ export function downloadHolds(dir: string) {
           for (const file of now.files) {
             if (arrived.some(([id, source]) => id === file[0] && source === file[1]) && expected(now, file[0]) === expected(evidence, file[0])) file[4] = true;
           }
-          const landed = now.files.filter(file => file[4]);
           const sizes = arrivals(now);
           const bytes = Math.max(Number(row.landed), total(sizes));
           const known = JSON.stringify(now);
-          if (landed.length === now.files.length) {
-            const others = db.prepare("SELECT ticket FROM joined WHERE hold=?").all(ticket).map(other => other.ticket);
-            end(db, ticket);
-            db.prepare("INSERT INTO landed(torrent,hold) VALUES(?,?)").run(downloadId, JSON.stringify({ row: { ...row, landed: bytes, import: known }, others }));
-            continue;
-          }
-          if ([...sizes.values()].includes(0)) unsized.push(String(row.owner));
+          if (!complete(now) && [...sizes.values()].includes(0)) unsized.push(String(row.owner));
           if (known === row.import && bytes === row.landed) continue;
           db.prepare("UPDATE holds SET landed=?, import=? WHERE ticket=?").run(bytes, known, ticket);
           changed(db, String(row.owner));
         }
-        // Only a retry made around the time of the import needs this.
-        db.exec("DELETE FROM landed WHERE id <= (SELECT max(id) FROM landed) - 1000");
         return unsized;
       });
     },
@@ -313,27 +307,29 @@ export function downloadHolds(dir: string) {
           changed(db, String(row.owner));
         }
         for (const { row, sight } of kept) {
-          const { state: seen, torrent: hash, sent, added } = sight;
+          const { state: seen, torrent: hash, added } = sight;
           const owner = String(row.owner);
+          const known = row.import ? JSON.parse(String(row.import)) as ImportEvidence : undefined;
           // The library counts what landed, and the listing an active torrent, which
           // can be less than is known. Together they can also count a part twice: nobody
           // can tell, since what landed may be gone from the library by now.
           const charge = (bytes: number) => {
-            const left = bytes - Number(row.landed) - (seen === "counted" ? sight.size ?? bytes : 0);
-            if (left < 0 && seen === "counted" && Number(row.landed) > 0) doubled.add(owner);
+            // Once all landed, the rest of the torrent is files the library does not take.
+            const ahead = complete(known) ? 0 : bytes - Number(row.landed);
+            const left = ahead - (seen === "counted" ? sight.size ?? bytes : 0);
+            if (left < 0 && seen === "counted" && (complete(known) || Number(row.landed) > 0)) doubled.add(owner);
             if (left > 0) outstanding.set(owner, (outstanding.get(owner) ?? 0) + left);
           };
           if (overtaken(row, sight)) {
             charge(Number(row.bytes));
             continue;
           }
-          if (hash !== undefined && !sent && row.import === null && row.landed !== 0) {
+          if (hash !== undefined && row.credit !== null && credited(row.credit)?.copy !== copyOf(hash, added)) {
             // Added again since: this one still has its import ahead.
             row.landed = 0;
             db.prepare("UPDATE holds SET landed=0, credit=NULL WHERE ticket=?").run(row.ticket!);
             changed(db, owner);
           }
-          const known = row.import ? JSON.parse(String(row.import)) as ImportEvidence : undefined;
           const older = known?.files.filter(file => Date.parse(file[2]) < (added ?? 0)) ?? [];
           if (known && older.length > 0) {
             // Those were asked of a copy that was deleted, so this one brings them again.
@@ -345,7 +341,8 @@ export function downloadHolds(dir: string) {
           // A torrent is never smaller than what is known to come from it.
           const size = sight.size === undefined || !known ? sight.size : Math.max(sight.size, needed(Number(row.landed), known));
           if (row.asked !== asked) order.run(asked, row.ticket!);
-          if (seen === "idle") {
+          // Kept while its torrent is listed, to know what landed if that downloads again.
+          if (seen === "idle" && !(hash !== undefined && complete(known))) {
             const since = row.checked === null ? undefined : now - Number(row.checked);
             const idle = Number(row.idle) + Math.min(Math.max(since ?? 0, 0), IDLE_STEP_MS);
             if (idle >= IDLE_RELEASE_MS) {

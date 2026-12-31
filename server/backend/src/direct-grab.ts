@@ -5,6 +5,7 @@ import path from "node:path";
 import type { AuthUser } from "./auth.js";
 import type { AppConfig } from "./config.js";
 import { downloadHolds, hasHolds } from "./download-holds.js";
+import { isCompletedTorrent } from "./download-import.js";
 import { ApiError, UpstreamError } from "./errors.js";
 import {
   createQbittorrentClient,
@@ -128,6 +129,10 @@ export function requestTickets(torrent: Torrent): string[] {
   return [...new Set([...splitTags(tags).filter(tag => tag.startsWith(REQUEST_TAG_PREFIX)), ...(bound ? [bound] : [])])];
 }
 
+/** When this copy of a torrent was added, in milliseconds. An odd time is no time. */
+export const addedAt = ({ added_on: added }: QbittorrentTorrent): number | undefined =>
+  added && added > 0 && added < 1e11 ? added * 1000 : undefined;
+
 /**
  * Match held space against one complete queue listing, or against none when it
  * could not be read. Returns the held bytes per owner id that the listing does
@@ -158,15 +163,15 @@ export function observeDownloads(
     const idOf = (row: QbittorrentTorrent) => [row.hash, row.infohash_v1, row.infohash_v2].find(id =>
       typeof id === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(id) && !/^0+$/.test(id));
     const known = own.filter(row => ownerTagMatches(row.tags, owner) && idOf(row));
-    const torrent = known[0] && { torrent: idOf(known[0])!.toLowerCase(), sent: splitTags(known[0].tags).includes(SENT),
-      ...(known[0].added_on! > 0 && known[0].added_on! < 1e11 ? { added: known[0].added_on! * 1000 } : {}) };
+    const torrent = known[0] && { torrent: idOf(known[0])!.toLowerCase(),
+      ...(addedAt(known[0]) ? { added: addedAt(known[0]) } : {}) };
     const sized = known.filter(row => typeof row.size === "number" && Number.isFinite(row.size) && row.size > 0);
     const counted = sized.find(active);
     if (counted) return { ...torrent, state: "counted", size: counted.size! };
     // Somebody else's torrent is charged to them, so this request only waits out its time.
     const others = (row: QbittorrentTorrent) => hasOwnerTag(row.tags) && !ownerTagMatches(row.tags, owner);
     // An import that is still to come needs the space, however long Sonarr or Radarr is away.
-    const pending = (row: QbittorrentTorrent) => (row.progress ?? 0) >= 1 &&
+    const pending = (row: QbittorrentTorrent) => isCompletedTorrent(row) &&
       (boundTicket(row) || [DIRECT_IMPORT_TAG, PENDING].some(tag => splitTags(row.tags).includes(tag))) &&
       ![SENT, FAILED].some(tag => splitTags(row.tags).includes(tag));
     return { ...torrent, state: own.some(row => !others(row) && (active(row) || pending(row))) ? "waiting" : "idle", ...(sized[0] ? { size: sized[0].size! } : {}) };

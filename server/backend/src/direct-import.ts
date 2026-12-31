@@ -10,6 +10,7 @@ import {
   DIRECT_IMPORT_FAILED_TAG as FAILED,
   requestTickets,
   releaseRemoved as returnSpace,
+  addedAt,
   isDirectDownloadTorrent,
   ownerTagMatches,
   parseMediaDownloadTag,
@@ -29,7 +30,7 @@ import {
   importMetadata,
   boundTicket,
 } from "./import-permission.js";
-import { downloadHolds, hasHolds, type ImportEvidence } from "./download-holds.js";
+import { copyOf, downloadHolds, hasHolds, type ImportEvidence } from "./download-holds.js";
 import { isCompletedTorrent } from "./download-import.js";
 import {
   createQbittorrentClient,
@@ -312,19 +313,23 @@ export async function settleJoined(dir: string, torrents: QbittorrentTorrent[], 
   const holds = downloadHolds(dir);
   const bare = hasHolds(dir) ? holds.bare() : new Map<string, string>();
   const joined = (bare.size ? torrents : []).flatMap((torrent) => {
-    if (typeof torrent?.tags !== "string" || !torrent.tags.split(",").some((tag) => tag.trim() === SENT)) return [];
+    if (typeof torrent?.tags !== "string") return [];
+    const sent = torrent.tags.split(",").some((tag) => tag.trim() === SENT);
+    // A failed attempt loses its mark, but may have brought in a part.
+    if (!sent && !isCompletedTorrent(torrent)) return [];
     const link = parseMediaDownloadTag(torrent.tags);
-    const { added_on: added, save_path: folder } = torrent;
+    const { save_path: folder } = torrent;
+    const since = addedAt(torrent);
     const tickets = requestTickets(torrent).filter((ticket) => bare.has(ticket) && ownerTagMatches(torrent.tags, bare.get(ticket)!));
     const hashes = [torrent.hash, torrent.infohash_v1, torrent.infohash_v2].map(normalizeInfoHash).filter(Boolean);
-    return link && added && added > 0 && folder && tickets.length ? [{ hashes, link, since: added * 1000, folder, tickets }] : [];
+    return link && since && folder && tickets.length ? [{ hashes, link, since, folder, tickets, sent }] : [];
   });
   await Promise.all((["sonarr", "radarr"] as const).map(async (service) => {
     const own = joined.filter(({ link }) => (link.kind === "movie") === (service === "radarr"));
     if (own.length === 0) return;
     const credit = ({ hashes, since, tickets }: (typeof own)[number], landed: ReadonlyMap<string, number>) => {
       for (const ticket of tickets) {
-        if (!holds.credit(ticket, `${hashes[0]} ${since}`, landed, asked)) unsettled.add(bare.get(ticket)!);
+        if (!holds.credit(ticket, copyOf(hashes[0]!, since), landed, asked)) unsettled.add(bare.get(ticket)!);
       }
     };
     const records = await history(service, new Date(Math.min(...own.map(({ since }) => since))).toISOString()).catch(() => undefined);
@@ -337,24 +342,24 @@ export async function settleJoined(dir: string, torrents: QbittorrentTorrent[], 
       return;
     }
     const imports = own.map((one) => {
-      const { hashes, link, since, folder, tickets } = one;
+      const { hashes, link, since, folder, tickets, sent } = one;
       const landed = new Map<string, number>();
       const unnamed = new Map<string, number>();
       const unsized = new Map<string, boolean>();
       let vague = false;
       for (const record of records) {
-        if (record?.eventType !== "downloadFolderImported" || !(Date.parse(record.date ?? "") >= since) ||
-          (service === "radarr" ? record.movieId : record.seriesId) !== link.arrId) continue;
+        if (record?.eventType !== "downloadFolderImported" || !(Date.parse(record.date ?? "") >= since)) continue;
         const known = typeof record.downloadId === "string" ? record.downloadId : "";
         const named = hashes.includes(normalizeInfoHash(known) || "none");
-        if (known && !named) continue;
+        // A torrent can have the tags of two titles. Its own id is enough.
+        if (known ? !named : (service === "radarr" ? record.movieId : record.seriesId) !== link.arrId) continue;
         const source = record.data?.droppedPath;
         const size = Number(record.data?.size);
         if (!source) vague = true;
         else if (!(size > 0)) unsized.set(source, named || unsized.get(source) === true);
         else (named ? landed : unnamed).set(source, size);
       }
-      return { one, hash: hashes[0]!, folder, tickets, landed, unnamed, unsized, vague };
+      return { one, hash: hashes[0]!, folder, tickets, sent, landed, unnamed, unsized, vague };
     });
     // Releases can share a folder, so without a download id only the torrent's own
     // list says which files are its own. It also has the size that a record lacks.
@@ -375,8 +380,9 @@ export async function settleJoined(dir: string, torrents: QbittorrentTorrent[], 
       }
       if ([...unsized].some(([source, named]) => named && !landed.has(source))) one.vague = true;
     }
-    for (const { tickets, vague } of imports) {
-      if (vague) for (const ticket of tickets) unsettled.add(bare.get(ticket)!);
+    for (const { tickets, vague, sent, landed } of imports) {
+      // The library has a file just before the history says so.
+      if (vague || (sent && landed.size === 0)) for (const ticket of tickets) unsettled.add(bare.get(ticket)!);
     }
     for (const { one, landed } of imports) credit(one, landed);
   }));
