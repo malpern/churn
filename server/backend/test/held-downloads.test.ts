@@ -269,11 +269,11 @@ it.concurrent("a joined request is credited file by file, as each import shows u
     await settleJoined(dir, [pack], NOW, async () => [...records], files, never);
     expect(left()).toBe(bytes);
   }
-  // An import of its own starts from nothing, and room counted before that is gone.
+  // An import of its own adds to that, and room counted before it is gone.
   const before = holds.revision(user.id);
   holds.importing("churn-request-late", { service: "sonarr", downloadId: HASH, files: [[9, "/tv/pack/d", new Date(NOW).toISOString(), 30]] });
   expect(holds.reserve(user.id, "stale", 1, before, () => {})).toBe(false);
-  expect(left()).toBe(100);
+  expect(left()).toBe(30);
 });
 
 it.concurrent("slow file lists hold up nobody else", async context => {
@@ -1198,4 +1198,157 @@ for (const [name, cause, undelivered] of [
 it.concurrent("a timed-out request may have been delivered", async () => {
   await expect(fetchWithTimeout("qbittorrent", "http://q.test/", { method: "POST" }, 500,
     async () => { throw new DOMException("late", "TimeoutError"); })).rejects.toMatchObject({ undelivered: false });
+});
+
+/** A history record for the torrent itself. */
+const imported = (at: number, source: string, size: number): ServarrHistoryRecord =>
+  ({ eventType: "downloadFolderImported", movieId: 7, downloadId: HASH, date: new Date(at).toISOString(), data: { droppedPath: source, size: String(size) } });
+
+for (const again of ["resumed", "added again"]) it.concurrent("remembers what landed while its torrent is listed: " + again, async context => {
+  const home = household(context);
+  await home.grab(undefined, true);
+  home.world.queue = [home.row({ added_on: NOW / 1000 })];
+  await home.poll(home.importer());
+  home.world.queue = [home.row({ added_on: NOW / 1000 })];
+  home.land();
+  expect(await home.quota.summary(user)).toMatchObject({ state: "ok", usedBytes: 80 });
+  // Seeding never ends it.
+  home.idleFor(IDLE_RELEASE_MS + IDLE_STEP_MS);
+  expect(await home.used()).toBe(80);
+  if (again === "resumed") {
+    // The library and the queue both count it.
+    home.world.queue = [home.row({ added_on: NOW / 1000, ...active })];
+    expect(await home.quota.summary(user)).toMatchObject({ state: "unavailable" });
+    await expect(home.quota.reserve(user, 1, "more")).rejects.toMatchObject({ code: "disk_share_busy" });
+    return;
+  }
+  home.deleteTitle();
+  home.world.tags = home.world.tags.filter(tag => tag !== DIRECT_IMPORTED_TAG);
+  home.world.queue = [home.row({ added_on: home.time.now / 1000 + 1 })];
+  expect(await home.used()).toBe(80);
+  await home.agrees();
+});
+
+it.concurrent("a joined request keeps its credit through a failed attempt and its retry", async context => {
+  const home = household(context);
+  await home.quota.setEnabled(true);
+  await claimMediaAttribution(home.attribution, { kind: "movie", tmdbId: 70 }, { id: user.id, name: user.name });
+  const holds = downloadHolds(home.dir);
+  holds.reserve(user.id, "churn-request-late", 80, 0, () => {});
+  const since = NOW - 60_000;
+  const list = (...tags: string[]) => {
+    home.time.now += 1000;
+    home.world.queue = [home.row({ added_on: since / 1000, tags: ["churn-direct", "churn-import", "churn-movie-7", mediaOwnerTag(user.id), "churn-request-late", ...tags].join(",") })];
+  };
+  home.library.landed = [imported(NOW, "/data/churn-movies/p/a", 30)];
+  home.world.librarySize = 30;
+  // The first attempt had failed already when this request joined.
+  for (const mark of [[], [DIRECT_IMPORTED_TAG], [], ["churn-import-failed"]]) {
+    list(...mark);
+    expect(await home.quota.summary(user)).toMatchObject({ state: "ok", usedBytes: 80 });
+  }
+  // The retry may leave out what the library has.
+  const retry = (...files: [string, number][]): ImportEvidence => ({ service: "radarr", downloadId: HASH, title: 7, before: [[7, 4]],
+    files: files.map(([name, size]) => [7, "/data/churn-movies/p/" + name, new Date(home.time.now).toISOString(), size]) });
+  holds.importing("churn-request-late", retry(["b", 50]));
+  list(DIRECT_IMPORTED_TAG);
+  expect(await home.quota.summary(user)).toMatchObject({ state: "ok", usedBytes: 80 });
+  holds.importing("churn-request-late", retry(["a", 30], ["b", 50]));
+  list(DIRECT_IMPORTED_TAG);
+  expect(await home.used()).toBe(80);
+  // Another copy starts from nothing.
+  home.world.queue = [{ ...home.world.queue[0]!, added_on: home.time.now / 1000 + 1 }];
+  home.library.landed = [];
+  home.world.librarySize = 0;
+  expect(await home.used()).toBe(80);
+});
+
+it.concurrent("a retry that lists what a joined request was credited with has it already", context => {
+  const holds = downloadHolds(importState(context));
+  const since = NOW - 60_000;
+  holds.reserve(user.id, "late", 80, 0, () => {});
+  holds.credit("late", `${HASH} ${since}`, new Map([["/a", 30], ["/c", 5]]), NOW);
+  holds.importing("late", { service: "sonarr", downloadId: HASH, files: [[1, "/a", new Date(NOW).toISOString(), 30], [2, "/b", new Date(NOW).toISOString(), 45], [3, "/c", new Date(NOW).toISOString(), 5]] });
+  expect(holds.imports()[0]![1].files.filter(file => !file[4]).map(([id]) => id)).toEqual([2]);
+  const look = (added: number) => holds.observe(() => ({ state: "waiting", torrent: HASH, added }), NOW).get(user.id);
+  expect(look(since)).toBe(45);
+  expect(look(since + 1000)).toBe(80);
+});
+
+it.concurrent("asks to try again when a resumed torrent's file may have landed", async context => {
+  const home = household(context);
+  await home.grab(undefined, true);
+  home.world.queue = [home.row()];
+  await home.poll(home.importer());
+  home.land();
+  home.library.landed = [];
+  home.world.queue = [home.row(active)];
+  expect(await home.quota.summary(user)).toMatchObject({ state: "unavailable" });
+  await expect(home.quota.reserve(user, 1, "more")).rejects.toMatchObject({ code: "disk_share_busy" });
+});
+
+it.concurrent("a joined request waits for the history of an import that was sent", async context => {
+  const home = household(context);
+  await home.quota.setEnabled(true);
+  await claimMediaAttribution(home.attribution, { kind: "movie", tmdbId: 70 }, { id: user.id, name: user.name });
+  downloadHolds(home.dir).reserve(user.id, "churn-request-late", 80, 0, () => {});
+  // The first tag is of another title.
+  home.world.queue = [home.row({ added_on: NOW / 1000 - 60, tags: ["churn-movie-10", "churn-movie-7", mediaOwnerTag(user.id), "churn-request-late", DIRECT_IMPORTED_TAG].join(",") })];
+  home.land();
+  home.library.landed = [];
+  expect(await home.quota.summary(user)).toMatchObject({ state: "unavailable" });
+  home.library.landed = [imported(NOW, "/data/churn-movies/Dune.mkv", 80)];
+  expect(await home.quota.summary(user)).toMatchObject({ state: "ok", usedBytes: 80 });
+});
+
+for (const landed of [false, true]) it.concurrent("a retry after the torrent was moved needs its space once, landed: " + landed, context => {
+  const holds = downloadHolds(importState(context));
+  holds.reserve(user.id, "ticket", 80, 0, () => {});
+  const at = (folder: string): ImportEvidence => ({ service: "sonarr", downloadId: HASH,
+    files: [[1, folder + "/1.mkv", new Date(NOW).toISOString(), 30], [2, folder + "/2.mkv", new Date(NOW).toISOString(), 50]] });
+  const left = () => holds.observe(() => "waiting", NOW).get(user.id);
+  holds.importing("ticket", at("/data"));
+  if (landed) holds.landed([["ticket", at("/data"), at("/data").files.slice(0, 1)]]);
+  holds.importing("ticket", at("/media2"));
+  expect(left()).toBe(landed ? 50 : 80);
+  const evidence = holds.imports()[0]![1];
+  holds.landed([["ticket", evidence, evidence.files]]);
+  expect(left()).toBeUndefined();
+});
+
+it.concurrent("two files of one name are not taken for a moved one", context => {
+  const holds = downloadHolds(importState(context));
+  holds.reserve(user.id, "ticket", 20, 0, () => {});
+  const at = (...paths: string[]): ImportEvidence => ({ service: "radarr", downloadId: HASH, files: paths.map(one => [7, one, new Date(NOW).toISOString(), 10]) });
+  holds.importing("ticket", at("/cd2/film.avi", "/other"));
+  holds.landed([["ticket", at("/cd2/film.avi", "/other"), at("/cd2/film.avi").files]]);
+  holds.importing("ticket", at("/cd1/film.avi", "/cd2/film.avi"));
+  expect(holds.imports()[0]![1].files.filter(file => file[4]).map(file => file[1])).toEqual(["/cd2/film.avi"]);
+});
+
+it.concurrent("a landed file of unknown size can also count twice once its torrent is active", context => {
+  const holds = downloadHolds(importState(context));
+  holds.reserve(user.id, "ticket", 80, 0, () => {});
+  const evidence: ImportEvidence = { service: "radarr", downloadId: HASH, files: [[7, "/a", new Date(NOW).toISOString()]] };
+  holds.importing("ticket", evidence);
+  holds.landed([["ticket", evidence, evidence.files]]);
+  const doubled = new Set<string>();
+  expect(holds.observe(() => ({ state: "counted", torrent: HASH, size: 80 }), NOW, NOW, undefined, doubled)).toEqual(new Map());
+  expect(doubled).toEqual(new Set([user.id]));
+});
+
+it.concurrent("an odd added time of one download leaves everyone else's usage readable", async context => {
+  const home = household(context, { users: ["sam"] });
+  await home.quota.setEnabled(true);
+  downloadHolds(home.dir).reserve("sam", "churn-request-s", 10, 0, () => {});
+  home.world.queue = [home.row({ added_on: 1e300, tags: `churn-movie-7,${mediaOwnerTag("sam")},churn-request-s,${DIRECT_IMPORTED_TAG}` })];
+  expect(await home.quota.summary(user)).toMatchObject({ state: "ok", usedBytes: 0 });
+});
+
+it.concurrent("a torrent that stops just short of the end still waits for its import", async context => {
+  const home = household(context);
+  await home.grab(undefined, true);
+  home.world.queue = [home.row({ progress: 0.9995, state: "stalledDL" })];
+  home.idleFor(IDLE_RELEASE_MS + IDLE_STEP_MS);
+  expect(await home.used()).toBe(80);
 });
