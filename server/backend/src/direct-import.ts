@@ -7,8 +7,8 @@ import {
 	DIRECT_PENDING_TAG as PENDING,
 	DIRECT_IMPORTED_TAG as SENT,
 	DIRECT_IMPORT_FAILED_TAG as FAILED,
-	withGrants, importRecords, claim, hasImportMarker, markUncertain,
-	canRecoverLegacy, failureReceipt, queueEntries, legacyOutstanding, recordLegacyRetry, snapshot, validImportPermission, stillAuthorized as authorized, approved, importMetadata, boundTicket, requestTicket,
+	withGrants, hasImportMarker, markUncertain,
+	canRecoverLegacy, failureReceipt, legacyOutstanding, recordLegacyRetry, snapshot, validImportPermission, stillAuthorized as authorized, approved, importMetadata, boundTicket, requestTicket,
   isDirectDownloadTorrent,
   parseMediaDownloadTag,
 } from "./direct-grab.js";
@@ -27,6 +27,8 @@ import {
   type ServarrCommand, type ServarrHistoryRecord,
   type ServarrManualImportItem,
 } from "./upstream/servarr.js";
+import { claim, importRecords } from "./import-records.js";
+import { queueEntries, splitTags } from "./transfer-identity.js";
 import { errorMessage } from "./upstream/states.js";
 
 /**
@@ -128,13 +130,6 @@ interface ImportState {
     target: DirectImportTarget;
     before: DirectImportFileIds;
   };
-}
-
-function splitTags(tags: string | undefined): string[] {
-  return (tags ?? "")
-    .split(",")
-    .map((tag) => tag.trim())
-    .filter(Boolean);
 }
 
 /** True for a direct download that churn imports itself (see DIRECT_IMPORT_TAG). */

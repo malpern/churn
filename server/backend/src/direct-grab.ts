@@ -1,6 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { createRequire } from "node:module";
-import { existsSync, lstatSync, readFileSync, linkSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 
@@ -14,22 +13,8 @@ import {
   type QbittorrentTorrent as Torrent,
 } from "./upstream/qbittorrent.js";
 import { errorMessage } from "./upstream/states.js";
-
-// Death releases the lock but preserves the dispatch journal.
-export function claim(dir:string,name="import-scan") {
-	mkdirSync(dir,{recursive:true});
-	const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
-	const db = new DatabaseSync(path.join(dir,name+".sqlite"));
-	try {
-		db.exec("BEGIN IMMEDIATE");
-		return db;
-	} catch (error) {
-		db.close();
-		if ((error as {errcode?:number}).errcode === 5) return;
-		throw error;
-	}
-}
-
+import { checkLocation, claim, importRecords, publish, receipt, statEntry, validRoot, verifiedLocation, type Location } from "./import-records.js";
+import { aliasConflict, confirmedTransfer, identities, listingId, magnetTopic, queueEntries, queueIndex, rawMatches, splitTags, ticketCount, transferId } from "./transfer-identity.js";
 
 /** Applied to every download churn sends straight to qBittorrent. */
 export const DIRECT_DOWNLOAD_TAG = "churn-direct";
@@ -267,44 +252,10 @@ function uncertain(dir:string,r:Torrent){
 	return !boundTicket(r)&&legacyOutstanding(dir,r)&&!["retry-","recovered-"].some(p=>statEntry(receipt(dir,p+legacyKey(r))));
 }
 const receiptPresent = Symbol("verified transfer");
-function queueIndex(torrents:Torrent[]){
-	const tickets = new Set<string>();
-	const counts = new Map<string,number>();
-	for (const row of torrents) {
-		if (!row) continue;
-		if (typeof row.tags === "string") for (const tag of splitTags(row.tags)) tickets.add(tag);
-		for (const id of new Set(identities(row))) counts.set(id,(counts.get(id) ?? 0)+1);
-	}
-	return {counts,tickets};
-}
 function mapped(row:Torrent,category=row.category) {
 	const media=parseMediaDownloadTag(row.tags);
 	return media && directDownloadCategory(media.kind)===category;
 }
-export function importRecords(dir:string) {
-	const digest = (value:string) => createHash("sha256").update(value).digest("hex");
-	const records = path.join(dir,"import-journal");
-	const aliasFile = (id:string) => path.join(records,"alias-"+digest(id));
-	const aliases = (row:Torrent) => [...new Set([row.hash,row.infohash_v1,row.infohash_v2]
-		.map(normalizeInfoHash).filter(id => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(id) && !/^0+$/.test(id)))];
-
-	// Publish aliases first. Ignore orphan links without a journal.
-	function recordId(row:Torrent) {
-		const found = new Set<string>();
-		for (const id of aliases(row)) {
-			for (const candidate of [digest(id),existsSync(aliasFile(id)) ? readFileSync(aliasFile(id),"utf8") : null]) {
-				if (!candidate) continue;
-				if (!/^[0-9a-f]{64}$/.test(candidate)) throw new Error("invalid import index");
-				if (["checked-","","repair-"].some(prefix=>existsSync(path.join(records,prefix+candidate)))) found.add(candidate);
-			}
-		}
-		if (found.size > 1) throw new Error("conflicting import identities");
-		return [...found][0] ?? digest(normalizeInfoHash(row.hash));
-	}
-	const journal = (row: Torrent) => path.join(records,recordId(row));
-	return {records,aliases,digest,aliasFile,recordId,journal};
-}
-
 function uncertainDispatch(dir:string,row:Torrent) {
 	try {
 		const file=importRecords(dir).journal(row);
@@ -397,54 +348,6 @@ export function parseCoverageTag(tags: string | undefined): DownloadCoverage | u
   return undefined;
 }
 
-const usableStates = new Set([
-	"uploading", "stalledUP", "pausedUP", "stoppedUP", "queuedUP", "checkingUP", "forcedUP",
-	"allocating", "downloading", "metaDL", "forcedMetaDL", "pausedDL", "stoppedDL", "queuedDL",
-	"stalledDL", "checkingDL", "forcedDL", "checkingResumeData", "moving",
-]);
-
-function transferId(value: string | undefined): string | undefined {
-	if (typeof value !== "string") return undefined;
-	const id = normalizeInfoHash(value);
-	return /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(id) && !/^0+$/.test(id) ? id : undefined;
-}
-
-function confirmedTransfer(torrent: Torrent): boolean {
-	return usableStates.has(torrent.state ?? "") &&
-		[torrent.hash, torrent.infohash_v1, torrent.infohash_v2].some(transferId);
-}
-
-export function queueEntries(value: unknown): Torrent[] {
-	if (!Array.isArray(value)) return [];
-	return value.filter(t => t && typeof t === "object" &&
-		[t.hash, t.infohash_v1, t.infohash_v2, t.state, t.tags, t.name].every(field =>
-			field == null || typeof field === "string"));
-}
-
-// Count even malformed ticket holders before decoding.
-function ticketCount(queue: unknown, ticket: string): number {
-	if (!Array.isArray(queue)) return 0;
-	return queue.filter(t => typeof t?.tags === "string" && splitTags(t.tags).includes(ticket)).length;
-}
-
-// Only explicit aliases disprove a match with a truncated v2 handle.
-function aliasConflict(row: Torrent, listing?: string): boolean {
-	if (!listing) return false;
-	const explicit = transferId(listing.length === 40 ? row.infohash_v1 : row.infohash_v2);
-	if (explicit) return explicit !== listing;
-	return listing.length === 40 && transferId(row.hash) === listing && !!transferId(row.infohash_v2);
-}
-
-function identities(row: Torrent): string[] {
-	return [row.hash, row.infohash_v1, row.infohash_v2].map(transferId).filter((id): id is string => !!id);
-}
-
-function rawMatches(queue: unknown, hashes: string[]): unknown[] {
-	if (!Array.isArray(queue)) return [];
-	return queue.filter(t => [t?.hash, t?.infohash_v1, t?.infohash_v2].some(value =>
-		typeof value === "string" && hashes.includes(transferId(value) ?? "")));
-}
-
 // Recompute the staging permission at dispatch, even after restart.
 // Pin both algorithms. Never treat a truncated v2 handle as v1.
 const permissionPrefix = "churn-import-v1-";
@@ -484,54 +387,6 @@ export function validImportPermission(row: Torrent, legacy = true): boolean {
 }
 
 // A commit tag needs a verified, locally named receipt.
-const statEntry=(file:string)=>lstatSync(file,{throwIfNoEntry:false});
-function receipt(dir: string, marker: string): string {
-	return path.join(dir, "verified-imports", createHash("sha256").update(marker).digest("hex"));
-}
-interface Location { root:string; content?:string }
-
-const provisional=(row:Torrent)=>row.has_metadata===false || row.state==="metaDL" || row.state==="forcedMetaDL";
-const validRoot=(root:string)=>typeof root==="string" && path.posix.isAbsolute(root) && path.posix.resolve(root)!=="/" && !root.split("/").includes("..");
-function verifiedLocation(row:Torrent, root:string): Location | undefined {
-	if(!validRoot(root)) return;
-	const expected = path.posix.resolve(root);
-	if (!row.save_path || (typeof row.save_path !== "string" || !path.posix.isAbsolute(row.save_path) ||
-			path.posix.resolve(row.save_path) !== expected || row.save_path.split("/").includes(".."))) return;
-	const content = row.content_path;
-	if (!content) return {root:expected};
-	if (typeof content !== "string" || !path.posix.isAbsolute(content) || content.split("/").includes("..") ||
-			(path.posix.resolve(content) !== expected && !path.posix.resolve(content).startsWith(expected + "/"))) return;
-	if (provisional(row)) return {root:expected};
-	return {root:expected, content:path.posix.resolve(content)};
-}
-
-// Publish immutable receipts and separate late content pins.
-function publish(file:string, location:Location|string[]) {
-	const staging = file + "." + randomUUID();
-	mkdirSync(path.dirname(file), {recursive:true});
-	try {
-		writeFileSync(staging,JSON.stringify(location),{flag:"wx",mode:0o600,flush:true});
-		linkSync(staging,file);
-	} finally { rmSync(staging,{force:true}); }
-}
-
-function checkLocation(dir:string,row:Torrent,location:Location,pin:boolean) {
-	for (const id of [...new Set(identities(row))].sort()) {
-		const file = receipt(dir,"identity-"+id);
-		const verify = (name:string,content:boolean) => {
-			if (!statEntry(name)) {
-				if (!pin) return;
-				try { publish(name,location); }
-				catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
-			}
-			const saved = JSON.parse(readFileSync(name,"utf8")) as Location;
-			if (saved.root !== location.root || (location.content && (content || saved.content) && saved.content !== location.content))
-				throw new Error("Import location changed");
-		};
-		verify(file,false);
-		if (location.content) verify(file+".content",true);
-	}
-}
 function approve(dir:string, marker:string, location:Location,row:Torrent) {
 	checkLocation(dir,row,location,true);
 	publish(receipt(dir,marker),location);
@@ -742,13 +597,6 @@ function matchesStaging(tags: string[], required: string[]): boolean {
 	return required.every(tag => tags.includes(tag)) && tags.every(tag =>
 		!tag.startsWith("churn-") || required.includes(tag) ||
 		tag === commitTag || tag === DIRECT_IMPORT_TAG || tag.startsWith(permissionPrefix) || tag === SENT);
-}
-
-function splitTags(tags: string | undefined): string[] {
-  return (tags ?? "")
-    .split(",")
-    .map((tag) => tag.trim())
-    .filter(Boolean);
 }
 
 export function directDownloadSource(release: DirectReleaseSource): string | undefined {
@@ -1195,22 +1043,6 @@ async function resolveDownloadPath(
     // The add itself will fail if qBittorrent is down; otherwise the installer default holds.
   }
   return path.posix.join(root, category);
-}
-
-function listingId(value?: string): string | undefined {
-	const normalized = normalizeInfoHash(value);
-	return transferId(normalized) ?? magnetTopic("urn:btih:" + normalized);
-}
-
-function magnetTopic(topic: string): string | undefined {
-	if (/^urn:btmh:1220[0-9a-f]{64}$/i.test(topic)) return transferId(topic.slice(-64));
-	if (!/^urn:btih:/i.test(topic)) return undefined;
-	const digest = topic.slice(9);
-	if (!/^[a-z2-7]{32}$/i.test(digest)) return digest.length === 40 ? transferId(digest) : undefined;
-	// BTIH is 20 bytes.
-	const bits = [...digest.toUpperCase()].map(c =>
-		"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c).toString(2).padStart(5, "0")).join("");
-	return transferId(bits.match(/.{8}/g)?.map(byte => parseInt(byte, 2).toString(16).padStart(2, "0")).join(""));
 }
 
 async function findExistingTorrent(

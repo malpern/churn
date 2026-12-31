@@ -1,10 +1,11 @@
+import { claim } from "../src/import-records.js";
 import { importState } from "./import-state.js";
 import { awaitsDirectImport } from "../src/direct-import.js";
 import { describe, expect, it, vi } from "vitest";
 
 import type { AppConfig } from "../src/config.js";
 import {
-  approved, boundTicket, claim,
+  approved, boundTicket,
   DIRECT_MOVIE_CATEGORY,
   DIRECT_TV_CATEGORY,
   grabTorrentDirect,
