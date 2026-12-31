@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { UpstreamError } from "../src/errors.js";
+import { fetchWithTimeout } from "../src/http.js";
 import { createQbittorrentClient } from "../src/upstream/qbittorrent.js";
 
 afterEach(() => {
@@ -354,19 +355,32 @@ describe("qBittorrent client", () => {
   });
 
   // Real sockets: the deadline has to cover a body that stalls after its headers.
-  it.each([200, 500])("ends ticket cleanup when a %i body stalls", async status => {
+  it.each([
+    [200, { name: "TimeoutError" }],
+    [500, { name: "UpstreamError", status: 500 }],
+  ])("ends ticket cleanup when a %i body stalls", async (status, failure) => {
     const server = createServer((_request, response) => {
       response.writeHead(status, { "content-type": "text/plain" });
       response.write("partial");
     });
     await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    let fallback: NodeJS.Timeout | undefined;
     try {
       const { port } = server.address() as { port: number };
-      const client = createQbittorrentClient({ url: `http://127.0.0.1:${port}`, apiKey: "fixture" }, 100);
-      const settled = client.deleteRequestTag("churn-request-" + crypto.randomUUID()).then(() => "done", () => "failed");
-      await expect(Promise.race([settled, new Promise(resolve => setTimeout(resolve, 3_000, "stalled"))]))
-        .resolves.toBe("failed");
+      let headers: number | undefined;
+      const client = createQbittorrentClient({ url: `http://127.0.0.1:${port}`, apiKey: "fixture" }, 5_000,
+        async (...request) => {
+          const response = await fetchWithTimeout(...request);
+          headers = response.status;
+          return response;
+        });
+      const cleanup = client.deleteRequestTag("churn-request-" + crypto.randomUUID())
+        .then(() => { throw new Error("cleanup finished"); }, error => ({ error, headers }));
+      const stalled = new Promise(resolve => { fallback = setTimeout(resolve, 4_000, "stalled"); });
+      // The headers had arrived, so the deadline ended the body and nothing earlier.
+      await expect(Promise.race([cleanup, stalled])).resolves.toMatchObject({ error: failure, headers: status });
     } finally {
+      clearTimeout(fallback);
       server.closeAllConnections();
       await new Promise(resolve => server.close(resolve));
     }
