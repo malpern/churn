@@ -741,6 +741,7 @@ for (const [name, found, held] of [
   const title = "Dune Part Two 2024 1080p";
   await home.grab(() => {
     // Someone added it in between, without a request of ours.
+    home.world.tags = [];
     home.world.queue = [home.row({ ...active, name: title, ...found })];
     lostAnswer();
   }, false, { title, infoHash: HASH });
