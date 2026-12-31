@@ -100,7 +100,7 @@ export function normalizeInfoHash(value: string | undefined): string {
     .replace(/^urn:btih:/, "");
 }
 
-export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: number, send = fetchWithTimeout) {
+export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: number, send = fetchWithTimeout, read = fetchJson) {
   const authHeaders = (): Record<string, string> => {
     if (!config.apiKey) {
       throw new UpstreamError(
@@ -115,7 +115,7 @@ export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: nu
   return {
     // Best-effort cleanup should delay a confirmed grab by at most one second.
     async deleteRequestTag(tag: string): Promise<void> {
-      if (!/^churn-request-[0-9a-f-]{36}$/.test(tag)) throw new Error("Invalid request tag");
+      if (!/^churn-request-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(tag)) throw new Error("Invalid request tag");
       const response = await send("qbittorrent", `${config.url}/api/v2/torrents/deleteTags`, {
         method: "POST",
         headers: { ...authHeaders(), "content-type": "application/x-www-form-urlencoded" },
@@ -126,7 +126,7 @@ export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: nu
     },
 
     async getTorrents(timeout = timeoutMs): Promise<QbittorrentTorrent[]> {
-      return fetchJson<QbittorrentTorrent[]>("qbittorrent", `${config.url}/api/v2/torrents/info`, {
+      return read<QbittorrentTorrent[]>("qbittorrent", `${config.url}/api/v2/torrents/info`, {
         timeoutMs: timeout,
         headers: authHeaders(),
       });
@@ -149,7 +149,7 @@ export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: nu
     /** Files inside one torrent; empty until qBittorrent has its metadata. */
     async getTorrentFiles(hash: string): Promise<QbittorrentTorrentFile[]> {
       const query = new URLSearchParams({ hash: normalizeInfoHash(hash) }).toString();
-      return fetchJson<QbittorrentTorrentFile[]>(
+      return read<QbittorrentTorrentFile[]>(
         "qbittorrent",
         `${config.url}/api/v2/torrents/files?${query}`,
         { timeoutMs, headers: authHeaders() },
@@ -158,7 +158,7 @@ export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: nu
 
     /** Full sync payload; `server_state` carries the all-time totals and free space. */
     async getMainData(): Promise<QbittorrentMainData> {
-      return fetchJson<QbittorrentMainData>("qbittorrent", `${config.url}/api/v2/sync/maindata`, {
+      return read<QbittorrentMainData>("qbittorrent", `${config.url}/api/v2/sync/maindata`, {
         timeoutMs,
         headers: authHeaders(),
       });

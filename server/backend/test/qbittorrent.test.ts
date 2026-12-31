@@ -301,10 +301,11 @@ describe("qBittorrent client", () => {
   });
 
   it.each([200, 403])("limits ticket cleanup and checks status %i", async status => {
-    const tag = "churn-request-" + "a".repeat(36);
+    const tag = "churn-request-" + crypto.randomUUID();
     const send = vi.fn(async () => new Response("", { status }));
     const client = createQbittorrentClient({ url: "http://q.test", apiKey: "fixture" }, 5000, send);
     await expect(client.deleteRequestTag("churn-direct")).rejects.toThrow();
+    await expect(client.deleteRequestTag("churn-request-" + "-".repeat(36))).rejects.toThrow();
     expect(send).not.toHaveBeenCalled();
     const cleanup = client.deleteRequestTag(tag);
     if (status === 403) await expect(cleanup).rejects.toBeInstanceOf(UpstreamError);
@@ -321,5 +322,19 @@ describe("qBittorrent client", () => {
       async () => Response.json({ success_count: 1, ...fields }));
     await expect(client.addTorrent({ url: "http://q.test/file", savePath: "/data" }))
       .rejects.toMatchObject({ kind: "invalid_response" });
+  });
+
+  it.each([undefined, 230])("uses the confirmation timeout %s", async timeout => {
+    const seen: number[] = [];
+    const client = createQbittorrentClient({ url: "http://q.test", apiKey: "fixture" }, 500,
+      async (_, _url, _init, ms) => { seen.push(ms); return new Response(""); },
+      async <T>(_service: string, _url: string, options: { timeoutMs: number }) => {
+        seen.push(options.timeoutMs);
+        return [] as T;
+      });
+    await client.getTorrents(timeout);
+    await client.addTags(["abc"], ["test"], timeout);
+    await client.removeTags(["abc"], ["test"], timeout);
+    expect(seen).toEqual(Array(3).fill(timeout ?? 500));
   });
 });

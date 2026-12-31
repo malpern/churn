@@ -744,3 +744,11 @@ export function createArrClient(service: ArrServiceId, config: ServiceConfig, ti
 }
 
 export type ArrClient = ReturnType<typeof createArrClient>;
+
+/** Only an explicit, consistent absence permits a restore. A partial reply
+ * must stop the import before it can overwrite an unidentified file. */
+export function libraryFileId(hasFile?: boolean, id?: number): number | undefined {
+  if (hasFile === false && (id == null || id === 0)) return undefined;
+  if (hasFile === true && id !== undefined && Number.isSafeInteger(id) && id > 0) return id;
+  throw new Error("Cannot confirm the library file identity");
+}
