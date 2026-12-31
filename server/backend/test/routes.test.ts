@@ -18,10 +18,11 @@ const contract = createContractChecker();
 const buildServer: typeof buildUncheckedServer = (config, options = {}) =>
   buildUncheckedServer(config, { ...options, onResponse: contract.check });
 
-let testServerCounter = 0;
+const root=path.join(tmpdir(),randomUUID());
+afterAll(()=>rmSync(root,{recursive:true,force:true}));
 
 function makeConfig(overrides: Partial<AppConfig["services"]> = {}): AppConfig {
-  const serverDir = `/tmp/churn-test-${process.pid}-${++testServerCounter}`;
+  const serverDir = path.join(root,randomUUID());
   return {
     host: "127.0.0.1",
     port: 4000,
@@ -4061,7 +4062,7 @@ describe("create requests", () => {
             indexerId: 2,
             indexer: "YTS",
             protocol: "torrent",
-            infoHash: "dune-info-hash",
+            infoHash: "a".repeat(40),
             downloadUrl: "https://prowlarr.test/2/download?link=dune",
           },
         ]);
@@ -4451,7 +4452,7 @@ describe("disk shares", () => {
         indexerId: 2,
         indexer: "YTS",
         protocol: "torrent",
-        infoHash: "dune-big-hash",
+        infoHash: "b".repeat(40),
         downloadUrl: "https://prowlarr.test/2/download?link=big",
       },
       {
@@ -4463,7 +4464,7 @@ describe("disk shares", () => {
         indexerId: 2,
         indexer: "YTS",
         protocol: "torrent",
-        infoHash: "dune-small-hash",
+        infoHash: "a".repeat(40),
         downloadUrl: "https://prowlarr.test/2/download?link=small",
       },
     ];
@@ -4655,7 +4656,7 @@ describe("disk shares", () => {
             indexerId: 2,
             indexer: "YTS",
             protocol: "torrent",
-            infoHash: "dune-small-hash",
+            infoHash: "a".repeat(40),
             downloadUrl: "https://prowlarr.test/2/download?link=small",
           },
         ]);
@@ -6240,7 +6241,7 @@ describe("show releases", () => {
       indexerId: 1,
       indexer: "EZTV",
       protocol: "torrent",
-      infoHash: "single-hash",
+      infoHash: "a".repeat(40),
       publishDate: "2026-01-01T00:00:00Z",
       ageHours: 12,
       downloadUrl: "https://prowlarr.test/1/download?link=single",
@@ -8004,3 +8005,8 @@ describe("playback", () => {
     await app.close();
   });
 });
+
+import { afterAll } from "vitest";
+import { rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { randomUUID } from "node:crypto";
