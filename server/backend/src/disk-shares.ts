@@ -264,7 +264,6 @@ export function createDiskShareService(
 
     const downloading = new Set<string>();
     if (torrents.status === "fulfilled") {
-      observeDownloads(config.stateDir, torrents.value, isActiveTorrent);
       for (const torrent of torrents.value) {
         if (isActiveTorrent(torrent)) {
           const active = parseMediaDownloadTag(torrent.tags);
@@ -302,6 +301,16 @@ export function createDiskShareService(
       }
     }
 
+    // Space held for a download that no other figure counts yet: not listed, or
+    // finished and waiting for its import.
+    const held = observeDownloads(config.stateDir,
+      torrents.status === "fulfilled" ? torrents.value : undefined, isActiveTorrent);
+    for (const [owner, bytes] of held) {
+      const usage = byUser.get(owner) ?? { libraryBytes: 0, downloadBytes: 0, titles: [] };
+      usage.downloadBytes += bytes;
+      byUser.set(owner, usage);
+    }
+
     return {
       usable: detail === undefined,
       ...(detail !== undefined ? { detail } : {}),
@@ -318,6 +327,7 @@ export function createDiskShareService(
       return false;
     }
     for (let attempt = 0; attempt < 5; attempt++) {
+      // Unchanged holds make the held bytes in this snapshot exact.
       const revision = holds.revision(actor.id);
       const snapshot = await loadSnapshot();
       if (!snapshot.usable) {
@@ -336,11 +346,11 @@ export function createDiskShareService(
         return false;
       }
       const usage = snapshot.byUser.get(actor.id);
-      const accepted = holds.reserve(actor.id, ticket, bytes, revision, held => {
+      const accepted = holds.reserve(actor.id, ticket, bytes, revision, () => {
         const used =
           (usage?.libraryBytes ?? 0) +
           (usage?.downloadBytes ?? 0) +
-          (reserved.get(actor.id) ?? 0) + held;
+          (reserved.get(actor.id) ?? 0);
         if (used + bytes > limit) {
           throw new ApiError(
             409,

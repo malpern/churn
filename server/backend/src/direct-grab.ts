@@ -117,30 +117,33 @@ export interface GrabQuota {
 /** Names one submission, so its held space can be matched to its torrent. */
 const REQUEST_TAG_PREFIX = "churn-request-";
 
-/** Match held space against one complete queue listing. */
+/** The request tag on a torrent, when space was held for it. */
+export function requestTicket(torrent: QbittorrentTorrent): string | undefined {
+  return splitTags(torrent.tags).find(tag => tag.startsWith(REQUEST_TAG_PREFIX));
+}
+
+/**
+ * Match held space against one complete queue listing, or against none when it
+ * could not be read. Returns the held bytes per owner id that the listing does
+ * not already count as an active download.
+ */
 export function observeDownloads(
   dir: string,
-  rows: QbittorrentTorrent[],
+  rows: QbittorrentTorrent[] | undefined,
   active: (row: QbittorrentTorrent) => boolean,
-): void {
-  if (!Array.isArray(rows) || !existsSync(path.join(dir, "download-holds.sqlite"))) return;
-  downloadHolds(dir).observe((ticket, owner) => {
-    const own = rows.filter(row => typeof row?.tags !== "string" || splitTags(row.tags).includes(ticket));
+): Map<string, number> {
+  if (!existsSync(path.join(dir, "download-holds.sqlite"))) return new Map();
+  return downloadHolds(dir).observe((ticket, owner) => {
+    if (!Array.isArray(rows)) return "present";
+    const own = rows.filter(row => typeof row?.tags !== "string" || requestTicket(row) === ticket);
     // Unreadable tags might belong to this download, so they never count as absence.
     if (own.length === 0) return "absent";
     return own.some(row => typeof row?.tags === "string" && ownerTagMatches(row.tags, owner) &&
       [row.hash, row.infohash_v1, row.infohash_v2].some(id =>
         typeof id === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(id) && !/^0+$/.test(id)) &&
       typeof row.size === "number" && Number.isFinite(row.size) && row.size > 0 &&
-      active(row)) ? "accounted" : "present";
+      active(row)) ? "counted" : "present";
   });
-}
-
-/** The import landed, so the library's own size replaces the held space. */
-export function settleImportedDownload(dir: string, torrent: QbittorrentTorrent): void {
-  for (const tag of splitTags(torrent.tags)) {
-    if (tag.startsWith(REQUEST_TAG_PREFIX)) downloadHolds(dir).landed(tag);
-  }
 }
 
 /** True when qBittorrent said no or was never reached. A lost answer proves neither. */
@@ -360,7 +363,7 @@ export async function grabTorrentDirect(
       autoTMM: false,
     });
   } catch (error) {
-    // After a lost answer the hold stays until the queue settles it (download-holds.ts).
+    // After a lost answer the hold stays until its outcome is known (download-holds.ts).
     if (ticket && options.actor && refusedAdd(error)) {
       options.quota?.release(options.actor.id, bytes, ticket);
     }

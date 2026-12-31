@@ -8,8 +8,18 @@ import type { DatabaseSync } from "node:sqlite";
  * A download that appears later still counts through its owner tag. */
 export const ABSENT_RELEASE_MS = 24 * 60 * 60_000;
 
-/** What one complete queue listing says about a held download. */
-export type HoldSighting = "accounted" | "present" | "absent";
+/** What one complete queue listing says about a held download. "counted" means
+ * the same listing already charges its size to the owner as an active torrent. */
+export type HoldSighting = "counted" | "present" | "absent";
+
+/** What a sent import should change, kept so a restart can still recognise it. */
+export interface ImportEvidence {
+  service: "sonarr" | "radarr";
+  arrId: number;
+  episodeIds: number[];
+  /** Library file per movie or episode before the import; null when it had none. */
+  before: [id: number, fileId: number | null][];
+}
 
 /** A change between reading queue usage and spending the remaining space
  * invalidates the snapshot. Never wait on network I/O inside a transaction. */
@@ -22,7 +32,7 @@ export function downloadHolds(dir: string) {
       db.exec(`
         PRAGMA busy_timeout=500;
         BEGIN IMMEDIATE;
-        CREATE TABLE IF NOT EXISTS holds(ticket TEXT PRIMARY KEY, owner TEXT NOT NULL, bytes INTEGER NOT NULL CHECK(bytes>0), absent INTEGER);
+        CREATE TABLE IF NOT EXISTS holds(ticket TEXT PRIMARY KEY, owner TEXT NOT NULL, bytes INTEGER NOT NULL CHECK(bytes>0), absent INTEGER, import TEXT);
         CREATE TABLE IF NOT EXISTS revision(owner TEXT PRIMARY KEY, value INTEGER NOT NULL);
       `);
       const result = fn(db);
@@ -40,11 +50,10 @@ export function downloadHolds(dir: string) {
   ).run(owner);
   return {
     revision: (owner: string) => transaction(db => version(db, owner)),
-    reserve(owner: string, ticket: string | undefined, bytes: number, expected: number, check: (held: number) => void) {
+    reserve(owner: string, ticket: string | undefined, bytes: number, expected: number, check: () => void) {
       return transaction(db => {
         if (version(db, owner) !== expected) return false;
-        const row = db.prepare("SELECT COALESCE(SUM(bytes),0) AS held FROM holds WHERE owner=?").get(owner)!;
-        check(Number(row.held));
+        check();
         if (ticket !== undefined) {
           db.prepare("INSERT INTO holds(ticket,owner,bytes) VALUES(?,?,?)").run(ticket, owner, bytes);
           changed(db, owner);
@@ -57,7 +66,17 @@ export function downloadHolds(dir: string) {
         if (db.prepare("DELETE FROM holds WHERE ticket=? AND owner=?").run(ticket, owner).changes) changed(db, owner);
       });
     },
-    /** The library now counts this download, whoever owns it. */
+    /** Remember what an import is about to change. */
+    importing(ticket: string, evidence: ImportEvidence) {
+      transaction(db => {
+        db.prepare("UPDATE holds SET import=? WHERE ticket=?").run(JSON.stringify(evidence), ticket);
+      });
+    },
+    evidence: (ticket: string) => transaction(db => {
+      const saved = db.prepare("SELECT import FROM holds WHERE ticket=?").get(ticket)?.import;
+      return typeof saved === "string" ? JSON.parse(saved) as ImportEvidence : undefined;
+    }),
+    /** The library's own size replaces the held space. */
     landed(ticket: string) {
       transaction(db => {
         const owner = db.prepare("SELECT owner FROM holds WHERE ticket=?").get(ticket)?.owner;
@@ -66,20 +85,24 @@ export function downloadHolds(dir: string) {
         changed(db, String(owner));
       });
     },
-    observe(sighting: (ticket: string, owner: string) => HoldSighting, now = Date.now()) {
-      transaction(db => {
+    /** Records a listing and returns the bytes per owner that it does not count. */
+    observe(sighting: (ticket: string, owner: string) => HoldSighting, now = Date.now()): Map<string, number> {
+      return transaction(db => {
+        const outstanding = new Map<string, number>();
         const remove = db.prepare("DELETE FROM holds WHERE ticket=?");
         const mark = db.prepare("UPDATE holds SET absent=? WHERE ticket=?");
-        for (const row of db.prepare("SELECT ticket,owner,absent FROM holds").all()) {
-          const seen = sighting(String(row.ticket), String(row.owner));
-          if (seen === "accounted" ||
-              (seen === "absent" && row.absent !== null && now - Number(row.absent) >= ABSENT_RELEASE_MS)) {
+        for (const row of db.prepare("SELECT ticket,owner,bytes,absent FROM holds").all()) {
+          const owner = String(row.owner);
+          const seen = sighting(String(row.ticket), owner);
+          if (seen === "absent" && row.absent !== null && now - Number(row.absent) >= ABSENT_RELEASE_MS) {
             remove.run(row.ticket!);
-            changed(db, String(row.owner));
-          } else if ((seen === "absent") !== (row.absent !== null)) {
-            mark.run(seen === "absent" ? now : null, row.ticket!);
+            changed(db, owner);
+            continue;
           }
+          if ((seen === "absent") !== (row.absent !== null)) mark.run(seen === "absent" ? now : null, row.ticket!);
+          if (seen !== "counted") outstanding.set(owner, (outstanding.get(owner) ?? 0) + Number(row.bytes));
         }
+        return outstanding;
       });
     },
   };

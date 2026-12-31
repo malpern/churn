@@ -6,8 +6,9 @@ import {
   DIRECT_IMPORT_TAG,
   isDirectDownloadTorrent,
   parseMediaDownloadTag,
-  settleImportedDownload,
+  requestTicket,
 } from "./direct-grab.js";
+import { downloadHolds } from "./download-holds.js";
 import { isCompletedTorrent } from "./download-import.js";
 import {
   createQbittorrentClient,
@@ -199,6 +200,7 @@ export function createDirectImporter(
         await follow(hash, torrent, state);
         continue;
       }
+      await settle(torrent);
       if (!awaitsDirectImport(torrent) || starts >= STARTS_PER_POLL) {
         continue;
       }
@@ -213,6 +215,30 @@ export function createDirectImporter(
       if (!present.has(hash)) {
         states.delete(hash);
       }
+    }
+  }
+
+  /**
+   * Return the space held for an import once the library shows its files. It
+   * works from the saved evidence, so a restart or a failed write only delays it.
+   */
+  async function settle(torrent: QbittorrentTorrent): Promise<void> {
+    const ticket = requestTicket(torrent);
+    if (!ticket || !splitTags(torrent.tags).includes(DIRECT_IMPORTED_TAG)) {
+      return;
+    }
+    try {
+      const holds = downloadHolds(config.stateDir);
+      const sent = holds.evidence(ticket);
+      if (!sent) {
+        return;
+      }
+      const before = new Map(sent.before.map(([id, fileId]) => [id, fileId ?? undefined]));
+      if (importLanded(before, await deps.fileIds(sent))) {
+        holds.landed(ticket);
+      }
+    } catch (error) {
+      log(`direct import: could not settle held space yet: ${errorMessage(error)}`);
     }
   }
 
@@ -278,6 +304,13 @@ export function createDirectImporter(
     let before: DirectImportFileIds;
     try {
       before = await deps.fileIds(target);
+      const ticket = requestTicket(torrent);
+      if (ticket) {
+        downloadHolds(config.stateDir).importing(ticket, {
+          ...target,
+          before: [...before].map(([id, fileId]) => [id, fileId ?? null]),
+        });
+      }
       // Tag first: if churn stops between sending the import and tagging it,
       // the next start must not send the same import again.
       await deps.addTags(hash, [DIRECT_IMPORTED_TAG]);
@@ -361,8 +394,6 @@ export function createDirectImporter(
       }
       state.running = undefined;
       if (importLanded(running.before, after)) {
-        try { settleImportedDownload(config.stateDir, torrent); }
-        catch { log(`direct import: could not return the space held for ${name} yet`); }
         states.delete(hash);
         log(`direct import: ${name} is in the library`);
         return;

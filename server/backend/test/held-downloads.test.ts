@@ -1,5 +1,5 @@
 import { mkdtempSync, rmSync } from "node:fs";
-import { createServer } from "node:net";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
@@ -12,7 +12,7 @@ import { createDiskShareService } from "../src/disk-shares.js";
 import { ABSENT_RELEASE_MS, downloadHolds } from "../src/download-holds.js";
 import { UpstreamError } from "../src/errors.js";
 import { fetchWithTimeout } from "../src/http.js";
-import { createMediaAttributionStore } from "../src/media-attribution.js";
+import { claimMediaAttribution, createMediaAttributionStore } from "../src/media-attribution.js";
 import type { QbittorrentAddTorrentInput, QbittorrentTorrent } from "../src/upstream/qbittorrent.js";
 
 const HASH = "a".repeat(40);
@@ -45,6 +45,8 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
   });
   const grab = async (add: (input: QbittorrentAddTorrentInput) => void = () => {}) => {
     await quota.setEnabled(share.enabled ?? true);
+    // The movie route records who asked for a title nobody owned.
+    await claimMediaAttribution(attribution, { kind: "movie", tmdbId: 70 }, { id: user.id, name: user.name });
     return grabTorrentDirect(config, { size: 80, downloadUrl: "https://q.test/file" },
       { kind: "movie", arrId: 7, title: "Dune", libraryPath: "/data/media/movies/Dune" },
       { actor: user, quota, client: {
@@ -61,65 +63,112 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
     hash: HASH, name: "Dune", size: 80, progress: 1, state: "stalledUP", save_path: "/data/churn-movies",
     content_path: "/data/churn-movies/Dune.mkv", tags: world.tags.join(","), ...fields,
   });
-  /** Bytes still held for this person, after one production snapshot. */
-  const held = async () => {
-    await quota.summary(user);
-    let bytes = 0;
-    const holds = downloadHolds(dir);
-    holds.reserve(user.id, undefined, 1, holds.revision(user.id), value => { bytes = value; });
-    return bytes;
+  /** What the person is told they use, after one production snapshot. */
+  const used = async () => (await quota.summary(user)).usedBytes;
+  /** The reported room is exactly what the next download may take. */
+  const agrees = async () => {
+    const { remainingBytes } = await quota.summary(user);
+    const [admin] = (await quota.adminSummary()).users;
+    expect(admin!.usedBytes).toBe(100 - remainingBytes!);
+    await expect(quota.reserve(user, remainingBytes! + 1, "too-big")).rejects.toMatchObject({ code: "disk_share_exceeded" });
+    if (!remainingBytes) return;
+    await expect(quota.reserve(user, remainingBytes, "fits")).resolves.toBe(true);
+    quota.release(user.id, remainingBytes, "fits");
   };
-  return { config, dir, grab, held, quota, row, world, attribution };
+  const ticket = () => world.tags.find(tag => tag.startsWith("churn-request-"))!;
+  /** An importer over a fake arr. A new one is what a restart leaves. */
+  const library = { file: 4 as number, status: "started" };
+  const importer = (log: string[] = []) => createDirectImporter(config, { log: message => log.push(message), deps: {
+    fileNames: async () => ["Dune.mkv"],
+    preview: async () => [{ path: "/data/churn-movies/Dune.mkv", movie: { id: 7 } }],
+    start: async () => ({ id: 1, status: "queued" }),
+    command: async () => ({ id: 1, status: library.status }),
+    fileIds: async () => new Map([[7, library.file]]),
+    addTags: async (_, tags) => { world.tags.push(...tags); world.queue = [row()]; },
+    removeTags: async () => {},
+  } });
+  const land = () => { library.file = 9; library.status = "completed"; world.librarySize = 80; };
+  return { agrees, dir, grab, importer, land, quota, row, ticket, used, world };
 }
 
 const lostAnswer = () => { throw new UpstreamError("qbittorrent", "unreachable", "no answer"); };
 
-it.concurrent("an active torrent with the right owner, ticket, hash and size replaces its hold", async context => {
+const active = { progress: 0.5, state: "downloading" };
+
+it.concurrent("counts a download once from the request until the import lands", async context => {
   const home = household(context);
+  const importer = home.importer();
   await home.grab();
-  const active = { progress: 0.5, state: "downloading" };
-  const ticket = home.world.tags.find(tag => tag.startsWith("churn-request-"))!;
-  for (const mismatch of [
-    { tags: mediaOwnerTag(user.id) }, { tags: ticket }, { tags: `${ticket},${mediaOwnerTag("other")}` },
-    { hash: "" }, { hash: "0".repeat(40) }, { size: 0 }, { size: undefined }, { progress: 1, state: "stalledUP" },
-  ]) {
-    home.world.queue = [home.row({ ...active, ...mismatch })];
-    expect(await home.held(), JSON.stringify(mismatch)).toBe(80);
+  const stages: [string, () => unknown][] = [
+    ["not listed yet", () => {}],
+    ["active", () => { home.world.queue = [home.row(active)]; }],
+    ["finished", () => { home.world.queue = [home.row()]; }],
+    ["import sent", () => importer.poll(home.world.queue)],
+    ["still importing", () => importer.poll(home.world.queue)],
+  ];
+  for (const [stage, enter] of stages) {
+    await enter();
+    expect(await home.used(), stage).toBe(80);
+    await home.agrees();
   }
-  home.world.queue = [home.row(active)];
-  expect(await home.held()).toBe(0);
-  expect((await home.quota.summary(user)).downloadBytes).toBe(80);
+  home.land();
+  await importer.poll(home.world.queue);
+  await importer.poll(home.world.queue);
+  expect(await home.used()).toBe(80);
+  await home.agrees();
+  // Deleting the title then frees the share, though the torrent still seeds.
+  home.world.librarySize = 0;
+  expect(await home.used()).toBe(0);
 });
 
-it.concurrent("a download that finished before the first snapshot holds its space until the import lands", async context => {
+it.concurrent("only an active torrent with the right owner, ticket, hash and size stands in for its hold", async context => {
+  const home = household(context);
+  await home.grab();
+  const owner = mediaOwnerTag(user.id);
+  // Rows this person owns add their own size; the hold stays beside them.
+  for (const [mismatch, bytes] of [
+    [{ tags: owner }, 160], [{ hash: "" }, 160], [{ hash: "0".repeat(40) }, 160],
+    [{ tags: home.ticket() }, 80], [{ tags: `${home.ticket()},${mediaOwnerTag("other")}` }, 80],
+    [{ size: 0 }, 80], [{ size: undefined }, 80],
+  ] as const) {
+    home.world.queue = [home.row({ ...active, ...mismatch })];
+    expect(await home.used(), JSON.stringify(mismatch)).toBe(bytes);
+  }
+});
+
+it.concurrent("recognises an import that landed while churn was restarting", async context => {
   const home = household(context);
   await home.grab();
   home.world.queue = [home.row()];
-  expect(await home.held()).toBe(80);
+  await home.importer().poll(home.world.queue);
+  const restarted = home.importer();
+  await restarted.poll(home.world.queue);
+  expect(await home.used()).toBe(80);
+  home.land();
+  await restarted.poll(home.world.queue);
+  expect(await home.used()).toBe(80);
+});
 
-  let fileId: number | undefined;
-  const importer = createDirectImporter(home.config, { deps: {
-    fileNames: async () => ["Dune.mkv"],
-    preview: async () => [{ path: "/data/churn-movies/Dune.mkv", movie: { id: 7 } }],
-    start: async () => ({ id: 1, status: "queued" }),
-    command: async () => ({ id: 1, status: fileId ? "completed" : "started" }),
-    fileIds: async () => new Map([[7, fileId]]),
-    addTags: async (_, tags) => { home.world.tags.push(...tags); },
-    removeTags: async () => {},
-  } });
-  await importer.poll(home.world.queue);
+it.concurrent("settles a landed import again after the write failed", async context => {
+  const home = household(context);
+  const log: string[] = [];
+  const importer = home.importer(log);
+  await home.grab();
   home.world.queue = [home.row()];
-  // Sent is not landed.
   await importer.poll(home.world.queue);
-  expect(await home.held()).toBe(80);
-
-  fileId = 9;
-  home.world.librarySize = 80;
+  home.land();
   await importer.poll(home.world.queue);
-  expect(await home.held()).toBe(0);
-  // Deleting the title then frees the share.
-  home.world.librarySize = 0;
-  await expect(home.quota.reserve(user, 90, "next")).resolves.toBe(true);
+  // Another writer holds the database past the busy timeout.
+  const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
+  const db = new DatabaseSync(path.join(home.dir, "download-holds.sqlite"));
+  db.exec("BEGIN IMMEDIATE");
+  await importer.poll(home.world.queue);
+  db.exec("ROLLBACK");
+  db.close();
+  expect(log.at(-1)).toContain("could not settle held space yet");
+  expect(await home.used()).toBe(160);
+  await importer.poll(home.world.queue);
+  expect(await home.used()).toBe(80);
 });
 
 for (const [name, error] of [
@@ -129,25 +178,25 @@ for (const [name, error] of [
 ] as const) it.concurrent("returns the space at once after a " + name, async context => {
   const home = household(context);
   await expect(home.grab(() => { throw error; })).rejects.toMatchObject({ code: "qbittorrent_grab_failed" });
-  expect(await home.held()).toBe(0);
+  expect(await home.used()).toBe(0);
 });
 
 it.concurrent("a lost answer keeps its hold until the torrent shows up late", async context => {
   const home = household(context);
   await expect(home.grab(lostAnswer)).rejects.toMatchObject({ code: "qbittorrent_grab_failed" });
-  expect(await home.held()).toBe(80);
-  await expect(home.quota.reserve(user, 30, "second")).rejects.toMatchObject({ code: "disk_share_exceeded" });
-  home.world.queue = [home.row({ progress: 0.1, state: "downloading" })];
-  expect(await home.held()).toBe(0);
-  await expect(home.quota.reserve(user, 30, "third")).rejects.toMatchObject({ code: "disk_share_exceeded" });
+  for (const queue of [[], [home.row(active)]]) {
+    home.world.queue = queue;
+    expect(await home.used()).toBe(80);
+    await home.agrees();
+  }
 });
 
 it.concurrent("a lost answer that never becomes a torrent is returned after a day of listings", async context => {
   const home = household(context);
   await expect(home.grab(lostAnswer)).rejects.toThrow();
-  expect(await home.held()).toBe(80);
+  expect(await home.used()).toBe(80);
   downloadHolds(home.dir).observe(() => "absent", Date.now() + ABSENT_RELEASE_MS);
-  expect(await home.held()).toBe(0);
+  expect(await home.used()).toBe(0);
 });
 
 for (const share of [{ enabled: false }, { diskFails: true }]) it.concurrent("adds no request tag with " + JSON.stringify(share), async context => {
@@ -157,13 +206,23 @@ for (const share of [{ enabled: false }, { diskFails: true }]) it.concurrent("ad
   expect(home.world.tags.some(tag => tag.startsWith("churn-request-"))).toBe(false);
 });
 
-it("knows a refused connection from one that dropped after delivery", async context => {
-  const server = createServer(socket => { socket.once("data", () => socket.destroy()); });
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as { port: number };
-  const post = () => fetchWithTimeout("qbittorrent", `http://127.0.0.1:${port}/`, { method: "POST", body: "x" }, 5_000);
-  context.onTestFinished(() => { server.close(); });
-  await expect(post()).rejects.toMatchObject({ kind: "unreachable", undelivered: false });
-  await new Promise(resolve => server.close(resolve));
-  await expect(post()).rejects.toMatchObject({ kind: "unreachable", undelivered: true });
+// Error shapes captured from Node 26's own fetch, except the connect timeout.
+const connect = (code: string, syscall?: string) => Object.assign(new Error(code), { code, ...(syscall ? { syscall } : {}) });
+for (const [name, cause, undelivered] of [
+  ["refused", connect("ECONNREFUSED", "connect"), true],
+  ["refused on every address", Object.assign(new AggregateError([connect("ECONNREFUSED", "connect"), connect("ECONNREFUSED", "connect")]), { code: "ECONNREFUSED" }), true],
+  ["unknown host", connect("ENOTFOUND", "getaddrinfo"), true],
+  ["connect timeout", connect("UND_ERR_CONNECT_TIMEOUT"), true],
+  ["reset after sending", connect("UND_ERR_SOCKET"), false],
+  ["reset while reading", connect("ECONNRESET", "read"), false],
+  ["mixed attempts", new AggregateError([connect("ECONNREFUSED", "connect"), connect("ECONNRESET", "read")]), false],
+  ["no cause", undefined, false],
+] as const) it.concurrent("knows whether a request was sent: " + name, async () => {
+  await expect(fetchWithTimeout("qbittorrent", "http://q.test/", { method: "POST" }, 500,
+    async () => { throw new TypeError("fetch failed", { cause }); })).rejects.toMatchObject({ kind: "unreachable", undelivered });
+});
+
+it.concurrent("a timed-out request may have been delivered", async () => {
+  await expect(fetchWithTimeout("qbittorrent", "http://q.test/", { method: "POST" }, 500,
+    async () => { throw new DOMException("late", "TimeoutError"); })).rejects.toMatchObject({ undelivered: false });
 });
