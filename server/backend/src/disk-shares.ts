@@ -103,6 +103,7 @@ export interface UsageSources {
   movies: ReturnType<typeof createArrClient>["listMovies"];
   torrents: ReturnType<typeof createQbittorrentClient>["getTorrents"];
   history: ImportHistory;
+  files: ReturnType<typeof createQbittorrentClient>["getTorrentFiles"];
   fileIds: (target: Parameters<typeof libraryFileIds>[1]) => ReturnType<typeof libraryFileIds>;
   now: () => number;
   /** Resolves after `ms`, unless it is stopped. */
@@ -247,7 +248,7 @@ export function createDiskShareService(
       try {
         const settlement = await settleImports(config.stateDir, history);
         const listed = library[3].status === "fulfilled" && Array.isArray(library[3].value) ? library[3].value : [];
-        for (const owner of await settleJoined(config.stateDir, listed, history)) settlement.add(owner);
+        for (const owner of await settleJoined(config.stateDir, listed, history, sources.files ?? qbittorrent.getTorrentFiles)) settlement.add(owner);
         // Space held for a download that no other figure counts yet: not listed,
         // or finished and waiting for its import.
         held = observe(asked, now => { if (now !== before) throw new Error("Held space changed"); });
