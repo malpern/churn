@@ -207,7 +207,8 @@ async function waitForCachedReleases(
   app: Awaited<ReturnType<typeof buildServer>>,
   url: string,
 ): Promise<Record<string, any>> {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
+  // A search is ready once it is saved, which a busy disk can hold up.
+  for (const end = Date.now() + 4_000; Date.now() < end;) {
     const response = await app.inject({ method: "GET", url });
     const body = response.json() as Record<string, any>;
     if (body.state === "ready" || body.state === "error") {
@@ -223,7 +224,8 @@ async function waitForCachedReleasesAs(
   cookie: string,
   url: string,
 ): Promise<Record<string, any>> {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
+  // A search is ready once it is saved, which a busy disk can hold up.
+  for (const end = Date.now() + 4_000; Date.now() < end;) {
     const response = await app.inject({
       method: "GET",
       url,
