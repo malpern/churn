@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { UpstreamError } from "../src/errors.js";
@@ -339,5 +341,34 @@ describe("qBittorrent client", () => {
     await client.addTags(["abc"], ["test"], timeout);
     await client.removeTags(["abc"], ["test"], timeout);
     expect(seen).toEqual(Array(3).fill(timeout ?? 500));
+  });
+
+  it.each([
+    [{ success_count: 1, added_torrent_ids: ["B".repeat(64)] }, { added: 1, pending: 0 }],
+    [{ success_count: 0, pending_count: 1, added_torrent_ids: ["c".repeat(40)] }, { added: 0, pending: 1 }],
+  ])("accepts a valid single add %j", async (reply, counts) => {
+    const client = createQbittorrentClient({ url: "http://q.test", apiKey: "fixture" }, 500,
+      async () => Response.json(reply));
+    await expect(client.addTorrent({ url: "http://q.test/file", savePath: "/data" }))
+      .resolves.toEqual({ ...counts, failed: 0, torrentIds: reply.added_torrent_ids });
+  });
+
+  // Real sockets: the deadline has to cover a body that stalls after its headers.
+  it.each([200, 500])("ends ticket cleanup when a %i body stalls", async status => {
+    const server = createServer((_request, response) => {
+      response.writeHead(status, { "content-type": "text/plain" });
+      response.write("partial");
+    });
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const { port } = server.address() as { port: number };
+      const client = createQbittorrentClient({ url: `http://127.0.0.1:${port}`, apiKey: "fixture" }, 100);
+      const settled = client.deleteRequestTag("churn-request-" + crypto.randomUUID()).then(() => "done", () => "failed");
+      await expect(Promise.race([settled, new Promise(resolve => setTimeout(resolve, 3_000, "stalled"))]))
+        .resolves.toBe("failed");
+    } finally {
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+    }
   });
 });
