@@ -282,3 +282,17 @@ describe("arr client", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
+
+it("reads manual import command evidence for confirmation", async () => {
+  const commands = [{ name: "ManualImport", body: { files: [{ movieId: 7 }] } }];
+  const request = vi.fn();
+  const read: typeof import("../src/http.js").fetchJson = async <T>(...args: Parameters<typeof import("../src/http.js").fetchJson>) => {
+    request(...args);
+    return commands as T;
+  };
+  const client = createArrClient("radarr",
+    { id: "radarr", name: "Radarr", url: "http://r.test", apiKey: "fixture" }, 500, read);
+  await expect(client.getCommands()).resolves.toEqual(commands);
+  expect(request).toHaveBeenCalledWith("radarr", "http://r.test/api/v3/command",
+    { timeoutMs: 500, headers: { "X-Api-Key": "fixture" } });
+});

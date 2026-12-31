@@ -300,16 +300,26 @@ describe("qBittorrent client", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-});
+  it.each([200, 403])("limits ticket cleanup and checks status %i", async status => {
+    const tag = "churn-request-" + "a".repeat(36);
+    const send = vi.fn(async () => new Response("", { status }));
+    const client = createQbittorrentClient({ url: "http://q.test", apiKey: "fixture" }, 5000, send);
+    await expect(client.deleteRequestTag("churn-direct")).rejects.toThrow();
+    expect(send).not.toHaveBeenCalled();
+    const cleanup = client.deleteRequestTag(tag);
+    if (status === 403) await expect(cleanup).rejects.toBeInstanceOf(UpstreamError);
+    else await cleanup;
+    expect(send).toHaveBeenCalledWith("qbittorrent", "http://q.test/api/v2/torrents/deleteTags",
+      expect.objectContaining({ method: "POST", body: "tags=" + tag }), 1000);
+  });
 
-it("reports a rejected request tag cleanup", async () => {
-  const tag = "churn-request-" + "a".repeat(36);
-  const client = createQbittorrentClient({ url: "http://qbittorrent.test:8080", apiKey: "fixture" }, 500,
-    async (_, url, init) => {
-      expect(url).toBe("http://qbittorrent.test:8080/api/v2/torrents/deleteTags");
-      expect(init.method).toBe("POST");
-      expect(init.body).toBe("tags=" + tag);
-      return new Response("", { status: 403 });
-    });
-  await expect(client.deleteRequestTag(tag)).rejects.toBeInstanceOf(UpstreamError);
+  it.each([
+    { failure_count: null }, { failure_count: "1" }, { failure_count: 0.5 },
+    { added_torrent_ids: [null] }, { added_torrent_ids: "hash" }, { added_torrent_ids: [" "] },
+  ])("treats malformed add results as unconfirmed %j", async fields => {
+    const client = createQbittorrentClient({ url: "http://q.test", apiKey: "fixture" }, 500,
+      async () => Response.json({ success_count: 1, ...fields }));
+    await expect(client.addTorrent({ url: "http://q.test/file", savePath: "/data" }))
+      .rejects.toMatchObject({ kind: "invalid_response" });
+  });
 });
