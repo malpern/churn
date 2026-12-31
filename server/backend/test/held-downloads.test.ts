@@ -739,6 +739,7 @@ for (const [name, found, held, untaggable] of [
   await expect(home.grab(() => {
     // Someone added it in between, without a request of ours.
     home.world.queue = [home.row({ ...active, name: title, ...found })];
+    home.world.tags = [];
     home.world.untaggable = untaggable;
     lostAnswer();
   }, false, { title, infoHash: HASH })).resolves.toMatchObject({ alreadyDownloading: true });
