@@ -150,8 +150,19 @@ export function downloadHolds(dir: string) {
         reopen(db, ticket, evidence);
         const hold = holdOf(db, ticket);
         const saved = db.prepare("SELECT import FROM holds WHERE ticket=?").get(hold)?.import;
-        db.prepare("UPDATE holds SET import=?, idle=0, checked=NULL WHERE ticket=?")
+        db.prepare("UPDATE holds SET import=?, landed=CASE WHEN import IS NULL THEN 0 ELSE landed END, idle=0, checked=NULL WHERE ticket=?")
           .run(JSON.stringify(saved ? union(JSON.parse(String(saved)) as ImportEvidence, evidence) : evidence), hold);
+      });
+    },
+    /** Requests without an import of their own, by owner. They may have joined a torrent that was imported before. */
+    bare: () => transaction(db => new Map(db.prepare(`SELECT ticket,owner FROM holds WHERE import IS NULL AND landed=0
+      UNION SELECT joined.ticket,owner FROM joined JOIN holds ON holds.ticket=hold WHERE import IS NULL AND landed=0`).all()
+      .map(row => [String(row.ticket), String(row.owner)]))),
+    /** The library has this much of the torrent that a bare request joined. */
+    credit(ticket: string, bytes: number) {
+      transaction(db => {
+        const owner = db.prepare("UPDATE holds SET landed=? WHERE ticket=? AND import IS NULL AND landed=0 RETURNING owner").get(bytes, holdOf(db, ticket))?.owner;
+        if (owner !== undefined) changed(db, String(owner));
       });
     },
     /** Every import whose space is still held, read once however many torrents seed. */
@@ -271,6 +282,11 @@ export function downloadHolds(dir: string) {
           if (hash !== undefined && !sent) {
             // Added again since: this one still has its import ahead.
             forget.run(hash);
+            if (row.import === null && row.landed !== 0) {
+              row.landed = 0;
+              db.prepare("UPDATE holds SET landed=0 WHERE ticket=?").run(row.ticket!);
+              changed(db, owner);
+            }
           }
           // It joined a torrent that the library has already.
           if (sent && hash !== undefined && row.import === null && landed.get(hash)) {
