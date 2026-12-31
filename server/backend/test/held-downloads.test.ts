@@ -266,7 +266,7 @@ it.concurrent("a joined request is credited file by file, as each import shows u
     [[file(1, "a", 30), file(2, "a", 30)], 70], [[file(3, "b", 40)], 30], [[file(1, "a", 30)], 30],
     [[file(4, "c", 30, HASH)], 0],
   ] as const) {
-    await settleJoined(dir, [pack], async () => [...records], files, never);
+    await settleJoined(dir, [pack], NOW, async () => [...records], files, never);
     expect(left()).toBe(bytes);
   }
   // An import of its own starts from nothing, and room counted before that is gone.
@@ -288,7 +288,7 @@ it.concurrent("slow file lists hold up nobody else", async context => {
   const records = torrents.map((_, index) => ({ eventType: "downloadFolderImported", movieId: index + 1,
     date: new Date(NOW).toISOString(), data: { droppedPath: `/movies/${index}`, size: "10" } }));
   let expire = () => {};
-  const unsettled = await settleJoined(dir, torrents, async () => records, async hash => {
+  const unsettled = await settleJoined(dir, torrents, NOW, async () => records, async hash => {
     // The last one never answers. The time is up once the others have.
     if (hash === torrents[19]!.hash) await new Promise(() => setImmediate(expire));
     return [{ name: String(torrents.findIndex(torrent => torrent.hash === hash)), size: 10 }];
@@ -317,6 +317,45 @@ it.concurrent("a retry that finds more than was reserved holds all of it", async
   expect(held()).toBe(90);
   // The library counts 60 and the queue 80 of the 150 that it needs.
   expect(holds.observe(() => ({ state: "counted", torrent: HASH, size: 80 }), now += 1).get(user.id)).toBe(10);
+});
+
+it.concurrent("an answer about a copy that was replaced credits nothing", async context => {
+  const dir = importState(context);
+  const holds = downloadHolds(dir);
+  holds.reserve(user.id, "churn-request-late", 80, 0, () => {});
+  const tags = `churn-movie-7,${mediaOwnerTag(user.id)},churn-request-late`;
+  const copy = (added_on: number, imported: boolean) => ({ hash: HASH, added_on, save_path: "/movies", size: 80, progress: 1, state: "stalledUP",
+    tags: imported ? `${tags},${DIRECT_IMPORTED_TAG}` : tags });
+  const landed = [{ eventType: "downloadFolderImported", movieId: 7, downloadId: HASH, date: new Date(NOW).toISOString(), data: { droppedPath: "/movies/a", size: "80" } }];
+  const left = (row: QbittorrentTorrent, at: number) => observeDownloads(dir, [row], isActiveTorrent, at).get(user.id) ?? 0;
+  const [old, again] = [NOW / 1000, NOW / 1000 + 60];
+  // The queue is listed again, with the new copy, before the history answers.
+  expect(await settleJoined(dir, [copy(old, true)], NOW, async () => {
+    expect(left(copy(again, false), NOW + 1)).toBe(80);
+    return landed;
+  }, async () => [], never)).toEqual(new Set([user.id]));
+  expect(left(copy(again, true), NOW + 2)).toBe(80);
+  // Nothing marks the change when the new copy is first seen with its import sent.
+  expect(await settleJoined(dir, [copy(old, true)], NOW + 3, async () => landed, async () => [], never)).toEqual(new Set());
+  expect(left(copy(old, true), NOW + 3)).toBe(0);
+  await settleJoined(dir, [copy(again, true)], NOW + 4, async () => landed, async () => [], never);
+  expect(left(copy(again, true), NOW + 4)).toBe(80);
+});
+
+it.concurrent("a torrent that downloads again after a part landed counts that part once", async context => {
+  const home = household(context);
+  await home.grab(undefined, true);
+  const since = new Date(home.time.now).toISOString();
+  downloadHolds(home.dir).importing(home.ticket(), { service: "radarr", downloadId: HASH, title: 7, before: [[7, home.library.file!]],
+    files: [[7, "/a", since, 30], [7, "/b", since, 50]] });
+  home.library.landed = [{ eventType: "downloadFolderImported", movieId: 7, downloadId: HASH, date: since, data: { droppedPath: "/a", size: "30" } }];
+  home.world.librarySize = 30;
+  for (const fields of [{}, active, {}]) {
+    home.time.now += 1;
+    home.world.queue = [home.row(fields)];
+    expect(await home.used()).toBe(80);
+    await home.agrees();
+  }
 });
 
 it.concurrent("a file with two episodes needs its space once", async context => {
