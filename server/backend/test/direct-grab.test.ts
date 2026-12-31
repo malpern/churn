@@ -1,3 +1,4 @@
+import { importState } from "./import-state.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AppConfig } from "../src/config.js";
@@ -23,7 +24,7 @@ afterEach(() => {
 
 function config(): AppConfig {
   return {
-    requestTimeoutMs: 500,
+    stateDir: importState(), requestTimeoutMs: 500,
     qbittorrent: {
       url: "http://qbittorrent.test:8080",
       apiKey: "qbt-test-key",
@@ -34,8 +35,8 @@ function config(): AppConfig {
 
 const release = {
   title: "Dune.2021.1080p.BluRay.x264",
-  infoHash: "abc123",
-  magnetUrl: "magnet:?xt=urn:btih:abc123&dn=Dune.2021.1080p.BluRay.x264",
+  infoHash: "abc123abc123abc123abc123abc123abc123abcd",
+  magnetUrl: "magnet:?xt=urn:btih:abc123abc123abc123abc123abc123abc123abcd&dn=Dune.2021.1080p.BluRay.x264",
 };
 
 describe("executable file guard", () => {
@@ -185,7 +186,7 @@ describe("direct grab media tags", () => {
           return new Response(
             JSON.stringify([
               {
-                hash: "abc123",
+                hash: release.infoHash,
                 name: "abc123",
                 tags: "churn-direct",
                 state: "metaDL",
@@ -212,7 +213,7 @@ describe("direct grab media tags", () => {
     });
 
     expect(result.alreadyDownloading).toBe(true);
-    expect(tagBodies[0]?.get("hashes")).toBe("abc123");
+    expect(tagBodies[0]?.get("hashes")).toBe(release.infoHash);
     expect(tagBodies[0]?.get("tags")).toBe("churn-movie-7");
   });
 
@@ -315,7 +316,7 @@ describe("direct grab media tags", () => {
           return new Response(
             JSON.stringify([
               {
-                hash: "abc123",
+                hash: release.infoHash,
                 name: "abc123",
                 tags: `churn-direct,churn-user-0123456789abcdef`,
                 state: "metaDL",
