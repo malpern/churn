@@ -237,7 +237,8 @@ export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: nu
       const torrentIds = value.added_torrent_ids === undefined ? [] : value.added_torrent_ids;
       if (added === undefined || pending === undefined || failed === undefined ||
           added + pending + failed > 1 || !Array.isArray(torrentIds) ||
-          torrentIds.length > added + pending || torrentIds.some(id => typeof id !== "string" || !id.trim())) {
+          torrentIds.length > added + pending || torrentIds.some(id => typeof id !== "string" ||
+            !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(id) || /^0+$/.test(id))) {
         throw new UpstreamError(
           "qbittorrent",
           "invalid_response",

@@ -205,7 +205,7 @@ describe("qBittorrent client", () => {
             success_count: 1,
             failure_count: 0,
             pending_count: 0,
-            added_torrent_ids: ["abc123"],
+            added_torrent_ids: ["a".repeat(40)],
           }),
           { status: 200, headers: { "content-type": "application/json" } },
         ),
@@ -224,7 +224,7 @@ describe("qBittorrent client", () => {
         category: "movies",
         contentLayout: "NoSubfolder",
       }),
-    ).resolves.toEqual({ added: 1, pending: 0, failed: 0, torrentIds: ["abc123"] });
+    ).resolves.toEqual({ added: 1, pending: 0, failed: 0, torrentIds: ["a".repeat(40)] });
   });
 
   it("reports a rejected add response", async () => {
@@ -317,6 +317,7 @@ describe("qBittorrent client", () => {
   it.each([
     { failure_count: 1 }, { pending_count: 1 }, { success_count: 2 },
     { success_count: 0, added_torrent_ids: ["abc"] }, { added_torrent_ids: ["abc", "def"] },
+    { added_torrent_ids: ["garbage"] }, { added_torrent_ids: ["0".repeat(40)] },
     { failure_count: null }, { failure_count: "1" }, { failure_count: 0.5 },
     { added_torrent_ids: [null] }, { added_torrent_ids: "hash" }, { added_torrent_ids: [" "] },
   ])("treats malformed add results as unconfirmed %j", async fields => {
