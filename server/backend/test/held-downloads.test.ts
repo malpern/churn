@@ -362,8 +362,69 @@ for (const deleted of [false, true]) it.concurrent("a torrent that downloads aga
   home.time.now += 1;
   home.world.queue = [home.row(active)];
   // Nobody can tell whether the library still has the part that landed.
-  expect(await home.quota.summary(user)).toMatchObject({ state: "unavailable" });
+  expect(await home.quota.summary(user)).toMatchObject({ state: "unavailable", nearLimit: false });
+  expect((await home.quota.adminSummary()).users[0]).toMatchObject({ nearLimit: false });
   await expect(home.quota.reserve(user, 21, "too-big")).rejects.toMatchObject({ code: "disk_share_busy" });
+});
+
+it.concurrent("a copy of a torrent that was added again brings everything again", async context => {
+  const home = household(context);
+  await home.grab(undefined, true);
+  const holds = downloadHolds(home.dir);
+  const since = new Date(home.time.now).toISOString();
+  const parts = (at: string): ImportEvidence["files"] => [[7, "/a", at, 30], [7, "/b", at, 50]];
+  const landed = (date: string, droppedPath: string, size: number) => ({ eventType: "downloadFolderImported", movieId: 7, downloadId: HASH, date, data: { droppedPath, size: String(size) } });
+  const send = (at: string) => holds.importing(home.ticket(), { service: "radarr", downloadId: HASH, title: 7, before: [[7, home.library.file!]], files: parts(at) });
+  let added_on = home.time.now / 1000;
+  send(since);
+  home.library.landed = [landed(since, "/a", 30)];
+  home.world.librarySize = 30;
+  home.world.queue = [home.row({ added_on })];
+  expect(await home.used()).toBe(80);
+  // Deleted, and added again under the same tags.
+  home.deleteTitle();
+  added_on += 60;
+  for (const fields of [active, {}, {}]) {
+    home.time.now += 100_000;
+    home.world.queue = [home.row({ added_on, ...fields })];
+    expect(await home.quota.summary(user)).toMatchObject({ state: "ok", usedBytes: 80 });
+    await home.agrees();
+  }
+  const again = new Date(home.time.now).toISOString();
+  send(again);
+  expect(await home.used()).toBe(80);
+  home.library.landed.push(landed(again, "/a", 30), landed(again, "/b", 50));
+  home.world.librarySize = 80;
+  expect(await home.quota.summary(user)).toMatchObject({ state: "ok", usedBytes: 80 });
+});
+
+it.concurrent("an impossible added time changes nothing", async context => {
+  const dir = importState(context);
+  const holds = downloadHolds(dir);
+  holds.reserve(user.id, "churn-request-odd", 80, 0, () => {});
+  holds.importing("churn-request-odd", { service: "radarr", downloadId: HASH, files: [[7, "/a", new Date(NOW).toISOString(), 80]] });
+  const row = { hash: HASH, size: 80, progress: 1, state: "stalledUP", tags: `churn-import,churn-request-odd,${mediaOwnerTag(user.id)}` };
+  for (const added_on of [1e300, Infinity, -1, NaN]) {
+    expect(observeDownloads(dir, [{ ...row, added_on }], isActiveTorrent, NOW)).toEqual(new Map([[user.id, 80]]));
+  }
+});
+
+it.concurrent("an answer settles nothing that was asked for otherwise meanwhile", async context => {
+  const since = "2026-01-02T03:04:05.000Z";
+  const record = { eventType: "downloadFolderImported", downloadId: HASH, episodeId: 1, date: since };
+  for (const meanwhile of [
+    // The record names no path, so it could be about either file of the episode.
+    (holds: ReturnType<typeof downloadHolds>) => holds.importing("pack", { service: "sonarr", downloadId: HASH, files: [[1, "/b", since, 10]] }),
+    // The torrent was added again.
+    (holds: ReturnType<typeof downloadHolds>) => holds.observe(() => ({ state: "waiting", torrent: HASH, added: Date.parse(since) + 1000 }), NOW),
+  ]) {
+    const dir = importState(context);
+    const holds = downloadHolds(dir);
+    holds.reserve(user.id, "pack", 50, 0, () => {});
+    holds.importing("pack", { service: "sonarr", downloadId: HASH, files: [[1, "/a", since, 40], [2, "/c", since, 10]] });
+    await settleImports(dir, async () => { meanwhile(holds); return [record]; });
+    expect(holds.imports()[0]![1].files.some(file => file[4])).toBe(false);
+  }
 });
 
 it.concurrent("a file with two episodes needs its space once", async context => {
