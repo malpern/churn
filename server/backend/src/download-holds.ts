@@ -67,7 +67,8 @@ export function downloadHolds(dir: string) {
         BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS holds(ticket TEXT PRIMARY KEY, owner TEXT NOT NULL, bytes INTEGER NOT NULL CHECK(bytes>0), landed INTEGER NOT NULL DEFAULT 0, idle INTEGER NOT NULL DEFAULT 0, checked INTEGER, asked INTEGER, import TEXT);
         CREATE TABLE IF NOT EXISTS joined(ticket TEXT PRIMARY KEY, hold TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS landed(id INTEGER PRIMARY KEY, torrent TEXT NOT NULL UNIQUE);
+        CREATE TABLE IF NOT EXISTS landed(id INTEGER PRIMARY KEY, torrent TEXT NOT NULL, again INTEGER NOT NULL DEFAULT 0, hold TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS landed_torrent ON landed(torrent);
         CREATE TABLE IF NOT EXISTS revision(owner TEXT PRIMARY KEY, value INTEGER NOT NULL);
       `);
       const result = fn(db);
@@ -92,6 +93,22 @@ export function downloadHolds(dir: string) {
     if (owner === undefined) return;
     db.prepare("DELETE FROM joined WHERE hold=?").run(hold);
     changed(db, String(owner));
+  };
+  /** Holds the rest of a download again when a retry finds more files in it. */
+  const reopen = (db: DatabaseSync, ticket: string, evidence: ImportEvidence) => {
+    if (db.prepare("SELECT 1 FROM holds WHERE ticket=?").get(holdOf(db, ticket))) return;
+    for (const { id, hold } of db.prepare("SELECT id,hold FROM landed WHERE torrent=?").all(evidence.downloadId)) {
+      const { row, others } = JSON.parse(String(hold)) as { row: Record<"ticket" | "owner" | "import", string> & Record<"bytes" | "landed", number>; others: string[] };
+      const ahead = union(JSON.parse(row.import) as ImportEvidence, evidence).files.filter(file => !file[4]);
+      if (![row.ticket, ...others].includes(ticket) || ahead.length === 0) continue;
+      const files = [...new Map(ahead.map(([, source, , size]) => [source, size ?? 0])).values()];
+      db.prepare("INSERT INTO holds(ticket,owner,bytes,landed,import) VALUES(?,?,?,?,?)")
+        .run(row.ticket, row.owner, Math.max(row.bytes, row.landed + files.reduce((sum, size) => sum + size, 0)), row.landed, row.import);
+      for (const other of others) db.prepare("INSERT INTO joined(ticket,hold) VALUES(?,?)").run(other, row.ticket);
+      db.prepare("DELETE FROM landed WHERE id=?").run(id!);
+      changed(db, row.owner);
+      return;
+    }
   };
   const total = (db: DatabaseSync) => Number(db.prepare("SELECT total(value) AS sum FROM revision").get()!.sum);
   return {
@@ -127,9 +144,10 @@ export function downloadHolds(dir: string) {
       });
     },
     /** Remember an import before it is sent, which starts the idle time again. A retry adds to the attempts before
-     * it, since each may bring in a part of the download. */
+     * it, since each may bring in a part of the download, even once the part that was known has landed. */
     importing(ticket: string, evidence: ImportEvidence) {
       transaction(db => {
+        reopen(db, ticket, evidence);
         const hold = holdOf(db, ticket);
         const saved = db.prepare("SELECT import FROM holds WHERE ticket=?").get(hold)?.import;
         db.prepare("UPDATE holds SET import=?, idle=0, checked=NULL WHERE ticket=?")
@@ -147,28 +165,29 @@ export function downloadHolds(dir: string) {
       return transaction(db => {
         const unsized: string[] = [];
         for (const [ticket, { service, downloadId }, arrived] of imports) {
-          const row = db.prepare("SELECT owner,import,landed FROM holds WHERE ticket=? AND import IS NOT NULL").get(ticket);
+          const row = db.prepare("SELECT ticket,owner,bytes,import,landed FROM holds WHERE ticket=? AND import IS NOT NULL").get(ticket);
           const now = row && JSON.parse(String(row.import)) as ImportEvidence;
           if (!now || now.service !== service || now.downloadId !== downloadId) continue;
           for (const file of now.files) {
             if (arrived.some(([id, source]) => id === file[0] && source === file[1])) file[4] = true;
           }
           const landed = now.files.filter(file => file[4]);
-          if (landed.length === now.files.length) {
-            end(db, ticket);
-            db.prepare("INSERT OR REPLACE INTO landed(torrent) VALUES(?)").run(downloadId);
-            continue;
-          }
           // One file can hold several episodes.
           const sizes = [...new Map(landed.map(([, source, , size]) => [source, size])).values()];
-          if (sizes.some(size => !size)) unsized.push(String(row.owner));
           const bytes = Math.max(Number(row.landed), sizes.reduce<number>((sum, size) => sum + (size ?? 0), 0));
           const known = JSON.stringify(now);
+          if (landed.length === now.files.length) {
+            const others = db.prepare("SELECT ticket FROM joined WHERE hold=?").all(ticket).map(other => other.ticket);
+            end(db, ticket);
+            db.prepare("INSERT INTO landed(torrent,hold) VALUES(?,?)").run(downloadId, JSON.stringify({ row: { ...row, landed: bytes, import: known }, others }));
+            continue;
+          }
+          if (sizes.some(size => !size)) unsized.push(String(row.owner));
           if (known === row.import && bytes === row.landed) continue;
           db.prepare("UPDATE holds SET landed=?, import=? WHERE ticket=?").run(bytes, known, ticket);
           changed(db, String(row.owner));
         }
-        // Only a request made around the time of the import needs this.
+        // Only a request or a retry made around the time of the import needs this.
         db.exec("DELETE FROM landed WHERE id <= (SELECT max(id) FROM landed) - 1000");
         return unsized;
       });
@@ -188,8 +207,8 @@ export function downloadHolds(dir: string) {
       return transaction(db => {
         check?.(total(db));
         const order = db.prepare("UPDATE holds SET asked=? WHERE ticket=?");
-        const landed = db.prepare("SELECT 1 FROM landed WHERE torrent=?");
-        const forget = db.prepare("DELETE FROM landed WHERE torrent=?");
+        const landed = db.prepare("SELECT 1 FROM landed WHERE torrent=? AND again=0");
+        const forget = db.prepare("UPDATE landed SET again=1 WHERE torrent=? AND again=0");
         const mark = db.prepare("UPDATE holds SET idle=?, checked=? WHERE ticket=?");
         const rows = db.prepare("SELECT ticket,owner,bytes,landed,idle,checked,asked,import FROM holds ORDER BY rowid").all();
         const joined = Map.groupBy(db.prepare("SELECT ticket,hold FROM joined").all(), row => String(row.hold));
