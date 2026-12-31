@@ -150,7 +150,7 @@ export function observeDownloads(
   }
   return downloadHolds(dir).observe((ticket, owner) => {
     const own = byTicket.get(ticket);
-    if (!own) return unreadable ? "waiting" : "idle";
+    if (!own) return unreadable ? "unknown" : "idle";
     if (!own.some(active)) return "idle";
     return own.some(row => ownerTagMatches(row.tags, owner) &&
       [row.hash, row.infohash_v1, row.infohash_v2].some(id =>
@@ -158,6 +158,41 @@ export function observeDownloads(
       typeof row.size === "number" && Number.isFinite(row.size) && row.size > 0 &&
       active(row)) ? "counted" : "waiting";
   }, now);
+}
+
+/** Return the space held for a download that qBittorrent confirmed it removed. */
+export function releaseRemoved(dir: string, torrent: QbittorrentTorrent): void {
+  const ticket = requestTicket(torrent);
+  if (!ticket || !hasHolds(dir)) return;
+  try {
+    downloadHolds(dir).release([ticket]);
+  } catch {
+    // The removal itself succeeded. A missing download's space returns within a day.
+  }
+}
+
+/** Removes each torrent once. Returns how many qBittorrent confirmed. */
+export async function removeTorrents(
+  dir: string,
+  client: Pick<ReturnType<typeof createQbittorrentClient>, "removeTorrent">,
+  torrents: QbittorrentTorrent[],
+  deleteFiles: boolean,
+): Promise<number> {
+  const byHash = new Map<string, QbittorrentTorrent>();
+  for (const torrent of torrents) {
+    const hash = torrent.hash ?? torrent.infohash_v1 ?? torrent.infohash_v2;
+    if (hash?.trim()) byHash.set(hash, torrent);
+  }
+  const removed = await Promise.all([...byHash].map(async ([hash, torrent]) => {
+    try {
+      await client.removeTorrent(hash, deleteFiles);
+    } catch {
+      return false;
+    }
+    releaseRemoved(dir, torrent);
+    return true;
+  }));
+  return removed.filter(Boolean).length;
 }
 
 /** True when qBittorrent said no or was never reached. A lost answer proves neither. */

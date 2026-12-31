@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
-import { IDLE_RELEASE_MS, downloadHolds } from "../src/download-holds.js";
+import { IDLE_RELEASE_MS, IDLE_STEP_MS, downloadHolds } from "../src/download-holds.js";
 
 function folder(context: { onTestFinished: (done: () => void) => void }): string {
   const dir = mkdtempSync(path.join(tmpdir(), "quota-"));
@@ -24,25 +24,44 @@ for (const operation of ["release", "import"]) {
     expect(b.revision("user")).toBe(stale);
     expect(() => b.reserve("user", "second", 8, stale, () => { throw new Error("over limit"); })).toThrow("over limit");
     if (operation === "release") a.drop("user", "first");
-    else a.landed(["first"]);
+    else a.release(["first"]);
     expect(add("second", stale)).toBe(false);
     expect(a.observe(() => "waiting")).toEqual(new Map([["other", 1]]));
     expect(add("second", b.revision("user"))).toBe(true);
   });
 }
 
-it.concurrent("returns held space only after a full day idle in every listing", context => {
+it("returns held space only after a full day idle in the listings", context => {
   const dir = folder(context);
-  downloadHolds(dir).reserve("user", "ticket", 42, 0, () => {});
-  const see = (sighting: "waiting" | "idle" | "counted", at: number) =>
-    downloadHolds(dir).observe(() => sighting, at).get("user") ?? 0;
-  const day = IDLE_RELEASE_MS;
-  expect(see("idle", 1_000)).toBe(42);
-  expect(see("idle", 1_000 + day - 1)).toBe(42);
+  const holds = downloadHolds(dir);
+  holds.reserve("user", "ticket", 42, 0, () => {});
+  let time = 1_000;
+  const see = (sighting: "waiting" | "idle" | "counted" | "unknown") => holds.observe(() => sighting, time).get("user") ?? 0;
+  const steps = IDLE_RELEASE_MS / IDLE_STEP_MS;
+  const idle = (count: number) => {
+    for (let step = 0; step < count; step++) {
+      time += IDLE_STEP_MS;
+      expect(see("idle"), String(step)).toBe(42);
+    }
+  };
+  expect(see("idle")).toBe(42);
+  idle(steps - 1);
   // Any sighting starts the wait again.
-  expect(see("counted", 1_000 + day)).toBe(0);
-  expect(see("idle", 1_001 + day)).toBe(42);
-  expect(see("idle", 1_000 + 2 * day)).toBe(42);
-  expect(see("idle", 1_001 + 2 * day)).toBe(0);
-  expect(see("waiting", 1_002 + 2 * day)).toBe(0);
+  expect(see("counted")).toBe(0);
+  expect(see("idle")).toBe(42);
+  idle(steps - 2);
+  // A listing that could not tell leaves the time as it was.
+  expect(see("unknown")).toBe(42);
+  // Neither an outage of days nor a clock set back counts as a day idle.
+  time += 5 * IDLE_RELEASE_MS;
+  expect(see("idle")).toBe(42);
+  time -= IDLE_RELEASE_MS;
+  expect(see("idle")).toBe(42);
+  // Listings seconds apart add up too.
+  for (let second = 0; second < IDLE_STEP_MS / 1000; second += 5) {
+    expect(see("idle")).toBe(42);
+    time += 5_000;
+  }
+  expect(see("idle")).toBe(0);
+  expect(see("waiting")).toBe(0);
 });

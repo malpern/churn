@@ -27,7 +27,8 @@ import {
 import { isMovieAvailable, isSeriesAvailable } from "../search.js";
 import { movieTitleMatches } from "../qbittorrent-activity.js";
 import { isTaggedForSeries, tokenize, torrentBelongsToShow } from "../qbittorrent-show.js";
-import { createQbittorrentClient } from "../upstream/qbittorrent.js";
+import { removeTorrents } from "../direct-grab.js";
+import { createQbittorrentClient, type QbittorrentTorrent } from "../upstream/qbittorrent.js";
 import { createJellyfinClient, mapJellyfinItem } from "../upstream/jellyfin.js";
 import {
   createArrClient,
@@ -132,8 +133,8 @@ export async function cancelRequestedTitle(
   }
 
   const client = createArrClient(service, serviceConfig, config.requestTimeoutMs);
-  const [qbittorrentHashes, identity] = await Promise.all([
-    findQbittorrentHashes(config, client, service, id).catch(() => [] as string[]),
+  const [qbittorrentTorrents, identity] = await Promise.all([
+    findQbittorrentTorrents(config, client, service, id).catch(() => [] as QbittorrentTorrent[]),
     loadArrIdentity(client, service, id).catch(() => undefined),
   ]);
   const queue = await client.getQueue();
@@ -189,7 +190,7 @@ export async function cancelRequestedTitle(
   // The arr removes its queue entry and tracked files, but a torrent Sonarr no
   // longer knows about can survive in qBittorrent. Remove those only after the
   // arr delete succeeded, so a failed delete never touches the download client.
-  await removeQbittorrentTorrents(config, qbittorrentHashes);
+  await removeQbittorrentTorrents(config, qbittorrentTorrents);
 
   if (service === "sonarr") {
     await releaseSearch.invalidateSeries(id);
@@ -297,12 +298,12 @@ function normalizeTitle(value: string): string {
     .replace(/[^a-z0-9]+/g, "");
 }
 
-async function findQbittorrentHashes(
+async function findQbittorrentTorrents(
   config: AppConfig,
   client: ArrClient,
   service: ArrServiceId,
   id: number,
-): Promise<string[]> {
+): Promise<QbittorrentTorrent[]> {
   if (!config.qbittorrent.apiKey) {
     return [];
   }
@@ -339,36 +340,23 @@ async function findQbittorrentHashes(
             ),
         );
 
-  return [
-    ...new Set(
-      matched
-        .map((torrent) => torrent.hash ?? torrent.infohash_v1 ?? torrent.infohash_v2)
-        .filter((hash): hash is string => Boolean(hash?.trim())),
-    ),
-  ];
+  return matched;
 }
 
 async function removeQbittorrentTorrents(
   config: AppConfig,
-  hashes: string[],
+  torrents: QbittorrentTorrent[],
 ): Promise<void> {
-  if (!config.qbittorrent.apiKey || hashes.length === 0) {
+  if (!config.qbittorrent.apiKey || torrents.length === 0) {
     return;
   }
   const client = createQbittorrentClient(
     config.qbittorrent,
     Math.min(config.requestTimeoutMs, 2_000),
   );
-  await Promise.all(
-    hashes.map(async (hash) => {
-      try {
-        await client.removeTorrent(hash, true);
-      } catch {
-        // The arr delete already succeeded. Leave a stubborn torrent for the
-        // user rather than reporting the whole deletion as failed.
-      }
-    }),
-  );
+  // The arr delete already succeeded. Leave a stubborn torrent for the user
+  // rather than reporting the whole deletion as failed.
+  await removeTorrents(config.stateDir, client, torrents, true);
 }
 
 
@@ -402,22 +390,8 @@ export async function removeQbittorrentForTitle(
           (torrent) =>
             torrent.name !== undefined && movieTitleMatches(torrent.name, title, year),
         );
-  const hashes = [
-    ...new Set(
-      matched
-        .map((torrent) => torrent.hash ?? torrent.infohash_v1 ?? torrent.infohash_v2)
-        .filter((hash): hash is string => Boolean(hash?.trim())),
-    ),
-  ];
-  await Promise.all(
-    hashes.map(async (hash) => {
-      try {
-        await client.removeTorrent(hash, true);
-      } catch {
-        // The Jellyfin delete already succeeded; leave stubborn torrents alone.
-      }
-    }),
-  );
+  // The Jellyfin delete already succeeded; leave stubborn torrents alone.
+  await removeTorrents(config.stateDir, client, matched, true);
 }
 
 /**
