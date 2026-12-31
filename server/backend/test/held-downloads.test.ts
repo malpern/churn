@@ -719,14 +719,14 @@ for (const [name, error] of [
 
 for (const [name, found, held] of [
   ["the same torrent", { tags: mediaOwnerTag("other") }, 0],
-  ["the same torrent without an owner", {}, 80],
-  ["one that only has the same title", { hash: "b".repeat(40) }, 80],
+  ["the same torrent without an owner", { tags: "" }, 80],
+  ["one that only has the same title", { hash: "b".repeat(40), tags: "" }, 80],
 ] as const) it.concurrent(`a lost answer to a duplicate request holds ${held} bytes beside ${name}`, async context => {
   const home = household(context);
   const title = "Dune Part Two 2024 1080p";
   await home.grab(() => {
     // Someone added it in between, without a request of ours.
-    home.world.queue = [home.row({ ...active, name: title, ...{ tags: "", ...found } })];
+    home.world.queue = [home.row({ ...active, name: title, ...found })];
     lostAnswer();
   }, false, { title, infoHash: HASH });
   expect(observeDownloads(home.dir, [], isActiveTorrent, home.time.now).get(user.id) ?? 0).toBe(held);
