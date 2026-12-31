@@ -40,7 +40,8 @@ export function permission(row: Torrent, ticket: string, pinned?: number): strin
 	const metadata = splitTags(row.tags).filter(t => /^churn-(movie|series|user|covers)-/.test(t)).sort();
 	// Allow new aliases only while the original identity still matches.
 	const mask = pinned ?? ((v1 ? 1 : 0) | (v2 ? 2 : 0));
-	const fields = [ticket, primary, row.category, mask & 1 ? v1 : null, mask & 2 ? v2 : null, metadata];
+	// Not the primary handle: that of a magnet changes once its metadata shows a v2 hash.
+	const fields = [ticket, row.category, mask & 1 ? v1 : null, mask & 2 ? v2 : null, metadata];
 	return permissionPrefix + mask + "-" + ticket.slice("churn-request-".length) + "-" + createHash("sha256").update(JSON.stringify(fields)).digest("hex");
 }
 export function hasImportMarker(row: Torrent): boolean {
