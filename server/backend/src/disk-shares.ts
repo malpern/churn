@@ -16,6 +16,7 @@ import {
   parseMediaDownloadTag,
   type GrabQuota,
 } from "./direct-grab.js";
+import { mapWithConcurrency } from "./concurrency.js";
 import { libraryFileIds, settleImports, type ImportHistory } from "./direct-import.js";
 import { downloadHolds, hasHolds } from "./download-holds.js";
 import { ApiError } from "./errors.js";
@@ -105,6 +106,37 @@ export interface UsageSources {
   now: () => number;
   /** Asks Sonarr or Radarr to scan the folder of a finished download. */
   scan: (service: "sonarr" | "radarr", command: Record<string, unknown> & { name: string }) => Promise<unknown>;
+}
+
+/** Owners with an import whose file may be in the library although its history
+ * does not say so yet: the file changed, or could not be read within `limitMs`. */
+async function possiblyLanded(
+  imports: ReturnType<ReturnType<typeof downloadHolds>["imports"]>,
+  fileIds: UsageSources["fileIds"],
+  limitMs: number,
+): Promise<Set<string>> {
+  const pending = imports.map(([, { service, title, before = [], files }, owner]) => ({
+    owner, service, title, before: new Map(before), key: `${service} ${title}`,
+    ids: files.filter((file) => !file[4]).map(([id]) => id),
+  })).filter(({ ids }) => ids.length > 0);
+  const read = new Map<string, Awaited<ReturnType<typeof fileIds>>>();
+  let late = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    mapWithConcurrency([...Map.groupBy(pending, ({ key }) => key).values()], 6, async (same) => {
+      const { key, service, title } = same[0]!;
+      if (late || title === undefined) return;
+      const ids = await fileIds({ service, arrId: title, episodeIds: [...new Set(same.flatMap((one) => one.ids))] }).catch(() => undefined);
+      if (ids) read.set(key, ids);
+    }),
+    new Promise<void>((resolve) => { timer = setTimeout(resolve, limitMs); }),
+  ]);
+  late = true;
+  clearTimeout(timer);
+  return new Set(pending.filter(({ key, ids, before }) => {
+    const now = read.get(key);
+    return !now || ids.some((id) => now.get(id) !== undefined && now.get(id) !== before.get(id));
+  }).map(({ owner }) => owner));
 }
 
 interface UserUsage {
@@ -217,13 +249,7 @@ export function createDiskShareService(
         // A file is in the library just before its history says so, and until then
         // it counts twice. If the history never says so, nobody can tell until the
         // hold idles out. Read after the sizes, so an unchanged file is not in them.
-        if (held.size) for (const [, { service, title, before = [], files }, owner] of holds.imports()) {
-          const pending = files.filter((file) => !file[4]).map(([id]) => id);
-          const now = title === undefined || pending.length === 0 ? undefined
-            : await fileIds({ service, arrId: title, episodeIds: pending }).catch(() => undefined);
-          const had = new Map(before);
-          if (pending.some((id) => !now || (now.get(id) !== undefined && now.get(id) !== had.get(id)))) settlement.add(owner);
-        }
+        if (held.size) for (const owner of await possiblyLanded(holds.imports(), fileIds, config.requestTimeoutMs)) settlement.add(owner);
         unsettled = settlement;
         break;
       } catch {

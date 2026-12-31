@@ -161,11 +161,13 @@ export function observeDownloads(
     const sized = known.filter(row => typeof row.size === "number" && Number.isFinite(row.size) && row.size > 0);
     const counted = sized.find(active);
     if (counted) return { ...torrent, state: "counted", size: counted.size! };
+    // Somebody else's torrent is charged to them, so this request only waits out its time.
+    const others = (row: QbittorrentTorrent) => hasOwnerTag(row.tags) && !ownerTagMatches(row.tags, owner);
     // An import that is still to come needs the space, however long Sonarr or Radarr is away.
     const pending = (row: QbittorrentTorrent) => (row.progress ?? 0) >= 1 &&
       (boundTicket(row) || [DIRECT_IMPORT_TAG, PENDING].some(tag => splitTags(row.tags).includes(tag))) &&
       ![SENT, FAILED].some(tag => splitTags(row.tags).includes(tag));
-    return { ...torrent, state: own.some(row => active(row) || pending(row)) ? "waiting" : "idle", ...(sized[0] ? { size: sized[0].size! } : {}) };
+    return { ...torrent, state: own.some(row => !others(row) && (active(row) || pending(row))) ? "waiting" : "idle", ...(sized[0] ? { size: sized[0].size! } : {}) };
   }, now, asked, check);
 }
 
@@ -728,9 +730,11 @@ export async function grabTorrentDirect(
 			}
 			if (!found) needsReconciliation = true;
 			// A hash can be in the queue only once. A torrent that has it without this
-			// ticket was there already, and its owner is charged for it.
+			// ticket was there already. It is charged to someone else, or to a request
+			// of its own. Otherwise this hold is all that stands for it.
 			if (!found && options.actor && advertised && queueEntries(last).some(t =>
-				identities(t).includes(advertised) && hasOwnerTag(t.tags) && !requestTickets(t).includes(ticket))) options.quota?.release(options.actor.id, bytes, ticket);
+				identities(t).includes(advertised) && hasOwnerTag(t.tags) && !requestTickets(t).includes(ticket) &&
+				(!ownerTagMatches(t.tags, options.actor!.id) || requestTickets(t).length > 0))) options.quota?.release(options.actor.id, bytes, ticket);
 			if (!found) throw new ApiError(502, "download_unconfirmed",
 				"Churn couldn’t confirm this download. Check Downloads before trying another copy.");
 		}
