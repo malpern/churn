@@ -315,6 +315,8 @@ describe("qBittorrent client", () => {
   });
 
   it.each([
+    { failure_count: 1 }, { pending_count: 1 }, { success_count: 2 },
+    { success_count: 0, added_torrent_ids: ["abc"] }, { added_torrent_ids: ["abc", "def"] },
     { failure_count: null }, { failure_count: "1" }, { failure_count: 0.5 },
     { added_torrent_ids: [null] }, { added_torrent_ids: "hash" }, { added_torrent_ids: [" "] },
   ])("treats malformed add results as unconfirmed %j", async fields => {

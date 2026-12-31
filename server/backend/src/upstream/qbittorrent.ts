@@ -236,7 +236,8 @@ export function createQbittorrentClient(config: QbittorrentConfig, timeoutMs: nu
       // flow reconciles invalid_response against the queue without repeating the add.
       const torrentIds = value.added_torrent_ids === undefined ? [] : value.added_torrent_ids;
       if (added === undefined || pending === undefined || failed === undefined ||
-          !Array.isArray(torrentIds) || torrentIds.some(id => typeof id !== "string" || !id.trim())) {
+          added + pending + failed > 1 || !Array.isArray(torrentIds) ||
+          torrentIds.length > added + pending || torrentIds.some(id => typeof id !== "string" || !id.trim())) {
         throw new UpstreamError(
           "qbittorrent",
           "invalid_response",
