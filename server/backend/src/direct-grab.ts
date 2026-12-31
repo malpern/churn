@@ -138,6 +138,7 @@ export function observeDownloads(
   rows: Torrent[] | undefined,
   active: (row: Torrent) => boolean,
   now = Date.now(),
+  asked = now,
 ): Map<string, number> {
   if (!hasHolds(dir)) return new Map();
   // Indexed before the transaction, which other downloads wait for.
@@ -164,7 +165,7 @@ export function observeDownloads(
     const counted = sized.find(active);
     if (counted) return { state: "counted", size: counted.size! };
     return { state: own.some(active) ? "waiting" : "idle", ...(sized[0] ? { size: sized[0].size! } : {}) };
-  }, now);
+  }, now, asked);
 }
 
 /** Return the space held for a download that qBittorrent confirmed it removed. */
@@ -703,6 +704,7 @@ export async function grabTorrentDirect(
 			const now = options.monotonic ?? (() => performance.now());
 			const deadline = now() + 6500;
 			let found = false;
+			let last: Torrent[] = [];
 			for (const delay of [0, 250, 500, 1000, 1000, 1000, 1000, 1500]) {
 				const budget = Math.floor(deadline - now());
 				if (budget <= 0) break;
@@ -716,6 +718,7 @@ export async function grabTorrentDirect(
 				} catch {
 					continue;
 				}
+				last = queue;
 				const exact = identify(queue);
 				if (exact && await enableImport(exact, Math.floor(deadline - now()))) {
 					found = true;
@@ -723,6 +726,10 @@ export async function grabTorrentDirect(
 				}
 			}
 			if (!found) needsReconciliation = true;
+			// A hash can be in the queue only once. A torrent that has it without this
+			// ticket was there already, and is charged by its own tags.
+			if (!found && options.actor && advertised && queueEntries(last).some(t =>
+				identities(t).includes(advertised) && !requestTickets(t).includes(ticket))) options.quota?.release(options.actor.id, bytes, ticket);
 			if (!found) throw new ApiError(502, "download_unconfirmed",
 				"Churn couldn’t confirm this download. Check Downloads before trying another copy.");
 		}

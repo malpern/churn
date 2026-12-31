@@ -242,10 +242,11 @@ export function createLibraryScanWatcher(
    * downloads until Jellyfin exposes the media or the retry window runs out.
    */
   async function pollDirect(): Promise<void> {
+    const asked = now();
     let torrents = await getTorrents().catch(() => undefined);
     try {
       // Keeps the idle time of held space without anyone looking at their share.
-      observeDownloads(config.stateDir, torrents, isActiveTorrent, now());
+      observeDownloads(config.stateDir, torrents, isActiveTorrent, now(), asked);
     } catch {
       // The holds database may be busy; the next poll looks again.
     }

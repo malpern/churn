@@ -47,7 +47,7 @@ export function downloadHolds(dir: string) {
       db.exec(`
         PRAGMA busy_timeout=50;
         BEGIN IMMEDIATE;
-        CREATE TABLE IF NOT EXISTS holds(ticket TEXT PRIMARY KEY, owner TEXT NOT NULL, bytes INTEGER NOT NULL CHECK(bytes>0), landed INTEGER NOT NULL DEFAULT 0, idle INTEGER NOT NULL DEFAULT 0, checked INTEGER, import TEXT);
+        CREATE TABLE IF NOT EXISTS holds(ticket TEXT PRIMARY KEY, owner TEXT NOT NULL, bytes INTEGER NOT NULL CHECK(bytes>0), landed INTEGER NOT NULL DEFAULT 0, idle INTEGER NOT NULL DEFAULT 0, checked INTEGER, asked INTEGER, import TEXT);
         CREATE TABLE IF NOT EXISTS revision(owner TEXT PRIMARY KEY, value INTEGER NOT NULL);
       `);
       const result = fn(db);
@@ -125,16 +125,25 @@ export function downloadHolds(dir: string) {
         }
       });
     },
-    /** Records a listing and returns the bytes per owner that it does not count. */
-    observe(sighting: (ticket: string, owner: string) => HoldSighting | HoldState, now = Date.now()): Map<string, number> {
+    /** Records a listing and returns the bytes per owner that it does not count.
+     * `asked` is when the listing was requested: one that was overtaken by a later
+     * one changes nothing that the later one found. */
+    observe(sighting: (ticket: string, owner: string) => HoldSighting | HoldState, now = Date.now(), asked = now): Map<string, number> {
       return transaction(db => {
         const outstanding = new Map<string, number>();
         const remove = db.prepare("DELETE FROM holds WHERE ticket=?");
+        const order = db.prepare("UPDATE holds SET asked=? WHERE ticket=?");
         const mark = db.prepare("UPDATE holds SET idle=?, checked=? WHERE ticket=?");
-        for (const row of db.prepare("SELECT ticket,owner,bytes,landed,idle,checked FROM holds ORDER BY rowid").all()) {
+        for (const row of db.prepare("SELECT ticket,owner,bytes,landed,idle,checked,asked FROM holds ORDER BY rowid").all()) {
           const owner = String(row.owner);
           const sighted = sighting(String(row.ticket), owner);
           const { state: seen, size } = typeof sighted === "string" ? { state: sighted, size: undefined } : sighted;
+          if (row.asked !== null && asked < Number(row.asked) && now >= Number(row.asked)) {
+            const left = Math.max(0, Number(row.bytes) - Number(row.landed));
+            if (seen !== "counted" && left > 0) outstanding.set(owner, (outstanding.get(owner) ?? 0) + left);
+            continue;
+          }
+          if (row.asked !== asked) order.run(asked, row.ticket!);
           if (seen === "duplicate") {
             remove.run(row.ticket!);
             changed(db, owner);
