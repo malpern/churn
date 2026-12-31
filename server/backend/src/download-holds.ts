@@ -67,7 +67,7 @@ export function downloadHolds(dir: string) {
         BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS holds(ticket TEXT PRIMARY KEY, owner TEXT NOT NULL, bytes INTEGER NOT NULL CHECK(bytes>0), landed INTEGER NOT NULL DEFAULT 0, idle INTEGER NOT NULL DEFAULT 0, checked INTEGER, asked INTEGER, import TEXT);
         CREATE TABLE IF NOT EXISTS joined(ticket TEXT PRIMARY KEY, hold TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS landed(id INTEGER PRIMARY KEY, torrent TEXT NOT NULL, again INTEGER NOT NULL DEFAULT 0, hold TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS landed(id INTEGER PRIMARY KEY, torrent TEXT NOT NULL, hold TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS landed_torrent ON landed(torrent);
         CREATE TABLE IF NOT EXISTS revision(owner TEXT PRIMARY KEY, value INTEGER NOT NULL);
       `);
@@ -149,19 +149,22 @@ export function downloadHolds(dir: string) {
       transaction(db => {
         reopen(db, ticket, evidence);
         const hold = holdOf(db, ticket);
-        const saved = db.prepare("SELECT import FROM holds WHERE ticket=?").get(hold)?.import;
+        const row = db.prepare("SELECT owner,landed,import FROM holds WHERE ticket=?").get(hold);
+        const saved = row?.import;
+        // What came from the torrent before is no part of this import.
+        if (row && !saved && row.landed !== 0) changed(db, String(row.owner));
         db.prepare("UPDATE holds SET import=?, landed=CASE WHEN import IS NULL THEN 0 ELSE landed END, idle=0, checked=NULL WHERE ticket=?")
           .run(JSON.stringify(saved ? union(JSON.parse(String(saved)) as ImportEvidence, evidence) : evidence), hold);
       });
     },
     /** Requests without an import of their own, by owner. They may have joined a torrent that was imported before. */
-    bare: () => transaction(db => new Map(db.prepare(`SELECT ticket,owner FROM holds WHERE import IS NULL AND landed=0
-      UNION SELECT joined.ticket,owner FROM joined JOIN holds ON holds.ticket=hold WHERE import IS NULL AND landed=0`).all()
+    bare: () => transaction(db => new Map(db.prepare(`SELECT ticket,owner FROM holds WHERE import IS NULL AND landed<bytes
+      UNION SELECT joined.ticket,owner FROM joined JOIN holds ON holds.ticket=hold WHERE import IS NULL AND landed<bytes`).all()
       .map(row => [String(row.ticket), String(row.owner)]))),
-    /** The library has this much of the torrent that a bare request joined. */
+    /** The library has this much, so far, of the torrent that a bare request joined. */
     credit(ticket: string, bytes: number) {
       transaction(db => {
-        const owner = db.prepare("UPDATE holds SET landed=? WHERE ticket=? AND import IS NULL AND landed=0 RETURNING owner").get(bytes, holdOf(db, ticket))?.owner;
+        const owner = db.prepare("UPDATE holds SET landed=?1 WHERE ticket=?2 AND import IS NULL AND landed<?1 RETURNING owner").get(bytes, holdOf(db, ticket))?.owner;
         if (owner !== undefined) changed(db, String(owner));
       });
     },
@@ -198,7 +201,7 @@ export function downloadHolds(dir: string) {
           db.prepare("UPDATE holds SET landed=?, import=? WHERE ticket=?").run(bytes, known, ticket);
           changed(db, String(row.owner));
         }
-        // Only a request or a retry made around the time of the import needs this.
+        // Only a retry made around the time of the import needs this.
         db.exec("DELETE FROM landed WHERE id <= (SELECT max(id) FROM landed) - 1000");
         return unsized;
       });
@@ -218,8 +221,6 @@ export function downloadHolds(dir: string) {
       return transaction(db => {
         check?.(total(db));
         const order = db.prepare("UPDATE holds SET asked=? WHERE ticket=?");
-        const landed = db.prepare("SELECT 1 FROM landed WHERE torrent=? AND again=0");
-        const forget = db.prepare("UPDATE landed SET again=1 WHERE torrent=? AND again=0");
         const mark = db.prepare("UPDATE holds SET idle=?, checked=? WHERE ticket=?");
         const rows = db.prepare("SELECT ticket,owner,bytes,landed,idle,checked,asked,import FROM holds ORDER BY rowid").all();
         const joined = Map.groupBy(db.prepare("SELECT ticket,hold FROM joined").all(), row => String(row.hold));
@@ -279,19 +280,11 @@ export function downloadHolds(dir: string) {
             charge(Number(row.bytes));
             continue;
           }
-          if (hash !== undefined && !sent) {
+          if (hash !== undefined && !sent && row.import === null && row.landed !== 0) {
             // Added again since: this one still has its import ahead.
-            forget.run(hash);
-            if (row.import === null && row.landed !== 0) {
-              row.landed = 0;
-              db.prepare("UPDATE holds SET landed=0 WHERE ticket=?").run(row.ticket!);
-              changed(db, owner);
-            }
-          }
-          // It joined a torrent that the library has already.
-          if (sent && hash !== undefined && row.import === null && landed.get(hash)) {
-            end(db, String(row.ticket));
-            continue;
+            row.landed = 0;
+            db.prepare("UPDATE holds SET landed=0 WHERE ticket=?").run(row.ticket!);
+            changed(db, owner);
           }
           if (row.asked !== asked) order.run(asked, row.ticket!);
           if (seen === "idle") {

@@ -182,10 +182,9 @@ export function importLanded(
 /**
  * True when a history record is this download's own import of one file. The arr
  * leaves out the download id when it did not start the download itself; the
- * source path then names the file. A path holds one file, so downloads of one
- * size that wait for the same path and the same movie or episode have it between
- * them, and one record settles them all. If they differ in size, the path was
- * reused, and only the size on the record says whose import it was (`reused`).
+ * source path and the size then name the file: a path can be used again, but it
+ * holds one file at a time. So downloads that wait for the same path, movie or
+ * episode, and size have one file between them, and one record settles them all.
  * Without a path, the record names a file only when it is the only one expected
  * for that movie or episode.
  */
@@ -193,13 +192,12 @@ function isImportOf(
   record: ServarrHistoryRecord,
   sent: ImportEvidence,
   [id, source, since, size]: ImportEvidence["files"][number],
-  reused: boolean,
 ): boolean {
   const path = record.data?.droppedPath;
   const known = typeof record.downloadId === "string" ? record.downloadId : "";
   return Date.parse(record.date ?? "") >= Date.parse(since) &&
     (!known || normalizeInfoHash(known) === sent.downloadId) &&
-    (known !== "" || !reused || (size !== undefined && Number(record.data?.size) === size)) &&
+    (known !== "" || (size !== undefined && Number(record.data?.size) === size)) &&
     (path ? path === source : Boolean(known) && sent.files.filter((file) => file[0] === id).length === 1);
 }
 
@@ -244,16 +242,9 @@ export async function settleImports(dir: string, history: ImportHistory): Promis
         imported.set(id, [...(imported.get(id) ?? []), record]);
       }
     }
-    const waiting = Map.groupBy(own.flatMap(([, { downloadId, files }]) => files.map(([id, source, , size]) =>
-      ({ key: JSON.stringify([id, source]), downloadId, size }))), ({ key }) => key);
-    const reused = ([id, source]: ImportEvidence["files"][number]) => {
-      const same = waiting.get(JSON.stringify([id, source])) ?? [];
-      return same.some((one) => one.downloadId !== same[0]!.downloadId) &&
-        same.some((one) => one.size === undefined || one.size !== same[0]!.size);
-    };
     for (const [ticket, evidence, owner] of own) {
       const arrived = evidence.files.filter((file) => file[4] ||
-        imported.get(file[0])?.some((record) => isImportOf(record, evidence, file, reused(file))));
+        imported.get(file[0])?.some((record) => isImportOf(record, evidence, file)));
       if (arrived.length > 0) {
         landed.push([ticket, evidence, arrived]);
       }
