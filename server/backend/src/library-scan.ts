@@ -1,6 +1,6 @@
 import { seasonRangeFromTitle } from "./activity.js";
 import type { AppConfig } from "./config.js";
-import { isDirectDownloadTorrent, isExecutableFilename, migrateDirectDownloadCategories, observeDownloads, releaseRemoved } from "./direct-grab.js";
+import { isDirectDownloadTorrent, isExecutableFilename, migrateDirectDownloadCategories, observeDownloads, returnSpace } from "./direct-grab.js";
 import {
   createDirectImporter,
   isImportedDirectDownload,
@@ -424,7 +424,7 @@ export function createLibraryScanWatcher(
       rejected.add(hash);
       try {
         await removeTorrent(hash, true);
-        releaseRemoved(config.stateDir, torrent);
+        returnSpace(config.stateDir, torrent);
       } catch {
         // Retry next poll so the payload does not stay in the media folder.
         continue;

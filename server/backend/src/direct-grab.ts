@@ -178,14 +178,17 @@ export function observeDownloads(
   }, now, asked, check, doubled);
 }
 
-/** Return the space held for a download that qBittorrent confirmed it removed. */
-export function releaseRemoved(dir: string, torrent: QbittorrentTorrent): void {
+/** Return the space held for a download that qBittorrent confirmed it removed, or
+ * that the library has in full: then `landed` says when that was found. */
+export function returnSpace(dir: string, torrent: QbittorrentTorrent, landed?: number): void {
   const tickets = requestTickets(torrent);
   if (!tickets.length || !hasHolds(dir)) return;
   try {
-    downloadHolds(dir).release(tickets);
+    const holds = downloadHolds(dir);
+    if (landed === undefined) holds.release(tickets);
+    else holds.finished(tickets, landed);
   } catch {
-    // The removal itself succeeded. A missing download's space returns within a day.
+    // The removal or import itself succeeded. An idle download's space returns within a day.
   }
 }
 
@@ -207,7 +210,7 @@ export async function removeTorrents(
     } catch {
       return false;
     }
-    releaseRemoved(dir, torrent);
+    returnSpace(dir, torrent);
     return true;
   }));
   return removed.filter(Boolean).length;
