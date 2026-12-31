@@ -8,7 +8,7 @@ import type { AppConfig } from "../src/config.js";
 import { grabTorrentDirect, mediaOwnerTag, observeDownloads, removeTorrents, requestTickets } from "../src/direct-grab.js";
 import { createDirectImporter, DEFAULT_IMPORT_RETRY_MS, DIRECT_IMPORT_MAX_ATTEMPTS, settleImports, type DirectImporter, type DirectImporterDeps } from "../src/direct-import.js";
 import { createDiskShareService, type UsageSources } from "../src/disk-shares.js";
-import { downloadHolds, IDLE_RELEASE_MS, IDLE_STEP_MS } from "../src/download-holds.js";
+import { type ImportEvidence, downloadHolds, IDLE_RELEASE_MS, IDLE_STEP_MS } from "../src/download-holds.js";
 import { UpstreamError } from "../src/errors.js";
 import { fetchWithTimeout } from "../src/http.js";
 import { createLibraryScanWatcher } from "../src/library-scan.js";
@@ -232,6 +232,22 @@ it.concurrent("a request that joins a torrent after its import landed holds noth
   home.time.now += 1;
   home.world.queue = [home.row({ tags: [...home.world.tags, "churn-request-late"].join(",") })];
   expect(await home.used()).toBe(80);
+});
+
+it.concurrent("adds up files that separate history answers show", async context => {
+  const dir = importState(context);
+  const holds = downloadHolds(dir);
+  const since = "2026-01-02T03:04:05.000Z";
+  const files: ImportEvidence["files"] = [[1, "/1", since, 30], [2, "/2", since, 30], [3, "/3", since, 40]];
+  const evidence: ImportEvidence = { service: "sonarr", downloadId: HASH, files };
+  holds.reserve(user.id, "pack", 100, 0, () => {});
+  holds.importing("pack", evidence);
+  for (const [episodeId, left] of [[1, 70], [2, 40], [2, 40], [3, 0]] as const) {
+    await settleImports(dir, async () => [{ eventType: "downloadFolderImported", downloadId: HASH, episodeId, date: since }]);
+    expect(holds.observe(() => "waiting").get(user.id) ?? 0).toBe(left);
+    // Another attempt forgets nothing.
+    holds.importing("pack", evidence);
+  }
 });
 
 it.concurrent("one import settles two downloads of the same file, past malformed records", async context => {
