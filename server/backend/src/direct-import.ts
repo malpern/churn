@@ -181,20 +181,21 @@ export function importLanded(
 /**
  * True when a history record is this download's own import of one file. The arr
  * leaves out the download id when it did not start the download itself; the
- * source path then names the file, unless `shared`: another download waits for
- * the same one. Without a path, the record names a file only when it is the only
- * one expected for that movie or episode.
+ * source path then names the file. Two downloads that wait for the same path have
+ * one file on disk between them, and one in the library, so one record is the
+ * import of both. Without a path, the record names a file only when it is the
+ * only one expected for that movie or episode.
  */
 function isImportOf(
   record: ServarrHistoryRecord,
   sent: ImportEvidence,
   [id, source, since]: ImportEvidence["files"][number],
-  shared: boolean,
 ): boolean {
   const path = record.data?.droppedPath;
+  const known = typeof record.downloadId === "string" ? record.downloadId : "";
   return Date.parse(record.date ?? "") >= Date.parse(since) &&
-    (record.downloadId ? normalizeInfoHash(record.downloadId) === sent.downloadId : !shared) &&
-    (path ? path === source : Boolean(record.downloadId) && sent.files.filter((file) => file[0] === id).length === 1);
+    (!known || normalizeInfoHash(known) === sent.downloadId) &&
+    (path ? path === source : Boolean(known) && sent.files.filter((file) => file[0] === id).length === 1);
 }
 
 /** Reads what an arr imported since a time. */
@@ -233,15 +234,14 @@ export async function settleImports(dir: string, history: ImportHistory): Promis
     }
     const imported = new Map<number | undefined, ServarrHistoryRecord[]>();
     for (const record of records) {
-      if (record.eventType === "downloadFolderImported") {
+      if (record?.eventType === "downloadFolderImported") {
         const id = service === "radarr" ? record.movieId : record.episodeId;
         imported.set(id, [...(imported.get(id) ?? []), record]);
       }
     }
     for (const [ticket, evidence, owner] of own) {
       const arrived = evidence.files.filter((file) =>
-        imported.get(file[0])?.some((record) => isImportOf(record, evidence, file,
-          own.some(([, other]) => other.downloadId !== evidence.downloadId && other.files.some(([id, source]) => id === file[0] && source === file[1])))));
+        imported.get(file[0])?.some((record) => isImportOf(record, evidence, file)));
       if (arrived.length === 0) {
         continue;
       }
@@ -259,7 +259,10 @@ export async function settleImports(dir: string, history: ImportHistory): Promis
     }
   }));
   if (landed.length > 0) {
-    holds.landed(landed);
+    // A retry since then may have added files, so what landed is not settled yet.
+    for (const owner of holds.landed(landed)) {
+      unsettled.add(owner);
+    }
   }
   return unsettled;
 }
@@ -397,8 +400,15 @@ export function createDirectImporter(
     let before: DirectImportFileIds;
     try {
       before = await deps.fileIds(target);
-      // Without it, nothing could tell that this import landed.
-      rememberImport(hash, torrent, service, files, sizes);
+      try {
+        // Without it, nothing could tell that this import landed.
+        rememberImport(hash, torrent, service, files, sizes);
+      } catch (error) {
+        // Nothing is wrong with the download, so this does not use up an attempt.
+        log(`direct import: ${name} waits, could not save its import: ${errorMessage(error)}`);
+        states.set(hash, { ...state, nextTryAt: now() + retryMs });
+        return false;
+      }
       // Tag first: if churn stops between sending the import and tagging it,
       // the next start must not send the same import again.
       await deps.addTags(hash, [DIRECT_IMPORTED_TAG]);

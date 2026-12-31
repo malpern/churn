@@ -51,17 +51,37 @@ it.concurrent("a listing that was overtaken changes nothing", context => {
   expect(holds.observe(() => ({ state: "waiting", size: 50 }), 20, 10)).toEqual(new Map([["user", 50]]));
 });
 
-it("keeps one hold for a torrent that two requests share, as fresh as the newer", context => {
+it.concurrent("the larger size stands when two listings were asked for at once", context => {
+  const holds = downloadHolds(folder(context));
+  holds.reserve("user", "ticket", 40, 0, () => {});
+  holds.observe(() => ({ state: "counted", size: 90 }), 300, 200);
+  expect(holds.observe(() => ({ state: "counted", size: 40 }), 300, 200)).toEqual(new Map([["user", 50]]));
+  expect(holds.observe(() => "idle", 400, 350)).toEqual(new Map([["user", 90]]));
+});
+
+it("charges a torrent that two requests share once, until the last one ends", context => {
   const holds = downloadHolds(folder(context));
   let time = 0;
   holds.reserve("user", "old", 40, 0, () => {});
   for (; time < IDLE_RELEASE_MS; time += IDLE_STEP_MS) holds.observe(() => "idle", time);
   holds.reserve("user", "new", 40, holds.revision("user"), () => {});
-  holds.importing("new", { service: "radarr", downloadId: "a", files: [] });
-  // Overdue by itself, but the same torrent was just asked for again.
-  const shared = (ticket: string) => ({ state: "idle", size: 40, ...(ticket === "new" ? { same: "old" } : {}) }) as const;
-  expect(holds.observe(shared, time)).toEqual(new Map([["user", 40]]));
-  expect(holds.imports()).toEqual([["old", { service: "radarr", downloadId: "a", files: [] }, "user"]]);
+  const evidence = { service: "radarr", downloadId: "a", files: [] } as const;
+  holds.importing("old", { ...evidence, files: [] });
+  const shared = (state: "idle" | "waiting") => (ticket: string) => ({ state, size: 40, ...(ticket === "new" ? { same: "old" } : {}) });
+  expect(holds.observe(shared("waiting"), time)).toEqual(new Map([["user", 40]]));
+  // The later request waits for the same import, and outlives the first one.
+  expect(holds.imports().map(([ticket, sent]) => [ticket, sent])).toEqual([["old", evidence], ["new", evidence]]);
+  holds.drop("user", "old");
+  expect(holds.observe(() => "idle", time)).toEqual(new Map([["user", 40]]));
+});
+
+it.concurrent("a refused check leaves the listing unrecorded", context => {
+  const holds = downloadHolds(folder(context));
+  holds.reserve("user", "ticket", 40, 0, () => {});
+  const seen: number[] = [];
+  expect(() => holds.observe(() => ({ state: "waiting", size: 90 }), 2, 1, now => { seen.push(now); throw new Error("moved"); })).toThrow("moved");
+  expect(seen).toEqual([holds.generation()]);
+  expect(holds.observe(() => "waiting", 2, 1)).toEqual(new Map([["user", 40]]));
 });
 
 it("returns held space only after a full day idle in the listings", context => {
