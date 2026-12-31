@@ -107,8 +107,8 @@ export function ownerTagMatches(tags: string | undefined, userId: string): boole
 
 /** Implemented by the disk-share service; throws ApiError when over the limit. */
 export interface GrabQuota {
-  reserve(actor: AuthUser, bytes: number): Promise<void>;
-  release(actorId: string, bytes: number): void;
+  reserve(actor: AuthUser, bytes: number, ticket?: string): Promise<void>;
+  release(actorId: string, bytes: number, ticket?: string): void;
 }
 
 export interface DirectGrabOptions {
