@@ -20,8 +20,9 @@ const IDLE_SAVE_MS = 60_000;
  * tell: that time does not count, and what came before it does. */
 export type HoldState = "counted" | "waiting" | "idle" | "unknown";
 /** With the torrent's real size, once that is known, and an older hold for the
- * same torrent, if there is one. The two are charged once. */
-export interface HoldSighting { state: HoldState; size?: number; same?: string }
+ * same torrent, if there is one. The two are charged once. `sent` says whether
+ * the import of this torrent was sent already. */
+export interface HoldSighting { state: HoldState; size?: number; same?: string; torrent?: string; sent?: boolean }
 
 /** The import of a download, as the arr's history will name it. */
 export interface ImportEvidence {
@@ -48,6 +49,7 @@ export function downloadHolds(dir: string) {
         PRAGMA busy_timeout=50;
         BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS holds(ticket TEXT PRIMARY KEY, owner TEXT NOT NULL, bytes INTEGER NOT NULL CHECK(bytes>0), landed INTEGER NOT NULL DEFAULT 0, idle INTEGER NOT NULL DEFAULT 0, checked INTEGER, asked INTEGER, import TEXT);
+        CREATE TABLE IF NOT EXISTS landed(id INTEGER PRIMARY KEY, torrent TEXT NOT NULL UNIQUE);
         CREATE TABLE IF NOT EXISTS revision(owner TEXT PRIMARY KEY, value INTEGER NOT NULL);
       `);
       const result = fn(db);
@@ -115,12 +117,16 @@ export function downloadHolds(dir: string) {
           const owner = (bytes === undefined
             ? db.prepare("DELETE FROM holds WHERE ticket=? AND import=? RETURNING owner").get(ticket, seen)
             : db.prepare("UPDATE holds SET landed=? WHERE ticket=? AND import=? AND landed<? RETURNING owner").get(bytes, ticket, seen, bytes))?.owner;
-          if (owner !== undefined) changed(db, String(owner));
-          else {
+          if (owner !== undefined) {
+            changed(db, String(owner));
+            if (bytes === undefined) db.prepare("INSERT OR REPLACE INTO landed(torrent) VALUES(?)").run(evidence.downloadId);
+          } else {
             const other = db.prepare("SELECT owner FROM holds WHERE ticket=? AND import<>?").get(ticket, seen);
             if (other) retried.push(String(other.owner));
           }
         }
+        // Only a request made around the time of the import needs this.
+        db.exec("DELETE FROM landed WHERE id <= (SELECT max(id) FROM landed) - 1000");
         return retried;
       });
     },
@@ -143,6 +149,8 @@ export function downloadHolds(dir: string) {
         check?.(total(db));
         const remove = db.prepare("DELETE FROM holds WHERE ticket=?");
         const order = db.prepare("UPDATE holds SET asked=? WHERE ticket=?");
+        const landed = db.prepare("SELECT 1 FROM landed WHERE torrent=?");
+        const forget = db.prepare("DELETE FROM landed WHERE torrent=?");
         const join = db.prepare("UPDATE holds SET import=(SELECT import FROM holds WHERE ticket=?) WHERE ticket=?");
         const mark = db.prepare("UPDATE holds SET idle=?, checked=? WHERE ticket=?");
         const rows = db.prepare("SELECT ticket,owner,bytes,landed,idle,checked,asked,import FROM holds ORDER BY rowid").all();
@@ -152,7 +160,7 @@ export function downloadHolds(dir: string) {
         };
         const charges = new Map<string, { owner: string; left: number }>();
         for (const row of rows) {
-          const { state: seen, size, same } = look(row);
+          const { state: seen, size, same, torrent: hash, sent } = look(row);
           const owner = String(row.owner);
           // What the listing counts for an active torrent can be less than is known.
           const charge = (bytes: number) => {
@@ -163,6 +171,15 @@ export function downloadHolds(dir: string) {
           const last = row.asked === null ? -Infinity : Number(row.asked);
           if (now >= last && (asked < last || (asked === last && size !== undefined && size < Number(row.bytes)))) {
             charge(Number(row.bytes));
+            continue;
+          }
+          if (hash !== undefined && !sent) {
+            // Added again since: this one still has its import ahead.
+            forget.run(hash);
+          } else if (hash !== undefined && row.import === null && landed.get(hash)) {
+            // It joined a torrent that the library has already.
+            remove.run(row.ticket!);
+            changed(db, owner);
             continue;
           }
           // A request that joined the torrent later ends with the same import.
