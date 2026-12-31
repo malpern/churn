@@ -5,6 +5,7 @@ import type { AuthUser } from "./auth.js";
 import type { AppConfig } from "./config.js";
 import { downloadHolds, hasHolds } from "./download-holds.js";
 import { ApiError, UpstreamError } from "./errors.js";
+import { splitTags } from "./transfer-identity.js";
 import {
   createQbittorrentClient,
   normalizeInfoHash,
@@ -285,13 +286,6 @@ export function parseCoverageTag(tags: string | undefined): DownloadCoverage | u
     }
   }
   return undefined;
-}
-
-function splitTags(tags: string | undefined): string[] {
-  return (tags ?? "")
-    .split(",")
-    .map((tag) => tag.trim())
-    .filter(Boolean);
 }
 
 export function directDownloadSource(release: DirectReleaseSource): string | undefined {

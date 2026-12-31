@@ -22,6 +22,7 @@ import {
   type ServarrCommand,
   type ServarrManualImportItem,
 } from "./upstream/servarr.js";
+import { splitTags } from "./transfer-identity.js";
 import { errorMessage } from "./upstream/states.js";
 
 /**
@@ -97,13 +98,6 @@ interface ImportState {
     target: DirectImportTarget;
     before: DirectImportFileIds;
   };
-}
-
-function splitTags(tags: string | undefined): string[] {
-  return (tags ?? "")
-    .split(",")
-    .map((tag) => tag.trim())
-    .filter(Boolean);
 }
 
 /** True for a direct download that churn imports itself (see DIRECT_IMPORT_TAG). */
