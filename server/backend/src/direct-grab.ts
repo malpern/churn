@@ -162,7 +162,7 @@ export function observeDownloads(
     const same = known.map(row => `${owner} ${idOf(row)!.toLowerCase()}`);
     const older = same.map(key => held.get(key)).find(Boolean);
     for (const key of same) if (!held.has(key)) held.set(key, ticket);
-    const torrent = known[0] && { torrent: idOf(known[0])!.toLowerCase(), sent: splitTags(known[0].tags).includes(DIRECT_IMPORTED_TAG) };
+    const torrent = known[0] && { torrent: idOf(known[0])!.toLowerCase(), sent: splitTags(known[0].tags).includes(SENT) };
     const sized = known.filter(row => typeof row.size === "number" && Number.isFinite(row.size) && row.size > 0);
     const counted = sized.find(active);
     if (counted) return { ...torrent, state: "counted", size: counted.size!, ...(older ? { same: older } : {}) };
