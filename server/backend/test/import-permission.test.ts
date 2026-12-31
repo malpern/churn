@@ -53,6 +53,13 @@ it.concurrent("a later alias keeps the permission only beside the pinned one", c
   expect(validImportPermission({ ...row, infohash_v1: "b".repeat(40), infohash_v2: V2 })).toBe(false);
 });
 
+it.concurrent("a magnet keeps its permission when its metadata adds a v2 hash", context => {
+  const dir = importState(context);
+  const row = { ...confirmed(dir, { infohash_v1: HASH }), hash: V2.slice(0, 40), infohash_v2: V2 };
+  expect(approved(dir, row)).toBe(true);
+  expect(approved(dir, { ...row, infohash_v1: "b".repeat(40) })).toBe(false);
+});
+
 it.concurrent("authorizes only an unchanged, finished and unclaimed queue entry", context => {
   const row = confirmed(importState(context));
   const sent = tagged(row, SENT);
