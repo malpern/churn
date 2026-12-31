@@ -65,6 +65,8 @@ export function downloadHolds(dir: string) {
   ).run(owner);
   return {
     revision: (owner: string) => transaction(db => version(db, owner)),
+    /** Changes whenever anyone's held space does. */
+    generation: () => transaction(db => Number(db.prepare("SELECT total(value) AS sum FROM revision").get()!.sum)),
     reserve(owner: string, ticket: string | undefined, bytes: number, expected: number, check: () => void) {
       return transaction(db => {
         if (version(db, owner) !== expected) return false;
@@ -98,8 +100,8 @@ export function downloadHolds(dir: string) {
       });
     },
     /** Every import whose space is still held, read once however many torrents seed. */
-    imports: () => transaction(db => db.prepare("SELECT ticket,import FROM holds WHERE import IS NOT NULL").all()
-      .map(row => [String(row.ticket), JSON.parse(String(row.import)) as ImportEvidence] as const)),
+    imports: () => transaction(db => db.prepare("SELECT ticket,import,owner FROM holds WHERE import IS NOT NULL").all()
+      .map(row => [String(row.ticket), JSON.parse(String(row.import)) as ImportEvidence, String(row.owner)] as const)),
     /** The library's own size replaces the held space, of the whole download or of
      * the `bytes` that landed so far. Does nothing when another attempt was
      * remembered since the evidence was read, or a later reading saw more land. */
