@@ -2,6 +2,7 @@ import { ApiError, UpstreamError } from "./errors.js";
 import { createHash, randomUUID } from "node:crypto";
 import { readdirSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { mapUntil } from "./concurrency.js";
 import type { AppConfig } from "./config.js";
 import {
   DIRECT_PENDING_TAG as PENDING,
@@ -306,7 +307,7 @@ export async function settleImports(dir: string, history: ImportHistory): Promis
  * owners for whom it could not be read.
  */
 export async function settleJoined(dir: string, torrents: QbittorrentTorrent[], history: ImportHistory,
-  files: (hash: string) => Promise<QbittorrentTorrentFile[]>): Promise<Set<string>> {
+  files: (hash: string) => Promise<QbittorrentTorrentFile[]>, timeUp: (signal: AbortSignal) => Promise<unknown>): Promise<Set<string>> {
   const unsettled = new Set<string>();
   const holds = downloadHolds(dir);
   const bare = hasHolds(dir) ? holds.bare() : new Map<string, string>();
@@ -321,11 +322,11 @@ export async function settleJoined(dir: string, torrents: QbittorrentTorrent[], 
     const own = joined.filter(({ link }) => (link.kind === "movie") === (service === "radarr"));
     if (own.length === 0) return;
     const records = await history(service, new Date(Math.min(...own.map(({ since }) => since))).toISOString()).catch(() => undefined);
-    for (const { torrent, link, since, folder, tickets } of own) {
-      if (!Array.isArray(records)) {
-        for (const ticket of tickets) unsettled.add(bare.get(ticket)!);
-        continue;
-      }
+    if (!Array.isArray(records)) {
+      for (const ticket of own.flatMap(({ tickets }) => tickets)) unsettled.add(bare.get(ticket)!);
+      return;
+    }
+    const imports = own.map(({ torrent, link, since, folder, tickets }) => {
       const hashes = [torrent.hash, torrent.infohash_v1, torrent.infohash_v2].map(normalizeInfoHash).filter(Boolean);
       const landed = new Map<string, number>();
       const unnamed = new Map<string, number>();
@@ -338,14 +339,21 @@ export async function settleJoined(dir: string, torrents: QbittorrentTorrent[], 
         if (!known) unnamed.set(source, size);
         else if (hashes.includes(normalizeInfoHash(known))) landed.set(source, size);
       }
-      // Releases can share a folder, so without a download id only the torrent's
-      // own list says which files are its own.
-      const members = unnamed.size ? await files(hashes[0]!).catch(() => undefined) : [];
+      return { hash: hashes[0]!, folder, tickets, landed, unnamed };
+    });
+    // Releases can share a folder, so without a download id only the torrent's own
+    // list says which files are its own.
+    const unclear = imports.filter(({ unnamed }) => unnamed.size > 0);
+    const lists = await mapUntil(unclear, 6, timeUp, ({ hash }) => files(hash));
+    for (const [index, { folder, tickets, landed, unnamed }] of unclear.entries()) {
+      const members = lists[index];
       if (!Array.isArray(members)) for (const ticket of tickets) unsettled.add(bare.get(ticket)!);
       else for (const { name, size } of members) {
         const source = name ? path.posix.join(folder, name) : "";
         if (size !== undefined && unnamed.get(source) === size) landed.set(source, size);
       }
+    }
+    for (const { tickets, landed } of imports) {
       if (landed.size > 0) for (const ticket of tickets) holds.credit(ticket, landed);
     }
   }));
