@@ -175,13 +175,18 @@ export function importLanded(
 /**
  * True when a history record is this download's own import of one file. The arr
  * leaves out the download id when it did not start the download itself; the
- * source path then names the file.
+ * source path then names the file. Without a path, the record names a file only
+ * when it is the only one expected for that movie or episode.
  */
-function isImportOf(record: ServarrHistoryRecord, sent: ImportEvidence, source: string): boolean {
+function isImportOf(
+  record: ServarrHistoryRecord,
+  sent: ImportEvidence,
+  [id, source, since]: ImportEvidence["files"][number],
+): boolean {
   const path = record.data?.droppedPath;
-  return Date.parse(record.date ?? "") >= Date.parse(sent.since) &&
+  return Date.parse(record.date ?? "") >= Date.parse(since) &&
     (!record.downloadId || normalizeInfoHash(record.downloadId) === sent.downloadId) &&
-    (path ? path === source : Boolean(record.downloadId));
+    (path ? path === source : Boolean(record.downloadId) && sent.files.filter((file) => file[0] === id).length === 1);
 }
 
 /** Reads what an arr imported since a time. */
@@ -203,10 +208,10 @@ export async function settleImports(dir: string, history: ImportHistory): Promis
   // One request per service, however many imports are outstanding.
   await Promise.all((["sonarr", "radarr"] as const).map(async (service) => {
     const own = sent.filter(([, evidence]) => evidence.service === service);
-    if (own.length === 0) {
+    const since = own.flatMap(([, evidence]) => evidence.files.map((file) => file[2])).sort()[0];
+    if (!since) {
       return;
     }
-    const since = own.map(([, evidence]) => evidence.since).sort()[0]!;
     const records = await history(service, since).catch(() => undefined);
     if (!Array.isArray(records)) {
       // The arr may be restarting. The hold stays until it answers or idles out.
@@ -220,10 +225,8 @@ export async function settleImports(dir: string, history: ImportHistory): Promis
       }
     }
     for (const [ticket, evidence] of own) {
-      const arrived = ([id, source]: [number, string]) =>
-        imported.get(id)?.some((record) => isImportOf(record, evidence, source));
-      const ids = new Set(evidence.files.filter(arrived).map(([id]) => id));
-      if (evidence.files.length > 0 && evidence.files.every(([id]) => ids.has(id))) {
+      if (evidence.files.length > 0 && evidence.files.every((file) =>
+        imported.get(file[0])?.some((record) => isImportOf(record, evidence, file)))) {
         landed.push(ticket);
       }
     }
@@ -285,21 +288,17 @@ export function createDirectImporter(
   /** Save which import would return the space held for this download. */
   function rememberImport(hash: string, torrent: QbittorrentTorrent, service: ArrServiceId, files: DirectImportFile[]): void {
     const ticket = requestTicket(torrent);
-    if (!ticket) {
+    if (!ticket || !hasHolds(config.stateDir)) {
       return;
     }
-    try {
-      downloadHolds(config.stateDir).importing(ticket, {
-        service,
-        downloadId: hash,
-        files: files.flatMap((file) =>
-          (file.episodeIds ?? (file.movieId ? [file.movieId] : [])).map((id): [number, string] => [id, file.path])),
-        // The history keeps whole seconds.
-        since: new Date(Math.floor(now() / 1000) * 1000).toISOString(),
-      });
-    } catch (error) {
-      log(`direct import: could not save which import to wait for: ${errorMessage(error)}`);
-    }
+    // The history keeps whole seconds.
+    const since = new Date(Math.floor(now() / 1000) * 1000).toISOString();
+    downloadHolds(config.stateDir).importing(ticket, {
+      service,
+      downloadId: hash,
+      files: files.flatMap((file) =>
+        (file.episodeIds ?? (file.movieId ? [file.movieId] : [])).map((id): [number, string, string] => [id, file.path, since])),
+    });
   }
 
   /** Returns true when an import was sent to the arr. */
@@ -364,6 +363,8 @@ export function createDirectImporter(
     let before: DirectImportFileIds;
     try {
       before = await deps.fileIds(target);
+      // Without it, nothing could tell that this import landed.
+      rememberImport(hash, torrent, service, files);
       // Tag first: if churn stops between sending the import and tagging it,
       // the next start must not send the same import again.
       await deps.addTags(hash, [DIRECT_IMPORTED_TAG]);
@@ -372,7 +373,6 @@ export function createDirectImporter(
       return false;
     }
 
-    rememberImport(hash, torrent, service, files);
     let command: ServarrCommand;
     try {
       // The history then says which download each file came from.

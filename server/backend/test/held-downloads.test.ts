@@ -31,6 +31,8 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
     qbittorrent: { url: "http://q.test", apiKey: "key" },
   } as unknown as AppConfig;
   const attribution = createMediaAttributionStore({ stateDir: dir });
+  // The one clock of this household. Only a test moves it.
+  const time = { now: Date.parse("2026-01-02T03:04:05Z") };
   const world = { queue: [] as QbittorrentTorrent[], librarySize: 0, offline: false, tags: [] as string[] };
   const scans: unknown[] = [];
   const library = { file: 4 as number | undefined, status: "started", landed: [] as ServarrHistoryRecord[] };
@@ -47,6 +49,7 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
       return world.queue;
     },
     history: async () => library.landed,
+    now: () => time.now,
     scan: async (service, command) => { scans.push([service, command]); },
   };
   const quota = createDiskShareService({
@@ -91,7 +94,7 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
   };
   const ticket = () => world.tags.find(tag => tag.startsWith("churn-request-"))!;
   /** An importer over a fake arr. A new one is what a restart leaves. */
-  const importer = (log: string[] = [], now = Date.now, history = sources.history) => {
+  const importer = (log: string[] = [], history = sources.history) => {
     const deps: DirectImporterDeps = {
       fileNames: async () => ["Dune.mkv"],
       preview: async () => [{ path: "/data/churn-movies/Dune.mkv", movie: { id: 7 } }],
@@ -100,12 +103,12 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
       fileIds: async () => new Map([[7, library.file]]),
       history, addTags, removeTags,
     };
-    return createDirectImporter(config, { now, log: message => log.push(message), deps });
+    return createDirectImporter(config, { now: () => time.now, log: message => log.push(message), deps });
   };
   const land = () => {
     library.file = 9;
     library.status = "completed";
-    library.landed = [{ eventType: "downloadFolderImported", movieId: 7, data: { droppedPath: "/data/churn-movies/Dune.mkv" }, date: new Date().toISOString() }];
+    library.landed = [{ eventType: "downloadFolderImported", movieId: 7, data: { droppedPath: "/data/churn-movies/Dune.mkv" }, date: new Date(time.now).toISOString() }];
     world.librarySize = 80;
   };
   const poll = async (importer: DirectImporter) => { await importer.poll([row()]); world.queue = [row()]; };
@@ -119,13 +122,12 @@ function household(context: { onTestFinished: (done: () => void) => void }, shar
   };
   /** Regular listings of the current queue for this long. */
   const idleFor = (ms: number) => {
-    for (const end = clock + ms; clock < end;) {
-      clock += IDLE_STEP_MS;
-      observeDownloads(dir, world.queue, isActiveTorrent, clock);
+    for (const end = time.now + ms; time.now < end;) {
+      time.now += IDLE_STEP_MS;
+      observeDownloads(dir, world.queue, isActiveTorrent, time.now);
     }
   };
-  let clock = Date.now();
-  return { agrees, idleFor, config, deleteTitle, dir, grab, importer, land, library, lock, poll, quota, row, scans, ticket, used, world };
+  return { agrees, idleFor, config, deleteTitle, dir, grab, importer, land, library, lock, poll, quota, row, scans, ticket, time, used, world };
 }
 
 // Tests that hold the thread, by waiting for a lock or writing a day of listings, run
@@ -206,6 +208,51 @@ it("settles a landed import again after the write failed", async context => {
   expect(await home.used()).toBe(0);
 });
 
+it("sends no import that it could not recognise afterwards", async context => {
+  const home = household(context);
+  const importer = home.importer();
+  await home.grab(undefined, true);
+  home.world.queue = [home.row()];
+  const unlock = home.lock();
+  await home.poll(importer);
+  unlock();
+  expect(home.world.tags).not.toContain("churn-imported");
+  home.time.now += DEFAULT_IMPORT_RETRY_MS;
+  await home.poll(importer);
+  expect(home.world.tags).toContain("churn-imported");
+  home.land();
+  expect(await home.used()).toBe(80);
+  await home.agrees();
+});
+
+it.concurrent("settles a download whose files arrived over several attempts", async context => {
+  const dir = importState(context);
+  const holds = downloadHolds(dir);
+  const at = (minute: number) => `2026-01-02T03:0${minute}:00.000Z`;
+  const records: ServarrHistoryRecord[] = [];
+  const attempt = (minute: number, ...files: [number, string][]) => holds.importing("pack", {
+    service: "sonarr", downloadId: HASH, files: files.map(([id, path]) => [id, path, at(minute)]),
+  });
+  const settled = async (episodeId: number, minute: number, droppedPath?: string) => {
+    records.push({ eventType: "downloadFolderImported", downloadId: HASH, episodeId, date: at(minute), ...(droppedPath ? { data: { droppedPath } } : {}) });
+    const requests: string[] = [];
+    await settleImports(dir, async (_, since) => { requests.push(since); return records; });
+    expect(requests).toEqual([at(1)]);
+    return !holds.observe(() => "waiting").size;
+  };
+  holds.reserve(user.id, "pack", 10, 0, () => {});
+  attempt(1, [1, "/a"], [2, "/b"], [2, "/b2"]);
+  expect(await settled(1, 1)).toBe(false);
+  // Later attempts ask for one of these again, and for a file not seen before.
+  attempt(3, [1, "/a"], [2, "/b"], [2, "/b2"]);
+  attempt(5, [3, "/c"]);
+  expect(await settled(2, 4, "/b")).toBe(false);
+  // Two files were expected for episode 2, so a record must say which one it is.
+  expect(await settled(2, 4)).toBe(false);
+  expect(await settled(3, 6)).toBe(false);
+  expect(await settled(2, 6, "/b2")).toBe(true);
+});
+
 it("a failed settlement never counts a landed import twice", async context => {
   const home = household(context);
   await home.grab(undefined, true);
@@ -223,13 +270,12 @@ it("a failed settlement never counts a landed import twice", async context => {
 for (const [name, run] of [
   ["whose result was missed during a restart", async home => { await home.poll(home.importer()); }],
   ["that failed for good", async home => {
-    let time = Date.now();
-    const importer = home.importer([], () => time);
+    const importer = home.importer();
     home.library.status = "failed";
     while (!home.world.tags.includes("churn-import-failed")) {
       expect(await home.used()).toBe(80);
       await home.poll(importer);
-      time += DEFAULT_IMPORT_RETRY_MS;
+      home.time.now += DEFAULT_IMPORT_RETRY_MS;
     }
   }],
 ] as [string, (home: ReturnType<typeof household>) => Promise<void>][]) it("returns the space of an import " + name + " after a day", async context => {
@@ -274,7 +320,7 @@ it.concurrent("does no settlement work for torrents that only seed", async conte
   await home.grab();
   downloadHolds(home.dir).drop(user.id, home.ticket());
   let reads = 0;
-  const importer = home.importer([], undefined, async () => { reads++; return []; });
+  const importer = home.importer([], async () => { reads++; return []; });
   await importer.poll(Array.from({ length: 200 }, (_, index) => home.row({
     hash: index.toString(16).padStart(40, "a"), tags: `churn-direct,churn-import,churn-imported,churn-movie-7,churn-request-${index}`,
   })));
@@ -299,17 +345,16 @@ it.concurrent("reads each listed torrent once, however many holds there are", as
 it("starts the day of an unanswered add without anyone checking their share", async context => {
   const home = household(context);
   await expect(home.grab(lostAnswer)).rejects.toThrow();
-  let time = Date.now();
   let listing: () => QbittorrentTorrent[] = () => [];
   const service = { apiKey: "key", url: "http://arr.test" };
   const watcher = createLibraryScanWatcher({ ...home.config, services: { sonarr: service, radarr: service, jellyfin: service } } as AppConfig, {
-    now: () => time, getTorrents: async () => listing(), getImports: async () => [], refresh: async () => {},
+    now: () => home.time.now, getTorrents: async () => listing(), getImports: async () => [], refresh: async () => {},
     resolve: async () => [], resolveDirect: async () => false, recategorize: async () => [], importer: { poll: async () => {} },
   });
   const pollFor = async (ms: number) => {
-    for (const end = time + ms; time < end;) {
+    for (const end = home.time.now + ms; home.time.now < end;) {
       await watcher.pollOnce();
-      time += IDLE_STEP_MS;
+      home.time.now += IDLE_STEP_MS;
     }
   };
   await pollFor(IDLE_RELEASE_MS - IDLE_STEP_MS);
@@ -340,7 +385,7 @@ it.concurrent("settles only the download that the history names, once every file
     ["movie", "radarr", HASH, [[11, source(11)]]], ["nothing expected", "sonarr", HASH, []],
   ] as const) {
     holds.reserve(user.id, ticket, 10, holds.revision(user.id), () => {});
-    holds.importing(ticket, { service, downloadId, files: files.map(([id, path]) => [id, path]), since });
+    holds.importing(ticket, { service, downloadId, files: files.map(([id, path]) => [id, path, since]) });
   }
   const requests: unknown[] = [];
   const records: ServarrHistoryRecord[] = [];
