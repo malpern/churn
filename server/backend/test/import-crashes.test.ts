@@ -4,6 +4,7 @@ import { expect, it, vi } from "vitest";
 
 import { createDirectImporter, type DirectImportFile } from "../src/direct-import.js";
 import { UpstreamError } from "../src/errors.js";
+import { DIRECT_IMPORT_FAILED_TAG } from "../src/direct-grab.js";
 import { A, household, MINUTE } from "./import-household.js";
 
 // Every step is written to disk, and each test runs a whole import dozens of times.
@@ -31,8 +32,17 @@ async function run(context: Parameters<typeof household>[0], first: keyof typeof
   await request(A);
   let calls = 0, broke = "", crashed = () => {};
   const again: number[] = [], overlapping: number[] = [];
+  /** Every request to start an import, whether or not Sonarr heard it. */
+  const asked: number[][] = [];
+  /** Asking again for something that a lost request may already be importing. */
+  const uncertain: number[] = [];
   const breaking = Object.fromEntries(Object.entries(deps).map(([name, work]) => [name, async (...args: never[]) => {
     const act = work as (...args: never[]) => Promise<unknown>;
+    if (name === "start") {
+      const ids = episodesIn({ files: args[1] as unknown as DirectImportFile[] });
+      if (broke === "start") uncertain.push(...ids.filter(id => asked.some(before => before.includes(id)) && !landedSome()));
+      asked.push(ids);
+    }
     if (++calls !== at) return act(...args);
     broke = name;
     if (does) await act(...args);
@@ -41,6 +51,8 @@ async function run(context: Parameters<typeof household>[0], first: keyof typeof
     return never;
   }])) as typeof deps;
   let seen = 0, settled = 0;
+  const landedSome = () => world.library.size > 0;
+  const started = new Map<number, number>();
   // A few more looks once every episode is in, in case one sends something again.
   for (let round = 0; round < 40 && settled < 3; round++) {
     if (wanted.every(id => world.library.has(id))) settled++;
@@ -56,12 +68,15 @@ async function run(context: Parameters<typeof household>[0], first: keyof typeof
       if (world.commands.slice(0, seen).some(({ status }) => status === "started")) overlapping.push(seen);
     }
     for (const [index, command] of world.commands.entries()) if (command.status === "started") {
+      // Sonarr takes a few looks to finish, so a second import would overlap the first.
+      if (!started.has(index)) started.set(index, round);
+      if (round < started.get(index)! + 2) continue;
       const ids = episodesIn(command);
       land(A, first === "lands only part" && index === 0 ? ids.slice(1) : ids);
       command.status = "completed";
     }
   }
-  return { again, broke, missing: wanted.filter(id => !world.library.has(id)), overlapping, tags: world.queue[0]!.tags! };
+  return { again, broke, uncertain, missing: wanted.filter(id => !world.library.has(id)), overlapping, tags: world.queue[0]!.tags! };
 }
 
 for (const first of Object.keys(FIRST) as (keyof typeof FIRST)[]) {
@@ -73,12 +88,15 @@ for (const first of Object.keys(FIRST) as (keyof typeof FIRST)[]) {
         if (!broke) break;
         broken.add(broke);
         const where = `call ${at}, ${broke}`;
-        expect({ where, again: result.again, overlapping: result.overlapping }).toEqual({ where, again: [], overlapping: [] });
-        // Whether a lost request to start was heard can't be known, so it is never sent again.
-        if (broke === "start") expect(result.tags, where).toMatch(/churn-import/);
-        else expect({ where, missing: result.missing }).toEqual({ where, missing: [] });
+        expect({ where, again: result.again, overlapping: result.overlapping, uncertain: result.uncertain })
+          .toEqual({ where, again: [], overlapping: [], uncertain: [] });
+        // Sonarr never heard it, and Churn can't know that. It must stop and say so, not ask again.
+        if (broke === "start" && !FAULTS[fault].does) {
+          expect(result.missing, where).not.toEqual([]);
+          expect(result.tags.split(","), where).toContain(DIRECT_IMPORT_FAILED_TAG);
+        } else expect({ where, missing: result.missing }).toEqual({ where, missing: [] });
       }
-      expect([...broken]).toEqual(expect.arrayContaining(["queue", "preview", "start", "command", "history"]));
+      expect([...broken]).toEqual(expect.arrayContaining(["queue", "preview", "start", "command", "history", "addTags", "fileIds", "fileNames"]));
     });
   }
 }

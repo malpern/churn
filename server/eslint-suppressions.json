@@ -1,246 +1,194 @@
 {
-  "backend/src/apns.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
   "backend/src/auth.ts": {
-    "no-restricted-syntax": {
+    "churn/no-silent-failure": {
       "count": 1
     }
   },
   "backend/src/concurrency.ts": {
-    "no-restricted-syntax": {
+    "churn/no-silent-failure": {
       "count": 2
     }
   },
   "backend/src/connections.ts": {
-    "no-restricted-syntax": {
+    "churn/no-silent-failure": {
       "count": 1
     }
   },
   "backend/src/direct-grab.ts": {
-    "no-restricted-syntax": {
-      "count": 8
+    "churn/no-silent-failure": {
+      "count": 6
     }
   },
   "backend/src/direct-import.ts": {
-    "no-restricted-syntax": {
-      "count": 11
-    }
-  },
-  "backend/src/disk-shares.ts": {
-    "no-restricted-syntax": {
-      "count": 2
+    "churn/no-silent-failure": {
+      "count": 10
     }
   },
   "backend/src/guides.ts": {
-    "no-restricted-syntax": {
+    "churn/no-silent-failure": {
       "count": 1
     }
   },
-  "backend/src/home-assistant-discovery.ts": {
-    "no-restricted-syntax": {
-      "count": 4
-    }
-  },
   "backend/src/home-assistant.ts": {
-    "no-restricted-syntax": {
+    "churn/no-silent-failure": {
       "count": 1
     }
   },
   "backend/src/http.ts": {
-    "no-restricted-syntax": {
-      "count": 2
+    "churn/no-silent-failure": {
+      "count": 1
     }
   },
   "backend/src/image-cache.ts": {
-    "no-restricted-syntax": {
-      "count": 6
+    "churn/no-silent-failure": {
+      "count": 5
+    }
+  },
+  "backend/src/index.ts": {
+    "@typescript-eslint/no-misused-promises": {
+      "count": 1
     }
   },
   "backend/src/indexers.ts": {
-    "no-restricted-syntax": {
+    "churn/no-silent-failure": {
       "count": 1
     }
   },
   "backend/src/learning-interests.ts": {
-    "no-restricted-syntax": {
+    "churn/no-silent-failure": {
       "count": 1
     }
   },
   "backend/src/library-scan.ts": {
-    "no-restricted-syntax": {
-      "count": 4
-    }
-  },
-  "backend/src/media-attribution.ts": {
-    "no-restricted-syntax": {
+    "churn/no-silent-failure": {
       "count": 1
     }
   },
-  "backend/src/media-cache.ts": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
   "backend/src/media-worker.ts": {
-    "no-restricted-syntax": {
+    "@typescript-eslint/no-misused-promises": {
+      "count": 1
+    },
+    "churn/no-silent-failure": {
       "count": 1
     }
   },
   "backend/src/media/ffmpeg.ts": {
-    "no-restricted-syntax": {
+    "churn/no-silent-failure": {
       "count": 1
     }
   },
   "backend/src/media/remux.ts": {
-    "no-restricted-syntax": {
+    "churn/no-silent-failure": {
       "count": 2
     }
   },
   "backend/src/media/runtime.ts": {
-    "no-restricted-syntax": {
-      "count": 4
+    "churn/no-silent-failure": {
+      "count": 3
     }
   },
   "backend/src/new-person.ts": {
-    "no-restricted-syntax": {
+    "churn/no-silent-failure": {
       "count": 1
     }
   },
   "backend/src/next-episode.ts": {
-    "no-restricted-syntax": {
+    "churn/no-silent-failure": {
       "count": 1
     }
   },
   "backend/src/recommendation-favorites.ts": {
-    "no-restricted-syntax": {
+    "churn/no-silent-failure": {
       "count": 1
     }
   },
   "backend/src/release-search.ts": {
-    "no-restricted-syntax": {
-      "count": 8
-    }
-  },
-  "backend/src/routes/auth.ts": {
-    "no-restricted-syntax": {
-      "count": 2
+    "churn/no-silent-failure": {
+      "count": 5
     }
   },
   "backend/src/routes/iphone-downloads.ts": {
-    "no-restricted-syntax": {
-      "count": 1
+    "churn/no-silent-failure": {
+      "count": 2
     }
   },
   "backend/src/routes/learn.ts": {
-    "no-restricted-syntax": {
+    "churn/no-silent-failure": {
       "count": 2
     }
   },
   "backend/src/routes/library.ts": {
-    "no-restricted-syntax": {
+    "churn/no-silent-failure": {
       "count": 2
     }
   },
-  "backend/src/routes/movies.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
   "backend/src/routes/pairing.ts": {
-    "no-restricted-syntax": {
-      "count": 3
-    }
-  },
-  "backend/src/routes/passkeys.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "backend/src/routes/playback.ts": {
-    "no-restricted-syntax": {
-      "count": 1
+    "churn/no-silent-failure": {
+      "count": 2
     }
   },
   "backend/src/routes/ratings.ts": {
-    "no-restricted-syntax": {
+    "churn/no-silent-failure": {
       "count": 1
     }
   },
   "backend/src/routes/recommendations.ts": {
-    "no-restricted-syntax": {
-      "count": 2
+    "churn/no-silent-failure": {
+      "count": 3
     }
   },
   "backend/src/routes/requested.ts": {
-    "no-restricted-syntax": {
-      "count": 6
+    "churn/no-silent-failure": {
+      "count": 3
     }
   },
   "backend/src/routes/search.ts": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
-  "backend/src/routes/shows.ts": {
-    "no-restricted-syntax": {
+    "churn/no-silent-failure": {
       "count": 2
     }
   },
   "backend/src/routes/trailers.ts": {
-    "no-restricted-syntax": {
+    "churn/no-silent-failure": {
       "count": 2
     }
   },
-  "backend/src/server.ts": {
-    "no-restricted-syntax": {
-      "count": 2
-    }
-  },
-  "backend/src/swarm-watch.ts": {
-    "no-restricted-syntax": {
+  "backend/src/stories.ts": {
+    "churn/no-silent-failure": {
       "count": 1
     }
   },
   "backend/src/title-notes.ts": {
-    "no-restricted-syntax": {
+    "churn/no-silent-failure": {
       "count": 1
     }
   },
   "backend/src/trailers.ts": {
-    "no-restricted-syntax": {
+    "churn/no-silent-failure": {
       "count": 3
     }
   },
-  "backend/src/upstream/home-assistant-sign-in.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
   "backend/src/upstream/mdblist.ts": {
-    "no-restricted-syntax": {
+    "churn/no-silent-failure": {
       "count": 1
     }
   },
   "backend/src/upstream/qbittorrent.ts": {
-    "no-restricted-syntax": {
+    "churn/no-silent-failure": {
       "count": 5
     }
   },
   "backend/src/vpn-alerts.ts": {
-    "no-restricted-syntax": {
+    "churn/no-silent-failure": {
       "count": 1
     }
   },
   "backend/src/watch-later.ts": {
-    "no-restricted-syntax": {
+    "churn/no-silent-failure": {
       "count": 1
     }
   },
   "backend/src/your-ratings.ts": {
-    "no-restricted-syntax": {
+    "churn/no-silent-failure": {
       "count": 1
     }
   },
@@ -254,23 +202,8 @@
       "count": 2
     }
   },
-  "frontend/src/features/auth/AuthProvider.tsx": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
   "frontend/src/features/auth/passkeys.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "frontend/src/features/library/use-library-scan-state.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "frontend/src/features/person/TmdbSuggestion.tsx": {
-    "no-restricted-syntax": {
+    "churn/no-silent-failure": {
       "count": 1
     }
   },
@@ -280,7 +213,7 @@
     }
   },
   "frontend/src/features/title/TrailerButton.tsx": {
-    "no-restricted-syntax": {
+    "churn/no-silent-failure": {
       "count": 1
     }
   },
@@ -290,41 +223,18 @@
     }
   },
   "frontend/src/features/your-rating/YourRating.tsx": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "frontend/src/lib/captions.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "frontend/src/lib/playback-preferences.ts": {
-    "no-restricted-syntax": {
-      "count": 3
-    }
-  },
-  "frontend/src/lib/splash.ts": {
-    "no-restricted-syntax": {
-      "count": 1
-    }
-  },
-  "frontend/src/lib/title-card-glow.ts": {
-    "no-restricted-syntax": {
+    "churn/no-silent-failure": {
       "count": 1
     }
   },
   "frontend/src/pages/LoginPage.tsx": {
-    "no-restricted-syntax": {
-      "count": 1
-    },
     "react-hooks/rules-of-hooks": {
       "count": 1
     }
   },
   "frontend/src/pages/PlayPage.tsx": {
-    "no-restricted-syntax": {
-      "count": 19
+    "churn/no-silent-failure": {
+      "count": 2
     },
     "react-hooks/exhaustive-deps": {
       "count": 4
