@@ -338,6 +338,32 @@ it.concurrent("one import settles two downloads of the same file, past malformed
   expect(holds.imports().map(([ticket]) => ticket)).toEqual(["c".repeat(40)]);
 });
 
+it.concurrent("a retry that finds more files after the first ones landed holds the rest again", async context => {
+  const dir = importState(context);
+  const holds = downloadHolds(dir);
+  const since = "2026-01-02T03:04:05.000Z";
+  const attempt = (ticket: string, id: number, size: number) => holds.importing(ticket, { service: "sonarr", downloadId: HASH, files: [[id, `/${id}`, since, size]] });
+  for (const [index, ticket] of ["pack", "twin"].entries()) holds.reserve(user.id, ticket, 100, index, () => {});
+  const held = (sent = true) => holds.observe(() => ({ state: "waiting", torrent: HASH, sent }), NOW).get(user.id) ?? 0;
+  expect(held(false)).toBe(100);
+  attempt("pack", 1, 30);
+  const land = (episodeId: number) => settleImports(dir, async () => [{ eventType: "downloadFolderImported", downloadId: HASH, episodeId, date: since }]);
+  await land(1);
+  expect(held()).toBe(0);
+  // The mark is taken back for the retry. The same file again needs nothing, nor does a stranger's request.
+  expect(held(false)).toBe(0);
+  attempt("twin", 1, 30);
+  attempt("stranger", 2, 70);
+  expect(held()).toBe(0);
+  for (const ticket of ["pack", "twin"]) attempt(ticket, 2, 70);
+  expect(held()).toBe(70);
+  await land(2);
+  expect(held()).toBe(0);
+  // What it turns out to need can be more than was reserved.
+  attempt("twin", 3, 50);
+  expect(held()).toBe(50);
+});
+
 it.concurrent("a retry during the check keeps what landed and what is still to come", async context => {
   const dir = importState(context);
   const holds = downloadHolds(dir);

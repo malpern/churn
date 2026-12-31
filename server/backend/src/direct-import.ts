@@ -181,9 +181,11 @@ export function importLanded(
 /**
  * True when a history record is this download's own import of one file. The arr
  * leaves out the download id when it did not start the download itself; the
- * source path then names the file. Two downloads that wait for the same path have
- * one file on disk between them, and one in the library, so one record is the
- * import of both. Without a path, the record names a file only when it is the
+ * source path then names the file. That settles every download that waits for the
+ * same path and the same movie or episode, on purpose, also when a later download
+ * reused the path: a path holds one file. Whatever import of it is still queued can
+ * only bring in that file again, in place of the one the library has now, so it
+ * needs no more space. Without a path, the record names a file only when it is the
  * only one expected for that movie or episode.
  */
 function isImportOf(
