@@ -218,8 +218,14 @@ export function registerPairingRoutes(
   }
 
   /** Signs the waiting device in as `person`, or else as `auth`'s person. */
-  async function approve(auth: Approver, pairing: Pairing, person?: ProfileRecord): Promise<SessionRecord> {
+  async function approve(
+    auth: Approver,
+    pairing: Pairing,
+    stillSignedIn: () => boolean,
+    person?: ProfileRecord,
+  ): Promise<SessionRecord> {
     if (pairing.status !== "pending") throw alreadyDecided();
+    const pin = person?.initialPin;
     const userId = person?.jellyfinUserId ?? auth.user.id;
     let accessToken: string;
     let user = auth.user;
@@ -252,12 +258,17 @@ export function registerPairingRoutes(
       throw jellyfinError(error);
     }
 
-    // Approving twice at once: the first one wins.
-    const gone = person !== undefined && !deps.store.getProfile(person.id);
-    if (gone || pairing.status !== "pending") {
+    // Jellyfin took a while. Approving twice at once: the first one wins. And
+    // nobody signs a device in after being signed out, or once its code ran out.
+    const current = person && deps.store.getProfile(person.id);
+    const gone = person !== undefined && !current;
+    // A new PIN signs its person out everywhere, so it stops this too.
+    const lapsed = deps.pairings.get(pairing.code) !== pairing || !stillSignedIn() || current?.initialPin !== pin;
+    if (gone || lapsed || pairing.status !== "pending") {
       await createJellyfinClient(jellyfin, config.requestTimeoutMs, accessToken, { deviceId: pairing.deviceId })
         .logout(accessToken).catch(() => {});
-      throw gone ? personGone() : alreadyDecided();
+      if (gone) throw personGone();
+      throw lapsed ? notFound() : alreadyDecided();
     }
     const session = deps.store.create(user, accessToken, {
       kind: "device",
@@ -311,7 +322,12 @@ export function registerPairingRoutes(
       // A person in the dashboard, or a paired phone or Mac signing in a TV.
       const auth = requireApprover(request);
       const person = await personFor(auth, request.body);
-      const record = await approve(auth, findPairing(deps.pairings, request.params.code), person);
+      const record = await approve(
+        auth,
+        findPairing(deps.pairings, request.params.code),
+        () => deps.store.get(auth.sessionId) !== undefined,
+        person,
+      );
       return { status: "approved", device: deviceSummary(record) };
     },
   );
@@ -364,7 +380,9 @@ export function registerPairingRoutes(
         if (invite.personId !== undefined && !person) throw inviteGone();
         // It waited days, perhaps: they may not run this Churn any more.
         if (person && !(await isStillAdmin(config, inviter.user.id))) throw inviteGone();
-        await approve(inviter, pairing, person);
+        // A new PIN stops a link, even one being used while Jellyfin answered.
+        if (person && !deps.invites.get(invite.id)) throw inviteGone();
+        await approve(inviter, pairing, () => deps.store.getByDevice(invite.madeBy) === inviter, person);
       } catch (error) {
         deps.invites.giveBack(invite);
         throw error;
@@ -469,7 +487,7 @@ function inviteGone(): ApiError {
 }
 
 function notFound(): ApiError {
-  return new ApiError(404, "pairing_not_found", "That code has expired or doesn't exist. Start pairing again on the TV.");
+  return new ApiError(404, "pairing_not_found", "That code can't be used any more. Start again on the device you're signing in.");
 }
 
 function alreadyDecided(): ApiError {

@@ -25,7 +25,7 @@ import {
   type RequestedLibraryServiceState,
 } from "../schemas/library.js";
 import { isMovieAvailable, isSeriesAvailable } from "../search.js";
-import { movieTitleMatches } from "../qbittorrent-activity.js";
+import { matchMovieTorrents, movieTitleMatches } from "../qbittorrent-activity.js";
 import { isTaggedForSeries, tokenize, torrentBelongsToShow } from "../qbittorrent-show.js";
 import { removeTorrents } from "../direct-grab.js";
 import { createQbittorrentClient, type QbittorrentTorrent } from "../upstream/qbittorrent.js";
@@ -137,60 +137,68 @@ export async function cancelRequestedTitle(
     findQbittorrentTorrents(config, client, service, id).catch(() => [] as QbittorrentTorrent[]),
     loadArrIdentity(client, service, id).catch(() => undefined),
   ]);
-  const queue = await client.getQueue();
-  const records = queue.filter((record) =>
-    service === "sonarr" ? record.seriesId === id : record.movieId === id,
-  );
 
-  // A season pack can produce several queue records for one download. Removing
-  // one can already remove its siblings, so a 404 for the rest is expected.
-  await Promise.all(
-    records.map(async (record) => {
-      if (record.id === undefined) {
-        return;
-      }
-      try {
-        await client.removeQueueRecord(record.id);
-      } catch (error) {
-        if (!isUpstreamNotFound(error)) {
-          throw error;
-        }
-      }
-    }),
-  );
+  // Before any files go: a file deleted while qBittorrent has it open leaves a
+  // hidden one behind on a network or FUSE drive, and its folder can't be removed.
+  await removeQbittorrentTorrents(config, qbittorrentTorrents);
 
-  if (identity) {
-    try {
-      await deleteJellyfinTitle(config, identity.kind, identity.title, identity.year, {
-        tmdbId: identity.tmdbId,
-        tvdbId: identity.tvdbId,
-      });
-    } catch {
-      // Jellyfin cleanup is best effort; the arr delete must still run.
-    }
-  }
-
+  let queueRemoved: number;
   try {
-    if (service === "sonarr") {
-      await client.deleteSeries(id);
-    } else {
-      await client.deleteMovie(id);
+    const queue = await client.getQueue();
+    const records = queue.filter((record) =>
+      service === "sonarr" ? record.seriesId === id : record.movieId === id,
+    );
+
+    // A season pack can produce several queue records for one download. Removing
+    // one can already remove its siblings, so a 404 for the rest is expected.
+    await Promise.all(
+      records.map(async (record) => {
+        if (record.id === undefined) {
+          return;
+        }
+        try {
+          await client.removeQueueRecord(record.id);
+        } catch (error) {
+          if (!isUpstreamNotFound(error)) {
+            throw error;
+          }
+        }
+      }),
+    );
+
+    if (identity) {
+      try {
+        await deleteJellyfinTitle(config, identity.kind, identity.title, identity.year, {
+          tmdbId: identity.tmdbId,
+          tvdbId: identity.tvdbId,
+        });
+      } catch {
+        // Jellyfin cleanup is best effort; the arr delete must still run.
+      }
     }
+
+    try {
+      if (service === "sonarr") {
+        await client.deleteSeries(id);
+      } else {
+        await client.deleteMovie(id);
+      }
+    } catch (error) {
+      if (!isUpstreamNotFound(error)) throw error;
+      // Already gone is what was asked for. But one the arr couldn't name either
+      // leaves nothing to clear up by, so don't say it was deleted.
+      if (!identity) throw new ApiError(404, "not_found", "Title was not found in " + service);
+    }
+    queueRemoved = records.filter((record) => record.id !== undefined).length;
   } catch (error) {
-    if (isUpstreamNotFound(error)) {
-      throw new ApiError(404, "not_found", "Title was not found in " + service);
-    }
+    // The downloads have gone, and some files with them.
+    refreshAgain();
     throw error;
   }
 
   if (identity) {
     await mediaAttribution.remove(identity);
   }
-
-  // The arr removes its queue entry and tracked files, but a torrent Sonarr no
-  // longer knows about can survive in qBittorrent. Remove those only after the
-  // arr delete succeeded, so a failed delete never touches the download client.
-  await removeQbittorrentTorrents(config, qbittorrentTorrents);
 
   if (service === "sonarr") {
     await releaseSearch.invalidateSeries(id);
@@ -211,7 +219,7 @@ export async function cancelRequestedTitle(
     service,
     kind: service === "sonarr" ? "series" : "movie",
     id,
-    queueRemoved: records.filter((record) => record.id !== undefined).length,
+    queueRemoved,
   };
 }
 
@@ -330,15 +338,7 @@ async function findQbittorrentTorrents(
             (name !== undefined && torrentBelongsToShow(name, tokenize(title)))
           );
         })
-      : torrents.filter(
-          (torrent) =>
-            torrent.name !== undefined &&
-            movieTitleMatches(
-              torrent.name,
-              title,
-              (resource as ServarrMovieResource).year,
-            ),
-        );
+      : matchMovieTorrents(torrents, title, (resource as ServarrMovieResource).year, id);
 
   return matched;
 }
@@ -354,8 +354,7 @@ async function removeQbittorrentTorrents(
     config.qbittorrent,
     Math.min(config.requestTimeoutMs, 2_000),
   );
-  // The arr delete already succeeded. Leave a stubborn torrent for the user
-  // rather than reporting the whole deletion as failed.
+  // A stubborn torrent must not stop the title being deleted.
   await removeTorrents(config.stateDir, client, torrents, true);
 }
 
@@ -390,7 +389,7 @@ export async function removeQbittorrentForTitle(
           (torrent) =>
             torrent.name !== undefined && movieTitleMatches(torrent.name, title, year),
         );
-  // The Jellyfin delete already succeeded; leave stubborn torrents alone.
+  // A stubborn torrent must not stop the title being deleted.
   await removeTorrents(config.stateDir, client, matched, true);
 }
 

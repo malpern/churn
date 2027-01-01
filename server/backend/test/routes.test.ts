@@ -1347,8 +1347,8 @@ describe("remove Jellyfin title", () => {
   });
 
   it.each([
-    { answer: 500, status: 502, kept: 1, steps: ["jellyfin-delete"], name: "keeps the download when Jellyfin won't delete a title only it has" },
-    { answer: 404, status: 200, kept: 0, steps: ["jellyfin-delete", "qbt-delete"], name: "counts a title Jellyfin no longer has as deleted" },
+    { answer: 500, status: 502, kept: 1, steps: ["qbt-delete", "jellyfin-delete", "refresh"], name: "says so when Jellyfin won't delete a title only it has" },
+    { answer: 404, status: 200, kept: 0, steps: ["qbt-delete", "jellyfin-delete", "refresh"], name: "counts a title Jellyfin no longer has as deleted" },
   ])("$name", async ({ answer, status, kept, steps }) => {
     const config = makeConfig({
       jellyfin: {
@@ -1413,6 +1413,7 @@ describe("remove Jellyfin title", () => {
         return new Response("Directory not empty", { status: answer });
       }
       if (url.includes("jellyfin.test") && url.includes("/Library/Refresh")) {
+        order.push("refresh");
         return new Response(null, { status: 204 });
       }
       throw new Error(`unexpected URL ${url}`);
@@ -1943,7 +1944,7 @@ describe("cancel requested title", () => {
     await app.close();
   });
 
-  it("removes matching qBittorrent torrents after deleting a title", async () => {
+  it("removes matching qBittorrent torrents before deleting a title", async () => {
     const calls: Array<{ url: string; method?: string; body?: string }> = [];
     const config = makeConfig();
     config.qbittorrent.apiKey = "qbt-test-key";
@@ -2017,7 +2018,7 @@ describe("cancel requested title", () => {
       (call) => call.url.includes("/api/v3/series/42") && call.method === "DELETE",
     );
     expect(deleteIndexes).toHaveLength(2);
-    expect(Math.min(...deleteIndexes)).toBeGreaterThan(arrDeleteIndex);
+    expect(Math.max(...deleteIndexes)).toBeLessThan(arrDeleteIndex);
     const removed = calls
       .filter((call) => call.url.endsWith("/api/v2/torrents/delete"))
       .map((call) => new URLSearchParams(call.body));
@@ -2027,9 +2028,11 @@ describe("cancel requested title", () => {
   });
 
   it.each([
-    { answer: 200, status: 200, kept: 0, steps: ["jellyfin-delete", "arr-delete", "qbt-delete"], name: "deletes from Radarr when Jellyfin deletion fails" },
-    { answer: 500, status: 502, kept: 1, steps: ["jellyfin-delete", "arr-delete"], name: "keeps the download when Radarr won't delete the title" },
-  ])("$name", async ({ answer, status, kept, steps }) => {
+    { answer: 200, status: 200, kept: 0, steps: ["qbt-delete", "jellyfin-delete", "arr-delete"], name: "deletes from Radarr when Jellyfin deletion fails" },
+    { answer: 404, status: 200, kept: 0, steps: ["qbt-delete", "jellyfin-delete", "arr-delete"], name: "clears up after a title Radarr no longer has" },
+    { answer: 500, status: 502, kept: 1, steps: ["qbt-delete", "jellyfin-delete", "arr-delete"], name: "says so when Radarr won't delete the title" },
+    { answer: 404, known: false, status: 404, kept: 1, steps: ["arr-delete"], name: "doesn't call a title deleted that Radarr can't name" },
+  ])("$name", async ({ answer, known = true, status, kept, steps }) => {
     const config = makeConfig({
       jellyfin: {
         id: "jellyfin",
@@ -2056,12 +2059,14 @@ describe("cancel requested title", () => {
       "utf8",
     );
     const order: string[] = [];
+    let refreshes = 0;
     installFetch((url, init) => {
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
         return jsonResponse([
           {
             hash: "dune-hash",
-            name: "Dune: Part Three (2026) (1080P)",
+            // Named for another year, but its tag says which film it is.
+            name: "Dune: Part Three (2023) (1080P)",
             tags: "churn-direct, churn-movie-52",
             progress: 1,
             size: 1000,
@@ -2081,6 +2086,7 @@ describe("cancel requested title", () => {
           order.push("arr-delete");
           return new Response(null, { status: answer });
         }
+        if (!known) return jsonResponse({ message: "NotFound" }, 404);
         return jsonResponse({
           id: 52,
           title: "Dune: Part Three",
@@ -2110,6 +2116,7 @@ describe("cancel requested title", () => {
         return new Response("Directory not empty", { status: 500 });
       }
       if (url.includes("jellyfin.test") && url.includes("/Library/Refresh")) {
+        refreshes += 1;
         return new Response(null, { status: 204 });
       }
       throw new Error(`unexpected URL ${url}`);
@@ -2122,12 +2129,14 @@ describe("cancel requested title", () => {
     });
 
     expect(response.statusCode).toBe(status);
-    // Files go last: a delete that fails must not cost the download.
+    // The download lets go of its files before anything deletes them.
     expect(order).toEqual(steps);
     const persisted = JSON.parse(readFileSync(attributionPath, "utf8")) as {
       entries: unknown[];
     };
     expect(persisted.entries).toHaveLength(kept);
+    // Jellyfin looks again even after a failure, as some files may have gone.
+    if (status === 502) await vi.waitFor(() => expect(refreshes).toBe(1), { timeout: 4_000 });
     await app.close();
   });
 

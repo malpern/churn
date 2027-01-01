@@ -5,6 +5,7 @@ import { Type, type Static } from "typebox";
 import { expireSession, requireAuth } from "../auth.js";
 import type { AppConfig } from "../config.js";
 import { ApiError, isUnauthorized, UpstreamError } from "../errors.js";
+import { refreshJellyfinLibrary } from "../library-scan.js";
 import type { MediaAttributionStore } from "../media-attribution.js";
 import type { ReleaseSearchService } from "../release-search.js";
 import {
@@ -244,20 +245,23 @@ export function registerLibraryRoutes(
         );
       }
 
-      await deleteJellyfinTitle(
-        config,
-        kind,
-        title,
-        item.ProductionYear,
-        providerIds,
-        itemId,
-      );
+      // Before the files go: one deleted while qBittorrent has it open leaves a
+      // hidden file behind on a network or FUSE drive, and its folder stays.
+      await removeQbittorrentForTitle(config, kind, title, item.ProductionYear);
+      try {
+        // Jellyfin is all that holds this title, so if it refuses, say so, and
+        // keep who added it for the next try.
+        await deleteJellyfinTitle(config, kind, title, item.ProductionYear, providerIds, itemId);
+      } finally {
+        await refreshJellyfinLibrary(config).catch(() => {
+          // Jellyfin notices missing files on its next scheduled scan.
+        });
+      }
       await mediaAttribution.remove({
         kind,
         tmdbId: providerIds.tmdbId,
         tvdbId: providerIds.tvdbId,
       });
-      await removeQbittorrentForTitle(config, kind, title, item.ProductionYear);
 
       const response: CancelJellyfinItemResponse = {
         status: "cancelled",

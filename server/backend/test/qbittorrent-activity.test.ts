@@ -82,6 +82,9 @@ describe("qBittorrent activity", () => {
 
   it("matches movies by title and year without prefix collisions", () => {
     expect(movieTitleMatches("Dune.2021.1080p", "Dune", 2021)).toBe(true);
+    expect(movieTitleMatches("Dune.1984.1080p", "Dune", 2021)).toBe(false);
+    expect(movieTitleMatches("Dune.2020.1080p", "Dune", 2021)).toBe(true);
+    expect(movieTitleMatches("Dune.1984.1080p", "Dune")).toBe(true);
     expect(movieTitleMatches("Dune.Part.Two.2024.1080p", "Dune", 2021)).toBe(false);
     expect(movieTitleMatches("Dune.Part.Two.2024.1080p", "Dune Part Two", 2024)).toBe(true);
 

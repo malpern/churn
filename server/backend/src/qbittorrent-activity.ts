@@ -356,8 +356,9 @@ export function movieTitleMatches(
   if (next === undefined) {
     return true;
   }
-  if (year !== undefined && next === String(year)) {
-    return true;
+  // Another film of the same name. Countries can list a film a year apart.
+  if (year !== undefined && /^(?:19|20)\d{2}$/.test(next) && Math.abs(Number(next) - year) > 1) {
+    return false;
   }
   return MOVIE_RELEASE_MARKER.test(next);
 }
