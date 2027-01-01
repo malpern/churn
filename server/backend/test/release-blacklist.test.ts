@@ -106,6 +106,14 @@ describe("release blacklist", () => {
     await writeFile(path.join(root, RELEASE_BLACKLIST_FILENAME), JSON.stringify({ version: 1, entries: [old] }));
     const store = createReleaseBlacklistStore({ stateDir: root });
     expect(store.find({ infoHash: FAKE, title: old.title })).toMatchObject(old);
+
+    // A new fake under that name is saved by its own hash.
+    await store.record({ hash: GOOD, name: old.title, executable: "setup.exe" });
+    expect(store.find({ infoHash: GOOD, title: "Another name" })).toBeDefined();
+    // The old one, caught again, gains the hash it lacked.
+    await store.record({ hash: old.infoHash, hashes: [FAKE], name: old.title, executable: "setup.exe" });
+    expect(store.find({ infoHash: FAKE, title: "Another name" })).toBeDefined();
+    expect(store.list()).toHaveLength(2);
   });
 
   it("reads a listing's hash however it is written", async () => {
