@@ -9,7 +9,7 @@ export interface ReleaseEventStore {
   recordBlocked(
     event: Omit<BlockedDownloadEvent, "id" | "at"> & { ownerTag?: string },
   ): BlockedDownloadEvent;
-  /** Newest first, capped at `limit`; only events for `ownerTag` when given. */
+  /** The last day's, newest first, capped at `limit`; only events for `ownerTag` when given. */
   listBlocked(limit?: number, ownerTag?: string): BlockedDownloadEvent[];
 }
 
@@ -19,11 +19,13 @@ function publicBlockedEvent(event: StoredBlockedEvent): BlockedDownloadEvent {
   return { id: event.id, at: event.at, name: event.name, executable: event.executable };
 }
 
+const BLOCKED_NOTICE_MS = 24 * 60 * 60 * 1000;
+
 /**
  * Small in-memory rings of recent re-picks and blocked downloads. They let the
  * dashboard explain why a download changed releases or was cancelled.
  */
-export function createReleaseEventStore(maxEntries = 20): ReleaseEventStore {
+export function createReleaseEventStore(maxEntries = 20, now = Date.now): ReleaseEventStore {
   const events: ReleaseRepickEvent[] = [];
   const blockedEvents: StoredBlockedEvent[] = [];
   let nextId = 1;
@@ -48,7 +50,7 @@ export function createReleaseEventStore(maxEntries = 20): ReleaseEventStore {
       const entry: StoredBlockedEvent = {
         ...event,
         id: nextId++,
-        at: new Date().toISOString(),
+        at: new Date(now()).toISOString(),
       };
       blockedEvents.unshift(entry);
       if (blockedEvents.length > maxEntries) {
@@ -58,6 +60,7 @@ export function createReleaseEventStore(maxEntries = 20): ReleaseEventStore {
     },
     listBlocked(limit = maxEntries, ownerTag) {
       return blockedEvents
+        .filter((event) => now() - Date.parse(event.at) < BLOCKED_NOTICE_MS)
         .filter((event) => ownerTag === undefined || event.ownerTag === ownerTag)
         .slice(0, limit)
         .map(publicBlockedEvent);

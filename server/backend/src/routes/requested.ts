@@ -463,7 +463,8 @@ export async function deleteJellyfinTitle(
     try {
       await client.deleteItem(id);
     } catch (error) {
-      if (firstError === undefined) {
+      // A copy that is already gone is what was asked for.
+      if (firstError === undefined && !isUpstreamNotFound(error)) {
         firstError = error;
       }
     }

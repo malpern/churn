@@ -1434,7 +1434,10 @@ describe("remove Jellyfin title", () => {
     await app.close();
   });
 
-  it("deletes every duplicate Jellyfin version of a movie", async () => {
+  it.each([
+    { copy: 204, status: 200, name: "deletes every duplicate Jellyfin version of a movie" },
+    { copy: 500, status: 502, name: "says so when one copy is already gone and Jellyfin won't delete the other" },
+  ])("$name", async ({ copy, status }) => {
     const deleted: string[] = [];
     installFetch((url, init) => {
       if (url.includes("jellyfin.test") && url.includes("/Items/jellyfin-movie?")) {
@@ -1475,7 +1478,8 @@ describe("remove Jellyfin title", () => {
         init?.method === "DELETE"
       ) {
         deleted.push(url.split("/Items/")[1] ?? "");
-        return new Response(null, { status: 204 });
+        const answer = copy === 204 ? 204 : url.endsWith("jellyfin-copy") ? copy : 404;
+        return new Response(null, { status: answer });
       }
       throw new Error(`unexpected URL ${url}`);
     });
@@ -1495,7 +1499,7 @@ describe("remove Jellyfin title", () => {
       url: "/api/library/jellyfin/jellyfin-movie",
     });
 
-    expect(response.statusCode).toBe(200);
+    expect(response.statusCode).toBe(status);
     expect(deleted.sort()).toEqual(["jellyfin-copy", "jellyfin-movie"]);
     await app.close();
   });
@@ -7778,10 +7782,11 @@ describe("playback", () => {
       ).statusCode,
     ).toBe(401);
 
-    // A download token only works on playback GET/HEAD routes, never elsewhere.
+    // A download token only opens the playlist that trades it for the cookie.
     const token = new URL(streamUrl, "http://localhost").searchParams.get("dl")!;
     expect((await app.inject({ method: "GET", url: `/api/library?dl=${token}` })).statusCode).toBe(401);
     expect((await app.inject({ method: "GET", url: `/api/vpn?dl=${token}` })).statusCode).toBe(401);
+    expect((await app.inject({ method: "GET", url: `/api/playback/items/item-1/stream?dl=${token}` })).statusCode).toBe(401);
     expect((await app.inject({ method: "GET", url: "/api/playback/items/item-1/stream?dl=wrong-token" })).statusCode).toBe(401);
 
     // A bogus dl parameter on a valid session cookie does not break normal auth.

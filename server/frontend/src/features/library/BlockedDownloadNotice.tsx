@@ -7,6 +7,22 @@ import type { BlockedDownloadEvent } from "@/api/types";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 
+const DISMISSED_KEY = "churn:dismissed-blocked-downloads";
+
+/** Not the id: the server counts from 1 again after a restart. */
+function noticeKey(event: BlockedDownloadEvent): string {
+  return `${event.at} ${event.name}`;
+}
+
+function readDismissed(): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(DISMISSED_KEY) ?? "[]");
+    return Array.isArray(saved) ? saved.filter((key) => typeof key === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Shown above every page: the library watcher cancels an executable release
  * after the grab already succeeded, so the page that started it is still open
@@ -15,14 +31,14 @@ import { Button } from "@/components/ui/button";
  */
 export function BlockedDownloadNotice() {
   const queryClient = useQueryClient();
-  const [dismissed, setDismissed] = useState<number[]>([]);
+  const [dismissed, setDismissed] = useState(readDismissed);
   const activityQuery = useQuery({
     queryKey: ["activity"],
     queryFn: fetchActivity,
     refetchInterval: 2_000,
   });
   const events = activityQuery.data?.blocked ?? [];
-  const blocked = events.filter((event) => !dismissed.includes(event.id));
+  const blocked = events.filter((event) => !dismissed.includes(noticeKey(event)));
   const eventKey = events.map((event) => event.id).join(",");
 
   useEffect(() => {
@@ -31,10 +47,20 @@ export function BlockedDownloadNotice() {
     void queryClient.invalidateQueries({ queryKey: ["season-releases"] });
   }, [eventKey, queryClient]);
 
+  function dismiss(event: BlockedDownloadEvent) {
+    const next = [...new Set([...readDismissed(), ...dismissed, noticeKey(event)])].slice(-50);
+    setDismissed(next);
+    try {
+      localStorage.setItem(DISMISSED_KEY, JSON.stringify(next));
+    } catch {
+      // Private browsing may refuse; it stays dismissed on this page.
+    }
+  }
+
   if (blocked.length === 0) {
     return null;
   }
-  return <BlockedNotice events={blocked} onDismiss={(id) => setDismissed((current) => [...current, id])} />;
+  return <BlockedNotice events={blocked} onDismiss={dismiss} />;
 }
 
 function BlockedNotice({
@@ -42,7 +68,7 @@ function BlockedNotice({
   onDismiss,
 }: {
   events: BlockedDownloadEvent[];
-  onDismiss: (id: number) => void;
+  onDismiss: (event: BlockedDownloadEvent) => void;
 }) {
   const shown = events.slice(0, 3);
   return (
@@ -66,7 +92,7 @@ function BlockedNotice({
                 variant="ghost"
                 size="sm"
                 className="w-fit"
-                onClick={() => onDismiss(event.id)}
+                onClick={() => onDismiss(event)}
               >
                 Dismiss
               </Button>

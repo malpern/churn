@@ -103,7 +103,7 @@ const ItemQuery = Type.Object({
   quality: Type.Optional(PlaybackQuality),
   download: Type.Optional(
     stringEnum(["1"], {
-      description: "Marks an offline download: HLS `streamUrl` gets a one-time download token.",
+      description: "Marks an offline download: HLS `streamUrl` gets a download token that lasts an hour.",
     }),
   ),
   ...TrackQuery,

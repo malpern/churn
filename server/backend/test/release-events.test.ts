@@ -20,4 +20,14 @@ describe("release event store", () => {
     expect(alice.map((event) => event.name)).toEqual(["Alice.Movie.2021.1080p"]);
     expect(alice[0]).not.toHaveProperty("ownerTag");
   });
+
+  it("stops telling about a blocked download after a day", () => {
+    let now = Date.parse("2026-01-01T00:00:00Z");
+    const store = createReleaseEventStore(20, () => now);
+    store.recordBlocked({ name: "Movie.2021.1080p", executable: "setup.exe" });
+    now += 23 * 60 * 60 * 1000;
+    expect(store.listBlocked()).toHaveLength(1);
+    now += 60 * 60 * 1000;
+    expect(store.listBlocked()).toEqual([]);
+  });
 });

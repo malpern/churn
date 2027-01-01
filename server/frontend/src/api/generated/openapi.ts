@@ -5212,7 +5212,7 @@ export interface operations {
                 /** @description Playback profile, web (default), tvos or android. */
                 client?: string;
                 quality?: "max" | "high" | "medium" | "low";
-                /** @description Marks an offline download: HLS `streamUrl` gets a one-time download token. */
+                /** @description Marks an offline download: HLS `streamUrl` gets a download token that lasts an hour. */
                 download?: "1";
                 /** @description `index` of the audio track to play; the file's default when omitted. */
                 audio?: string;

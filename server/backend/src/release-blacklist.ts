@@ -31,7 +31,7 @@ export interface ReleaseBlacklistInput {
 
 export interface ReleaseBlacklist {
   find(release: ReleaseBlacklistLookup): ReleaseBlacklistEntry | undefined;
-  /** Adds the release to memory before persisting; deduplicates by hash or title. */
+  /** Adds the release to memory before persisting; deduplicates as `find` matches. */
   record(input: ReleaseBlacklistInput): Promise<ReleaseBlacklistEntry>;
   list(): ReleaseBlacklistEntry[];
   /** Reloads whichever entries appeared after the store was created. */
@@ -45,7 +45,7 @@ export interface ReleaseBlacklistOptions {
 }
 
 export function releaseTitleKey(value: string | undefined): string | undefined {
-  const key = (value ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+  const key = (value ?? "").toLowerCase().normalize("NFC").replace(/[^\p{L}\p{N}\p{M}]+/gu, "");
   return key.length >= MIN_TITLE_KEY_LENGTH ? key : undefined;
 }
 
@@ -84,8 +84,11 @@ export function createReleaseBlacklistStore(
     const hash = release.infoHash ? normalizeInfoHash(release.infoHash) : undefined;
     const titleKey = releaseTitleKey(release.title);
     for (const entry of entries.values()) {
-      if (hash && entry.infoHash === hash) {
-        return entry;
+      // A fake often copies the name of a good release, so the name only
+      // counts when one side has no hash to tell them apart.
+      if (hash && entry.infoHash) {
+        if (entry.infoHash === hash) return entry;
+        continue;
       }
       if (titleKey && entry.titleKey === titleKey) {
         return entry;

@@ -347,7 +347,7 @@ export interface DownloadTokenStore {
 /**
  * Short-lived tokens for HLS downloads. `AVAssetDownloadURLSession` does not
  * send `churn_session` on its first playlist request, so `streamUrl` carries
- * `dl=<token>` once; `hls.m3u8` exchanges it for the session cookie via
+ * `dl=<token>`; only `hls.m3u8` takes it, and exchanges it for the session cookie via
  * `Set-Cookie`, which CoreMedia then sends on every segment and subtitle.
  */
 export function createDownloadTokenStore(ttlMs = 60 * 60 * 1000): DownloadTokenStore {

@@ -260,8 +260,7 @@ export function registerLibraryRoutes(
           itemId,
         );
       } catch (error) {
-        // Already gone is what was asked for.
-        if (!(error instanceof UpstreamError && error.status === 404)) failure = error;
+        failure = error;
       }
       try {
         await refreshJellyfinLibrary(config);

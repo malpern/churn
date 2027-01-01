@@ -940,6 +940,13 @@ describe("playback client profiles", () => {
       ],
     };
     expect(canDirectPlay(hvc1Mp4, "tvos")).toBe(true);
+    // Dolby Vision: dvh1 is hvc1's twin and plays, dvhe is hev1's.
+    const tagged = (tag: string) => ({
+      ...hev1Mp4,
+      MediaStreams: [{ ...hev1Mp4.MediaStreams[0]!, CodecTag: tag }, hev1Mp4.MediaStreams[1]!],
+    });
+    expect(canDirectPlay(tagged("dvh1"), "tvos")).toBe(true);
+    expect(canDirectPlay(tagged("dvhe"), "tvos")).toBe(false);
   });
 
   it("repackages an MKV for Apple TV without re-encoding it, with subtitles in the playlist", () => {

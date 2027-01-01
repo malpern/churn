@@ -530,7 +530,7 @@ export async function buildServer(
     if (
       !credential &&
       (request.method === "GET" || request.method === "HEAD") &&
-      pathname.startsWith("/api/playback/")
+      /^\/api\/playback\/items\/[^/]+\/hls\.m3u8$/.test(pathname)
     ) {
       const dl = new URL(request.url, "http://localhost").searchParams.get("dl");
       const sessionToken = dl ? downloadTokens.resolve(dl) : undefined;

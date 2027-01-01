@@ -59,4 +59,19 @@ describe("release blacklist", () => {
     // Short titles are too ambiguous to match by name alone.
     expect(reloaded.find({ title: "dune" })).toBeUndefined();
   });
+
+  it("doesn't refuse a good copy for sharing a fake's name, or a film for sharing its format", async () => {
+    root = await mkdtemp(path.join(tmpdir(), "churn-blacklist-"));
+    const store = createReleaseBlacklistStore({ stateDir: root });
+    const name = "Дюна (2021) WEB-DL 1080p x264";
+    await store.record({ hash: "abc123", name, executable: "setup.exe" });
+
+    expect(store.find({ infoHash: "def456", title: name })).toBeUndefined();
+    expect(store.find({ title: name })?.infoHash).toBe("abc123");
+    expect(store.find({ title: "Матрица (2021) WEB-DL 1080p x264" })).toBeUndefined();
+
+    // A second fake under the same name is remembered too.
+    await store.record({ hash: "def456", name, executable: "setup.exe" });
+    expect(store.find({ infoHash: "def456" })).toBeDefined();
+  });
 });
