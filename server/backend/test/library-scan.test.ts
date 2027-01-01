@@ -461,6 +461,24 @@ describe("library scan watcher", () => {
     expect(removeTorrent).toHaveBeenCalledWith("blocked", true);
   });
 
+  it("reports both hashes of a v1+v2 torrent", async () => {
+    const v1 = "a".repeat(40);
+    const v2 = "c".repeat(64);
+    const onExecutable = vi.fn();
+    const { watcher, removeTorrent } = watcherFor([], {
+      getTorrents: async () => [
+        { hash: v2.slice(0, 40), infohash_v1: v1, infohash_v2: v2, name: "Fake", tags: "churn-direct" },
+      ],
+      getTorrentFiles: async () => [{ name: "setup.exe" }],
+      onExecutable,
+    });
+    await watcher.pollOnce();
+    expect(removeTorrent).toHaveBeenCalledWith(v2.slice(0, 40), true);
+    expect(onExecutable).toHaveBeenCalledWith(
+      expect.objectContaining({ hash: v2.slice(0, 40), hashes: [v2.slice(0, 40), v1, v2] }),
+    );
+  });
+
   it.each([
     { name: "worked with its answer lost", lost: true },
     { name: "failed", lost: false },
