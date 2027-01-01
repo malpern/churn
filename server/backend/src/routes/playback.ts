@@ -6,13 +6,7 @@ import type { TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { Type, type Static } from "typebox";
 
-import {
-  expireSession,
-  requireAuth,
-  SESSION_COOKIE_NAME,
-  sessionCookieOptions,
-  type DownloadTokenStore,
-} from "../auth.js";
+import { expireSession, requireAuth } from "../auth.js";
 import type { AppConfig } from "../config.js";
 import { ApiError, isUnauthorized, UpstreamError } from "../errors.js";
 import { upstreamResponseError } from "../http.js";
@@ -101,11 +95,6 @@ const DirectQuery = {
 const ItemQuery = Type.Object({
   client: Type.Optional(Type.String({ description: "Playback profile, web (default), tvos or android." })),
   quality: Type.Optional(PlaybackQuality),
-  download: Type.Optional(
-    stringEnum(["1"], {
-      description: "Marks an offline download: HLS `streamUrl` gets a download token that lasts an hour.",
-    }),
-  ),
   ...TrackQuery,
   ...DirectQuery,
 });
@@ -128,7 +117,6 @@ const HlsQuery = Type.Object({
   playSessionId: Type.Optional(PlaybackIdParam),
   client: Type.Optional(Type.String({ description: "Playback profile, web (default), tvos or android." })),
   quality: Type.Optional(PlaybackQuality),
-  dl: Type.Optional(Type.String({ maxLength: 128 })),
   // Offline downloads omit HLS subtitle renditions, which AVAssetDownloadURLSession
   // leaves pointing at remote URLs and then stalls on during local playback.
   subtitles: Type.Optional(
@@ -164,7 +152,6 @@ export function registerPlaybackRoutes(
   app: FastifyInstance,
   config: AppConfig,
   introDb: IntroDbService,
-  downloadTokens: DownloadTokenStore,
 ): void {
   const api = app.withTypeProvider<TypeBoxTypeProvider>();
   const seriesIdsCache = new Map<string, SeriesIds & { fetchedAt: number }>();
@@ -242,19 +229,14 @@ export function registerPlaybackRoutes(
           : canDirectPlay(picked.source, playbackClient));
       const streamUrl = directPlay
         ? playbackStreamPath(itemId, picked.source?.Id, picked.playSessionId)
-        : withDownloadToken(
-            playbackHlsPath(
-              itemId,
-              picked.source?.Id,
-              picked.playSessionId,
-              appliedQuality,
-              tracks,
-              appliedQuality === "max" ? request.query.direct : undefined,
-              playbackClient,
-            ),
-            request.query.download === "1"
-              ? downloadTokens.mint(auth.sessionId)
-              : undefined,
+        : playbackHlsPath(
+            itemId,
+            picked.source?.Id,
+            picked.playSessionId,
+            appliedQuality,
+            tracks,
+            appliedQuality === "max" ? request.query.direct : undefined,
+            playbackClient,
           );
       const mapped = mapPlaybackItem(
         item,
@@ -365,16 +347,6 @@ export function registerPlaybackRoutes(
           deviceId: auth.deviceId,
         },
       );
-
-      if (request.query.dl !== undefined) {
-        // Teach AVAssetDownloadURLSession's cookie jar churn_session so it can
-        // authenticate the variant playlists, segments and subtitles that follow.
-        reply.setCookie(
-          SESSION_COOKIE_NAME,
-          auth.sessionId,
-          sessionCookieOptions(request, config.cookieSecure),
-        );
-      }
 
       let mediaSourceId = request.query.mediaSourceId;
       let playSessionId = request.query.playSessionId;
@@ -751,11 +723,6 @@ export function registerPlaybackRoutes(
     },
     (request, reply) => reportPlayback(request, reply, config, "stop", request.query.viewing, receipts),
   );
-}
-
-function withDownloadToken(path: string, token: string | undefined): string {
-  if (!token) return path;
-  return `${path}${path.includes("?") ? "&" : "?"}dl=${encodeURIComponent(token)}`;
 }
 
 function requestedTracks(query: { audio?: string; subtitle?: string }): PlaybackTracks {

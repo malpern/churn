@@ -71,7 +71,7 @@ export interface VersionPickerProps {
   seasonNumber?: number;
   /** Narrow a season search to one episode. */
   episodeNumber?: number;
-  /** Episodes in the season, so a season download covers all of them. */
+  /** Episodes of the season that have aired, so a batch must cover them all. */
   episodeCount?: number;
   title?: ReactNode;
   subtitle?: ReactNode;
@@ -144,8 +144,8 @@ function VersionPickerCard({
   const search = useReleaseSearch(target, { onGrabbed, enabled: downloadStatus === undefined });
   const rawGroups = search.groups;
   // A season search also returns individual episodes for the per-episode
-  // pickers; the whole-season picker only offers season packs (often parsed
-  // with zero episode numbers) and batches covering every episode.
+  // pickers; the whole-season picker only offers season packs and batches
+  // covering every episode that has aired.
   const groups = useMemo(() => {
     if (target.kind !== "series" || target.episodeNumber !== undefined) {
       return rawGroups;
@@ -155,7 +155,8 @@ function VersionPickerCard({
         ...group,
         releases: group.releases.filter(
           (release) =>
-            release.mappedEpisodeCount === 0 ||
+            release.seasonPack ||
+            release.multiSeason ||
             (episodeCount !== undefined &&
               episodeCount > 0 &&
               release.mappedEpisodeCount >= episodeCount),

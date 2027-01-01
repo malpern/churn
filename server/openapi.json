@@ -7573,18 +7573,6 @@
           {
             "schema": {
               "type": "string",
-              "enum": [
-                "1"
-              ]
-            },
-            "in": "query",
-            "name": "download",
-            "required": false,
-            "description": "Marks an offline download: HLS `streamUrl` gets a download token that lasts an hour."
-          },
-          {
-            "schema": {
-              "type": "string",
               "pattern": "^[0-9]{1,4}$"
             },
             "in": "query",
@@ -7696,15 +7684,6 @@
             },
             "in": "query",
             "name": "quality",
-            "required": false
-          },
-          {
-            "schema": {
-              "type": "string",
-              "maxLength": 128
-            },
-            "in": "query",
-            "name": "dl",
             "required": false
           },
           {

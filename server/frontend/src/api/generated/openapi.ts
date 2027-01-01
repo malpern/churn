@@ -5212,8 +5212,6 @@ export interface operations {
                 /** @description Playback profile, web (default), tvos or android. */
                 client?: string;
                 quality?: "max" | "high" | "medium" | "low";
-                /** @description Marks an offline download: HLS `streamUrl` gets a download token that lasts an hour. */
-                download?: "1";
                 /** @description `index` of the audio track to play; the file's default when omitted. */
                 audio?: string;
                 /** @description `index` of a `burnIn` subtitle track to draw into the picture. */
@@ -5258,7 +5256,6 @@ export interface operations {
                 /** @description Playback profile, web (default), tvos or android. */
                 client?: string;
                 quality?: "max" | "high" | "medium" | "low";
-                dl?: string;
                 /** @description `none` leaves HLS subtitle renditions out of the manifest. */
                 subtitles?: "none";
                 /** @description `index` of the audio track to play; the file's default when omitted. */

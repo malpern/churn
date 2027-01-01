@@ -1347,9 +1347,9 @@ describe("remove Jellyfin title", () => {
   });
 
   it.each([
-    { answer: 500, status: 502, kept: 1, name: "says so when Jellyfin won't delete a title only it has" },
-    { answer: 404, status: 200, kept: 0, name: "counts a title Jellyfin no longer has as deleted" },
-  ])("$name", async ({ answer, status, kept }) => {
+    { answer: 500, status: 502, kept: 1, steps: ["jellyfin-delete"], name: "keeps the download when Jellyfin won't delete a title only it has" },
+    { answer: 404, status: 200, kept: 0, steps: ["jellyfin-delete", "qbt-delete"], name: "counts a title Jellyfin no longer has as deleted" },
+  ])("$name", async ({ answer, status, kept, steps }) => {
     const config = makeConfig({
       jellyfin: {
         id: "jellyfin",
@@ -1413,7 +1413,6 @@ describe("remove Jellyfin title", () => {
         return new Response("Directory not empty", { status: answer });
       }
       if (url.includes("jellyfin.test") && url.includes("/Library/Refresh")) {
-        order.push("refresh");
         return new Response(null, { status: 204 });
       }
       throw new Error(`unexpected URL ${url}`);
@@ -1426,7 +1425,7 @@ describe("remove Jellyfin title", () => {
     });
 
     expect(response.statusCode).toBe(status);
-    expect(order).toEqual(["qbt-delete", "jellyfin-delete", "refresh"]);
+    expect(order).toEqual(steps);
     const persisted = JSON.parse(readFileSync(attributionPath, "utf8")) as {
       entries: unknown[];
     };
@@ -1944,7 +1943,7 @@ describe("cancel requested title", () => {
     await app.close();
   });
 
-  it("removes matching qBittorrent torrents before deleting a title", async () => {
+  it("removes matching qBittorrent torrents after deleting a title", async () => {
     const calls: Array<{ url: string; method?: string; body?: string }> = [];
     const config = makeConfig();
     config.qbittorrent.apiKey = "qbt-test-key";
@@ -2018,7 +2017,7 @@ describe("cancel requested title", () => {
       (call) => call.url.includes("/api/v3/series/42") && call.method === "DELETE",
     );
     expect(deleteIndexes).toHaveLength(2);
-    expect(Math.max(...deleteIndexes)).toBeLessThan(arrDeleteIndex);
+    expect(Math.min(...deleteIndexes)).toBeGreaterThan(arrDeleteIndex);
     const removed = calls
       .filter((call) => call.url.endsWith("/api/v2/torrents/delete"))
       .map((call) => new URLSearchParams(call.body));
@@ -2027,7 +2026,10 @@ describe("cancel requested title", () => {
     await app.close();
   });
 
-  it("clears attribution and deletes from Radarr when Jellyfin deletion fails", async () => {
+  it.each([
+    { answer: 200, status: 200, kept: 0, steps: ["jellyfin-delete", "arr-delete", "qbt-delete"], name: "deletes from Radarr when Jellyfin deletion fails" },
+    { answer: 500, status: 502, kept: 1, steps: ["jellyfin-delete", "arr-delete"], name: "keeps the download when Radarr won't delete the title" },
+  ])("$name", async ({ answer, status, kept, steps }) => {
     const config = makeConfig({
       jellyfin: {
         id: "jellyfin",
@@ -2077,7 +2079,7 @@ describe("cancel requested title", () => {
       if (url.includes("radarr.test") && url.includes("/api/v3/movie/52")) {
         if (init?.method === "DELETE") {
           order.push("arr-delete");
-          return new Response(null, { status: 200 });
+          return new Response(null, { status: answer });
         }
         return jsonResponse({
           id: 52,
@@ -2119,14 +2121,13 @@ describe("cancel requested title", () => {
       url: "/api/library/requested/radarr/52",
     });
 
-    expect(response.statusCode).toBe(200);
-    expect(response.json().status).toBe("cancelled");
-    // Torrent handles released before Jellyfin/Radarr touch files on disk.
-    expect(order).toEqual(["qbt-delete", "jellyfin-delete", "arr-delete"]);
+    expect(response.statusCode).toBe(status);
+    // Files go last: a delete that fails must not cost the download.
+    expect(order).toEqual(steps);
     const persisted = JSON.parse(readFileSync(attributionPath, "utf8")) as {
       entries: unknown[];
     };
-    expect(persisted.entries).toEqual([]);
+    expect(persisted.entries).toHaveLength(kept);
     await app.close();
   });
 
@@ -7694,112 +7695,6 @@ describe("playback", () => {
     const unknown = await app.inject({ method: "GET", url: "/api/playback/items/item-1?client=toaster" });
     expect(unknown.statusCode).toBe(400);
     expect(unknown.json().error.code).toBe("invalid_client");
-    await app.close();
-  });
-
-  it("lets offline HLS downloads exchange a download token for the session cookie", async () => {
-    installFetch((url) => {
-      if (url.includes("/PlaybackInfo?")) {
-        return jsonResponse({
-          PlaySessionId: "session-1",
-          MediaSources: [
-            {
-              Id: "source-1",
-              Container: "mkv",
-              Bitrate: 8_785_944,
-              SupportsDirectPlay: false,
-              SupportsTranscoding: true,
-              MediaStreams: [
-                { Type: "Video", Codec: "hevc", Height: 1080 },
-                { Type: "Audio", Codec: "eac3", Channels: 6, Index: 1 },
-              ],
-            },
-          ],
-        });
-      }
-      if (/\/Items\/item-1\?/.test(url)) {
-        return jsonResponse({ Id: "item-1", Name: "Episode 1", Type: "Episode", RunTimeTicks: 12_000_000_000 });
-      }
-      if (url.includes("/Videos/item-1/master.m3u8?")) {
-        return new Response("#EXTM3U\nmain.m3u8?api_key=test-user-token\n", {
-          headers: { "content-type": "application/vnd.apple.mpegurl" },
-        });
-      }
-      if (url.includes("/Videos/item-1/hls1/main/0.ts")) {
-        return new Response("segment-bytes", { headers: { "content-type": "video/mp2t" } });
-      }
-      throw new Error(`unexpected URL ${url}`);
-    });
-
-    // Raw app so individual requests can omit the cookie, as AVAssetDownloadURLSession does.
-    const app = await buildServer(makeConfig());
-    const cookie = await login(app);
-
-    // Normal streaming keeps a clean streamUrl and never sets download cookies.
-    const streaming = await app.inject({
-      method: "GET",
-      url: "/api/playback/items/item-1?client=tvos&quality=max",
-      headers: { cookie },
-    });
-    expect(streaming.statusCode).toBe(200);
-    expect(streaming.json().item.streamUrl).not.toContain("dl=");
-
-    const metadata = await app.inject({
-      method: "GET",
-      url: "/api/playback/items/item-1?client=tvos&quality=max&download=1",
-      headers: { cookie },
-    });
-    expect(metadata.statusCode).toBe(200);
-    const streamUrl = metadata.json().item.streamUrl as string;
-    expect(streamUrl).toContain("dl=");
-
-    // AVAssetDownloadURLSession's first playlist fetch arrives with no cookie:
-    // the token authenticates it and Set-Cookie hands churn_session to its jar.
-    const firstPlaylist = await app.inject({ method: "GET", url: streamUrl });
-    expect(firstPlaylist.statusCode).toBe(200);
-    const setCookie = firstPlaylist.headers["set-cookie"];
-    const setCookieText = Array.isArray(setCookie) ? setCookie.join(";") : (setCookie ?? "");
-    expect(setCookieText).toContain(`${cookie};`);
-    expect(setCookieText.toLowerCase()).toContain("httponly");
-    expect(firstPlaylist.body).toContain("/api/playback/items/item-1/jellyfin/main.m3u8");
-
-    // Segments and subtitles arrive with the cookie set on the playlist (and no dl param).
-    const segmentWithCookie = await app.inject({
-      method: "GET",
-      url: "/api/playback/items/item-1/jellyfin/hls1/main/0.ts?PlaySessionId=session-1",
-      headers: { cookie: cookie },
-    });
-    expect(segmentWithCookie.statusCode).toBe(200);
-    expect(segmentWithCookie.body).toBe("segment-bytes");
-
-    // Without either the session cookie or the download token, media stays locked.
-    expect(
-      (
-        await app.inject({
-          method: "GET",
-          url: "/api/playback/items/item-1/jellyfin/hls1/main/0.ts?PlaySessionId=session-1",
-        })
-      ).statusCode,
-    ).toBe(401);
-
-    // A download token only opens the playlist that trades it for the cookie.
-    const token = new URL(streamUrl, "http://localhost").searchParams.get("dl")!;
-    expect((await app.inject({ method: "GET", url: `/api/library?dl=${token}` })).statusCode).toBe(401);
-    expect((await app.inject({ method: "GET", url: `/api/vpn?dl=${token}` })).statusCode).toBe(401);
-    expect((await app.inject({ method: "GET", url: `/api/playback/items/item-1/stream?dl=${token}` })).statusCode).toBe(401);
-    expect((await app.inject({ method: "GET", url: "/api/playback/items/item-1/stream?dl=wrong-token" })).statusCode).toBe(401);
-
-    // A bogus dl parameter on a valid session cookie does not break normal auth.
-    expect(
-      (
-        await app.inject({
-          method: "GET",
-          url: "/api/playback/items/item-1/jellyfin/hls1/main/0.ts?dl=wrong-token",
-          headers: { cookie },
-        })
-      ).statusCode,
-    ).toBe(200);
-
     await app.close();
   });
 

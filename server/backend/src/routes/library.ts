@@ -5,7 +5,6 @@ import { Type, type Static } from "typebox";
 import { expireSession, requireAuth } from "../auth.js";
 import type { AppConfig } from "../config.js";
 import { ApiError, isUnauthorized, UpstreamError } from "../errors.js";
-import { refreshJellyfinLibrary } from "../library-scan.js";
 import type { MediaAttributionStore } from "../media-attribution.js";
 import type { ReleaseSearchService } from "../release-search.js";
 import {
@@ -245,36 +244,20 @@ export function registerLibraryRoutes(
         );
       }
 
-      // Remove torrents before deleting Jellyfin files so qBittorrent releases
-      // its open handles first (unlinked open files on FUSE/NTFS become
-      // .fuse_hidden entries and make folder deletion fail).
-      await removeQbittorrentForTitle(config, kind, title, item.ProductionYear);
-      let failure: unknown;
-      try {
-        await deleteJellyfinTitle(
-          config,
-          kind,
-          title,
-          item.ProductionYear,
-          providerIds,
-          itemId,
-        );
-      } catch (error) {
-        failure = error;
-      }
-      try {
-        await refreshJellyfinLibrary(config);
-      } catch {
-        // Jellyfin will notice missing files on its next scheduled scan.
-      }
-      // Jellyfin is all that holds this title, so if it refused, the title may
-      // still be there: say so, and keep who added it for the next try.
-      if (failure !== undefined) throw failure;
+      await deleteJellyfinTitle(
+        config,
+        kind,
+        title,
+        item.ProductionYear,
+        providerIds,
+        itemId,
+      );
       await mediaAttribution.remove({
         kind,
         tmdbId: providerIds.tmdbId,
         tvdbId: providerIds.tvdbId,
       });
+      await removeQbittorrentForTitle(config, kind, title, item.ProductionYear);
 
       const response: CancelJellyfinItemResponse = {
         status: "cancelled",

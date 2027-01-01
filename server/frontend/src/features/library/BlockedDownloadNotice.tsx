@@ -92,6 +92,7 @@ function BlockedNotice({
                 variant="ghost"
                 size="sm"
                 className="w-fit"
+                aria-label={`Dismiss the notice about ${shortRelease(event.name)}`}
                 onClick={() => onDismiss(event)}
               >
                 Dismiss

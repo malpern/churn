@@ -74,7 +74,7 @@ function render(
 
 describe("VersionPicker season results", () => {
   it("does not offer a single episode like S05E18 under Download season when it ranks first", () => {
-    const pack = release({ title: S05_PACK, episodeLabel: undefined, mappedEpisodeCount: 0, seeders: 30 });
+    const pack = release({ title: S05_PACK, episodeLabel: undefined, seasonPack: true, mappedEpisodeCount: 0, seeders: 30 });
     const html = render(
       { kind: "series", seriesId: 7, seasonNumber: 5 },
       [group(2, [release(), pack]), group(1, [release({ title: "Brooklyn.99.S05E02.720p.WEB.x264", tier: 1, episodeLabel: "S05E02" })])],
@@ -88,7 +88,7 @@ describe("VersionPicker season results", () => {
   });
 
   it("keeps season packs with no parsed episode count and full-coverage batches", () => {
-    const pack = release({ title: S05_PACK, episodeLabel: undefined, mappedEpisodeCount: 0 });
+    const pack = release({ title: S05_PACK, episodeLabel: undefined, seasonPack: true, mappedEpisodeCount: 0 });
     const html = render(
       { kind: "series", seriesId: 7, seasonNumber: 5 },
       [group(2, [pack])],
@@ -106,8 +106,20 @@ describe("VersionPicker season results", () => {
     expect(batchHtml).toContain("No other versions at this quality");
   });
 
+  it("goes by what the server calls a season pack, not by how many episodes it could match", () => {
+    const title = "Brooklyn.Nine-Nine.S05.COMPLETE.1080p.WEB.x264-GROUP";
+    const html = render({ kind: "series", seriesId: 7, seasonNumber: 5 }, [
+      group(2, [
+        release({ title, seasonPack: true, mappedEpisodeCount: 20 }),
+        release({ title: "Brooklyn.Nine-Nine.Unreadable.Name", mappedEpisodeCount: 0 }),
+      ]),
+    ]);
+    expect(html).toContain(title);
+    expect(html).not.toContain("Brooklyn.Nine-Nine.Unreadable.Name");
+  });
+
   it("still shows S05E18 in the per-episode picker", () => {
-    const pack = release({ title: S05_PACK, episodeLabel: undefined, mappedEpisodeCount: 0 });
+    const pack = release({ title: S05_PACK, episodeLabel: undefined, seasonPack: true, mappedEpisodeCount: 0 });
     const html = render(
       { kind: "series", seriesId: 7, seasonNumber: 5, episodeNumber: 18 },
       [group(2, [release(), pack])],

@@ -12,7 +12,6 @@ import fastifyStatic from "@fastify/static";
 import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
 
 import {
-  createDownloadTokenStore,
   createLoginThrottle,
   createMemorySessionStore,
   sessionCredential,
@@ -80,7 +79,6 @@ import { registerServiceRoutes } from "./routes/services.js";
 import { registerShowRoutes } from "./routes/shows.js";
 import { registerStatsRoutes } from "./routes/stats.js";
 import { registerStatusRoutes } from "./routes/status.js";
-import { requestLogger } from "./request-log.js";
 import { registerVpnRoutes } from "./routes/vpn.js";
 import { API_VERSIONS, routeUrlFor, unsupportedVersion } from "./api-version.js";
 import { createPairingStore } from "./device-pairing.js";
@@ -112,8 +110,7 @@ export interface BuildServerOptions {
   inboxClock?: () => number;
   /** Tests never fetch from YouTube. */
   fetchTrailer?: FetchTrailer;
-  /** `true` logs to stdout; tests pass a stream to read what would be logged. */
-  logger?: boolean | { write(line: string): void };
+  logger?: boolean;
   /** Only the deployment entry point starts background VPN checks. */
   monitorVpn?: boolean;
   /**
@@ -146,7 +143,7 @@ export async function buildServer(
   // request.ip, and request.protocol is https under Funnel. The Mac app's relay
   // passes on what devices send, so there nothing forwarded is trusted.
   const app = Fastify({
-    logger: requestLogger(options.logger ?? false),
+    logger: options.logger ?? false,
     trustProxy: config.ignoreForwarded ? false : "loopback",
     // `/api/v1/...` is served by the same routes as `/api/...`.
     rewriteUrl: (request) => routeUrlFor(request.url ?? "/"),
@@ -494,7 +491,6 @@ export async function buildServer(
     return false;
   };
   app.decorateRequest("auth", null);
-  const downloadTokens = createDownloadTokenStore();
   app.addHook("onRequest", async (request, reply) => {
     const pathname = request.url.split("?")[0] ?? request.url;
     if (!pathname.startsWith("/api/")) {
@@ -526,16 +522,7 @@ export async function buildServer(
       return;
     }
 
-    let credential = sessionCredential(request);
-    if (
-      !credential &&
-      (request.method === "GET" || request.method === "HEAD") &&
-      /^\/api\/playback\/items\/[^/]+\/hls\.m3u8$/.test(pathname)
-    ) {
-      const dl = new URL(request.url, "http://localhost").searchParams.get("dl");
-      const sessionToken = dl ? downloadTokens.resolve(dl) : undefined;
-      if (sessionToken) credential = { value: sessionToken, via: "cookie" };
-    }
+    const credential = sessionCredential(request);
     const record = credential ? sessionStore.get(credential.value) : undefined;
     if (!record || !credential) {
       reply.header("cache-control", "no-store");
@@ -585,7 +572,7 @@ export async function buildServer(
   registerStatsRoutes(app, config);
   registerVpnRoutes(app, config);
   registerLibraryRoutes(app, config, releaseSearch, mediaAttribution, imageCache);
-  registerPlaybackRoutes(app, config, introDb, downloadTokens);
+  registerPlaybackRoutes(app, config, introDb);
   registerRequestedLibraryRoutes(app, config, mediaCache, releaseSearch, mediaAttribution);
   registerMovieRoutes(app, config, releaseSearch, diskShares, mediaAttribution, releaseBlacklist);
   registerSearchRoutes(app, config, { tmdbKey, stories, guides, connections, subjects }, imageCache);

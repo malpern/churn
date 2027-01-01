@@ -137,14 +137,6 @@ export async function cancelRequestedTitle(
     findQbittorrentTorrents(config, client, service, id).catch(() => [] as QbittorrentTorrent[]),
     loadArrIdentity(client, service, id).catch(() => undefined),
   ]);
-
-  // Remove qBittorrent torrents before any queue, Jellyfin or arr file deletion
-  // so qBittorrent closes its open file handles and deletes torrent files
-  // itself. On FUSE/NTFS an unlinked file that still has open handles becomes a
-  // .fuse_hidden entry that blocks folder removal, and churn-direct torrents
-  // save into library folders without appearing in the arr queue.
-  await removeQbittorrentTorrents(config, qbittorrentTorrents);
-
   const queue = await client.getQueue();
   const records = queue.filter((record) =>
     service === "sonarr" ? record.seriesId === id : record.movieId === id,
@@ -185,15 +177,20 @@ export async function cancelRequestedTitle(
       await client.deleteMovie(id);
     }
   } catch (error) {
-    // A 404 means the arr already removed it; still clear attribution below.
-    if (!isUpstreamNotFound(error)) {
-      throw error;
+    if (isUpstreamNotFound(error)) {
+      throw new ApiError(404, "not_found", "Title was not found in " + service);
     }
+    throw error;
   }
 
   if (identity) {
     await mediaAttribution.remove(identity);
   }
+
+  // The arr removes its queue entry and tracked files, but a torrent Sonarr no
+  // longer knows about can survive in qBittorrent. Remove those only after the
+  // arr delete succeeded, so a failed delete never touches the download client.
+  await removeQbittorrentTorrents(config, qbittorrentTorrents);
 
   if (service === "sonarr") {
     await releaseSearch.invalidateSeries(id);
@@ -357,7 +354,8 @@ async function removeQbittorrentTorrents(
     config.qbittorrent,
     Math.min(config.requestTimeoutMs, 2_000),
   );
-  // Best-effort: a stubborn torrent should not block the rest of cancel.
+  // The arr delete already succeeded. Leave a stubborn torrent for the user
+  // rather than reporting the whole deletion as failed.
   await removeTorrents(config.stateDir, client, torrents, true);
 }
 
@@ -392,7 +390,7 @@ export async function removeQbittorrentForTitle(
           (torrent) =>
             torrent.name !== undefined && movieTitleMatches(torrent.name, title, year),
         );
-  // Best-effort: leave a stubborn torrent rather than failing the delete.
+  // The Jellyfin delete already succeeded; leave stubborn torrents alone.
   await removeTorrents(config.stateDir, client, matched, true);
 }
 
