@@ -900,3 +900,26 @@ test("a movie's quick actions offer the original without starting a download", a
   await expect(save).toBeHidden();
   await expect(page).toHaveURL(/#\/library$/);
 });
+
+test("a cancelled download's notice stays dismissed after a reload, and a newer one shows", async ({ page }) => {
+  const blocked = [{ id: 1, at: "2026-01-01T10:00:00.000Z", name: "Fake.Movie.2026", executable: "setup.exe" }];
+  await page.route("**/api/activity", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), blocked } });
+  });
+  await page.goto("/");
+  const notice = page.getByText("Download cancelled: executable file detected");
+  await expect(notice).toBeVisible();
+  await page.getByRole("button", { name: "Dismiss" }).click();
+  await expect(notice).toBeHidden();
+
+  const answered = page.waitForResponse("**/api/activity");
+  await page.reload();
+  await answered;
+  await expect(page.getByText("Continue Watching")).toBeVisible();
+  await expect(notice).toBeHidden();
+
+  // The server counts from 1 again after a restart.
+  blocked[0] = { ...blocked[0]!, at: "2026-01-02T10:00:00.000Z" };
+  await expect(notice).toBeVisible();
+});

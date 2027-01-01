@@ -71,6 +71,8 @@ export interface VersionPickerProps {
   seasonNumber?: number;
   /** Narrow a season search to one episode. */
   episodeNumber?: number;
+  /** Episodes of the season that have aired, so a batch must cover them all. */
+  episodeCount?: number;
   title?: ReactNode;
   subtitle?: ReactNode;
   /** `Download`, or `Download season` for a season pack. */
@@ -132,6 +134,7 @@ function VersionPickerCard({
   footerExtra,
   onClose,
   onGrabbed,
+  episodeCount,
   downloadStatus,
   onCancelDownload,
 }: VersionPickerProps & { target: ReleaseSearchTarget }) {
@@ -139,7 +142,28 @@ function VersionPickerCard({
   // spend an indexer search loading options nobody can see.
   const fireTv = isFireTvDisplay();
   const search = useReleaseSearch(target, { onGrabbed, enabled: downloadStatus === undefined });
-  const groups = search.groups;
+  const rawGroups = search.groups;
+  // A season search also returns individual episodes for the per-episode
+  // pickers; the whole-season picker only offers season packs and batches
+  // covering every episode that has aired.
+  const groups = useMemo(() => {
+    if (target.kind !== "series" || target.episodeNumber !== undefined) {
+      return rawGroups;
+    }
+    return rawGroups
+      .map((group) => ({
+        ...group,
+        releases: group.releases.filter(
+          (release) =>
+            release.seasonPack ||
+            release.multiSeason ||
+            (episodeCount !== undefined &&
+              episodeCount > 0 &&
+              release.mappedEpisodeCount >= episodeCount),
+        ),
+      }))
+      .filter((group) => group.releases.length > 0);
+  }, [rawGroups, target, episodeCount]);
   const data = search.data;
   const [selectedTier, setSelectedTier] = useState<number | null>(null);
   const [tierPinned, setTierPinned] = useState(false);
@@ -204,7 +228,7 @@ function VersionPickerCard({
     !collapsed &&
     !search.grabbing &&
     !versionsRevealed &&
-    wantedRelease !== undefined &&
+    wantedRelease?.canGrab === true &&
     shareShortfall(shareSummary, wantedRelease.sizeBytes) > 0;
 
   // A refusal quotes the free space at that moment; deleting makes it wrong.
@@ -278,8 +302,12 @@ function VersionPickerCard({
 
           {noResults ? (
             <PickerMessage
-              title="No versions found."
-              detail="Sources sometimes miss older or less common titles. Try again later."
+              title={rawGroups.length > 0 ? "No whole-season versions found." : "No versions found."}
+              detail={
+                rawGroups.length > 0
+                  ? "There are versions of single episodes. Pick episodes one at a time instead."
+                  : "Sources sometimes miss older or less common titles. Try again later."
+              }
             />
           ) : null}
 
@@ -382,7 +410,9 @@ function VersionPickerCard({
                   <div className="flex flex-wrap items-center gap-3 rounded-lg border border-primary/45 bg-secondary/60 p-4.5 sm:p-5">
                     <div key={`${selectedGroup?.tier}-${sort}`} className="motion-release-match flex min-w-0 flex-[999_1_360px] flex-col gap-2">
                       <span className="text-xs font-semibold tracking-wide text-primary uppercase">
-                        {sort === "seeders" ? "Most seeders" : "Best match"}
+                        {!bestRelease.canGrab
+                          ? "Not available"
+                          : sort === "seeders" ? "Most seeders" : "Best match"}
                       </span>
                       <ReleaseName release={bestRelease} className="text-base font-medium" />
                       <ReleaseMeta release={bestRelease} />
@@ -394,6 +424,11 @@ function VersionPickerCard({
                             : undefined
                         }
                       />
+                      {!bestRelease.canGrab && bestRelease.downloadDetail ? (
+                        <p className="text-sm text-destructive">
+                          {bestRelease.downloadDetail}
+                        </p>
+                      ) : null}
                     </div>
                     <Button
                       className="h-12 w-full px-5 sm:w-52"
@@ -449,6 +484,11 @@ function VersionPickerCard({
                         <div className="flex min-w-0 flex-col sm:flex-[999_1_320px]">
                           <ReleaseName release={release} className="text-sm font-medium" />
                           <PlaybackNote release={release} warningsOnly className="mt-1" />
+                          {!release.canGrab && release.downloadDetail ? (
+                            <p className="mt-1 text-sm text-destructive">
+                              {release.downloadDetail}
+                            </p>
+                          ) : null}
                         </div>
                         <span className="text-sm text-muted-foreground sm:w-18">
                           {formatBytes(release.sizeBytes)}

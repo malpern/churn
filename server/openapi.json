@@ -196,6 +196,13 @@
               "$ref": "#/components/schemas/ReleaseRepickEvent"
             },
             "description": "Recent automatic release re-picks, newest first."
+          },
+          "blocked": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BlockedDownloadEvent"
+            },
+            "description": "Recent downloads cancelled for containing an executable file, newest first."
           }
         },
         "description": "Active downloads grouped by title."
@@ -382,6 +389,32 @@
           "isAdmin": {
             "type": "boolean",
             "description": "Jellyfin administrator flag; gates profile management in Churn."
+          }
+        }
+      },
+      "BlockedDownloadEvent": {
+        "type": "object",
+        "required": [
+          "id",
+          "at",
+          "name",
+          "executable"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "name": {
+            "type": "string",
+            "description": "Torrent name as qBittorrent reported it."
+          },
+          "executable": {
+            "type": "string",
+            "description": "Executable file that caused the download to be cancelled."
           }
         }
       },
@@ -5045,6 +5078,7 @@
           "title",
           "sizeBytes",
           "seasonLabel",
+          "seasonPack",
           "multiSeason",
           "approved",
           "canGrab",
@@ -5083,6 +5117,10 @@
           },
           "episodeLabel": {
             "type": "string"
+          },
+          "seasonPack": {
+            "type": "boolean",
+            "description": "True when the release is a season pack (full-season or multi-season), even if individual episodes were not parsed."
           },
           "multiSeason": {
             "type": "boolean"
@@ -7647,6 +7685,18 @@
             "in": "query",
             "name": "quality",
             "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "none"
+              ]
+            },
+            "in": "query",
+            "name": "subtitles",
+            "required": false,
+            "description": "`none` leaves HLS subtitle renditions out of the manifest."
           },
           {
             "schema": {

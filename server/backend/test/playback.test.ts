@@ -921,6 +921,34 @@ describe("playback client profiles", () => {
     expect(canBrowserDirectPlay(mp4Hevc)).toBe(false);
   });
 
+  it("doesn't direct-play hev1-tagged HEVC MP4 on Apple clients, which AVPlayer can't decode", () => {
+    const hev1Mp4 = {
+      ...mp4Hevc,
+      MediaStreams: [
+        { Type: "Video", Codec: "hevc", CodecTag: "hev1", Profile: "Main 10" },
+        { Type: "Audio", Codec: "aac", Channels: 6 },
+      ],
+    };
+    expect(canDirectPlay(hev1Mp4, "tvos")).toBe(false);
+    // A Fire TV's ExoPlayer reads both, so it keeps playing the file as it is.
+    expect(canDirectPlay(hev1Mp4, "android")).toBe(true);
+    const hvc1Mp4 = {
+      ...hev1Mp4,
+      MediaStreams: [
+        { Type: "Video", Codec: "hevc", CodecTag: "hvc1", Profile: "Main 10" },
+        { Type: "Audio", Codec: "aac", Channels: 6 },
+      ],
+    };
+    expect(canDirectPlay(hvc1Mp4, "tvos")).toBe(true);
+    // Dolby Vision: dvh1 is hvc1's twin and plays, dvhe is hev1's.
+    const tagged = (tag: string) => ({
+      ...hev1Mp4,
+      MediaStreams: [{ ...hev1Mp4.MediaStreams[0]!, CodecTag: tag }, hev1Mp4.MediaStreams[1]!],
+    });
+    expect(canDirectPlay(tagged("dvh1"), "tvos")).toBe(true);
+    expect(canDirectPlay(tagged("dvhe"), "tvos")).toBe(false);
+  });
+
   it("repackages an MKV for Apple TV without re-encoding it, with subtitles in the playlist", () => {
     const url = new URL(
       buildJellyfinHlsUrl("https://media.test", "item-1", mkvHevc, "session-1", "max", {}, undefined, "tvos"),
@@ -973,6 +1001,14 @@ describe("playback client profiles", () => {
     expect(params.get("MaxHeight")).toBe("1080");
     expect(params.get("VideoBitrate")).toBe("10000000");
     expect(params.get("SegmentContainer")).toBe("mp4");
+  });
+
+  it("can leave subtitle renditions out of an Apple TV manifest for downloads", () => {
+    const params = new URL(
+      buildJellyfinHlsUrl("https://media.test", "item-1", mkvHevc, "session-1", "medium", {}, undefined, "tvos", false),
+    ).searchParams;
+    expect(params.has("EnableSubtitlesInManifest")).toBe(false);
+    expect(params.has("SubtitleMethod")).toBe(false);
   });
 
   it("keeps the browser's transcode as it was", () => {

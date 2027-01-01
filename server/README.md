@@ -566,20 +566,29 @@ Every card has a trash button. Sonarr/Radarr-backed cards call
 `DELETE /api/library/requested/:service/:id`, which removes queue records with
 `removeFromClient=true`, deletes the movie or series with `deleteFiles=true`,
 removes matching qBittorrent torrents the arr no longer knows about, and asks
-Jellyfin to refresh. A follow-up refresh catches scans that started midway
-through deletion.
+Jellyfin to refresh. Those torrents go last, so they survive a delete the arr
+refuses; the arr's own queued downloads and Jellyfin's copy have gone by then. A
+follow-up refresh catches scans that started midway through deletion.
 
 Jellyfin-only cards call `DELETE /api/library/jellyfin/:itemId`. Churn first
 looks for a Sonarr/Radarr title with the same provider id, or the same normalized
 title and compatible year. If exactly one matches, it uses the arr delete.
 Otherwise it deletes the Jellyfin item and its files, then removes matching
-qBittorrent torrents. If the arr catalog cannot be checked, the Jellyfin delete
+qBittorrent torrents. If Jellyfin refuses, the request fails and the torrents stay;
+a copy that disappears during the delete counts as deleted. If the arr catalog cannot be checked, the Jellyfin delete
 is refused instead of risking an orphaned arr entry.
 
 The backend watches Sonarr/Radarr import history and qBittorrent for finished
 `churn-direct` downloads. Either event asks Jellyfin to refresh, even when no
 dashboard tab is open. While a Library card is **Scanning**, the page polls
 Jellyfin every 2 seconds.
+
+A direct download is deleted as soon as its file list shows an executable, and its
+name and hash are kept in `CHURN_STATE_DIR/release-blacklist.json`. Search still lists that
+release, last in its quality and with the reason, but refuses to download it
+(`409 release_blocked`). A listing without a hash is recognised only by the same
+name; under another name it can be started again, and is deleted again. `GET /api/activity` reports recent ones in `blocked` to
+the person who started them, and the dashboard shows a notice.
 
 Movies stay at card level. Clicking a show opens
 `/api/library/shows/:source/:id`, which unions Jellyfin and Sonarr episodes by
@@ -604,8 +613,9 @@ minutes) and the page polls every two seconds while that scan is likely still
 running, so the episode list fills in without a manual reload.
 
 For shows tracked in Sonarr — including Jellyfin-backed shows — **Choose
-release** runs the progressive Prowlarr season search. The chooser opens on the
-first result and updates as each indexer finishes. Grabbing a single season
+release** runs the progressive Prowlarr season search. The season chooser offers
+season packs and batches covering every aired episode. It opens on
+the first result and updates as each indexer finishes. Grabbing a single season
 saves to `Show/Season N`; a multi-season pack is sent to the show folder and
 Jellyfin groups its episodes by `SxxExx` names.
 
@@ -737,10 +747,13 @@ decode; the dashboard sends nothing and gets `web`. The rules live in
 | Client | Plays directly | Otherwise (HLS) |
 | --- | --- | --- |
 | `web` | MP4/MOV/WebM with H.264, VP8, VP9 or AV1; AAC, MP3, Opus, Vorbis, FLAC or PCM | H.264 and AAC stereo in MPEG-TS |
-| `tvos` | MP4/MOV with H.264 or HEVC; AAC, AC-3, E-AC-3, ALAC, MP3 or FLAC | At Max: video and audio the Apple TV can decode are copied, so an MKV is only repackaged; other audio (DTS, TrueHD) becomes E-AC-3 5.1; fragmented MP4 segments; text subtitles listed in the playlist. Lower qualities re-encode to H.264 |
+| `tvos` | MP4/MOV with H.264, or HEVC tagged `hvc1` or `dvh1`; AAC, AC-3, E-AC-3, ALAC, MP3 or FLAC | At Max: video and audio the Apple TV can decode are copied, so an MKV is only repackaged; other audio (DTS, TrueHD) becomes E-AC-3 5.1; fragmented MP4 segments; text subtitles listed in the playlist. Lower qualities re-encode to H.264 |
 | `android` | MP4/MOV/MKV/WebM with H.264, HEVC, VP8 or VP9; AAC, AC-3, E-AC-3, MP3, FLAC, Opus or Vorbis | As `tvos`, except that text subtitles are only in the item's own list |
 
 `GET /api/meta` lists `playback-client-tvos` and `playback-client-android` when the server supports them.
+
+For an offline download, add `subtitles=none` to `hls.m3u8` to leave out the
+subtitle renditions, which `AVAssetDownloadURLSession` cannot save.
 
 ## Development
 

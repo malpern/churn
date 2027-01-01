@@ -512,13 +512,20 @@ export function canDirectPlay(
   }
 
   return (
-    video.every(
-      (stream) =>
-        stream.Codec !== undefined &&
-        // No Apple TV or Fire TV decodes 10-bit H.264.
-        !isHighBitDepthH264(stream) &&
-        profile.videoCodecs.has(stream.Codec.toLowerCase()),
-    ) &&
+    video.every((stream) => {
+      const codec = stream.Codec?.toLowerCase();
+      if (!codec || !profile.videoCodecs.has(codec)) return false;
+      // No Apple TV or Fire TV decodes 10-bit H.264.
+      if (isHighBitDepthH264(stream)) return false;
+      // AVPlayer's MP4 pipeline decodes hvc1 and dvh1 (Dolby Vision); hev1 and
+      // dvhe store parameter sets in-band and play audio with no picture. ExoPlayer on a
+      // Fire TV plays both.
+      if (client === "tvos" && (codec === "hevc" || codec === "h265")) {
+        const tag = stream.CodecTag?.toLowerCase();
+        if (tag !== undefined && tag !== "hvc1" && tag !== "dvh1") return false;
+      }
+      return true;
+    }) &&
     audio.every(
       (stream) =>
         stream.Codec !== undefined &&
@@ -654,6 +661,7 @@ export function buildJellyfinHlsUrl(
   tracks: PlaybackTracks = {},
   formats: ReadonlySet<string> = new Set(),
   client: PlaybackClientId = "web",
+  includeSubtitles = true,
 ): string {
   const { height: maxHeight, bitrate: videoBitrate } = qualityTranscodeCaps(
     source,
@@ -681,7 +689,7 @@ export function buildJellyfinHlsUrl(
     params.set("AllowAudioStreamCopy", "true");
     params.set("VideoBitrate", String(Math.max(sourceBitrate(source), MIN_TRANSCODE_BITRATE)));
   }
-  if (hls.subtitlesInManifest && tracks.subtitle === undefined) {
+  if (includeSubtitles && hls.subtitlesInManifest && tracks.subtitle === undefined) {
     params.set("EnableSubtitlesInManifest", "true");
     params.set("SubtitleMethod", "Hls");
   }

@@ -2346,6 +2346,8 @@ export interface components {
             detail?: string;
             /** @description Recent automatic release re-picks, newest first. */
             repicks?: components["schemas"]["ReleaseRepickEvent"][];
+            /** @description Recent downloads cancelled for containing an executable file, newest first. */
+            blocked?: components["schemas"]["BlockedDownloadEvent"][];
         };
         ActivityServiceState: {
             /** @enum {string} */
@@ -2395,6 +2397,15 @@ export interface components {
             name: string;
             /** @description Jellyfin administrator flag; gates profile management in Churn. */
             isAdmin: boolean;
+        };
+        BlockedDownloadEvent: {
+            id: number;
+            /** Format: date-time */
+            at: string;
+            /** @description Torrent name as qBittorrent reported it. */
+            name: string;
+            /** @description Executable file that caused the download to be cancelled. */
+            executable: string;
         };
         /** @description Releases found so far. Poll while `state` is `searching`. */
         CachedReleasesResponse: {
@@ -3726,6 +3737,8 @@ export interface components {
             tierLabel?: string;
             seasonLabel: string;
             episodeLabel?: string;
+            /** @description True when the release is a season pack (full-season or multi-season), even if individual episodes were not parsed. */
+            seasonPack: boolean;
             multiSeason: boolean;
             approved: boolean;
             canGrab: boolean;
@@ -5243,6 +5256,8 @@ export interface operations {
                 /** @description Playback profile, web (default), tvos or android. */
                 client?: string;
                 quality?: "max" | "high" | "medium" | "low";
+                /** @description `none` leaves HLS subtitle renditions out of the manifest. */
+                subtitles?: "none";
                 /** @description `index` of the audio track to play; the file's default when omitted. */
                 audio?: string;
                 /** @description `index` of a `burnIn` subtitle track to draw into the picture. */

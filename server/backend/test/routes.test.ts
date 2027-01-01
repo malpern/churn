@@ -1346,8 +1346,97 @@ describe("remove Jellyfin title", () => {
     await app.close();
   });
 
+  it.each([
+    { answer: 500, status: 502, kept: 1, steps: ["jellyfin-delete"], name: "keeps the download when Jellyfin won't delete a title only it has" },
+    { answer: 404, status: 200, kept: 0, steps: ["jellyfin-delete", "qbt-delete"], name: "counts a title Jellyfin no longer has as deleted" },
+  ])("$name", async ({ answer, status, kept, steps }) => {
+    const config = makeConfig({
+      jellyfin: {
+        id: "jellyfin",
+        name: "Jellyfin",
+        url: "http://jellyfin.test:8096",
+        apiKey: "jellyfin-key",
+      },
+    });
+    config.qbittorrent.apiKey = "qbt-test-key";
+    mkdirSync(config.stateDir, { recursive: true });
+    const attributionPath = path.join(config.stateDir, "media-attribution.json");
+    writeFileSync(
+      attributionPath,
+      JSON.stringify({
+        version: 1,
+        entries: [
+          {
+            key: "movie:tmdb:999",
+            addedBy: { id: "user-1", name: "Ada" },
+            addedAt: "2026-01-01T00:00:00.000Z",
+          },
+        ],
+      }),
+      "utf8",
+    );
+    const order: string[] = [];
+    installFetch((url, init) => {
+      if (url.includes("jellyfin.test") && url.includes("/Items/jellyfin-movie?")) {
+        return jsonResponse({
+          Id: "jellyfin-movie",
+          Name: "Jellyfin Only",
+          Type: "Movie",
+          ProductionYear: 2024,
+          ProviderIds: { Tmdb: "999" },
+        });
+      }
+      if (url.includes("radarr.test") && url.endsWith("/api/v3/movie")) {
+        return jsonResponse([]);
+      }
+      if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
+        return jsonResponse([
+          {
+            hash: "jellyfin-only-hash",
+            name: "Jellyfin.Only.2024.1080p",
+            progress: 1,
+            size: 1000,
+            state: "stalledUP",
+          },
+        ]);
+      }
+      if (url === "http://qbittorrent.test:8080/api/v2/torrents/delete") {
+        order.push("qbt-delete");
+        return new Response(null, { status: 200 });
+      }
+      if (
+        url.includes("jellyfin.test") &&
+        url.endsWith("/Items/jellyfin-movie") &&
+        init?.method === "DELETE"
+      ) {
+        order.push("jellyfin-delete");
+        return new Response("Directory not empty", { status: answer });
+      }
+      if (url.includes("jellyfin.test") && url.includes("/Library/Refresh")) {
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`unexpected URL ${url}`);
+    });
 
-  it("deletes every duplicate Jellyfin version of a movie", async () => {
+    const app = await buildAuthedServer(config);
+    const response = await app.inject({
+      method: "DELETE",
+      url: "/api/library/jellyfin/jellyfin-movie",
+    });
+
+    expect(response.statusCode).toBe(status);
+    expect(order).toEqual(steps);
+    const persisted = JSON.parse(readFileSync(attributionPath, "utf8")) as {
+      entries: unknown[];
+    };
+    expect(persisted.entries).toHaveLength(kept);
+    await app.close();
+  });
+
+  it.each([
+    { copy: 204, status: 200, name: "deletes every duplicate Jellyfin version of a movie" },
+    { copy: 500, status: 502, name: "says so when one copy is already gone and Jellyfin won't delete the other" },
+  ])("$name", async ({ copy, status }) => {
     const deleted: string[] = [];
     installFetch((url, init) => {
       if (url.includes("jellyfin.test") && url.includes("/Items/jellyfin-movie?")) {
@@ -1388,7 +1477,8 @@ describe("remove Jellyfin title", () => {
         init?.method === "DELETE"
       ) {
         deleted.push(url.split("/Items/")[1] ?? "");
-        return new Response(null, { status: 204 });
+        const answer = copy === 204 ? 204 : url.endsWith("jellyfin-copy") ? copy : 404;
+        return new Response(null, { status: answer });
       }
       throw new Error(`unexpected URL ${url}`);
     });
@@ -1408,7 +1498,7 @@ describe("remove Jellyfin title", () => {
       url: "/api/library/jellyfin/jellyfin-movie",
     });
 
-    expect(response.statusCode).toBe(200);
+    expect(response.statusCode).toBe(status);
     expect(deleted.sort()).toEqual(["jellyfin-copy", "jellyfin-movie"]);
     await app.close();
   });
@@ -1920,11 +2010,124 @@ describe("cancel requested title", () => {
     expect(calls.find((call) => call.url.includes("/api/v3/series/42"))?.method).toBe(
       "DELETE",
     );
+    const deleteIndexes = calls.flatMap((call, index) =>
+      call.url.endsWith("/api/v2/torrents/delete") ? [index] : [],
+    );
+    const arrDeleteIndex = calls.findIndex(
+      (call) => call.url.includes("/api/v3/series/42") && call.method === "DELETE",
+    );
+    expect(deleteIndexes).toHaveLength(2);
+    expect(Math.min(...deleteIndexes)).toBeGreaterThan(arrDeleteIndex);
     const removed = calls
       .filter((call) => call.url.endsWith("/api/v2/torrents/delete"))
       .map((call) => new URLSearchParams(call.body));
     expect(removed.map((body) => body.get("hashes")).sort()).toEqual(["show-hash", "tagged-hash"]);
     expect(removed.every((body) => body.get("deleteFiles") === "true")).toBe(true);
+    await app.close();
+  });
+
+  it.each([
+    { answer: 200, status: 200, kept: 0, steps: ["jellyfin-delete", "arr-delete", "qbt-delete"], name: "deletes from Radarr when Jellyfin deletion fails" },
+    { answer: 500, status: 502, kept: 1, steps: ["jellyfin-delete", "arr-delete"], name: "keeps the download when Radarr won't delete the title" },
+  ])("$name", async ({ answer, status, kept, steps }) => {
+    const config = makeConfig({
+      jellyfin: {
+        id: "jellyfin",
+        name: "Jellyfin",
+        url: "http://jellyfin.test:8096",
+        apiKey: "jellyfin-key",
+      },
+    });
+    config.qbittorrent.apiKey = "qbt-test-key";
+    mkdirSync(config.stateDir, { recursive: true });
+    const attributionPath = path.join(config.stateDir, "media-attribution.json");
+    writeFileSync(
+      attributionPath,
+      JSON.stringify({
+        version: 1,
+        entries: [
+          {
+            key: "movie:tmdb:1170608",
+            addedBy: { id: "user-marcus", name: "Marcus" },
+            addedAt: "2026-12-26T13:57:16.976Z",
+          },
+        ],
+      }),
+      "utf8",
+    );
+    const order: string[] = [];
+    installFetch((url, init) => {
+      if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
+        return jsonResponse([
+          {
+            hash: "dune-hash",
+            name: "Dune: Part Three (2026) (1080P)",
+            tags: "churn-direct, churn-movie-52",
+            progress: 1,
+            size: 1000,
+            state: "stalledUP",
+          },
+        ]);
+      }
+      if (url === "http://qbittorrent.test:8080/api/v2/torrents/delete") {
+        order.push("qbt-delete");
+        return new Response(null, { status: 200 });
+      }
+      if (url.includes("radarr.test") && url.includes("/api/v3/queue?")) {
+        return jsonResponse({ records: [] });
+      }
+      if (url.includes("radarr.test") && url.includes("/api/v3/movie/52")) {
+        if (init?.method === "DELETE") {
+          order.push("arr-delete");
+          return new Response(null, { status: answer });
+        }
+        return jsonResponse({
+          id: 52,
+          title: "Dune: Part Three",
+          year: 2026,
+          tmdbId: 1170608,
+        });
+      }
+      if (url.includes("jellyfin.test") && url.includes("/Items?")) {
+        return jsonResponse({
+          Items: [
+            {
+              Id: "jf-dune",
+              Name: "Dune: Part Three",
+              Type: "Movie",
+              ProductionYear: 2026,
+              ProviderIds: { Tmdb: "1170608" },
+            },
+          ],
+        });
+      }
+      if (
+        url.includes("jellyfin.test") &&
+        url.endsWith("/Items/jf-dune") &&
+        init?.method === "DELETE"
+      ) {
+        order.push("jellyfin-delete");
+        return new Response("Directory not empty", { status: 500 });
+      }
+      if (url.includes("jellyfin.test") && url.includes("/Library/Refresh")) {
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`unexpected URL ${url}`);
+    });
+
+    const app = await buildAuthedServer(config);
+    const response = await app.inject({
+      method: "DELETE",
+      url: "/api/library/requested/radarr/52",
+    });
+
+    expect(response.statusCode).toBe(status);
+    // Files go last: a delete that fails must not cost the download.
+    expect(order).toEqual(steps);
+    const persisted = JSON.parse(readFileSync(attributionPath, "utf8")) as {
+      entries: unknown[];
+    };
+    expect(persisted.entries).toHaveLength(kept);
     await app.close();
   });
 
@@ -7020,6 +7223,75 @@ describe("playback", () => {
       expect(String(url)).not.toContain("test-user-token");
     }
     await app.close();
+  });
+
+  it("can leave HLS subtitle renditions out of the manifest for downloads", async () => {
+    const fetchMock = installFetch((url) => {
+      if (url.includes("/PlaybackInfo?")) {
+        return jsonResponse(playbackInfo);
+      }
+      if (url.includes("/Videos/item-1/master.m3u8?")) {
+        return new Response("#EXTM3U\nmain.m3u8\n", {
+          headers: { "content-type": "application/vnd.apple.mpegurl" },
+        });
+      }
+      throw new Error(`unexpected URL ${url}`);
+    });
+    const app = await buildAuthedServer(makeConfig());
+
+    const streaming = await app.inject({
+      method: "GET",
+      url: "/api/playback/items/item-1/hls.m3u8?mediaSourceId=source-1&client=tvos",
+    });
+    expect(streaming.statusCode).toBe(200);
+    const download = await app.inject({
+      method: "GET",
+      url: "/api/playback/items/item-1/hls.m3u8?mediaSourceId=source-1&client=tvos&subtitles=none",
+    });
+    expect(download.statusCode).toBe(200);
+
+    const masterUrls = fetchMock.mock.calls
+      .map(([url]) => String(url))
+      .filter((url) => url.includes("/Videos/item-1/master.m3u8?"))
+      .map((url) => new URL(url).searchParams);
+    expect(masterUrls).toHaveLength(2);
+    expect(masterUrls[0]?.get("EnableSubtitlesInManifest")).toBe("true");
+    expect(masterUrls[0]?.get("SubtitleMethod")).toBe("Hls");
+    expect(masterUrls[1]?.has("EnableSubtitlesInManifest")).toBe(false);
+    expect(masterUrls[1]?.has("SubtitleMethod")).toBe(false);
+    await app.close();
+  });
+
+  it("allows longer than requestTimeoutMs for extracting subtitles", async () => {
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+    try {
+      let subtitleSignal: AbortSignal | null | undefined;
+      installFetch((url, init) => {
+        if (url.includes("/Videos/item-1/source-1/Subtitles/2/Stream.vtt")) {
+          subtitleSignal = init?.signal;
+          return new Response("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n", {
+            headers: { "content-type": "text/vtt" },
+          });
+        }
+        throw new Error(`unexpected URL ${url}`);
+      });
+      const config = makeConfig();
+      const app = await buildAuthedServer(config);
+      const response = await app.inject({
+        method: "GET",
+        url: "/api/playback/items/item-1/subtitles/2?mediaSourceId=source-1",
+      });
+
+      expect(response.statusCode).toBe(200);
+      const callIndex = timeoutSpy.mock.results.findIndex((result) => result.value === subtitleSignal);
+      expect(callIndex).toBeGreaterThanOrEqual(0);
+      const timeoutMs = timeoutSpy.mock.calls[callIndex]?.[0] as number;
+      expect(timeoutMs).toBeGreaterThanOrEqual(30_000);
+      expect(timeoutMs).toBeGreaterThan(config.requestTimeoutMs);
+      await app.close();
+    } finally {
+      timeoutSpy.mockRestore();
+    }
   });
 
   it("adds the next episode from Jellyfin's series list", async () => {

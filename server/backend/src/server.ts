@@ -14,12 +14,12 @@ import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
 import {
   createLoginThrottle,
   createMemorySessionStore,
-  SESSION_COOKIE_NAME,
   sessionCredential,
 } from "./auth.js";
 import type { AppConfig } from "./config.js";
 import { ApiError, UpstreamError } from "./errors.js";
 import { createLibraryScanWatcher } from "./library-scan.js";
+import { createReleaseBlacklistStore } from "./release-blacklist.js";
 import { createIntroDbCache } from "./introdb-cache.js";
 import { createIntroDbService } from "./introdb-warm.js";
 import { createDiskShareService } from "./disk-shares.js";
@@ -271,9 +271,14 @@ export async function buildServer(
     onWarning: (message) => app.log.warn(message),
   });
   const quality = householdQuality(config.stateDir, (message) => app.log.warn(message));
+  const releaseBlacklist = createReleaseBlacklistStore({
+    stateDir: config.stateDir,
+    onWarning: (message) => app.log.warn(message),
+  });
   const releaseSearch = createReleaseSearchService(config, mediaCache, {
     downloadQuality: quality.read,
     cacheDir: path.join(cacheDir, "prowlarr"),
+    blacklist: releaseBlacklist,
   });
   const indexers = createIndexerService(config, {
     onChanged: () => releaseSearch.markIndexersChanged(),
@@ -281,6 +286,14 @@ export async function buildServer(
   const libraryScan = createLibraryScanWatcher(config, {
     log: (message) => app.log.info(message),
     onWarning: (message) => app.log.warn(message),
+    onExecutable: (rejection) => void releaseBlacklist.record(rejection),
+    onRejected: (rejection) => {
+      releaseEvents.recordBlocked({
+        name: rejection.name,
+        executable: rejection.executable,
+        ...(rejection.ownerTag ? { ownerTag: rejection.ownerTag } : {}),
+      });
+    },
   });
   libraryScan.start();
 
@@ -561,7 +574,7 @@ export async function buildServer(
   registerLibraryRoutes(app, config, releaseSearch, mediaAttribution, imageCache);
   registerPlaybackRoutes(app, config, introDb);
   registerRequestedLibraryRoutes(app, config, mediaCache, releaseSearch, mediaAttribution);
-  registerMovieRoutes(app, config, releaseSearch, diskShares, mediaAttribution);
+  registerMovieRoutes(app, config, releaseSearch, diskShares, mediaAttribution, releaseBlacklist);
   registerSearchRoutes(app, config, { tmdbKey, stories, guides, connections, subjects }, imageCache);
   registerRecommendationRoutes(app, config, favorites, yourRatings);
   registerYourRatingRoutes(app, yourRatings);
@@ -588,7 +601,7 @@ export async function buildServer(
   registerGuideRoutes(app, config, { guides, connections, stories, subjects });
   registerRequestRoutes(app, config, mediaCache, releaseSearch, mediaAttribution);
   registerActivityRoutes(app, config, releaseEvents, activityFeed);
-  registerShowRoutes(app, config, releaseSearch, introDb, diskShares, mediaAttribution);
+  registerShowRoutes(app, config, releaseSearch, introDb, diskShares, mediaAttribution, releaseBlacklist);
   registerServiceRoutes(app, config);
   registerPairingRoutes(app, config, {
     store: sessionStore,

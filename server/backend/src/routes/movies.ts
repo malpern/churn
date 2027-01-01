@@ -29,6 +29,7 @@ import {
   matchMovieTorrents,
 } from "../qbittorrent-activity.js";
 import type { ReleaseSearchService } from "../release-search.js";
+import type { ReleaseBlacklist } from "../release-blacklist.js";
 import { requestedMovieItem } from "../routes/requested.js";
 import { ArrIdParam, ErrorResponse, JellyfinIdParam, ref, stringEnum } from "../schemas/common.js";
 import {
@@ -64,6 +65,7 @@ export function registerMovieRoutes(
   releaseSearch: ReleaseSearchService,
   diskShares: DiskShareService,
   attribution: MediaAttributionStore,
+  blacklist: ReleaseBlacklist,
 ): void {
   const api = app.withTypeProvider<TypeBoxTypeProvider>();
   const lifetime = directGrabLifetime(app);
@@ -250,7 +252,7 @@ export function registerMovieRoutes(
         releaseSearch,
         movieId,
         request.body,
-        { actor: auth.user, quota: diskShares, ...lifetime },
+        { actor: auth.user, quota: diskShares, blacklist, ...lifetime },
         attribution,
       );
     },

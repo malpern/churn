@@ -1,0 +1,100 @@
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import {
+  blockedReleaseMessage,
+  createReleaseBlacklistStore,
+  RELEASE_BLACKLIST_FILENAME,
+} from "../src/release-blacklist.js";
+
+const FAKE = "5294a".repeat(8);
+const GOOD = "b".repeat(40);
+
+let root: string;
+
+afterEach(async () => {
+  await rm(root, { recursive: true, force: true });
+});
+
+describe("release blacklist", () => {
+  it("persists rejected releases and matches them by hash or long title", async () => {
+    root = await mkdtemp(path.join(tmpdir(), "churn-blacklist-"));
+    const first = createReleaseBlacklistStore({ stateDir: root });
+    const entry = await first.record({
+      hash: FAKE.toUpperCase(),
+      name: "Dune.2021.2160p.WEB-DL.exe-release",
+      executable: "Dune.2021.2160p.WEB-DL.exe-release/setup.exe",
+    });
+
+    expect(entry.infoHash).toBe(FAKE);
+    expect(entry.title).toBe("Dune.2021.2160p.WEB-DL.exe-release");
+    expect(entry.executable).toBe(
+      "Dune.2021.2160p.WEB-DL.exe-release/setup.exe",
+    );
+    expect(blockedReleaseMessage(entry)).toContain("setup.exe");
+    expect(blockedReleaseMessage(entry)).toContain("malware");
+
+    // Duplicate reports of the same torrent reuse the first entry.
+    const duplicate = await first.record({
+      hash: FAKE,
+      name: "Dune.2021.2160p.WEB-DL.exe-release",
+      executable: "other.exe",
+    });
+    expect(duplicate.executable).toBe(entry.executable);
+    expect(first.list()).toHaveLength(1);
+
+    const file = path.join(root, RELEASE_BLACKLIST_FILENAME);
+    const mode = (await stat(file)).mode & 0o777;
+    expect(mode).toBe(0o600);
+    expect(JSON.parse(await readFile(file, "utf8"))).toMatchObject({
+      version: 1,
+      entries: [entry],
+    });
+
+    const reloaded = createReleaseBlacklistStore({ stateDir: root });
+    expect(reloaded.find({ infoHash: `urn:btih:${FAKE}` })?.title).toBe(entry.title);
+    expect(reloaded.find({ title: "dune 2021 2160p web dl exe release" })?.infoHash).toBe(
+      FAKE,
+    );
+    // Short titles are too ambiguous to match by name alone.
+    expect(reloaded.find({ title: "dune" })).toBeUndefined();
+  });
+
+  it("doesn't refuse a good copy for sharing a fake's name, or a film for sharing its format", async () => {
+    root = await mkdtemp(path.join(tmpdir(), "churn-blacklist-"));
+    const store = createReleaseBlacklistStore({ stateDir: root });
+    const name = "Дюна (2021) WEB-DL 1080p x264";
+    await store.record({ hash: FAKE, name, executable: "setup.exe" });
+
+    expect(store.find({ infoHash: GOOD, title: name })).toBeUndefined();
+    expect(store.find({ title: name })?.infoHash).toBe(FAKE);
+    expect(store.find({ title: "Матрица (2021) WEB-DL 1080p x264" })).toBeUndefined();
+
+    // A second fake under the same name is remembered too.
+    await store.record({ hash: GOOD, name, executable: "setup.exe" });
+    expect(store.find({ infoHash: GOOD })).toBeDefined();
+  });
+
+  it("reads a listing's hash however it is written", async () => {
+    root = await mkdtemp(path.join(tmpdir(), "churn-blacklist-"));
+    const store = createReleaseBlacklistStore({ stateDir: root });
+    const name = "Dune.2021.2160p.WEB-DL.x265-GROUP";
+    await store.record({ hash: FAKE, name, executable: "setup.exe" });
+
+    // The same 20 bytes in base32, and the hash only inside a magnet link.
+    expect(store.find({ infoHash: "K".repeat(32), title: name })).toBeDefined();
+    for (const field of ["magnetUrl", "downloadUrl", "guid"]) {
+      expect(store.find({ [field]: `magnet:?xt=urn:btih:${FAKE}`, title: "Another name" })).toBeDefined();
+      expect(store.find({ [field]: `magnet:?xt=urn:btih:${GOOD}`, title: name })).toBeUndefined();
+    }
+    expect(store.find({ downloadUrl: "https://indexer.test/1.torrent", title: name })).toBeDefined();
+
+    // qBittorrent shortens a v2 hash.
+    const v2 = "c".repeat(64);
+    await store.record({ hash: v2.slice(0, 40), name: "Short", executable: "setup.exe" });
+    expect(store.find({ magnetUrl: `magnet:?xt=urn:btmh:1220${v2}` })).toBeDefined();
+  });
+});

@@ -301,6 +301,18 @@ export function requireAuth(request: FastifyRequest): AuthContext {
   return request.auth;
 }
 
+/** Managing an account needs a person at the dashboard, never a paired device. */
+export function requirePerson(
+  request: FastifyRequest,
+  refusal = "Manage your account from the dashboard, not from a paired device",
+): AuthContext {
+  const auth = requireAuth(request);
+  if (auth.kind === "device") {
+    throw new ApiError(403, "forbidden", refusal);
+  }
+  return auth;
+}
+
 export function requireAdmin(request: FastifyRequest): AuthContext {
   const auth = requireAuth(request);
   // A paired TV never does admin work, even when an administrator paired it. The one

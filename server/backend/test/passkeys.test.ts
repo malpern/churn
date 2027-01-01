@@ -164,6 +164,38 @@ describe("passkey routes", () => {
     }
   });
 
+  it.each([
+    { method: "GET" as const, url: "/api/auth/passkeys" },
+    { method: "DELETE" as const, url: "/api/auth/passkeys/credential" },
+  ])("refuses a paired device: $method $url", async ({ method, url }) => {
+    const dir = temporaryDir();
+    createPasskeyStore(dir).add({
+      id: "credential", origin, publicKey: "example", counter: 0, userId: "person",
+      accessToken: "fixture-token", deviceId: "device-id", label: "Laptop",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    });
+    const app = await buildServer(loadConfig({
+      serverDir: dir, readDotEnv: false,
+      env: { CHURN_STATE_DIR: dir, CHURN_PASSKEY_ORIGIN: origin },
+    }));
+    try {
+      const ask = async (kind: "device" | "direct") => {
+        const session = app.sessionStore.create(
+          { id: "person", name: "person", isAdmin: false }, "token", { kind, deviceId: kind },
+        );
+        return (await app.inject({
+          method, url,
+          headers: { cookie: `${SESSION_COOKIE_NAME}=${session.cookieValue}`, host: "churn.example.com", origin },
+        })).statusCode;
+      };
+      expect(await ask("device")).toBe(403);
+      expect(createPasskeyStore(dir).get("credential")).toBeDefined();
+      expect(await ask("direct")).toBeLessThan(300);
+    } finally {
+      await app.close();
+    }
+  });
+
   it("keeps each person's passkey a separate credential", () => {
     const shared = "jellyfin-user";
     const jacob = passkeyHandle(origin, shared, "profile-jacob").toString("base64url");
