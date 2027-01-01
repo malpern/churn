@@ -416,6 +416,40 @@ describe("device pairing", () => {
     await app.close();
   });
 
+  it.each([
+    { name: "the phone approving it is removed", end: "removed" },
+    { name: "its code runs out", end: "expired" },
+  ])("signs nothing in when $name while Jellyfin is answering", async ({ end }) => {
+    const fake = installJellyfin();
+    const realNow = Date.now;
+    let later = 0;
+    // Before the server is built, which keeps the clock it starts with.
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => realNow() + later);
+    const app = await buildServer(makeConfig());
+    const cookie = await signIn(app);
+    const phone = { authorization: `Bearer ${await pairFromDashboard(app, cookie, "Ada's iPhone", "phone")}` };
+    const tv = await startPairing(app);
+    const answer = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+      const response = await answer(input, init);
+      if (String(input).endsWith("/Users/AuthenticateWithQuickConnect")) {
+        if (end === "expired") later = 60 * 60_000;
+        else app.sessionStore.destroyDevice(app.sessionStore.listDevices()[0]!.deviceId);
+      }
+      return response;
+    });
+    try {
+      const refused = await app.inject({ method: "POST", url: `/api/tv/pair/${tv.code}/approve`, headers: phone });
+      expect(refused.statusCode).toBe(404);
+      expect(app.sessionStore.listDevices().map((one) => one.deviceName)).toEqual(end === "removed" ? [] : ["Ada's iPhone"]);
+      // The session Jellyfin had just made is ended too.
+      expect(fake.loggedOut).toEqual(["device-token-for-QC2"]);
+    } finally {
+      clock.mockRestore();
+    }
+    await app.close();
+  });
+
   it("tells the TV when pairing is denied", async () => {
     installJellyfin();
     const app = await buildServer(makeConfig());

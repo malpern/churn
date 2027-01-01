@@ -170,7 +170,7 @@ uses the signed-in user's Jellyfin session token rather than a static token in
 | `GET /api/library/resume` | Continue watching: the signed-in user's own Jellyfin resume list merged with the next episode after the last completed one, one card per series |
 | `GET /api/library/requested` | Sonarr/Radarr library titles with `addedBy`, including requested items not yet downloaded |
 | `GET /api/disk-share/suggestions` | Titles the signed-in person could delete to make room, stalest first; `?service=sonarr\|radarr&id=N` leaves out the title being downloaded |
-| `DELETE /api/library/requested/:service/:id` | Cancel queue items, delete the title (and files) from the arr, remove matching qBittorrent torrents, refresh Jellyfin |
+| `DELETE /api/library/requested/:service/:id` | Remove matching qBittorrent torrents, cancel queue items, delete the title (and files) from the arr, refresh Jellyfin |
 | `DELETE /api/library/jellyfin/:itemId` | Delete a Jellyfin-only movie/show and its files, or use the matching arr title when one is found |
 | `GET /api/library/shows/:source/:id` | Show seasons, episodes and download overlays |
 | `GET /api/library/shows/:source/:id/downloads` | Lightweight per-episode qBittorrent stats, polled twice per second while downloading |

@@ -252,12 +252,15 @@ export function registerPairingRoutes(
       throw jellyfinError(error);
     }
 
-    // Approving twice at once: the first one wins.
+    // Jellyfin took a while. Approving twice at once: the first one wins. And
+    // nobody signs a device in after being signed out, or once its code ran out.
     const gone = person !== undefined && !deps.store.getProfile(person.id);
-    if (gone || pairing.status !== "pending") {
+    const lapsed = deps.pairings.get(pairing.code) !== pairing || !deps.store.getByDevice(auth.deviceId);
+    if (gone || lapsed || pairing.status !== "pending") {
       await createJellyfinClient(jellyfin, config.requestTimeoutMs, accessToken, { deviceId: pairing.deviceId })
         .logout(accessToken).catch(() => {});
-      throw gone ? personGone() : alreadyDecided();
+      if (gone) throw personGone();
+      throw lapsed ? notFound() : alreadyDecided();
     }
     const session = deps.store.create(user, accessToken, {
       kind: "device",

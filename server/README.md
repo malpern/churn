@@ -323,7 +323,7 @@ sign in with your password and enroll again.
 | `GET /api/library` | Jellyfin movies and series with backend-owned poster URLs and provider ids |
 | `GET /api/library/images/:itemId` | Poster proxy; no Jellyfin key reaches the browser |
 | `GET /api/library/requested` | Sonarr/Radarr library titles, including requested items not yet downloaded |
-| `DELETE /api/library/requested/:service/:id` | Cancel the title's queue items, delete it (and its files) from the arr, remove matching qBittorrent torrents, and refresh Jellyfin |
+| `DELETE /api/library/requested/:service/:id` | Remove matching qBittorrent torrents, cancel the title's queue items, delete it (and its files) from the arr, and refresh Jellyfin. A title the arr no longer has counts as deleted |
 | `DELETE /api/library/jellyfin/:itemId` | Delete a Jellyfin-only title and its files, or use the matching arr title when one is found |
 | `GET /api/library/movies/:source/:id` | Jellyfin/Radarr movie detail |
 | `GET /api/library/movies/:id/releases` | Progressive per-indexer Prowlarr movie search |
