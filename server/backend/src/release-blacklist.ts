@@ -128,13 +128,17 @@ export function createReleaseBlacklistStore(
         return existing;
       }
       const key = hash ?? titleKey ?? input.name.toLowerCase();
+      // Caught again with more hashes: what was blocked before stays blocked.
+      const previous = entries.get(key);
+      const allHashes = [...new Set([...(previous?.infoHashes ?? []), ...infoHashes])];
       const entry: ReleaseBlacklistEntry = {
         ...(hash ? { infoHash: hash } : {}),
-        ...(infoHashes.length > 0 ? { infoHashes } : {}),
         ...(titleKey ? { titleKey } : {}),
         title: input.name,
         executable: input.executable,
         blockedAt: now().toISOString(),
+        ...previous,
+        ...(allHashes.length > 0 ? { infoHashes: allHashes } : {}),
       };
       entries.set(key, entry);
       await persist().catch((error: unknown) => {
@@ -214,7 +218,9 @@ function parseEntry(value: unknown): ReleaseBlacklistEntry | undefined {
       ? { infoHash: value.infoHash }
       : {}),
     ...("infoHashes" in value && Array.isArray(value.infoHashes)
-      ? { infoHashes: value.infoHashes.filter((hash) => typeof hash === "string") }
+      ? { infoHashes: value.infoHashes
+            .map((hash) => (typeof hash === "string" ? transferId(hash) : undefined))
+            .filter((hash) => hash !== undefined) }
       : {}),
     ...("titleKey" in value && typeof value.titleKey === "string" && value.titleKey
       ? { titleKey: value.titleKey }
