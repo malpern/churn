@@ -757,6 +757,30 @@ describe("devices for the rest of the household", () => {
     await app.close();
   });
 
+  it("stop being invited by a link in use when their PIN is reset", async () => {
+    installJellyfin();
+    const app = await buildServer(makeConfig());
+    const cookie = await signIn(app);
+    const head = await mac(app);
+    const sam = (await add(app, head, "Sam")).json();
+    const made = (await invite(app, head, sam.id)).json();
+    const phone = await startPairing(app, "iPhone", "phone");
+    const answer = globalThis.fetch;
+    let reset: number | undefined;
+    vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+      const response = await answer(input, init);
+      if (reset === undefined && new URL(String(input)).pathname === "/Users") {
+        reset = 0;
+        reset = (await app.inject({ method: "POST", url: `/api/profiles/${sam.id}/pin`, headers: { cookie } })).statusCode;
+      }
+      return response;
+    });
+    const refused = await use(app, phone, made.pass);
+    expect([reset, refused.statusCode]).toEqual([200, 404]);
+    expect(await collect(app, phone)).toEqual({ status: "pending" });
+    await app.close();
+  });
+
   it("stop being invited by a link made before their PIN was reset", async () => {
     installJellyfin();
     const app = await buildServer(makeConfig());

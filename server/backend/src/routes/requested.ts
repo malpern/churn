@@ -25,7 +25,7 @@ import {
   type RequestedLibraryServiceState,
 } from "../schemas/library.js";
 import { isMovieAvailable, isSeriesAvailable } from "../search.js";
-import { movieTitleMatches } from "../qbittorrent-activity.js";
+import { matchMovieTorrents, movieTitleMatches } from "../qbittorrent-activity.js";
 import { isTaggedForSeries, tokenize, torrentBelongsToShow } from "../qbittorrent-show.js";
 import { removeTorrents } from "../direct-grab.js";
 import { createQbittorrentClient, type QbittorrentTorrent } from "../upstream/qbittorrent.js";
@@ -338,15 +338,7 @@ async function findQbittorrentTorrents(
             (name !== undefined && torrentBelongsToShow(name, tokenize(title)))
           );
         })
-      : torrents.filter(
-          (torrent) =>
-            torrent.name !== undefined &&
-            movieTitleMatches(
-              torrent.name,
-              title,
-              (resource as ServarrMovieResource).year,
-            ),
-        );
+      : matchMovieTorrents(torrents, title, (resource as ServarrMovieResource).year, id);
 
   return matched;
 }

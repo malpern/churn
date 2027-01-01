@@ -260,9 +260,10 @@ export function registerPairingRoutes(
 
     // Jellyfin took a while. Approving twice at once: the first one wins. And
     // nobody signs a device in after being signed out, or once its code ran out.
-    const gone = person !== undefined && !deps.store.getProfile(person.id);
+    const current = person && deps.store.getProfile(person.id);
+    const gone = person !== undefined && !current;
     // A new PIN signs its person out everywhere, so it stops this too.
-    const lapsed = deps.pairings.get(pairing.code) !== pairing || !stillSignedIn() || person?.initialPin !== pin;
+    const lapsed = deps.pairings.get(pairing.code) !== pairing || !stillSignedIn() || current?.initialPin !== pin;
     if (gone || lapsed || pairing.status !== "pending") {
       await createJellyfinClient(jellyfin, config.requestTimeoutMs, accessToken, { deviceId: pairing.deviceId })
         .logout(accessToken).catch(() => {});
@@ -379,6 +380,8 @@ export function registerPairingRoutes(
         if (invite.personId !== undefined && !person) throw inviteGone();
         // It waited days, perhaps: they may not run this Churn any more.
         if (person && !(await isStillAdmin(config, inviter.user.id))) throw inviteGone();
+        // A new PIN stops a link, even one being used while Jellyfin answered.
+        if (person && !deps.invites.get(invite.id)) throw inviteGone();
         await approve(inviter, pairing, () => deps.store.getByDevice(invite.madeBy) === inviter, person);
       } catch (error) {
         deps.invites.giveBack(invite);

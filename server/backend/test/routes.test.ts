@@ -2065,7 +2065,8 @@ describe("cancel requested title", () => {
         return jsonResponse([
           {
             hash: "dune-hash",
-            name: "Dune: Part Three (2026) (1080P)",
+            // Named for another year, but its tag says which film it is.
+            name: "Dune: Part Three (2023) (1080P)",
             tags: "churn-direct, churn-movie-52",
             progress: 1,
             size: 1000,
