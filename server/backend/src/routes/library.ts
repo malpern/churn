@@ -253,8 +253,9 @@ export function registerLibraryRoutes(
         // keep who added it for the next try.
         await deleteJellyfinTitle(config, kind, title, item.ProductionYear, providerIds, itemId);
       } finally {
-        // If this fails, Jellyfin notices missing files on its next scheduled scan.
-        await refreshJellyfinLibrary(config).catch(() => {});
+        await refreshJellyfinLibrary(config).catch(() => {
+          // Jellyfin notices missing files on its next scheduled scan.
+        });
       }
       await mediaAttribution.remove({
         kind,
