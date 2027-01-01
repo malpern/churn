@@ -15,6 +15,7 @@ import {
 import { isActiveTorrent } from "./qbittorrent-activity.js";
 import { seasonNumberFromTitle } from "./qbittorrent-show.js";
 import { jellyfinEpisodeCoordinates } from "./shows.js";
+import { identities } from "./transfer-identity.js";
 import {
   createQbittorrentClient,
   normalizeInfoHash,
@@ -65,6 +66,8 @@ export interface ImportEvent {
 /** A direct download found to contain an executable. */
 export interface RejectedDownload {
   hash: string;
+  /** All its hashes: for a v1+v2 torrent `hash` is the v2 one, but listings give the v1 one. */
+  hashes?: string[];
   name: string;
   executable: string;
   ownerTag?: string;
@@ -453,8 +456,10 @@ export function createLibraryScanWatcher(
 
       rejected.add(hash);
       const ownerTag = ownerTagOf(torrent.tags);
+      const hashes = identities(torrent);
       const rejection: RejectedDownload = {
         hash,
+        ...(hashes.length > 0 ? { hashes } : {}),
         name: torrent.name ?? hash,
         executable: executable.name ?? "",
         ...(ownerTag ? { ownerTag } : {}),

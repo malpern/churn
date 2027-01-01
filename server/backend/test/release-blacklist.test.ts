@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -76,6 +76,45 @@ describe("release blacklist", () => {
     // A second fake under the same name is remembered too.
     await store.record({ hash: GOOD, name, executable: "setup.exe" });
     expect(store.find({ infoHash: GOOD })).toBeDefined();
+  });
+
+  it("finds a v1+v2 torrent by either hash, also after a restart", async () => {
+    root = await mkdtemp(path.join(tmpdir(), "churn-blacklist-"));
+    const v2 = "c".repeat(64);
+    await createReleaseBlacklistStore({ stateDir: root }).record({
+      hash: v2.slice(0, 40),
+      hashes: [v2.slice(0, 40), FAKE, v2],
+      name: "Short",
+      executable: "setup.exe",
+    });
+    const store = createReleaseBlacklistStore({ stateDir: root });
+    expect(store.find({ infoHash: FAKE })).toBeDefined();
+    expect(store.find({ magnetUrl: `magnet:?xt=urn:btmh:1220${v2}` })).toBeDefined();
+    expect(store.find({ infoHash: GOOD })).toBeUndefined();
+  });
+
+  it("still refuses by name what an older version blocked", async () => {
+    root = await mkdtemp(path.join(tmpdir(), "churn-blacklist-"));
+    // It saved one hash, which may not be the one a listing gives.
+    const old = {
+      infoHash: "c".repeat(40),
+      titleKey: "dune20212160pwebdlx265group",
+      title: "Dune.2021.2160p.WEB-DL.x265-GROUP",
+      executable: "setup.exe",
+      blockedAt: "2026-12-31T00:00:00.000Z",
+    };
+    await writeFile(path.join(root, RELEASE_BLACKLIST_FILENAME), JSON.stringify({ version: 1, entries: [old] }));
+    const store = createReleaseBlacklistStore({ stateDir: root });
+    expect(store.find({ infoHash: FAKE, title: old.title })).toMatchObject(old);
+
+    // A new fake under that name is saved by its own hash.
+    await store.record({ hash: GOOD, name: old.title, executable: "setup.exe" });
+    expect(store.find({ infoHash: GOOD, title: "Another name" })).toBeDefined();
+    // The old one, caught again, gains the hash it lacked.
+    await store.record({ hash: old.infoHash, hashes: [FAKE], name: "Renamed", executable: "setup.exe" });
+    expect(store.find({ infoHash: FAKE, title: "Another name" })).toBeDefined();
+    expect(store.list()).toHaveLength(2);
+    expect(store.find({ title: old.title })).toBeDefined();
   });
 
   it("reads a listing's hash however it is written", async () => {

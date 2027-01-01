@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import { listingId, magnetTopic } from "./transfer-identity.js";
+import { listingId, magnetTopic, transferId } from "./transfer-identity.js";
 
 export const RELEASE_BLACKLIST_VERSION = 1;
 export const RELEASE_BLACKLIST_FILENAME = "release-blacklist.json";
@@ -12,6 +12,8 @@ const MIN_TITLE_KEY_LENGTH = 16;
 
 export interface ReleaseBlacklistEntry {
   infoHash?: string;
+  /** Every hash of the torrent. Entries from older versions have only `infoHash`. */
+  infoHashes?: string[];
   titleKey?: string;
   title: string;
   executable: string;
@@ -29,6 +31,8 @@ export interface ReleaseBlacklistLookup {
 
 export interface ReleaseBlacklistInput {
   hash?: string;
+  /** A v1+v2 torrent has more than one. */
+  hashes?: string[];
   name: string;
   executable: string;
 }
@@ -95,14 +99,14 @@ export function createReleaseBlacklistStore(
     const ids = releaseIds(release);
     const titleKey = releaseTitleKey(release.title);
     for (const entry of entries.values()) {
-      const blocked = entry.infoHash;
-      if (blocked) {
-        // qBittorrent names a v2 torrent by the first 40 characters of its hash.
-        if (ids.some((id) => id === blocked || id.slice(0, 40) === blocked)) return entry;
-        // A fake often copies the name of a good release, so the name only
-        // counts when there are no hashes of one kind to tell them apart.
-        if (ids.some((id) => id.length === blocked.length)) continue;
+      const blocked = entry.infoHashes ?? [];
+      // qBittorrent names a v2 torrent by the first 40 characters of its hash.
+      if (ids.some((id) => blocked.includes(id) || id === entry.infoHash || id.slice(0, 40) === entry.infoHash)) {
+        return entry;
       }
+      // A fake often copies the name of a good release, so the name only
+      // counts when there are no hashes of one kind to tell them apart.
+      if (ids.some((id) => blocked.some((other) => other.length === id.length))) continue;
       if (titleKey && entry.titleKey === titleKey) {
         return entry;
       }
@@ -114,18 +118,27 @@ export function createReleaseBlacklistStore(
     find,
     async record(input) {
       const hash = listingId(input.hash);
+      const infoHashes = [
+        ...new Set([hash, ...(input.hashes ?? []).map(transferId)].filter((id) => id !== undefined)),
+      ];
       const titleKey = releaseTitleKey(input.name);
       const existing = find({ infoHash: hash, title: input.name });
-      if (existing) {
+      // One found by name, or saved by an older version, may lack these hashes.
+      if (existing && infoHashes.every((id) => existing.infoHashes?.includes(id))) {
         return existing;
       }
       const key = hash ?? titleKey ?? input.name.toLowerCase();
+      // Caught again with more hashes: what was blocked before stays blocked.
+      const previous = entries.get(key);
+      const allHashes = [...new Set([...(previous?.infoHashes ?? []), ...infoHashes])];
       const entry: ReleaseBlacklistEntry = {
         ...(hash ? { infoHash: hash } : {}),
         ...(titleKey ? { titleKey } : {}),
         title: input.name,
         executable: input.executable,
         blockedAt: now().toISOString(),
+        ...previous,
+        ...(allHashes.length > 0 ? { infoHashes: allHashes } : {}),
       };
       entries.set(key, entry);
       await persist().catch((error: unknown) => {
@@ -203,6 +216,11 @@ function parseEntry(value: unknown): ReleaseBlacklistEntry | undefined {
   return {
     ...("infoHash" in value && typeof value.infoHash === "string" && value.infoHash
       ? { infoHash: value.infoHash }
+      : {}),
+    ...("infoHashes" in value && Array.isArray(value.infoHashes)
+      ? { infoHashes: value.infoHashes
+            .map((hash) => (typeof hash === "string" ? transferId(hash) : undefined))
+            .filter((hash) => hash !== undefined) }
       : {}),
     ...("titleKey" in value && typeof value.titleKey === "string" && value.titleKey
       ? { titleKey: value.titleKey }
