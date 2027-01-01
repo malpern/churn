@@ -2031,7 +2031,8 @@ describe("cancel requested title", () => {
     { answer: 200, status: 200, kept: 0, steps: ["qbt-delete", "jellyfin-delete", "arr-delete"], name: "deletes from Radarr when Jellyfin deletion fails" },
     { answer: 404, status: 200, kept: 0, steps: ["qbt-delete", "jellyfin-delete", "arr-delete"], name: "clears up after a title Radarr no longer has" },
     { answer: 500, status: 502, kept: 1, steps: ["qbt-delete", "jellyfin-delete", "arr-delete"], name: "says so when Radarr won't delete the title" },
-  ])("$name", async ({ answer, status, kept, steps }) => {
+    { answer: 404, known: false, status: 404, kept: 1, steps: ["arr-delete"], name: "doesn't call a title deleted that Radarr can't name" },
+  ])("$name", async ({ answer, known = true, status, kept, steps }) => {
     const config = makeConfig({
       jellyfin: {
         id: "jellyfin",
@@ -2058,6 +2059,7 @@ describe("cancel requested title", () => {
       "utf8",
     );
     const order: string[] = [];
+    let refreshes = 0;
     installFetch((url, init) => {
       if (url === "http://qbittorrent.test:8080/api/v2/torrents/info") {
         return jsonResponse([
@@ -2083,6 +2085,7 @@ describe("cancel requested title", () => {
           order.push("arr-delete");
           return new Response(null, { status: answer });
         }
+        if (!known) return jsonResponse({ message: "NotFound" }, 404);
         return jsonResponse({
           id: 52,
           title: "Dune: Part Three",
@@ -2112,6 +2115,7 @@ describe("cancel requested title", () => {
         return new Response("Directory not empty", { status: 500 });
       }
       if (url.includes("jellyfin.test") && url.includes("/Library/Refresh")) {
+        refreshes += 1;
         return new Response(null, { status: 204 });
       }
       throw new Error(`unexpected URL ${url}`);
@@ -2130,6 +2134,8 @@ describe("cancel requested title", () => {
       entries: unknown[];
     };
     expect(persisted.entries).toHaveLength(kept);
+    // Jellyfin looks again even after a failure, as some files may have gone.
+    if (status === 502) await vi.waitFor(() => expect(refreshes).toBe(1), { timeout: 4_000 });
     await app.close();
   });
 

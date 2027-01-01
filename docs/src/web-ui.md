@@ -414,17 +414,16 @@ Jellyfin stay untagged. Deleting a title clears its attribution, and the tag is
 stored by TMDB/TVDB id, so it is independent of the download client.
 
 Every card has a trash button. Sonarr/Radarr-backed cards call
-`DELETE /api/library/requested/:service/:id`, which removes the title's queue
-records with `removeFromClient=true`, deletes the movie or series with
-`deleteFiles=true`, removes any matching qBittorrent torrents that the arr no
-longer knows about, and refreshes Jellyfin. A follow-up refresh covers scans that
+`DELETE /api/library/requested/:service/:id`, which removes matching qBittorrent
+torrents, then the title's queue records with `removeFromClient=true`, deletes the
+movie or series with `deleteFiles=true`, and refreshes Jellyfin. A follow-up refresh covers scans that
 started midway through deletion.
 
 Jellyfin-only cards call `DELETE /api/library/jellyfin/:itemId`. Before deleting
 from Jellyfin, churn checks Sonarr/Radarr for the same provider id or the same
 normalized title and compatible year. If exactly one arr title matches, it uses
-the normal arr delete instead. Otherwise it deletes the Jellyfin item and its
-files, and removes matching qBittorrent torrents. If the arr catalog cannot be
+the normal arr delete instead. Otherwise it removes matching qBittorrent
+torrents, then deletes the Jellyfin item and its files. If the arr catalog cannot be
 checked, churn refuses the Jellyfin delete rather than risking an orphaned arr
 entry.
 

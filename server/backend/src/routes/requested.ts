@@ -142,48 +142,58 @@ export async function cancelRequestedTitle(
   // hidden one behind on a network or FUSE drive, and its folder can't be removed.
   await removeQbittorrentTorrents(config, qbittorrentTorrents);
 
-  const queue = await client.getQueue();
-  const records = queue.filter((record) =>
-    service === "sonarr" ? record.seriesId === id : record.movieId === id,
-  );
-
-  // A season pack can produce several queue records for one download. Removing
-  // one can already remove its siblings, so a 404 for the rest is expected.
-  await Promise.all(
-    records.map(async (record) => {
-      if (record.id === undefined) {
-        return;
-      }
-      try {
-        await client.removeQueueRecord(record.id);
-      } catch (error) {
-        if (!isUpstreamNotFound(error)) {
-          throw error;
-        }
-      }
-    }),
-  );
-
-  if (identity) {
-    try {
-      await deleteJellyfinTitle(config, identity.kind, identity.title, identity.year, {
-        tmdbId: identity.tmdbId,
-        tvdbId: identity.tvdbId,
-      });
-    } catch {
-      // Jellyfin cleanup is best effort; the arr delete must still run.
-    }
-  }
-
+  let queueRemoved: number;
   try {
-    if (service === "sonarr") {
-      await client.deleteSeries(id);
-    } else {
-      await client.deleteMovie(id);
+    const queue = await client.getQueue();
+    const records = queue.filter((record) =>
+      service === "sonarr" ? record.seriesId === id : record.movieId === id,
+    );
+
+    // A season pack can produce several queue records for one download. Removing
+    // one can already remove its siblings, so a 404 for the rest is expected.
+    await Promise.all(
+      records.map(async (record) => {
+        if (record.id === undefined) {
+          return;
+        }
+        try {
+          await client.removeQueueRecord(record.id);
+        } catch (error) {
+          if (!isUpstreamNotFound(error)) {
+            throw error;
+          }
+        }
+      }),
+    );
+
+    if (identity) {
+      try {
+        await deleteJellyfinTitle(config, identity.kind, identity.title, identity.year, {
+          tmdbId: identity.tmdbId,
+          tvdbId: identity.tvdbId,
+        });
+      } catch {
+        // Jellyfin cleanup is best effort; the arr delete must still run.
+      }
     }
+
+    try {
+      if (service === "sonarr") {
+        await client.deleteSeries(id);
+      } else {
+        await client.deleteMovie(id);
+      }
+    } catch (error) {
+      if (!isUpstreamNotFound(error)) throw error;
+      // Already gone is what was asked for. But one the arr couldn't name either
+      // leaves nothing to clear up by, so don't say it was deleted.
+      if (!identity) throw new ApiError(404, "not_found", "Title was not found in " + service);
+    }
+    queueRemoved = records.filter((record) => record.id !== undefined).length;
   } catch (error) {
-    // Already gone is what was asked for; still clear up below.
-    if (!isUpstreamNotFound(error)) throw error;
+    // The downloads have gone, and some files with them.
+    refreshAgain();
+    throw error;
   }
 
   if (identity) {
@@ -209,7 +219,7 @@ export async function cancelRequestedTitle(
     service,
     kind: service === "sonarr" ? "series" : "movie",
     id,
-    queueRemoved: records.filter((record) => record.id !== undefined).length,
+    queueRemoved,
   };
 }
 

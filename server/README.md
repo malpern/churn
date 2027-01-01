@@ -323,7 +323,7 @@ sign in with your password and enroll again.
 | `GET /api/library` | Jellyfin movies and series with backend-owned poster URLs and provider ids |
 | `GET /api/library/images/:itemId` | Poster proxy; no Jellyfin key reaches the browser |
 | `GET /api/library/requested` | Sonarr/Radarr library titles, including requested items not yet downloaded |
-| `DELETE /api/library/requested/:service/:id` | Remove matching qBittorrent torrents, cancel the title's queue items, delete it (and its files) from the arr, and refresh Jellyfin. A title the arr no longer has counts as deleted |
+| `DELETE /api/library/requested/:service/:id` | Remove matching qBittorrent torrents, cancel the title's queue items, delete it (and its files) from the arr, and refresh Jellyfin. A title that disappears meanwhile counts as deleted |
 | `DELETE /api/library/jellyfin/:itemId` | Delete a Jellyfin-only title and its files, or use the matching arr title when one is found |
 | `GET /api/library/movies/:source/:id` | Jellyfin/Radarr movie detail |
 | `GET /api/library/movies/:id/releases` | Progressive per-indexer Prowlarr movie search |
@@ -564,18 +564,17 @@ local arr catalog) and `/api/activity` (qBittorrent):
 
 Every card has a trash button. Sonarr/Radarr-backed cards call
 `DELETE /api/library/requested/:service/:id`, which removes queue records with
-`removeFromClient=true`, deletes the movie or series with `deleteFiles=true`,
-removes matching qBittorrent torrents the arr no longer knows about, and asks
-Jellyfin to refresh. Those torrents go last, so they survive a delete the arr
-refuses; the arr's own queued downloads and Jellyfin's copy have gone by then. A
+`removeFromClient=true`, deletes the movie or series with `deleteFiles=true`, and
+asks Jellyfin to refresh. Matching qBittorrent torrents go first, so nothing still
+has the files open when they are deleted. If the arr then refuses, the request
+fails and the title stays, without its download. A
 follow-up refresh catches scans that started midway through deletion.
 
 Jellyfin-only cards call `DELETE /api/library/jellyfin/:itemId`. Churn first
 looks for a Sonarr/Radarr title with the same provider id, or the same normalized
 title and compatible year. If exactly one matches, it uses the arr delete.
-Otherwise it deletes the Jellyfin item and its files, then removes matching
-qBittorrent torrents. If Jellyfin refuses, the request fails and the torrents stay;
-a copy that disappears during the delete counts as deleted. If the arr catalog cannot be checked, the Jellyfin delete
+Otherwise it removes matching qBittorrent torrents, then deletes the Jellyfin item
+and its files. If Jellyfin refuses, the request fails and the title stays; a copy that disappears during the delete counts as deleted. If the arr catalog cannot be checked, the Jellyfin delete
 is refused instead of risking an orphaned arr entry.
 
 The backend watches Sonarr/Radarr import history and qBittorrent for finished

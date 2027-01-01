@@ -419,6 +419,8 @@ describe("device pairing", () => {
   it.each([
     { name: "the phone approving it is removed", end: "removed" },
     { name: "its code runs out", end: "expired" },
+    { name: "the browser approving it signs out", end: "signed out" },
+    { name: "the phone that made its link is removed", end: "link" },
   ])("signs nothing in when $name while Jellyfin is answering", async ({ end }) => {
     const fake = installJellyfin();
     const realNow = Date.now;
@@ -429,19 +431,33 @@ describe("device pairing", () => {
     const cookie = await signIn(app);
     const phone = { authorization: `Bearer ${await pairFromDashboard(app, cookie, "Ada's iPhone", "phone")}` };
     const tv = await startPairing(app);
+    const link = (await app.inject({ method: "POST", url: "/api/tv/invites", headers: phone })).json() as { pass: string };
     const answer = globalThis.fetch;
     vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
       const response = await answer(input, init);
       if (String(input).endsWith("/Users/AuthenticateWithQuickConnect")) {
         if (end === "expired") later = 60 * 60_000;
+        else if (end === "signed out") app.sessionStore.destroy(decodeURIComponent(cookie.slice(cookie.indexOf("=") + 1)));
         else app.sessionStore.destroyDevice(app.sessionStore.listDevices()[0]!.deviceId);
       }
       return response;
     });
     try {
-      const refused = await app.inject({ method: "POST", url: `/api/tv/pair/${tv.code}/approve`, headers: phone });
+      const refused = await app.inject(end === "link"
+        ? {
+            method: "POST",
+            url: `/api/tv/pair/${tv.code}/use-invite`,
+            headers: { "x-churn-pair-token": tv.pollToken },
+            payload: { pass: link.pass },
+          }
+        : {
+            method: "POST",
+            url: `/api/tv/pair/${tv.code}/approve`,
+            headers: end === "signed out" ? { cookie } : phone,
+          });
       expect(refused.statusCode).toBe(404);
-      expect(app.sessionStore.listDevices().map((one) => one.deviceName)).toEqual(end === "removed" ? [] : ["Ada's iPhone"]);
+      const left = end === "removed" || end === "link" ? [] : ["Ada's iPhone"];
+      expect(app.sessionStore.listDevices().map((one) => one.deviceName)).toEqual(left);
       // The session Jellyfin had just made is ended too.
       expect(fake.loggedOut).toEqual(["device-token-for-QC2"]);
     } finally {
@@ -806,7 +822,10 @@ describe("devices for the rest of the household", () => {
     await app.close();
   });
 
-  it("signs nobody in when the person is removed while Jellyfin is answering", async () => {
+  it.each([
+    { name: "is removed", code: "person_not_found" },
+    { name: "gets a new PIN", code: "pairing_not_found" },
+  ])("signs nobody in when the person $name while Jellyfin is answering", async ({ name, code }) => {
     const fake = installJellyfin();
     const app = await buildServer(makeConfig());
     const head = await mac(app);
@@ -815,11 +834,14 @@ describe("devices for the rest of the household", () => {
     const answer = globalThis.fetch;
     vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
       const response = await answer(input, init);
-      if (String(input).endsWith("/Users/AuthenticateWithQuickConnect")) app.sessionStore.deleteProfile(sam.id);
+      if (String(input).endsWith("/Users/AuthenticateWithQuickConnect")) {
+        if (name === "is removed") app.sessionStore.deleteProfile(sam.id);
+        else app.sessionStore.setProfilePin(sam.id, "a-new-pin");
+      }
       return response;
     });
     const refused = await approve(app, head, phone.code, sam.id);
-    expect([refused.statusCode, refused.json().error.code]).toEqual([404, "person_not_found"]);
+    expect([refused.statusCode, refused.json().error.code]).toEqual([404, code]);
     expect(await collect(app, phone)).toEqual({ status: "pending" });
     expect(fake.loggedOut).toHaveLength(1);
     await app.close();
