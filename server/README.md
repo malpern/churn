@@ -563,10 +563,10 @@ local arr catalog) and `/api/activity` (qBittorrent):
   release search/request actions.
 
 Every card has a trash button. Sonarr/Radarr-backed cards call
-`DELETE /api/library/requested/:service/:id`, which removes matching qBittorrent
-torrents first so their files are closed, removes queue records with
+`DELETE /api/library/requested/:service/:id`, which removes queue records with
 `removeFromClient=true`, deletes the movie or series with `deleteFiles=true`,
-and asks Jellyfin to refresh. A follow-up refresh catches scans that started midway
+removes matching qBittorrent torrents the arr no longer knows about, and asks
+Jellyfin to refresh. Torrents go last, so a delete that fails doesn't cost the download. A follow-up refresh catches scans that started midway
 through deletion.
 
 Jellyfin-only cards call `DELETE /api/library/jellyfin/:itemId`. Churn first
@@ -612,7 +612,7 @@ running, so the episode list fills in without a manual reload.
 
 For shows tracked in Sonarr — including Jellyfin-backed shows — **Choose
 release** runs the progressive Prowlarr season search. The season chooser offers
-season packs and batches covering every episode, never single episodes. It opens on
+season packs and batches covering every aired episode, never single episodes. It opens on
 the first result and updates as each indexer finishes. Grabbing a single season
 saves to `Show/Season N`; a multi-season pack is sent to the show folder and
 Jellyfin groups its episodes by `SxxExx` names.
@@ -750,12 +750,8 @@ decode; the dashboard sends nothing and gets `web`. The rules live in
 
 `GET /api/meta` lists `playback-client-tvos` and `playback-client-android` when the server supports them.
 
-For an offline download, ask for the item with `download=1`. When the answer is an
-HLS stream, its `streamUrl` carries a `dl` token that lasts an hour and signs in
-reads under `/api/playback/`, because `AVAssetDownloadURLSession` sends no cookie
-on its first request. The server hides the token in its request log. Add
-`subtitles=none` to `hls.m3u8` to leave out the subtitle renditions, which that
-session cannot save.
+For an offline download, add `subtitles=none` to `hls.m3u8` to leave out the
+subtitle renditions, which `AVAssetDownloadURLSession` cannot save.
 
 ## Development
 
