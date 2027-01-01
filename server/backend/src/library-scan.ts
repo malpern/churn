@@ -1,6 +1,6 @@
 import { seasonRangeFromTitle } from "./activity.js";
 import type { AppConfig } from "./config.js";
-import { isDirectDownloadTorrent, isExecutableFilename, migrateDirectDownloadCategories, observeDownloads, returnSpace } from "./direct-grab.js";
+import { isDirectDownloadTorrent, isExecutableFilename, migrateDirectDownloadCategories, observeDownloads, ownerTagOf, returnSpace } from "./direct-grab.js";
 import {
   createDirectImporter,
   isImportedDirectDownload,
@@ -73,6 +73,13 @@ export interface LibraryScanWatcherOptions {
   getTorrentFiles?: (hash: string) => Promise<QbittorrentTorrentFile[]>;
   /** Removes a rejected torrent; `deleteFiles` also erases its payload. */
   removeTorrent?: (hash: string, deleteFiles: boolean) => Promise<void>;
+  /** Called after a direct torrent was removed for containing an executable. */
+  onRejected?: (rejection: {
+    hash: string;
+    name: string;
+    executable: string;
+    ownerTag?: string;
+  }) => void;
   onWarning?: (message: string) => void;
   /** Returns the imports that are not visible in Jellyfin yet. */
   resolve?: (imports: ImportEvent[]) => Promise<ImportEvent[]>;
@@ -430,9 +437,18 @@ export function createLibraryScanWatcher(
         continue;
       }
       inspectedDirect.set(hash, "removed");
+      const name = torrent.name ?? hash;
+      const executableName = executable.name ?? "";
       options.onWarning?.(
-        `Rejected direct download "${torrent.name ?? hash}": contains executable "${executable.name ?? ""}"`,
+        `Rejected direct download "${name}": contains executable "${executableName}"`,
       );
+      const ownerTag = ownerTagOf(torrent.tags);
+      options.onRejected?.({
+        hash,
+        name,
+        executable: executableName,
+        ...(ownerTag ? { ownerTag } : {}),
+      });
     }
 
     for (const hash of inspectedDirect.keys()) {

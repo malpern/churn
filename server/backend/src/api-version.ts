@@ -13,7 +13,7 @@
 export const API_VERSIONS: readonly number[] = [1];
 export const CURRENT_API_VERSION = API_VERSIONS[API_VERSIONS.length - 1]!;
 
-const VERSIONED_PATH = /^\/api\/v(\d+)(?=[/?]|$)/;
+const VERSIONED_PATH = /^\/api\/v(0|[1-9]\d*)(?=[/?]|$)/;
 
 /**
  * The URL Fastify should route: `/api/v1/library?x` becomes `/api/library?x`.

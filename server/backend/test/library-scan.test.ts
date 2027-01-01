@@ -88,6 +88,7 @@ function watcherFor(
     getTorrentFiles?: (hash: string) => Promise<QbittorrentTorrentFile[]>;
     removeTorrent?: (hash: string, deleteFiles: boolean) => Promise<void>;
     onWarning?: (message: string) => void;
+    onRejected?: (rejection: { hash: string; name: string; executable: string }) => void;
     resolveDirect?: (torrent: QbittorrentTorrent) => Promise<boolean>;
     recategorize?: (torrents: QbittorrentTorrent[]) => Promise<string[]>;
     recategorizeRetryMs?: number;
@@ -113,6 +114,7 @@ function watcherFor(
     getTorrentFiles,
     removeTorrent,
     onWarning: overrides.onWarning,
+    onRejected: overrides.onRejected,
     refresh,
     resolve,
     resolveDirect,
@@ -368,7 +370,7 @@ describe("library scan watcher", () => {
       name: "Avengers Doomsday 2026 1080p WEB h264-GRACE",
       progress: 0.5,
       has_metadata: false,
-      tags: "churn-direct,churn-movie-34,churn-request-1",
+      tags: "churn-direct,churn-movie-34,churn-request-1,churn-user-0123456789abcdef",
     };
     const getTorrentFiles = vi.fn(async () => [
       { name: "Avengers.Doomsday.2026.1080p.WEB.h264-GRACE.exe", size: 100 },
@@ -379,6 +381,12 @@ describe("library scan watcher", () => {
     const config = makeConfig();
     const holds = downloadHolds(config.stateDir);
     holds.reserve("alex", "churn-request-1", 300, 0, () => {});
+    const rejections: Array<{
+      hash: string;
+      name: string;
+      executable: string;
+      ownerTag?: string;
+    }> = [];
     const { watcher, refresh, resolveDirect } = watcherFor([], {
       config,
       now: () => nowMs,
@@ -386,6 +394,7 @@ describe("library scan watcher", () => {
       getTorrentFiles,
       removeTorrent,
       onWarning: (message) => warnings.push(message),
+      onRejected: (rejection) => rejections.push(rejection),
     });
 
     // No metadata yet: do not guess the file list.
@@ -408,6 +417,14 @@ describe("library scan watcher", () => {
     expect(warnings[0]).toContain(
       "Avengers.Doomsday.2026.1080p.WEB.h264-GRACE.exe",
     );
+    expect(rejections).toEqual([
+      {
+        hash: "malware-hash",
+        name: "Avengers Doomsday 2026 1080p WEB h264-GRACE",
+        executable: "Avengers.Doomsday.2026.1080p.WEB.h264-GRACE.exe",
+        ownerTag: "churn-user-0123456789abcdef",
+      },
+    ]);
   });
 
   it("defers a completed import until the file list is available and safe", async () => {

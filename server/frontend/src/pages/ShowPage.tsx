@@ -286,6 +286,7 @@ export function ShowPage({
                     scope="season"
                     seriesId={sonarrSeriesId}
                     seasonNumber={selectedSeason}
+                    episodeCount={episodes.length}
                     title={
                       seasonHasFile
                         ? `${missingEpisodes.length} ${

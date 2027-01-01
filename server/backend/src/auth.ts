@@ -301,6 +301,15 @@ export function requireAuth(request: FastifyRequest): AuthContext {
   return request.auth;
 }
 
+/** Managing an account needs a person at the dashboard, never a paired device. */
+export function requirePerson(request: FastifyRequest): AuthContext {
+  const auth = requireAuth(request);
+  if (auth.kind === "device") {
+    throw new ApiError(403, "forbidden", "Manage your account from the dashboard, not from a paired device");
+  }
+  return auth;
+}
+
 export function requireAdmin(request: FastifyRequest): AuthContext {
   const auth = requireAuth(request);
   // A paired TV never does admin work, even when an administrator paired it. The one
@@ -328,6 +337,41 @@ export function sessionCredential(request: {
   if (cookie) return { value: cookie, via: "cookie" };
   const match = /^Bearer\s+([A-Za-z0-9_-]{20,200})$/.exec(request.headers.authorization ?? "");
   return match?.[1] ? { value: match[1], via: "bearer" } : undefined;
+}
+
+export interface DownloadTokenStore {
+  mint(sessionToken: string): string;
+  resolve(token: string): string | undefined;
+}
+
+/**
+ * Short-lived tokens for HLS downloads. `AVAssetDownloadURLSession` does not
+ * send `churn_session` on its first playlist request, so `streamUrl` carries
+ * `dl=<token>` once; `hls.m3u8` exchanges it for the session cookie via
+ * `Set-Cookie`, which CoreMedia then sends on every segment and subtitle.
+ */
+export function createDownloadTokenStore(ttlMs = 60 * 60 * 1000): DownloadTokenStore {
+  const tokens = new Map<string, { sessionToken: string; expiresAt: number }>();
+  const resolve = (token: string): string | undefined => {
+    const entry = tokens.get(token);
+    if (!entry) return undefined;
+    if (entry.expiresAt <= Date.now()) {
+      tokens.delete(token);
+      return undefined;
+    }
+    return entry.sessionToken;
+  };
+  return {
+    mint(sessionToken) {
+      for (const [key] of tokens) {
+        if (resolve(key) === undefined) tokens.delete(key);
+      }
+      const token = randomBytes(24).toString("base64url");
+      tokens.set(token, { sessionToken, expiresAt: Date.now() + ttlMs });
+      return token;
+    },
+    resolve,
+  };
 }
 
 export function hashSessionId(cookieValue: string): string {

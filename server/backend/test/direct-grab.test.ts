@@ -22,6 +22,7 @@ import {
   boundTicket,
 } from "../src/import-permission.js";
 import { ApiError } from "../src/errors.js";
+import type { ReleaseBlacklist } from "../src/release-blacklist.js";
 import type { AuthUser } from "../src/auth.js";
 
 
@@ -230,6 +231,39 @@ describe("direct grab media tags", () => {
 		const client={...test.client,getTorrents:async()=>({} as never)};
 		await expect(grabTorrentDirect(config(),release,movie,{...timing,client})).rejects.toMatchObject({code:"queue_unavailable"});
 		expect(client.addTorrent).not.toHaveBeenCalled();
+  });
+
+  it("refuses a blacklisted release without touching qBittorrent", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const blacklist: ReleaseBlacklist = {
+      find: () => ({
+        infoHash: "abc123",
+        title: release.title,
+        executable: "setup.exe",
+        blockedAt: "2026-01-01T00:00:00Z",
+      }),
+      record: async () => {
+        throw new Error("not used");
+      },
+      list: () => [],
+    };
+
+    await expect(
+      grabTorrentDirect(
+        config(),
+        release,
+        {
+          kind: "movie",
+          arrId: 7,
+          title: "Dune",
+          year: 2021,
+          libraryPath: "/data/media/movies/Dune (2021)",
+        },
+        { blacklist },
+      ),
+    ).rejects.toMatchObject({ statusCode: 409, code: "release_blocked" });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("does not start the download when the quota rejects it", async () => {
