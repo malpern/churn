@@ -88,6 +88,7 @@ function watcherFor(
     getTorrentFiles?: (hash: string) => Promise<QbittorrentTorrentFile[]>;
     removeTorrent?: (hash: string, deleteFiles: boolean) => Promise<void>;
     onWarning?: (message: string) => void;
+    onExecutable?: (rejection: { hash: string; name: string; executable: string }) => void;
     onRejected?: (rejection: { hash: string; name: string; executable: string }) => void;
     resolveDirect?: (torrent: QbittorrentTorrent) => Promise<boolean>;
     recategorize?: (torrents: QbittorrentTorrent[]) => Promise<string[]>;
@@ -114,6 +115,7 @@ function watcherFor(
     getTorrentFiles,
     removeTorrent,
     onWarning: overrides.onWarning,
+    onExecutable: overrides.onExecutable,
     onRejected: overrides.onRejected,
     refresh,
     resolve,
@@ -457,6 +459,31 @@ describe("library scan watcher", () => {
     }
     expect(removeTorrent).toHaveBeenCalledTimes(2);
     expect(removeTorrent).toHaveBeenCalledWith("blocked", true);
+  });
+
+  it.each([
+    { name: "worked with its answer lost", lost: true },
+    { name: "failed", lost: false },
+  ])("blocks and reports a fake once when its removal $name", async ({ lost }) => {
+    let listed = [{ hash: "fake", name: "Fake", tags: "churn-direct", progress: 1 }];
+    const steps: string[] = [];
+    const { watcher, removeTorrent } = watcherFor([], {
+      getTorrents: async () => listed,
+      getTorrentFiles: async () => [{ name: "setup.exe" }],
+      onExecutable: ({ hash }) => steps.push(`block ${hash}`),
+      onRejected: ({ hash }) => steps.push(`report ${hash}`),
+    });
+    removeTorrent.mockImplementationOnce(async () => {
+      steps.push("remove");
+      if (lost) listed = [];
+      throw new Error("timeout");
+    });
+
+    await watcher.pollOnce();
+    expect(steps).toEqual(["block fake", "remove"]);
+    for (let i = 0; i < 2; i++) await watcher.pollOnce();
+    expect(steps.filter((step) => step === "report fake")).toHaveLength(1);
+    expect(removeTorrent).toHaveBeenCalledTimes(lost ? 1 : 2);
   });
 
   it.each(["",",churn-unverified",",churn-request-test"])("keeps a direct torrent that contains only media files: %s", async stage => {

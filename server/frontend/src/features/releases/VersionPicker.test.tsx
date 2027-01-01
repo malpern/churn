@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import type { CachedReleasesResponse, ReleaseGroup, ShowRelease } from "@/api/types";
+import type { CachedReleasesResponse, DiskShareSummary, ReleaseGroup, ShowRelease } from "@/api/types";
 import { VersionPicker, type VersionPickerProps } from "@/features/releases/VersionPicker";
 
 import { releaseSearchQueryKey, type ReleaseSearchTarget } from "./use-release-search";
@@ -41,6 +41,7 @@ function render(
   target: Extract<ReleaseSearchTarget, { kind: "series" }>,
   groups: ReleaseGroup[],
   props: Partial<VersionPickerProps> = {},
+  share?: Partial<DiskShareSummary>,
 ): string {
   const response: CachedReleasesResponse = {
     kind: "series-season",
@@ -57,6 +58,7 @@ function render(
   };
   const client = new QueryClient();
   client.setQueryData(releaseSearchQueryKey(target), response);
+  if (share) client.setQueryData(["disk-share"], share);
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
       <VersionPicker
@@ -127,5 +129,26 @@ describe("VersionPicker season results", () => {
     );
     expect(html).toContain(S05E18);
     expect(html).toContain("Download episode");
+  });
+
+  it("says why a version is blocked instead of asking to make room for it", () => {
+    const target = { kind: "series", seriesId: 7, seasonNumber: 5 } as const;
+    const full = { enabled: true, state: "ok", limitBytes: 10, usedBytes: 10 } as const;
+    const pack = release({ title: S05_PACK, seasonPack: true });
+    expect(render(target, [group(2, [pack])], {}, full)).toContain("Free up");
+    const html = render(
+      target, [group(2, [{ ...pack, canGrab: false, downloadDetail: "It has a virus." }])], {}, full,
+    );
+    expect(html).not.toContain("Free up");
+    expect(html).toContain("It has a virus.");
+    expect(html).toContain("Not available");
+    expect(html).not.toContain("Best match");
+    expect(html).not.toContain('role="alert"');
+  });
+
+  it("points to the single episodes when those are all a season search found", () => {
+    const target = { kind: "series", seriesId: 7, seasonNumber: 5 } as const;
+    expect(render(target, [group(2, [release()])])).toContain("No whole-season versions found.");
+    expect(render(target, [])).toContain("No versions found.");
   });
 });

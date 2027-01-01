@@ -392,7 +392,7 @@ describe("progressive Prowlarr release search", () => {
       }
       if (url.includes("/api/v1/search")) {
         return json([
-          cachedRelease("Dune.2021.1080p", 80, 1),
+          { ...cachedRelease("Dune.2021.1080p", 80, 1), infoHash: "a".repeat(40) },
           cachedRelease("Dune.2021.1080p.WEB", 10, 1),
         ]);
       }
@@ -412,7 +412,7 @@ describe("progressive Prowlarr release search", () => {
       stateDir: path.join(root, ".churn-state"),
     });
     await blacklist.record({
-      hash: "hash-1-Dune.2021.1080p",
+      hash: "a".repeat(40),
       name: "Dune.2021.1080p",
       executable: "Dune.2021.1080p/setup.exe",
     });

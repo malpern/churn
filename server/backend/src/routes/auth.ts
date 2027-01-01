@@ -9,6 +9,7 @@ import { Type } from "typebox";
 import type { AppConfig } from "../config.js";
 import {
   requireAuth,
+  requirePerson,
   SESSION_COOKIE_NAME,
   sessionCookieOptions,
   DEVICE_SESSION_TTL_MS,
@@ -285,11 +286,7 @@ export function registerAuthRoutes(
     },
   }, async (request, reply) => {
     reply.header("cache-control", "no-store");
-    const auth = requireAuth(request);
-    if (auth.kind === "device") {
-      // A paired TV watches; it never manages the account it was paired as.
-      throw new ApiError(403, "forbidden", "Change your password from the dashboard, not from a paired device");
-    }
+    const auth = requirePerson(request, "Change your password from the dashboard, not from a paired device");
     const profile = auth.profileId ? deps.store.getProfile(auth.profileId) : undefined;
     if (!profile) {
       throw new ApiError(403, "profile_required", "Sign in as a person to change your password");

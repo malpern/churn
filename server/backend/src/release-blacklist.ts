@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import { normalizeInfoHash } from "./upstream/qbittorrent.js";
+import { listingId, magnetTopic } from "./transfer-identity.js";
 
 export const RELEASE_BLACKLIST_VERSION = 1;
 export const RELEASE_BLACKLIST_FILENAME = "release-blacklist.json";
@@ -20,6 +20,10 @@ export interface ReleaseBlacklistEntry {
 
 export interface ReleaseBlacklistLookup {
   infoHash?: string;
+  /** Any of these may be a magnet link, which carries the hash itself. */
+  magnetUrl?: string;
+  downloadUrl?: string;
+  guid?: string;
   title?: string;
 }
 
@@ -34,8 +38,6 @@ export interface ReleaseBlacklist {
   /** Adds the release to memory before persisting; deduplicates as `find` matches. */
   record(input: ReleaseBlacklistInput): Promise<ReleaseBlacklistEntry>;
   list(): ReleaseBlacklistEntry[];
-  /** Reloads whichever entries appeared after the store was created. */
-  refresh?(): void;
 }
 
 export interface ReleaseBlacklistOptions {
@@ -47,6 +49,15 @@ export interface ReleaseBlacklistOptions {
 export function releaseTitleKey(value: string | undefined): string | undefined {
   const key = (value ?? "").toLowerCase().normalize("NFC").replace(/[^\p{L}\p{N}\p{M}]+/gu, "");
   return key.length >= MIN_TITLE_KEY_LENGTH ? key : undefined;
+}
+
+/** Every hash a listing gives, read as the download itself reads them. */
+function releaseIds(release: ReleaseBlacklistLookup): string[] {
+  const topics = [release.magnetUrl, release.downloadUrl, release.guid]
+    .map((url) => url?.trim() ?? "")
+    .filter((url) => /^magnet:/i.test(url) && URL.canParse(url))
+    .flatMap((url) => new URL(url).searchParams.getAll("xt").map(magnetTopic));
+  return [listingId(release.infoHash), ...topics].filter((id) => id !== undefined);
 }
 
 /** User-facing explanation shown in the picker and the dashboard notice. */
@@ -81,14 +92,16 @@ export function createReleaseBlacklistStore(
   }
 
   function find(release: ReleaseBlacklistLookup): ReleaseBlacklistEntry | undefined {
-    const hash = release.infoHash ? normalizeInfoHash(release.infoHash) : undefined;
+    const ids = releaseIds(release);
     const titleKey = releaseTitleKey(release.title);
     for (const entry of entries.values()) {
-      // A fake often copies the name of a good release, so the name only
-      // counts when one side has no hash to tell them apart.
-      if (hash && entry.infoHash) {
-        if (entry.infoHash === hash) return entry;
-        continue;
+      const blocked = entry.infoHash;
+      if (blocked) {
+        // qBittorrent names a v2 torrent by the first 40 characters of its hash.
+        if (ids.some((id) => id === blocked || id.slice(0, 40) === blocked)) return entry;
+        // A fake often copies the name of a good release, so the name only
+        // counts when there are no hashes of one kind to tell them apart.
+        if (ids.some((id) => id.length === blocked.length)) continue;
       }
       if (titleKey && entry.titleKey === titleKey) {
         return entry;
@@ -100,7 +113,7 @@ export function createReleaseBlacklistStore(
   return {
     find,
     async record(input) {
-      const hash = input.hash ? normalizeInfoHash(input.hash) : undefined;
+      const hash = listingId(input.hash);
       const titleKey = releaseTitleKey(input.name);
       const existing = find({ infoHash: hash, title: input.name });
       if (existing) {

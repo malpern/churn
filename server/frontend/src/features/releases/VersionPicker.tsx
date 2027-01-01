@@ -228,7 +228,7 @@ function VersionPickerCard({
     !collapsed &&
     !search.grabbing &&
     !versionsRevealed &&
-    wantedRelease !== undefined &&
+    wantedRelease?.canGrab === true &&
     shareShortfall(shareSummary, wantedRelease.sizeBytes) > 0;
 
   // A refusal quotes the free space at that moment; deleting makes it wrong.
@@ -302,8 +302,12 @@ function VersionPickerCard({
 
           {noResults ? (
             <PickerMessage
-              title="No versions found."
-              detail="Sources sometimes miss older or less common titles. Try again later."
+              title={rawGroups.length > 0 ? "No whole-season versions found." : "No versions found."}
+              detail={
+                rawGroups.length > 0
+                  ? "There are versions of single episodes. Pick episodes one at a time instead."
+                  : "Sources sometimes miss older or less common titles. Try again later."
+              }
             />
           ) : null}
 
@@ -406,7 +410,9 @@ function VersionPickerCard({
                   <div className="flex flex-wrap items-center gap-3 rounded-lg border border-primary/45 bg-secondary/60 p-4.5 sm:p-5">
                     <div key={`${selectedGroup?.tier}-${sort}`} className="motion-release-match flex min-w-0 flex-[999_1_360px] flex-col gap-2">
                       <span className="text-xs font-semibold tracking-wide text-primary uppercase">
-                        {sort === "seeders" ? "Most seeders" : "Best match"}
+                        {!bestRelease.canGrab
+                          ? "Not available"
+                          : sort === "seeders" ? "Most seeders" : "Best match"}
                       </span>
                       <ReleaseName release={bestRelease} className="text-base font-medium" />
                       <ReleaseMeta release={bestRelease} />
@@ -419,7 +425,7 @@ function VersionPickerCard({
                         }
                       />
                       {!bestRelease.canGrab && bestRelease.downloadDetail ? (
-                        <p className="text-sm text-destructive" role="alert">
+                        <p className="text-sm text-destructive">
                           {bestRelease.downloadDetail}
                         </p>
                       ) : null}
@@ -479,7 +485,7 @@ function VersionPickerCard({
                           <ReleaseName release={release} className="text-sm font-medium" />
                           <PlaybackNote release={release} warningsOnly className="mt-1" />
                           {!release.canGrab && release.downloadDetail ? (
-                            <p className="mt-1 text-sm text-destructive" role="alert">
+                            <p className="mt-1 text-sm text-destructive">
                               {release.downloadDetail}
                             </p>
                           ) : null}

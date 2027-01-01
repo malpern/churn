@@ -496,8 +496,8 @@ player shows the new progress.
 
 For shows tracked in Sonarr — including Jellyfin-backed shows — **Choose
 release** runs the progressive Prowlarr season search. The whole-season picker
-only offers season packs (or batches covering every episode that has aired),
-never single episodes. The chooser opens on the first result and updates as
+only offers season packs (or batches covering every episode that has aired).
+The chooser opens on the first result and updates as
 each indexer finishes; the progress line says how many indexers are still
 running. Grabbing a release closes the chooser and stays
 on the current season; while its download is active, **Choose release** is

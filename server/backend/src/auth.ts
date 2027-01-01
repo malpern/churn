@@ -302,10 +302,13 @@ export function requireAuth(request: FastifyRequest): AuthContext {
 }
 
 /** Managing an account needs a person at the dashboard, never a paired device. */
-export function requirePerson(request: FastifyRequest): AuthContext {
+export function requirePerson(
+  request: FastifyRequest,
+  refusal = "Manage your account from the dashboard, not from a paired device",
+): AuthContext {
   const auth = requireAuth(request);
   if (auth.kind === "device") {
-    throw new ApiError(403, "forbidden", "Manage your account from the dashboard, not from a paired device");
+    throw new ApiError(403, "forbidden", refusal);
   }
   return auth;
 }

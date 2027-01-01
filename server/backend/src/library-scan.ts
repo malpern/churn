@@ -62,6 +62,14 @@ export interface ImportEvent {
   title?: string;
 }
 
+/** A direct download found to contain an executable. */
+export interface RejectedDownload {
+  hash: string;
+  name: string;
+  executable: string;
+  ownerTag?: string;
+}
+
 export interface LibraryScanWatcherOptions {
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -73,13 +81,10 @@ export interface LibraryScanWatcherOptions {
   getTorrentFiles?: (hash: string) => Promise<QbittorrentTorrentFile[]>;
   /** Removes a rejected torrent; `deleteFiles` also erases its payload. */
   removeTorrent?: (hash: string, deleteFiles: boolean) => Promise<void>;
-  /** Called after a direct torrent was removed for containing an executable. */
-  onRejected?: (rejection: {
-    hash: string;
-    name: string;
-    executable: string;
-    ownerTag?: string;
-  }) => void;
+  /** Called before a torrent with an executable is removed, and again if removal is retried. */
+  onExecutable?: (rejection: RejectedDownload) => void;
+  /** Called once it is gone. */
+  onRejected?: (rejection: RejectedDownload) => void;
   onWarning?: (message: string) => void;
   /** Returns the imports that are not visible in Jellyfin yet. */
   resolve?: (imports: ImportEvent[]) => Promise<ImportEvent[]>;
@@ -202,6 +207,8 @@ export function createLibraryScanWatcher(
   const finishedDirect = new Map<string, number>();
   // qBittorrent may list a removed torrent for another poll. Never import it.
   const inspectedDirect = new Map<string, "safe" | "removed">();
+  /** Found with an executable and not yet known to be gone. */
+  const removing = new Map<string, { torrent: QbittorrentTorrent; rejection: RejectedDownload }>();
   let timer: NodeJS.Timeout | undefined;
   let polling = false;
 
@@ -387,6 +394,22 @@ export function createLibraryScanWatcher(
     }
   }
 
+  function finishRemoval(hash: string): void {
+    const found = removing.get(hash);
+    if (!found) return;
+    removing.delete(hash);
+    const { torrent, rejection } = found;
+    try {
+      returnSpace(config.stateDir, torrent);
+    } catch {
+      // The holds database may be busy; held space comes back within a day.
+    }
+    options.onWarning?.(
+      `Rejected direct download "${rejection.name}": contains executable "${rejection.executable}"`,
+    );
+    options.onRejected?.(rejection);
+  }
+
   /** Remove churn-direct torrents whose file list contains an executable. */
   async function rejectExecutableTorrents(
     torrents: QbittorrentTorrent[],
@@ -429,28 +452,29 @@ export function createLibraryScanWatcher(
       }
 
       rejected.add(hash);
+      const ownerTag = ownerTagOf(torrent.tags);
+      const rejection: RejectedDownload = {
+        hash,
+        name: torrent.name ?? hash,
+        executable: executable.name ?? "",
+        ...(ownerTag ? { ownerTag } : {}),
+      };
+      removing.set(hash, { torrent, rejection });
+      options.onExecutable?.(rejection);
       try {
         await removeTorrent(hash, true);
-        returnSpace(config.stateDir, torrent);
       } catch {
-        // Retry next poll so the payload does not stay in the media folder.
+        // It may have worked with its answer lost: the next listing shows which.
+        // If it is still there it is removed again, so the payload does not stay.
         continue;
       }
       inspectedDirect.set(hash, "removed");
-      const name = torrent.name ?? hash;
-      const executableName = executable.name ?? "";
-      options.onWarning?.(
-        `Rejected direct download "${name}": contains executable "${executableName}"`,
-      );
-      const ownerTag = ownerTagOf(torrent.tags);
-      options.onRejected?.({
-        hash,
-        name,
-        executable: executableName,
-        ...(ownerTag ? { ownerTag } : {}),
-      });
+      finishRemoval(hash);
     }
 
+    for (const hash of [...removing.keys()]) {
+      if (!present.has(hash)) finishRemoval(hash);
+    }
     for (const hash of inspectedDirect.keys()) {
       if (!present.has(hash)) {
         inspectedDirect.delete(hash);

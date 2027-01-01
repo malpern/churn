@@ -6,6 +6,7 @@ import {
   createLoginThrottle,
   isDeviceKind,
   requireAuth,
+  requirePerson,
   sessionExpiresAt,
   type AuthContext,
   type ProfileRecord,
@@ -180,7 +181,7 @@ export function registerPairingRoutes(
     "/api/tv/pair/:code/details",
     async (request, reply): Promise<PairingDetailsResponse> => {
       reply.header("cache-control", "no-store");
-      requirePerson(request);
+      requirePerson(request, DEVICES_REFUSAL);
       const pairing = findPairing(deps.pairings, request.params.code);
       return {
         code: pairing.code,
@@ -384,7 +385,7 @@ export function registerPairingRoutes(
 
   app.get("/api/tv/devices", async (request, reply): Promise<PairedDevicesResponse> => {
     reply.header("cache-control", "no-store");
-    const auth = requirePerson(request);
+    const auth = requirePerson(request, DEVICES_REFUSAL);
     const devices = deps.store
       .listDevices()
       .filter((record) => auth.user.isAdmin || record.user.id === auth.user.id)
@@ -394,7 +395,7 @@ export function registerPairingRoutes(
 
   app.delete<{ Params: { id: string } }>("/api/tv/devices/:id", async (request, reply) => {
     reply.header("cache-control", "no-store");
-    const auth = requirePerson(request);
+    const auth = requirePerson(request, DEVICES_REFUSAL);
     const target = deps.store.listDevices().find((record) => record.deviceId === request.params.id);
     if (!target || (!auth.user.isAdmin && target.user.id !== auth.user.id)) {
       throw new ApiError(404, "device_not_found", "No such paired device");
@@ -441,13 +442,7 @@ function devicePerson(person: ProfileRecord): DevicePerson {
 }
 
 /** Paired devices are listed and revoked by people, never by a paired device. */
-function requirePerson(request: FastifyRequest): AuthContext {
-  const auth = requireAuth(request);
-  if (auth.kind === "device") {
-    throw new ApiError(403, "forbidden", "Pair and manage devices from the dashboard, not from a paired device");
-  }
-  return auth;
-}
+const DEVICES_REFUSAL = "Pair and manage devices from the dashboard, not from a paired device";
 
 function findPairing(pairings: PairingStore, code: string): Pairing {
   const pairing = isPairingCode(code) ? pairings.get(code) : undefined;
