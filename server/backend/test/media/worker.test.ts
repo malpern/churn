@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { ProbeResult } from "../../src/media/plan.js";
 import type { RemuxResult } from "../../src/media/remux.js";
-import { PLAN_VERSION, runMediaPass, type LibraryFile, type MediaState, type MediaWorkerDeps } from "../../src/media/worker.js";
+import { DEFAULT_MIN_AGE_MS, PLAN_VERSION, restAfterPass, runMediaPass, type LibraryFile, type MediaState, type MediaWorkerDeps } from "../../src/media/worker.js";
 
 const NOW = Date.parse("2026-12-06T12:00:00Z");
 const HOUR = 60 * 60_000;
@@ -67,6 +67,36 @@ function fake(options: {
 const empty: MediaState = { files: {} };
 
 describe("media worker pass", () => {
+  it("says what is waiting and what it leaves before it starts repackaging", async () => {
+    const recent = EPISODE.replace("E01", "E02");
+    const run = fake({ files: [file(EPISODE), file(MOVIE), file(READY), file(AV1), file(recent, 60_000)] });
+    const reports: Array<{ pending: string[]; left: string[]; remuxed: number }> = [];
+    const reportPending = async (pending: string[], left: string[]) =>
+      void reports.push({ pending, left, remuxed: run.remuxed.length });
+    await runMediaPass(empty, { ...run.deps, reportPending });
+    expect(reports).toEqual([
+      { pending: [EPISODE, MOVIE, recent], left: [READY, AV1], remuxed: 0 },
+    ]);
+  });
+
+  it("goes straight on after a file, and rests when there is nothing to do", async () => {
+    const interval = 5 * 60_000;
+    const busy = await runMediaPass(empty, fake({ files: [file(EPISODE), file(MOVIE)] }).deps);
+    expect(restAfterPass(busy, new Set(), NOW, interval)).toBe(0);
+    const idle = await runMediaPass(empty, fake({ files: [file(READY)] }).deps);
+    expect(restAfterPass(idle, new Set(), NOW, interval)).toBe(interval);
+  });
+
+  it("looks at a new file as soon as it is old enough", async () => {
+    const almost = fake({ files: [file(EPISODE, DEFAULT_MIN_AGE_MS - 90_000), file(MOVIE, 60_000)] });
+    expect(restAfterPass(await runMediaPass(empty, almost.deps), new Set(), NOW, 5 * 60_000)).toBe(90_000);
+  });
+
+  it("rests when the same file comes round again", async () => {
+    const result = await runMediaPass(empty, fake({ files: [file(MOVIE)] }).deps);
+    expect(restAfterPass(result, new Set(result.converted), NOW, 5 * 60_000)).toBe(5 * 60_000);
+  });
+
   it("repackages one file per pass, announces it, and records the rest", async () => {
     const run = fake({ files: [file(EPISODE), file(MOVIE), file(READY), file(AV1)] });
     const result = await runMediaPass(empty, run.deps);

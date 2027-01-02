@@ -149,6 +149,7 @@ export interface JellyfinMediaStream {
 export interface JellyfinMediaSource {
   Id?: string;
   Name?: string;
+  Path?: string;
   Container?: string;
   Bitrate?: number;
   SupportsDirectPlay?: boolean;

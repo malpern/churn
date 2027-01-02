@@ -3317,6 +3317,11 @@ export interface components {
             directPlay: boolean;
             /** @enum {string} */
             playbackMethod: "direct" | "hls";
+            /**
+             * @description Churn will soon repackage this file so it can be sent whole. It can be watched now; wait to save a copy.
+             * @enum {boolean}
+             */
+            gettingReady?: true;
             /** @enum {string} */
             quality: "max" | "high" | "medium" | "low";
             /** @description Selectable presets for this source; always contains `max`. */

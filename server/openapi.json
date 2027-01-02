@@ -3702,6 +3702,13 @@
               "hls"
             ]
           },
+          "gettingReady": {
+            "type": "boolean",
+            "description": "Churn will soon repackage this file so it can be sent whole. It can be watched now; wait to save a copy.",
+            "enum": [
+              true
+            ]
+          },
           "quality": {
             "type": "string",
             "enum": [

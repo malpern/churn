@@ -28,6 +28,7 @@ import {
   type PlaybackTracks,
 } from "../playback.js";
 import type { IntroDbService } from "../introdb-warm.js";
+import { createPendingMediaLookup } from "../media/pending.js";
 import { createNextEpisodeLookup } from "../next-episode.js";
 import {
   ErrorResponse,
@@ -157,6 +158,7 @@ export function registerPlaybackRoutes(
   const seriesIdsCache = new Map<string, SeriesIds & { fetchedAt: number }>();
   const getSeriesEpisodes = createNextEpisodeLookup();
   const receipts = new ReceiptStore();
+  const mediaPending = createPendingMediaLookup(config.stateDir);
   app.addHook("onClose", async () => { await receipts.close(); });
   api.get(
     "/api/playback/items/:itemId",
@@ -254,6 +256,12 @@ export function registerPlaybackRoutes(
           "playback_item_not_found",
           "Item is not a playable movie or episode",
         );
+      }
+
+      // Only a file sent unconverted but in pieces gains from waiting.
+      const file = picked.source?.Path;
+      if (!directPlay && appliedQuality === "max" && playbackClient !== "web" && file && mediaPending(file)) {
+        mapped.gettingReady = true;
       }
 
       const episodeContext =
