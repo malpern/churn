@@ -124,6 +124,27 @@ describe("media worker pass", () => {
     expect(result.state.files).toEqual({});
   });
 
+  it("leaves a file that someone starts while the others are being read", async () => {
+    const run = fake({ files: [file(EPISODE), file(MOVIE)] });
+    let asked = 0;
+    const playingPaths = async () => (asked++ === 0 ? [] : [EPISODE]);
+    const result = await runMediaPass(empty, { ...run.deps, playingPaths });
+    expect(run.remuxed).toEqual([MOVIE]);
+    expect(result.waiting.playing).toBe(1);
+  });
+
+  it("replaces nothing when it can no longer ask what is playing", async () => {
+    const run = fake({ files: [file(EPISODE), file(READY)] });
+    let asked = 0;
+    const playingPaths = async () => {
+      if (asked++ === 0) return [];
+      throw new Error("busy");
+    };
+    const result = await runMediaPass(empty, { ...run.deps, playingPaths });
+    expect(run.remuxed).toEqual([]);
+    expect(Object.keys(result.state.files)).toEqual([READY]);
+  });
+
   it("does not probe a file again until it changes", async () => {
     const first = fake({ files: [file(READY), file(AV1)] });
     const { state } = await runMediaPass(empty, first.deps);

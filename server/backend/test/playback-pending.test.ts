@@ -28,7 +28,7 @@ const repackaged = { ...arrived, Path: FILE.replace(".mkv", ".mp4"), Container: 
 describe("an item the media worker is about to repackage", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  async function ask(source: typeof arrived, query: string, pending: string[] | undefined) {
+  async function ask(source: Partial<typeof arrived>, query: string, pending: string[] | undefined) {
     const dir = mkdtempSync(path.join(tmpdir(), "churn-playback-pending-"));
     if (pending) {
       const now = Date.now();
@@ -37,7 +37,13 @@ describe("an item the media worker is about to repackage", () => {
     vi.stubGlobal("fetch", async (input: string | URL | Request) => {
       const answer = String(input).includes("/PlaybackInfo?")
         ? { PlaySessionId: "session-1", MediaSources: [source] }
-        : { Id: "item-1", Name: "Example", Type: "Movie", RunTimeTicks: 7_200_000_000 };
+        : {
+            Id: "item-1",
+            Name: "Example",
+            Type: "Movie",
+            RunTimeTicks: 7_200_000_000,
+            ...(String(input).includes("Path") ? { Path: FILE } : {}),
+          };
       return new Response(JSON.stringify(answer), { headers: { "content-type": "application/json" } });
     });
     const app = await buildServer(
@@ -45,7 +51,7 @@ describe("an item the media worker is about to repackage", () => {
         serverDir: dir,
         readDotEnv: false,
         detectLan: () => undefined,
-        env: { CHURN_STATE_DIR: dir, JELLYFIN_URL: "http://jellyfin.test:8096" },
+        env: { CHURN_STATE_DIR: dir, JELLYFIN_API_KEY: "key", JELLYFIN_URL: "http://jellyfin.test:8096" },
       }),
     );
     try {
@@ -69,6 +75,11 @@ describe("an item the media worker is about to repackage", () => {
   it("says so to an Apple device, and can still be watched", async () => {
     const item = await ask(arrived, "client=tvos&quality=medium", [FILE]);
     expect(item).toMatchObject({ playbackMethod: "hls", gettingReady: true });
+  });
+
+  it("finds the file when Jellyfin keeps its path from this person", async () => {
+    const { Path: _, ...hidden } = arrived;
+    expect(await ask(hidden, "client=tvos", [FILE])).toHaveProperty("gettingReady", true);
   });
 
   it("says nothing once it can be sent whole, or when no worker runs", async () => {

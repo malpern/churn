@@ -159,6 +159,16 @@ export function registerPlaybackRoutes(
   const getSeriesEpisodes = createNextEpisodeLookup();
   const receipts = new ReceiptStore();
   const mediaPending = createPendingMediaLookup(config.stateDir);
+  /** Jellyfin may keep a file's path from people who aren't its administrators. */
+  const filePath = async (itemId: string): Promise<string | undefined> => {
+    try {
+      const jellyfin = createJellyfinClient(config.services.jellyfin, config.requestTimeoutMs);
+      return (await jellyfin.getItem(itemId, undefined, ["Path"])).Path;
+    } catch {
+      // Without it the app saves a copy now, as it always did.
+      return undefined;
+    }
+  };
   app.addHook("onClose", async () => { await receipts.close(); });
   api.get(
     "/api/playback/items/:itemId",
@@ -259,9 +269,11 @@ export function registerPlaybackRoutes(
       }
 
       // Only a file sent unconverted but in pieces gains from waiting.
-      const file = picked.source?.Path;
-      if (!directPlay && appliedQuality === "max" && playbackClient !== "web" && file && mediaPending(file)) {
-        mapped.gettingReady = true;
+      if (!directPlay && appliedQuality === "max" && playbackClient !== "web") {
+        const file = picked.source?.Path ?? (await filePath(itemId));
+        if (file && mediaPending(file)) {
+          mapped.gettingReady = true;
+        }
       }
 
       const episodeContext =

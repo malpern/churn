@@ -9,6 +9,7 @@ import {
   createMediaStateStore,
   listVideoFiles,
   removeLeftoverParts,
+  waitForLibraryScan,
 } from "../../src/media/runtime.js";
 
 const dirs: string[] = [];
@@ -82,5 +83,22 @@ describe("media runtime", () => {
       "jellyfin",
       "jellyfin",
     ]);
+  });
+
+  it("waits for Jellyfin's scan to end, but not for ever", async () => {
+    let slept = 0;
+    const sleep = async (ms: number) => void (slept += ms);
+    const answers = [true, true, false];
+    await waitForLibraryScan(async () => answers.shift() ?? false, sleep);
+    expect(answers).toEqual([]);
+    expect(slept).toBe(6_000);
+
+    slept = 0;
+    await waitForLibraryScan(async () => true, sleep);
+    expect(slept).toBe(5 * 60_000);
+
+    slept = 0;
+    await waitForLibraryScan(async () => Promise.reject(new Error("down")), sleep);
+    expect(slept).toBe(2_000);
   });
 });

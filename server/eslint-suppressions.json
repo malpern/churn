@@ -67,9 +67,6 @@
   "backend/src/media-worker.ts": {
     "@typescript-eslint/no-misused-promises": {
       "count": 1
-    },
-    "churn/no-silent-failure": {
-      "count": 1
     }
   },
   "backend/src/media/ffmpeg.ts": {

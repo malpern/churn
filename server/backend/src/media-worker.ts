@@ -19,6 +19,7 @@ import {
   createMediaStateStore,
   listVideoFiles,
   removeLeftoverParts,
+  waitForLibraryScan,
 } from "./media/runtime.js";
 import { restAfterPass, runMediaPass } from "./media/worker.js";
 import { createJellyfinClient } from "./upstream/jellyfin.js";
@@ -38,6 +39,7 @@ const intervalMs = Number(process.env.MEDIA_WORKER_INTERVAL_MS) || DEFAULT_INTER
 const dryRun = process.env.MEDIA_WORKER_DRY_RUN === "1";
 const timeoutMs = config.requestTimeoutMs;
 
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const log = (message: string) => console.log(`${new Date().toISOString()} ${message}`);
 const jellyfin = createJellyfinClient(config.services.jellyfin, timeoutMs);
 const sonarr = createArrClient("sonarr", config.services.sonarr, timeoutMs);
@@ -65,7 +67,8 @@ async function pass(dovi: boolean): Promise<number> {
         const torrents = await qbittorrent.getTorrents();
         return torrents.map((torrent) => torrent.content_path ?? "").filter(Boolean);
       },
-      playingPaths: () => jellyfin.listPlayingPaths().catch(() => []),
+      // Nor is replacing a file someone may be watching.
+      playingPaths: () => jellyfin.listPlayingPaths(),
       probe: (file) => probeFile(file),
       remux: dryRun
         ? async () => ({ ok: false, problems: ["dry run"] })
@@ -86,6 +89,7 @@ async function pass(dovi: boolean): Promise<number> {
           refreshJellyfin: () => jellyfin.refreshLibrary(),
         });
         log(`media: ${before} -> ${after} (${owner} rescanned, Jellyfin refreshing)`);
+        await waitForLibraryScan(() => jellyfin.isScanningLibrary(), sleep);
       },
       now: () => Date.now(),
       log,

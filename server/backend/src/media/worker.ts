@@ -204,6 +204,21 @@ export async function runMediaPass(
       // Left unrecorded, so the next pass picks up the rest.
       break;
     }
+    // Reading the files above may have taken minutes: ask again.
+    try {
+      const [seedingNow, playingNow] = await Promise.all([deps.seedingPaths(), deps.playingPaths()]);
+      if (isSeedingFrom(file.path, seedingNow)) {
+        waiting.seeding += 1;
+        continue;
+      }
+      if (playingNow.some((playingFile) => path.normalize(playingFile) === path.normalize(file.path))) {
+        waiting.playing += 1;
+        continue;
+      }
+    } catch (error) {
+      deps.log(`media: could not ask what is in use: ${errorText(error)}`);
+      break;
+    }
     deps.log(`media: repackaging ${file.path} (${plan.reasons.join("; ")})`);
     const result = await deps.remux(file.path, plan);
     if (!result.ok) {

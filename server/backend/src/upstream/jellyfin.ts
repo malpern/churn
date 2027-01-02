@@ -825,6 +825,19 @@ export function createJellyfinClient(
       await postNoContent(`${config.url}/Library/Refresh`, {});
     },
 
+    async isScanningLibrary(): Promise<boolean> {
+      if (!token) {
+        throw new UpstreamError("jellyfin", "unauthorized", "Jellyfin API key is not configured");
+      }
+      const tasks = await fetchJson<Array<{ Key?: string; State?: string }>>(
+        "jellyfin",
+        `${config.url}/ScheduledTasks`,
+        { timeoutMs, headers: authHeaders() },
+      );
+      const scan = tasks.find((task) => task.Key === "RefreshLibrary");
+      return scan?.State !== undefined && scan.State !== "Idle";
+    },
+
     /** Delete a movie/series from the Jellyfin library and its filesystem. */
     async deleteItem(itemId: string): Promise<void> {
       if (!token) {
