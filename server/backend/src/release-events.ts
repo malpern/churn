@@ -9,8 +9,11 @@ export interface ReleaseEventStore {
   recordBlocked(
     event: Omit<BlockedDownloadEvent, "id" | "at"> & { ownerTag?: string },
   ): BlockedDownloadEvent;
-  /** The last day's, newest first, capped at `limit`; only events for `ownerTag` when given. */
-  listBlocked(limit?: number, ownerTag?: string): BlockedDownloadEvent[];
+  /**
+   * The last day's, newest first, capped at `limit`; only events for `ownerTag`
+   * when given, and with `unowned` those nobody is known to have asked for.
+   */
+  listBlocked(limit?: number, ownerTag?: string, unowned?: boolean): BlockedDownloadEvent[];
 }
 
 type StoredBlockedEvent = BlockedDownloadEvent & { ownerTag?: string };
@@ -58,10 +61,10 @@ export function createReleaseEventStore(maxEntries = 20, now = Date.now): Releas
       }
       return publicBlockedEvent(entry);
     },
-    listBlocked(limit = maxEntries, ownerTag) {
+    listBlocked(limit = maxEntries, ownerTag, unowned = false) {
       return blockedEvents
         .filter((event) => now() - Date.parse(event.at) < BLOCKED_NOTICE_MS)
-        .filter((event) => ownerTag === undefined || event.ownerTag === ownerTag)
+        .filter((event) => ownerTag === undefined || event.ownerTag === ownerTag || (unowned && !event.ownerTag))
         .slice(0, limit)
         .map(publicBlockedEvent);
     },

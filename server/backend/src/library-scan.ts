@@ -211,7 +211,7 @@ export function createLibraryScanWatcher(
   // qBittorrent may list a removed torrent for another poll. Never import it.
   const inspectedDirect = new Map<string, "safe" | "removed">();
   /** Found with an executable and not yet known to be gone. */
-  const removing = new Map<string, { torrent: QbittorrentTorrent; rejection: RejectedDownload }>();
+  const removing = new Map<string, { torrent: QbittorrentTorrent; rejection: RejectedDownload; missing: boolean }>();
   let timer: NodeJS.Timeout | undefined;
   let polling = false;
 
@@ -464,7 +464,7 @@ export function createLibraryScanWatcher(
         executable: executable.name ?? "",
         ...(ownerTag ? { ownerTag } : {}),
       };
-      removing.set(hash, { torrent, rejection });
+      removing.set(hash, { torrent, rejection, missing: false });
       options.onExecutable?.(rejection);
       try {
         await removeTorrent(hash, true);
@@ -477,8 +477,15 @@ export function createLibraryScanWatcher(
       finishRemoval(hash);
     }
 
-    for (const hash of [...removing.keys()]) {
-      if (!present.has(hash)) finishRemoval(hash);
+    for (const [hash, found] of [...removing]) {
+      if (present.has(hash)) {
+        found.missing = false;
+      } else if (found.missing) {
+        finishRemoval(hash);
+      } else {
+        // A restarting qBittorrent can list nothing for a moment; look once more.
+        found.missing = true;
+      }
     }
     for (const hash of inspectedDirect.keys()) {
       if (!present.has(hash)) {
