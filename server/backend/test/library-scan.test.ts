@@ -504,6 +504,27 @@ describe("library scan watcher", () => {
     expect(removeTorrent).toHaveBeenCalledTimes(lost ? 1 : 2);
   });
 
+  it("doesn't report a fake as gone for one empty listing", async () => {
+    const fake = { hash: "fake", name: "Fake", tags: "churn-direct", progress: 1 };
+    const listings = [[fake], [], [fake], []];
+    const onRejected = vi.fn();
+    const { watcher, removeTorrent } = watcherFor([], {
+      getTorrents: async () => listings.shift() ?? [],
+      getTorrentFiles: async () => [{ name: "setup.exe" }],
+      onRejected,
+    });
+    removeTorrent.mockRejectedValueOnce(new Error("restarting"));
+    await watcher.pollOnce();
+    await watcher.pollOnce();
+    expect(onRejected).not.toHaveBeenCalled();
+    // Still there after all: it is removed again, and that is what gets reported.
+    await watcher.pollOnce();
+    expect(removeTorrent).toHaveBeenCalledTimes(2);
+    await watcher.pollOnce();
+    await watcher.pollOnce();
+    expect(onRejected).toHaveBeenCalledTimes(1);
+  });
+
   it.each(["",",churn-unverified",",churn-request-test"])("keeps a direct torrent that contains only media files: %s", async stage => {
     const nowMs = 1_000_000_000_000;
     const torrent = {

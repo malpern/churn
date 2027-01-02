@@ -21,6 +21,15 @@ describe("release event store", () => {
     expect(alice[0]).not.toHaveProperty("ownerTag");
   });
 
+  it("returns one with no owner only when asked to", () => {
+    const store = createReleaseEventStore();
+    store.recordBlocked({ name: "Nobody.Movie", executable: "setup.exe" });
+    store.recordBlocked({ name: "Bob.Movie", executable: "setup.exe", ownerTag: "bob" });
+
+    expect(store.listBlocked(5, "alice")).toEqual([]);
+    expect(store.listBlocked(5, "alice", true).map((event) => event.name)).toEqual(["Nobody.Movie"]);
+  });
+
   it("stops telling about a blocked download after a day", () => {
     let now = Date.parse("2026-01-01T00:00:00Z");
     const store = createReleaseEventStore(20, () => now);

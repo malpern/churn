@@ -30,7 +30,8 @@ export function registerActivityRoutes(
     return {
       ...response,
       repicks: events?.list(5) ?? [],
-      blocked: events?.listBlocked(5, mediaOwnerTag(auth.user.id)) ?? [],
+      // Someone has to hear of one with no person attached: the administrators.
+      blocked: events?.listBlocked(5, mediaOwnerTag(auth.user.id), auth.user.isAdmin) ?? [],
     };
   });
 }
