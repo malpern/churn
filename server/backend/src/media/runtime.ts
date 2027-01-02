@@ -125,3 +125,30 @@ export async function announceReplacement(file: string, owners: LibraryOwners): 
   await owners.refreshJellyfin();
   return owner;
 }
+
+const SCAN_CHECK_MS = 2_000;
+const SCAN_LIMIT_MS = 5 * 60_000;
+
+/**
+ * Waits for Jellyfin to finish reading the library. Asking it to refresh again
+ * stops a scan that is running, so going straight on to the next file could
+ * leave the last one pointing at a file that is gone. Gives up after a while,
+ * or when Jellyfin can't say.
+ */
+export async function waitForLibraryScan(
+  isScanning: () => Promise<boolean>,
+  sleep: (ms: number) => Promise<void>,
+): Promise<void> {
+  for (let waited = 0; waited < SCAN_LIMIT_MS; waited += SCAN_CHECK_MS) {
+    // First, as a scan just asked for may not have begun.
+    await sleep(SCAN_CHECK_MS);
+    try {
+      if (!(await isScanning())) {
+        return;
+      }
+    } catch {
+      // Jellyfin can't say. The next pass asks it what is playing, and stops if it is down.
+      return;
+    }
+  }
+}

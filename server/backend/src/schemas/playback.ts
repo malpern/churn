@@ -144,6 +144,12 @@ export const PlaybackItem = model(
     }))),
     directPlay: Type.Boolean(),
     playbackMethod: stringEnum(["direct", "hls"]),
+    gettingReady: Type.Optional(
+      Type.Literal(true, {
+        description:
+          "Churn will soon repackage this file so it can be sent whole. It can be watched now; wait to save a copy.",
+      }),
+    ),
     quality: PlaybackQuality,
     qualities: Type.Array(ref(PlaybackQualityOption), {
       description: "Selectable presets for this source; always contains `max`.",

@@ -55,6 +55,8 @@ export interface MediaWorkerDeps {
   playingPaths(): Promise<string[]>;
   probe(file: string): Promise<ProbeResult>;
   remux(file: string, plan: MediaPlan): Promise<RemuxResult>;
+  /** Before the first repackage: the files soon to be changed or judged, and those left as they are. */
+  reportPending?(pending: string[], left: string[]): Promise<void>;
   /** Tell Sonarr/Radarr and Jellyfin that `before` became `after`. */
   announce(before: string, after: string): Promise<void>;
   now(): number;
@@ -81,6 +83,32 @@ export interface MediaPassResult {
   state: MediaState;
   converted: string[];
   waiting: { seeding: number; playing: number; recent: number };
+  /** When the first of the new files will be old enough to look at. */
+  nextRecentAt?: number;
+}
+
+/**
+ * How long to rest after a pass. One that repackaged something goes straight
+ * on to the next file, so a whole season is done in minutes; each pass still
+ * asks afresh what is playing and seeding. New files are looked at as soon as
+ * they are old enough.
+ *
+ * @param earlier what the passes just before this one repackaged, without a
+ * rest. A file that comes round again isn't going on to the next.
+ */
+export function restAfterPass(
+  result: Pick<MediaPassResult, "converted" | "nextRecentAt">,
+  earlier: ReadonlySet<string>,
+  now: number,
+  intervalMs: number,
+): number {
+  if (result.converted.length > 0) {
+    return result.converted.some((file) => earlier.has(file)) ? intervalMs : 0;
+  }
+  if (result.nextRecentAt === undefined) {
+    return intervalMs;
+  }
+  return Math.min(intervalMs, Math.max(1_000, result.nextRecentAt - now));
 }
 
 export async function runMediaPass(
@@ -96,6 +124,14 @@ export async function runMediaPass(
   const files: Record<string, MediaRecord> = {};
   const converted: string[] = [];
   const waiting = { seeding: 0, playing: 0, recent: 0 };
+  const pending: string[] = [];
+  const toRemux: Array<{
+    file: LibraryFile;
+    plan: MediaPlan;
+    known: MediaRecord | undefined;
+    record: (status: MediaStatus, extra?: Partial<MediaRecord>) => MediaRecord;
+  }> = [];
+  let nextRecentAt: number | undefined;
 
   const library = await deps.listLibraryFiles();
   const [seeding, playing] = await Promise.all([deps.seedingPaths(), deps.playingPaths()]);
@@ -123,6 +159,8 @@ export async function runMediaPass(
     }
     if (now - file.mtimeMs < minAgeMs) {
       waiting.recent += 1;
+      pending.push(file.path);
+      nextRecentAt = Math.min(nextRecentAt ?? Infinity, file.mtimeMs + minAgeMs);
       continue;
     }
 
@@ -151,11 +189,36 @@ export async function runMediaPass(
       }
       continue;
     }
-    if (converted.length >= maxRemuxes) {
-      // Leave unrecorded so the next pass picks it up.
-      continue;
-    }
+    pending.push(file.path);
+    toRemux.push({ file, plan, known, record });
+  }
 
+  const waitingFor = new Set(pending);
+  await deps.reportPending?.(
+    pending,
+    library.map((file) => file.path).filter((file) => !waitingFor.has(file)),
+  );
+
+  for (const { file, plan, known, record } of toRemux) {
+    if (converted.length >= maxRemuxes) {
+      // Left unrecorded, so the next pass picks up the rest.
+      break;
+    }
+    // Reading the files above may have taken minutes: ask again.
+    try {
+      const [seedingNow, playingNow] = await Promise.all([deps.seedingPaths(), deps.playingPaths()]);
+      if (isSeedingFrom(file.path, seedingNow)) {
+        waiting.seeding += 1;
+        continue;
+      }
+      if (playingNow.some((playingFile) => path.normalize(playingFile) === path.normalize(file.path))) {
+        waiting.playing += 1;
+        continue;
+      }
+    } catch (error) {
+      deps.log(`media: could not ask what is in use: ${errorText(error)}`);
+      break;
+    }
     deps.log(`media: repackaging ${file.path} (${plan.reasons.join("; ")})`);
     const result = await deps.remux(file.path, plan);
     if (!result.ok) {
@@ -183,7 +246,12 @@ export async function runMediaPass(
     }
   }
 
-  return { state: { files }, converted, waiting };
+  return {
+    state: { files },
+    converted,
+    waiting,
+    ...(nextRecentAt !== undefined ? { nextRecentAt } : {}),
+  };
 }
 
 function needsAnotherLook(

@@ -7,19 +7,21 @@
  * Environment:
  * - MEDIA_WORKER_ROOTS: comma-separated folders to scan
  *   (default `/data/media/movies,/data/media/tv`).
- * - MEDIA_WORKER_INTERVAL_MS: time between passes (default 5 minutes).
+ * - MEDIA_WORKER_INTERVAL_MS: time between passes with nothing to do (default 5 minutes).
  * - MEDIA_WORKER_DRY_RUN=1: probe and record, never write or rename.
  */
 import { loadConfig } from "./config.js";
 import { canStripDolbyVision, ffmpegRemuxDeps, probeFile } from "./media/ffmpeg.js";
+import { writePendingMedia } from "./media/pending.js";
 import { remuxFile } from "./media/remux.js";
 import {
   announceReplacement,
   createMediaStateStore,
   listVideoFiles,
   removeLeftoverParts,
+  waitForLibraryScan,
 } from "./media/runtime.js";
-import { runMediaPass } from "./media/worker.js";
+import { restAfterPass, runMediaPass } from "./media/worker.js";
 import { createJellyfinClient } from "./upstream/jellyfin.js";
 import { createQbittorrentClient } from "./upstream/qbittorrent.js";
 import { createArrClient } from "./upstream/servarr.js";
@@ -37,6 +39,7 @@ const intervalMs = Number(process.env.MEDIA_WORKER_INTERVAL_MS) || DEFAULT_INTER
 const dryRun = process.env.MEDIA_WORKER_DRY_RUN === "1";
 const timeoutMs = config.requestTimeoutMs;
 
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const log = (message: string) => console.log(`${new Date().toISOString()} ${message}`);
 const jellyfin = createJellyfinClient(config.services.jellyfin, timeoutMs);
 const sonarr = createArrClient("sonarr", config.services.sonarr, timeoutMs);
@@ -45,10 +48,14 @@ const qbittorrent = createQbittorrentClient(config.qbittorrent, timeoutMs);
 const store = createMediaStateStore(config.stateDir);
 const ffmpeg = ffmpegRemuxDeps();
 
+/** Repackaged since the last rest. */
+const convertedInARow = new Set<string>();
 let stopping = false;
 let timer: NodeJS.Timeout | undefined;
 
-async function pass(dovi: boolean): Promise<void> {
+/** Runs one pass and says how long to rest. */
+async function pass(dovi: boolean): Promise<number> {
+  const passStartedAt = Date.now();
   const previous = await store.read();
   const result = await runMediaPass(
     previous,
@@ -60,11 +67,19 @@ async function pass(dovi: boolean): Promise<void> {
         const torrents = await qbittorrent.getTorrents();
         return torrents.map((torrent) => torrent.content_path ?? "").filter(Boolean);
       },
-      playingPaths: () => jellyfin.listPlayingPaths().catch(() => []),
+      // Nor is replacing a file someone may be watching.
+      playingPaths: () => jellyfin.listPlayingPaths(),
       probe: (file) => probeFile(file),
       remux: dryRun
         ? async () => ({ ok: false, problems: ["dry run"] })
         : (file, plan) => remuxFile(file, plan, ffmpeg),
+      // Only for the apps' benefit: failing to write it mustn't stop the work.
+      reportPending: dryRun
+        ? undefined
+        : (files, left) =>
+            writePendingMedia(config.stateDir, { passStartedAt, writtenAt: Date.now(), files, left }).catch(
+              (error: unknown) => log(`media: could not say what is waiting: ${String(error)}`),
+            ),
       announce: async (before, after) => {
         const owner = await announceReplacement(after, {
           listSeries: () => sonarr.listSeries(),
@@ -74,6 +89,7 @@ async function pass(dovi: boolean): Promise<void> {
           refreshJellyfin: () => jellyfin.refreshLibrary(),
         });
         log(`media: ${before} -> ${after} (${owner} rescanned, Jellyfin refreshing)`);
+        await waitForLibraryScan(() => jellyfin.isScanningLibrary(), sleep);
       },
       now: () => Date.now(),
       log,
@@ -90,6 +106,13 @@ async function pass(dovi: boolean): Promise<void> {
       `media: pass done: ${result.converted.length} repackaged; waiting: ${seeding} seeding, ${playing} playing, ${recent} new`,
     );
   }
+  const rest = restAfterPass(result, convertedInARow, Date.now(), intervalMs);
+  if (rest > 0) {
+    convertedInARow.clear();
+  } else {
+    result.converted.forEach((file) => convertedInARow.add(file));
+  }
+  return rest;
 }
 
 async function main(): Promise<void> {
@@ -103,13 +126,14 @@ async function main(): Promise<void> {
     }
   }
   const loop = async () => {
+    let rest = intervalMs;
     try {
-      await pass(dovi);
+      rest = await pass(dovi);
     } catch (error) {
       log(`media: pass failed: ${error instanceof Error ? error.message : String(error)}`);
     }
     if (!stopping) {
-      timer = setTimeout(loop, intervalMs);
+      timer = setTimeout(loop, rest);
     }
   };
   await loop();
